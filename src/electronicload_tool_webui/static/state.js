@@ -1,6 +1,6 @@
 export function createState() {
   return { context: null, groups: [], models: [], supported: [], history: [], results: new Map(),
-    category: null, workspace: null, detail: null, detailId: null, busy: false,
+    category: null, workspace: null, detail: null, detailId: null, detailRequest: 0, busy: false,
     updatingContext: false, polling: false, submitting: false, refreshing: false, notice: null };
 }
 export function resultKey(generation, command) { return `${generation}:${command}`; }

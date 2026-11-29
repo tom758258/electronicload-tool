@@ -30,9 +30,12 @@ electronicload-tool-webui-launcher
 
 Alternatively run `electronicload-tool-webui` and open
 `http://127.0.0.1:8450`. Both entry points accept `--port` and `--version`.
-The launcher requires a graphical Python/Tk environment. The default-port
-launcher may select another available local port; use the URL it displays.
-An occupied manually selected port is reported instead of silently changed.
+The launcher requires a graphical Python/Tk environment. It starts the server
+automatically, opens the browser after verifying its own server is ready, and
+keeps the running window available for Quit. With no explicit port, it may
+select another available local port; use the URL it displays. An occupied
+explicit port is reported instead of silently changed. If startup cannot
+complete, enter a port and select Start after the owned server has stopped.
 The WebUI binds only to numeric IPv4 loopback. Remote hosting is unsupported.
 
 ## Use the workbench

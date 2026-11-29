@@ -19,14 +19,15 @@ function renderNotice() {
 function available(command) { return !!state.context && state.context.mode !== "live" && !!command && !state.busy && !state.updatingContext && !state.submitting && !state.polling && !state.refreshing; }
 function syncControls() {
   const context = state.context;
-  el("mode").disabled = !context || state.updatingContext;
+  const contextLocked = state.updatingContext || state.refreshing || state.submitting;
+  el("mode").disabled = !context || contextLocked;
   el("model").disabled = true; // The only registered profile is explicitly displayed.
-  el("resource").disabled = !context || context.mode !== "live" || state.updatingContext;
+  el("resource").disabled = !context || context.mode !== "live" || contextLocked;
   el("identify").disabled = !available("identify");
   el("supported").disabled = !context;
   el("read").disabled = !available(selected()?.command);
-  el("refresh").disabled = !context || state.updatingContext || state.submitting || state.polling || state.refreshing;
-  el("clear").disabled = !context || state.polling || state.refreshing || state.submitting;
+  el("refresh").disabled = !state.groups.length || contextLocked || state.polling;
+  el("clear").disabled = !context || contextLocked || state.polling;
 }
 function renderContext(resetResource = true) {
   if (!state.context) return;
@@ -60,7 +61,14 @@ function renderCatalog() {
 }
 function renderWorkspace() {
   const workspace = selected();
-  if (!workspace || !state.context) return;
+  if (!workspace) return;
+  if (!state.context) {
+    text("workspace-message", t("noResult"));
+    el("result-fields").replaceChildren();
+    text("workspace-error", "");
+    syncControls();
+    return;
+  }
   text("workspace-title", localized(workspace));
   const reason = !workspace.implemented ? "notImplemented" : state.context.mode === "live" ? "liveDenied" : state.busy ? "busy" : "offlineReady";
   const extra = workspace.id === "system-information" ? "partialSystem" : workspace.id === "input-control" ? "partialInput" : null;
@@ -82,7 +90,9 @@ function renderHistory() {
   const rows = state.history.map(job => {
     const row = document.createElement("tr");
     const end = job.finished_at && job.started_at ? (Date.parse(job.finished_at) - Date.parse(job.started_at)) / 1000 : null;
-    for (const value of [job.command, job.context.mode, t(job.status), new Date(job.created_at).toLocaleString(), end === null ? "—" : `${end.toFixed(3)} s`]) row.append(make("td", value));
+    const contextLabel = [job.context.resource ?? job.context.planning_model_id,
+      `${t("generation")} ${job.context.context_generation}`].filter(Boolean).join(" · ");
+    for (const value of [job.command, job.context.mode, contextLabel, t(job.status), new Date(job.created_at).toLocaleString(), end === null ? "—" : `${end.toFixed(3)} s`]) row.append(make("td", value));
     const cell = make("td", "");
     const button = make("button", t("detail"));
     button.className = "secondary";
@@ -98,24 +108,42 @@ function renderDetail() {
   el("detail-empty").hidden = !!state.detail;
   if (!state.detail) text("detail-empty", t("noResult"));
 }
+async function loadDetail(id) {
+  const sequence = ++state.detailRequest;
+  try {
+    const job = await request(`/api/jobs/${encodeURIComponent(id)}`);
+    if (state.detailId === id && state.detailRequest === sequence) {
+      state.detail = job;
+      renderDetail();
+    }
+  } catch (err) {
+    if (state.detailId !== id || state.detailRequest !== sequence) return;
+    if (err.status === 404) {
+      state.detail = state.detailId = null;
+      renderDetail();
+      notify("missingDetail", err.message);
+    } else {
+      notify("requestError", err.message);
+    }
+  }
+}
 async function selectDetail(id) {
   state.detailId = id;
   state.detail = null;
   el("detail-panel").open = true;
   renderDetail();
-  try {
-    const job = await request(`/api/jobs/${encodeURIComponent(id)}`);
-    if (state.detailId === id) { state.detail = job; renderDetail(); }
-  } catch (err) {
-    if (state.detailId === id) { state.detailId = null; notify(err.status === 404 ? "missingDetail" : "requestError", err.message); }
-  }
+  await loadDetail(id);
 }
 function updateJob(job) {
   const { result, error, ...summary } = job;
   state.history = [summary, ...state.history.filter(item => item.job_id !== job.job_id)];
   state.busy = active(job);
   recordResult(state, job);
-  if (state.detailId === job.job_id) { state.detail = job; renderDetail(); }
+  if (state.detailId === job.job_id) {
+    ++state.detailRequest; // A late detail GET must not overwrite a newer poll result.
+    state.detail = job;
+    renderDetail();
+  }
   renderHistory(); renderWorkspace();
 }
 async function followJob(jobId) {
@@ -132,11 +160,14 @@ async function reloadHistory(resume = true) {
   state.history = history;
   const ids = new Set(history.map(item => item.job_id));
   pruneResults(state, ids);
-  if (state.detailId && !ids.has(state.detailId)) { state.detail = state.detailId = null; renderDetail(); }
+  if (state.detailId && !ids.has(state.detailId)) {
+    ++state.detailRequest;
+    state.detail = state.detailId = null;
+    renderDetail();
+  }
   const job = history.find(active);
   state.busy = !!job;
   renderHistory(); renderWorkspace();
-  if (resume && job && !state.polling) void followJob(job.job_id);
   // Recover current context's recent results after browser reload or interrupted polling.
   if (resume && state.context) {
     const generation = state.context.context_generation;
@@ -146,7 +177,9 @@ async function reloadHistory(resume = true) {
       const key = `${summary.command}:${summary.status}`;
       if (found.has(key)) continue;
       found.add(key);
-      const result = await request(`/api/jobs/${encodeURIComponent(summary.job_id)}`);
+      let result;
+      try { result = await request(`/api/jobs/${encodeURIComponent(summary.job_id)}`); }
+      catch (err) { if (err.status === 404) continue; throw err; }
       if (state.context.context_generation !== generation) return;
       const entry = state.results.get(resultKey(generation, summary.command)) || {};
       const slot = result.status === "completed" ? "success" : "error";
@@ -158,6 +191,8 @@ async function reloadHistory(resume = true) {
     }
     renderWorkspace();
   }
+  if (state.detailId) await loadDetail(state.detailId);
+  if (resume && job && !state.polling) void followJob(job.job_id);
 }
 async function submit(command) {
   if (!available(command)) return;
@@ -177,7 +212,7 @@ async function submit(command) {
   } finally { state.submitting = false; syncControls(); }
 }
 async function changeContext() {
-  if (!state.context || state.updatingContext) return;
+  if (!state.context || state.updatingContext || state.refreshing || state.submitting) return;
   const mode = el("mode").value;
   const payload = { context_generation: state.context.context_generation, mode };
   if (mode === "live") {
@@ -209,12 +244,14 @@ el("identify").addEventListener("click", () => submit("identify"));
 el("supported").addEventListener("click", () => el("supported-dialog").showModal());
 document.querySelector('a[href="#help"]').addEventListener("click", () => { el("help").open = true; });
 el("refresh").addEventListener("click", async () => {
-  state.refreshing = true; syncControls();
-  try { state.context = await request("/api/context"); renderContext(); await reloadHistory(); notify(null); }
+  if (state.refreshing || state.updatingContext || state.submitting || state.polling) return;
+  state.refreshing = true; syncControls(); notify(null);
+  try { state.context = await request("/api/context"); renderContext(); await reloadHistory(); }
   catch (err) { notify("requestError", err.message); }
   finally { state.refreshing = false; syncControls(); }
 });
 el("clear").addEventListener("click", async () => {
+  if (!state.context || state.refreshing || state.updatingContext || state.submitting || state.polling) return;
   state.refreshing = true; syncControls();
   try { await request("/api/jobs/completed", "DELETE"); await reloadHistory(); }
   catch (err) { notify("requestError", err.message); }

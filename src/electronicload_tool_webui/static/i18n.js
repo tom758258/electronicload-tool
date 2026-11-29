@@ -16,6 +16,7 @@ const words = {
   workbench: ["Command Workbench", "命令工作區"], read: ["Read", "讀取"],
   workspaceResult: ["Workspace Result", "工作區結果"], history: ["Job History", "工作歷程"],
   refresh: ["Refresh", "重新整理"], clear: ["Clear History", "清除歷程"],
+  context: ["Device Context", "裝置情境"], generation: ["Context", "情境"],
   command: ["Command", "命令"], status: ["Status", "狀態"], created: ["Created", "建立時間"],
   duration: ["Duration", "執行時間"], detail: ["Result Detail", "結果詳細資料"],
   noJobs: ["No jobs submitted.", "尚無工作。"], copy: ["Copy JSON", "複製 JSON"],

@@ -110,12 +110,26 @@ def test_no_live_or_contributor_access(client):
     '{"mode":"simulate","context_generation":0.0}',
     '{"mode":"simulate","context_generation":0,"hardware_writes":"unlocked"}',
     '{"mode":"simulate","context_generation":0,"expected_model_id":"bad"}',
+    '{"mode":"live","context_generation":0,"resource":"\\ud800"}',
+    '{"mode":"live","context_generation":0,"resource":"\\udc00"}',
     '[]', '{', 'null',
 ])
 def test_strict_json(client, raw):
     result = client.post("/api/context", content=raw, headers={"Content-Type": "application/json"})
     assert result.status_code == 400
-    assert client.get("/api/context").json()["context_generation"] == 0
+    context = client.get("/api/context").json()
+    assert context["context_generation"] == 0 and context["resource"] is None
+    assert client.get("/api/jobs").json() == []
+
+
+def test_unicode_resource_context(client):
+    resource = "fictional-中文-😀"
+    response = client.post("/api/context", json={
+        "mode": "live", "context_generation": 0, "resource": resource})
+    assert response.status_code == 200
+    assert response.json()["resource"] == resource
+    assert client.get("/api/context").json() == response.json()
+    assert client.post("/api/jobs", json=payload(response.json(), "measure")).status_code == 403
     assert client.get("/api/jobs").json() == []
 
 

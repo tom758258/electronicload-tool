@@ -1,0 +1,116 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+// Deferred HTTP replies exercise the actual workbench handlers without a browser.
+class Element {
+  constructor() {
+    this.children = []; this.events = {}; this.dataset = {};
+    this.value = ""; this.textContent = ""; this.disabled = false;
+  }
+  addEventListener(name, callback) { this.events[name] = callback; }
+  setAttribute() {}
+  replaceChildren(...nodes) { this.children = nodes; }
+  append(...nodes) { this.children.push(...nodes); }
+}
+const tick = () => new Promise(resolve => setImmediate(resolve));
+async function until(predicate) {
+  for (let i = 0; i < 100; i++) {
+    if (predicate()) return;
+    await tick();
+  }
+  assert.fail("Expected workbench state was not reached");
+}
+
+test("refresh recovers selected job and serializes context changes", async () => {
+  const nodes = new Map();
+  const el = id => {
+    if (!nodes.has(id)) nodes.set(id, new Element());
+    return nodes.get(id);
+  };
+  globalThis.document = {
+    documentElement: new Element(),
+    getElementById: el,
+    createElement: () => new Element(),
+    querySelector: selector => selector.includes("meta") ? { content: "test-session" } : el("help-link"),
+    querySelectorAll: () => [],
+  };
+  let copied;
+  Object.defineProperty(globalThis, "navigator", {
+    configurable: true, value: { clipboard: { writeText: async value => { copied = value; } } },
+  });
+  const model = "itech-it8812c";
+  let context = { mode: "simulate", backend: "system", planning_model_id: model,
+    expected_model_id: model, resource: null, context_generation: 1 };
+  let job = { job_id: "A", command: "measure", context: { ...context }, status: "running",
+    created_at: "2026-01-01T00:00:00Z", started_at: "2026-01-01T00:00:00Z",
+    finished_at: null, result: null, error: null };
+  let failPoll = true, deferContext = false, releaseContext, mutations = 0, submissions = 0;
+  const response = data => ({ ok: true, status: 200, json: async () => JSON.parse(JSON.stringify(data)) });
+  globalThis.fetch = async (path, options) => {
+    if (path === "/api/health") return response({ version: "0.1.0" });
+    if (path === "/api/models") return response([{ model_id: model, canonical_model: "IT8812C" }]);
+    if (path === "/api/supported-devices") return response([]);
+    if (path === "/api/commands") return response([{ id: "measurement", label: "Measurement",
+      label_zh: "量測", workspaces: [{ id: "measurement", label: "Measurement",
+        label_zh: "量測", command: "measure", implemented: true }] }]);
+    if (path === "/api/context" && options.method === "POST") {
+      mutations++;
+      const request = JSON.parse(options.body);
+      assert.equal(request.context_generation, context.context_generation);
+      context = { ...context, mode: request.mode, resource: request.resource ?? null,
+        context_generation: context.context_generation + 1 };
+      return response(context);
+    }
+    if (path === "/api/context") {
+      const snapshot = { ...context };
+      if (deferContext) await new Promise(resolve => { releaseContext = resolve; });
+      return response(snapshot);
+    }
+    if (path === "/api/jobs" && options.method === "POST") { submissions++; assert.fail("Unexpected submission"); }
+    if (path === "/api/jobs/completed" && options.method === "DELETE") { job = null; return response({ ok: true }); }
+    if (path === "/api/jobs") return response(job ? [job] : []);
+    if (path === "/api/jobs/A") {
+      if (failPoll) { failPoll = false; throw Error("Interrupted polling"); }
+      return response(job);
+    }
+    assert.fail(`Unexpected fetch ${path}`);
+  };
+  await import("../../src/electronicload_tool_webui/static/app.js");
+  await until(() => !el("refresh").disabled && el("notice").textContent.includes("Status is unavailable"));
+  const row = el("history-rows").children[0];
+  assert.match(row.children[2].textContent, /itech-it8812c.*1/);
+  row.children.at(-1).children[0].events.click();
+  await until(() => !el("copy").disabled);
+  assert.equal(JSON.parse(el("raw-result").textContent).status, "running");
+  job = { ...job, status: "completed", finished_at: "2026-01-01T00:00:01Z", result: { current_a: 0 } };
+  deferContext = true;
+  const refresh = el("refresh").events.click();
+  await until(() => !!releaseContext);
+  assert.equal(el("mode").disabled, true);
+  assert.equal(el("resource").disabled, true);
+  el("mode").value = "dry-run";
+  await el("mode").events.change();
+  assert.equal(mutations, 0);
+  releaseContext(); deferContext = false;
+  await refresh;
+  assert.equal(el("mode").value, "simulate");
+  assert.equal(JSON.parse(el("raw-result").textContent).status, "completed");
+  await el("copy").events.click();
+  assert.equal(JSON.parse(copied).status, "completed");
+  el("mode").value = "dry-run";
+  await el("mode").events.change();
+  assert.equal(context.mode, "dry-run");
+  assert.equal(el("mode").value, "dry-run");
+  assert.equal(el("result-fields").children.length, 0);
+  assert.equal(JSON.parse(el("raw-result").textContent).context.context_generation, 1);
+  el("mode").value = "live";
+  await el("mode").events.change();
+  el("resource").value = "fictional-resource";
+  await el("resource").events.change();
+  assert.equal(context.resource, "fictional-resource");
+  assert.equal(el("read").disabled, true);
+  await el("clear").events.click();
+  assert.equal(el("copy").disabled, true);
+  assert.equal(el("history-rows").children.length, 0);
+  assert.equal(submissions, 0);
+});

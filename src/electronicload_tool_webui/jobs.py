@@ -69,6 +69,11 @@ class JobManager:
         if resource is not None and (mode != "live" or not isinstance(resource, str)
                                      or not resource.strip() or len(resource) > 512):
             raise invalid("Resource is allowed only in Live mode.")
+        if resource is not None:
+            try:
+                resource.encode("utf-8")
+            except UnicodeEncodeError as exc:
+                raise invalid("Resource must contain valid Unicode text.") from exc
         for field in ("planning_model_id", "expected_model_id"):
             if field in payload and payload[field] != MODEL_ID:
                 raise invalid("Model is not registered.")

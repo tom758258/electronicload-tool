@@ -37,6 +37,7 @@ jobs:
           for file in src/electronicload_tool_webui/static/*.js; do
             node --input-type=module --check < "$file"
           done
+          node --experimental-default-type=module --test tests/webui/test_frontend.mjs
 
   pytest-linux:
     name: Linux Python ${{ matrix.python-version }}
