@@ -1,7 +1,7 @@
 import { request } from "./api.js";
 import { t, localized, setLocale } from "./i18n.js";
 import { active, pollJob } from "./jobs.js";
-import { createState, recordResult, pruneResults, resultKey } from "./state.js";
+import { createState, recordResult, pruneResults, resultKey, retainHistory } from "./state.js";
 
 const el = id => document.getElementById(id);
 const state = createState();
@@ -153,10 +153,14 @@ async function selectDetail(id) {
 }
 function updateJob(job) {
   const { result, error, ...summary } = job;
-  state.history = [summary, ...state.history.filter(item => item.job_id !== job.job_id)];
+  // Enforce the local bound even if the following server history GET fails.
+  state.history = retainHistory([summary, ...state.history.filter(item => item.job_id !== job.job_id)]);
   state.busy = active(job);
   recordResult(state, job);
-  if (state.detailId === job.job_id) {
+  if (state.detailId && !state.history.some(item => item.job_id === state.detailId)) {
+    state.detailId = null;
+    invalidateDetail();
+  } else if (state.detailId === job.job_id) {
     ++state.detailRequest; // A late detail GET must not overwrite a newer poll result.
     state.detail = job;
     renderDetail();
@@ -166,15 +170,17 @@ function updateJob(job) {
 async function followJob(jobId, recovery = null) {
   if (state.polling) return;
   state.polling = true; syncControls();
+  let terminal = false;
   try {
     await pollJob(jobId, updateJob);
+    terminal = true;
     // Status updates are independent of view recovery. Only reconcile the final
     // history snapshot after that recovery settles, to avoid competing snapshots.
     if (recovery) await recovery;
     await reloadHistory(false);
   } catch (err) {
-    if (state.detailId === jobId && active(state.detail ?? { status: "running" })) invalidateDetail();
-    notify("pollingError", err.message);
+    if (!terminal && state.detailId === jobId && active(state.detail ?? { status: "running" })) invalidateDetail();
+    notify(terminal ? "historySyncError" : "pollingError", err.message);
   }
   finally { state.polling = false; syncControls(); }
 }
@@ -214,6 +220,8 @@ async function recoverHistoryViews(history, resume) {
         continue;
       }
       if (state.context?.context_generation !== generation) return;
+      // Active polling can evict this historical job while its GET is pending.
+      if (!state.history.some(item => item.job_id === summary.job_id)) continue;
       const entry = state.results.get(resultKey(generation, summary.command)) || {};
       const slot = result.status === "completed" ? "success" : "error";
       if (!entry[slot] || entry[slot].finished_at <= result.finished_at) entry[slot] = result;

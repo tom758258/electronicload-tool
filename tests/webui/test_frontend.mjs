@@ -53,6 +53,7 @@ async function verify(tempDir) {
   let missingDetail = false;
   let activeJob = null, otherJob = null, releaseHistorical, releaseActive;
   let deferHistorical = false, deferActive = false, failHistorical = false;
+  let boundedHistory = null, releaseEvicted, deferEvicted = false;
   const response = data => ({ ok: true, status: 200, json: async () => JSON.parse(JSON.stringify(data)) });
   globalThis.fetch = async (path, options) => {
     if (path === bootstrapFailure) throw Error("Bootstrap temporarily unavailable");
@@ -92,16 +93,38 @@ async function verify(tempDir) {
       job = { job_id: "A", command: body.command, context: { ...context }, status: "completed",
         created_at: "2026-01-01T00:00:05Z", started_at: "2026-01-01T00:00:05Z",
         finished_at: "2026-01-01T00:00:06Z", result: { current_a: 0 }, error: null };
-      return response({ ok: true, job_id: "A", status: "queued", status_url: "/api/jobs/A" });
+      if (boundedHistory) {
+        job = { ...job, job_id: `new-${submissions}`, finished_at: "2026-01-01T00:00:09Z" };
+        boundedHistory = [job, ...boundedHistory].slice(0, 100);
+      }
+      return response({ ok: true, job_id: job.job_id, status: "queued", status_url: `/api/jobs/${job.job_id}` });
     }
     if (path === "/api/jobs/completed" && options.method === "DELETE") {
       job = otherJob = null;
       if (activeJob?.status === "completed") activeJob = null;
+      if (boundedHistory) boundedHistory = boundedHistory.filter(item => ["queued", "running"].includes(item.status));
       return response({ ok: true });
     }
     if (path === "/api/jobs") {
       if (failHistory) throw Error("History transport unavailable");
-      return response([activeJob, job, otherJob].filter(Boolean).map(({ result, error, ...summary }) => summary));
+      return response((boundedHistory ?? [activeJob, job, otherJob].filter(Boolean)).map(({ result, error, ...summary }) => summary));
+    }
+    if (boundedHistory && path.startsWith("/api/jobs/")) {
+      const id = path.split("/").at(-1);
+      const item = boundedHistory.find(entry => entry.job_id === id);
+      if (!item) return { ok: false, status: 404, json: async () => ({ error: { message: "Job is not available." } }) };
+      if (id === "bounded-active" && deferActive) {
+        deferActive = false;
+        await new Promise(resolve => { releaseActive = resolve; });
+        return response(boundedHistory.find(entry => entry.job_id === id));
+      }
+      if (id === "old-99" && deferEvicted) {
+        deferEvicted = false;
+        const snapshot = JSON.parse(JSON.stringify(item));
+        await new Promise(resolve => { releaseEvicted = resolve; });
+        return response(snapshot);
+      }
+      return response(item);
     }
     if (path === "/api/jobs/B") {
       if (deferActive) {
@@ -386,6 +409,82 @@ async function verify(tempDir) {
   assert.equal(el("history-rows").children[0].children[3].textContent, "Completed");
   assert.equal(el("result-fields").children[1].textContent, "0");
   assert.equal(el("read").disabled, false);
+
+  // History owns at most 100 terminal jobs plus the active job. A terminal
+  // poll must enforce that bound even if final history reconciliation fails.
+  boundedHistory = Array.from({ length: 100 }, (_, i) => ({
+    ...job, job_id: `old-${i}`, command: i === 99 ? "input-state" : "measure",
+    result: i === 99 ? { input_state: "OFF" } : { current_a: i },
+    finished_at: "2026-01-01T00:00:07Z",
+  }));
+  await el("refresh").events.click();
+  assert.equal(el("history-rows").children.length, 100);
+  el("workspaces").children[1].events.click();
+  assert.equal(el("result-fields").children[1].textContent, "OFF");
+  el("workspaces").children[0].events.click();
+  const running = { ...job, job_id: "bounded-active", status: "running",
+    finished_at: null, result: null };
+  boundedHistory.unshift(running);
+  deferActive = deferEvicted = true;
+  releaseActive = releaseEvicted = null;
+  const boundedRefresh = el("refresh").events.click();
+  await until(() => !!releaseActive && !!releaseEvicted);
+  assert.equal(el("history-rows").children.length, 101);
+  assert.equal(el("history-rows").children[0].children[3].textContent, "Running");
+  assert.equal(el("read").disabled, true);
+  // Select the oldest row while both independent requests are pending.
+  await el("history-rows").children[100].children.at(-1).children[0].events.click();
+  assert.equal(JSON.parse(el("raw-result").textContent).job_id, "old-99");
+  assert.equal(el("copy").disabled, false);
+  running.status = "completed";
+  running.result = { current_a: 9 };
+  running.finished_at = "2026-01-01T00:00:08Z";
+  boundedHistory = boundedHistory.slice(0, 100);
+  failHistory = true;
+  releaseActive();
+  await until(() => el("history-rows").children[0].children[3].textContent === "Completed");
+  assert.equal(el("history-rows").children.length, 100);
+  assert.equal(el("copy").disabled, true);
+  assert.equal(el("raw-result").textContent, "");
+  // An old result GET that began before eviction must not restore the cache.
+  releaseEvicted();
+  await boundedRefresh;
+  await until(() => !el("refresh").disabled);
+  assert.match(el("notice").textContent, /Job status is confirmed.*History transport unavailable/);
+  assert.equal(el("result-fields").children[1].textContent, "9");
+  el("workspaces").children[1].events.click();
+  assert.equal(el("result-fields").children.length, 0);
+  el("workspaces").children[0].events.click();
+
+  const previousSubmissions = submissions;
+  allowSubmission = true;
+  for (let i = 0; i < 3; i++) {
+    await el("read").events.click();
+    assert.equal(el("history-rows").children.length, 100);
+    assert.equal(el("history-rows").children[0].children[3].textContent, "Completed");
+    assert.equal(el("read").disabled, false);
+    assert.match(el("notice").textContent, /Job status is confirmed/);
+  }
+  allowSubmission = false;
+  assert.equal(submissions, previousSubmissions + 3);
+  el("locale").value = "zh-TW";
+  el("locale").events.change();
+  assert.match(el("notice").textContent, /工作狀態已確認，但歷程尚未同步/);
+  el("locale").value = "en";
+  el("locale").events.change();
+  failHistory = false;
+  await el("refresh").events.click();
+  assert.equal(el("history-rows").children.length, 100);
+  assert.equal(submissions, previousSubmissions + 3);
+  await el("history-rows").children[0].children.at(-1).children[0].events.click();
+  assert.equal(JSON.parse(el("raw-result").textContent).job_id, `new-${submissions}`);
+  await el("copy").events.click();
+  assert.equal(JSON.parse(copied).job_id, `new-${submissions}`);
+  await el("clear").events.click();
+  assert.equal(el("history-rows").children.length, 0);
+  assert.equal(el("result-fields").children.length, 0);
+  assert.equal(el("copy").disabled, true);
+  assert.equal(submissions, previousSubmissions + 3);
 }
 
 mkdirSync(".tmp_tests", { recursive: true });
@@ -399,7 +498,7 @@ try {
   }
   writeFileSync(join(tempDir, "package.json"), '{"type":"module"}');
   await verify(tempDir);
-  console.log("PASS: bootstrap and refresh recovery, explicit Read, context isolation, selected detail, history and Copy JSON (including independent active-job recovery).");
+  console.log("PASS: bootstrap and refresh recovery, explicit Read, context isolation, selected detail, bounded history and Copy JSON (including independent active-job recovery and eviction).");
 } finally {
   rmSync(tempDir, { recursive: true, force: true });
 }

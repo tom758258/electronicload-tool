@@ -3,6 +3,11 @@ export function createState() {
     category: null, workspace: null, detail: null, detailId: null, detailRequest: 0, busy: false,
     updatingContext: false, polling: false, submitting: false, refreshing: false, notice: null };
 }
+const HISTORY_LIMIT = 100;
+export function retainHistory(history) {
+  let finished = 0;
+  return history.filter(job => !["completed", "failed"].includes(job.status) || ++finished <= HISTORY_LIMIT);
+}
 export function resultKey(generation, command) { return `${generation}:${command}`; }
 export function recordResult(state, job) {
   if (!["completed", "failed"].includes(job.status)) return;

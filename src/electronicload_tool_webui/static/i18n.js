@@ -31,6 +31,7 @@ const words = {
   queued: ["Queued", "已受理"], running: ["Running", "執行中"],
   completed: ["Completed", "完成"], failed: ["Failed", "失敗"],
   pollingError: ["Status is unavailable; use Refresh to resume. The command was not resubmitted.", "狀態暫時無法取得，請重新整理以恢復查詢；未重送命令。"],
+  historySyncError: ["Job status is confirmed, but history is not synchronized. Use Refresh to synchronize. The command was not resubmitted.", "工作狀態已確認，但歷程尚未同步。請重新整理以同步；未重送命令。"],
   requestError: ["Request failed. Refresh to synchronize.", "請求失敗，請重新整理以同步。"],
   copied: ["JSON copied.", "已複製 JSON。"], copyFailed: ["Copy failed. Select the JSON manually.", "複製失敗，請手動選取 JSON。"],
   missingDetail: ["This job is no longer in history.", "此工作已不在歷程中。"],
