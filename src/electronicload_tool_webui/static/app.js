@@ -152,11 +152,14 @@ function updateJob(job) {
   }
   renderHistory(); renderWorkspace();
 }
-async function followJob(jobId) {
+async function followJob(jobId, recovery = null) {
   if (state.polling) return;
   state.polling = true; syncControls();
   try {
     await pollJob(jobId, updateJob);
+    // Status updates are independent of view recovery. Only reconcile the final
+    // history snapshot after that recovery settles, to avoid competing snapshots.
+    if (recovery) await recovery;
     await reloadHistory(false);
   } catch (err) {
     if (state.detailId === jobId && active(state.detail ?? { status: "running" })) invalidateDetail();
@@ -178,6 +181,12 @@ async function reloadHistory(resume = true) {
   const job = history.find(active);
   state.busy = !!job;
   renderHistory(); renderWorkspace();
+  // Track active work even while historical results or detail are unavailable.
+  const recovery = recoverHistoryViews(history, resume);
+  if (resume && job && !state.polling) void followJob(job.job_id, recovery);
+  await recovery;
+}
+async function recoverHistoryViews(history, resume) {
   // Recover current context's recent results after browser reload or interrupted polling.
   if (resume && state.context) {
     const generation = state.context.context_generation;
@@ -189,8 +198,11 @@ async function reloadHistory(resume = true) {
       found.add(key);
       let result;
       try { result = await request(`/api/jobs/${encodeURIComponent(summary.job_id)}`); }
-      catch (err) { if (err.status === 404) continue; throw err; }
-      if (state.context.context_generation !== generation) return;
+      catch (err) {
+        if (err.status !== 404) notify("requestError", err.message);
+        continue;
+      }
+      if (state.context?.context_generation !== generation) return;
       const entry = state.results.get(resultKey(generation, summary.command)) || {};
       const slot = result.status === "completed" ? "success" : "error";
       if (!entry[slot] || entry[slot].finished_at <= result.finished_at) entry[slot] = result;
@@ -202,7 +214,6 @@ async function reloadHistory(resume = true) {
     renderWorkspace();
   }
   if (state.detailId) await loadDetail(state.detailId);
-  if (resume && job && !state.polling) void followJob(job.job_id);
 }
 async function submit(command) {
   if (!available(command)) return;

@@ -49,6 +49,8 @@ async function verify(tempDir) {
   let failPoll = true, deferContext = false, releaseContext, mutations = 0, submissions = 0;
   let failHistory = false, deferDetailFailure = false, releaseDetailFailure, completedGets = 0;
   let missingDetail = false;
+  let activeJob = null, otherJob = null, releaseHistorical, releaseActive;
+  let deferHistorical = false, deferActive = false, failHistorical = false;
   const response = data => ({ ok: true, status: 200, json: async () => JSON.parse(JSON.stringify(data)) });
   globalThis.fetch = async (path, options) => {
     if (path === "/api/health") return response({ version: "0.1.0" });
@@ -56,7 +58,9 @@ async function verify(tempDir) {
     if (path === "/api/supported-devices") return response([]);
     if (path === "/api/commands") return response([{ id: "measurement", label: "Measurement",
       label_zh: "量測", workspaces: [{ id: "measurement", label: "Measurement",
-        label_zh: "量測", command: "measure", implemented: true }] }]);
+        label_zh: "量測", command: "measure", implemented: true },
+        { id: "input-control", label: "Input Control", label_zh: "輸入控制",
+          command: "input-state", implemented: true }] }]);
     if (path === "/api/context" && options.method === "POST") {
       mutations++;
       const request = JSON.parse(options.body);
@@ -71,12 +75,29 @@ async function verify(tempDir) {
       return response(snapshot);
     }
     if (path === "/api/jobs" && options.method === "POST") { submissions++; assert.fail("Unexpected submission"); }
-    if (path === "/api/jobs/completed" && options.method === "DELETE") { job = null; return response({ ok: true }); }
+    if (path === "/api/jobs/completed" && options.method === "DELETE") {
+      job = otherJob = null;
+      if (activeJob?.status === "completed") activeJob = null;
+      return response({ ok: true });
+    }
     if (path === "/api/jobs") {
       if (failHistory) throw Error("History transport unavailable");
-      return response(job ? [job] : []);
+      return response([activeJob, job, otherJob].filter(Boolean).map(({ result, error, ...summary }) => summary));
     }
+    if (path === "/api/jobs/B") {
+      if (deferActive) {
+        deferActive = false;
+        await new Promise(resolve => { releaseActive = resolve; });
+      }
+      return response(activeJob);
+    }
+    if (path === "/api/jobs/C") return response(otherJob);
     if (path === "/api/jobs/A") {
+      if (deferHistorical) {
+        deferHistorical = false;
+        await new Promise(resolve => { releaseHistorical = resolve; });
+        if (failHistorical) throw Error("Historical result transport unavailable");
+      }
       if (failPoll) { failPoll = false; throw Error("Interrupted polling"); }
       if (missingDetail) {
         return { ok: false, status: 404, json: async () => ({ error: { message: "Job is not available." } }) };
@@ -178,6 +199,63 @@ async function verify(tempDir) {
   failHistory = false;
   await el("refresh").events.click();
   assert.equal(el("history-rows").children.length, 0);
+  // A failed historical result must not block active polling, other historical
+  // workspaces, or the selected detail. A late successful historical result
+  // must not replace the newer result delivered by the active poll.
+  el("mode").value = "simulate";
+  await el("mode").events.change();
+  for (const completeFirst of [false, true]) {
+    const makeJob = (id, command, status, result, seconds) => ({
+      job_id: id, command, context: { ...context }, status,
+      created_at: `2026-01-01T00:00:0${seconds}Z`,
+      started_at: `2026-01-01T00:00:0${seconds}Z`,
+      finished_at: status === "completed" ? `2026-01-01T00:00:0${seconds}Z` : null,
+      result, error: null,
+    });
+    job = makeJob("A", "measure", "completed", { current_a: 1 }, 2);
+    otherJob = makeJob("C", "input-state", "completed", { input_state: "OFF" }, 1);
+    activeJob = makeJob("B", "measure", "running", null, 3);
+    deferHistorical = deferActive = true;
+    failHistorical = !completeFirst;
+    releaseHistorical = releaseActive = null;
+    const recovery = el("refresh").events.click();
+    await until(() => !!releaseHistorical && !!releaseActive);
+    assert.equal(el("read").disabled, true);
+    assert.equal(el("history-rows").children[0].children[3].textContent, "Running");
+    // Select a different historical detail while both requests are pending.
+    await el("history-rows").children[2].children.at(-1).children[0].events.click();
+    assert.equal(JSON.parse(el("raw-result").textContent).job_id, "C");
+    const finishActive = () => {
+      activeJob = { ...activeJob, status: "completed", finished_at: "2026-01-01T00:00:04Z",
+        result: { current_a: 2 } };
+      releaseActive();
+    };
+    if (completeFirst) {
+      finishActive();
+      await until(() => el("history-rows").children[0].children[3].textContent === "Completed");
+      assert.equal(el("result-fields").children[1].textContent, "2");
+    }
+    releaseHistorical();
+    await recovery;
+    if (!completeFirst) {
+      assert.match(el("notice").textContent, /Historical result transport unavailable/);
+      assert.equal(el("history-rows").children[0].children[3].textContent, "Running");
+      assert.equal(el("read").disabled, true);
+      finishActive();
+    }
+    await until(() => !el("refresh").disabled);
+    assert.equal(el("history-rows").children[0].children[3].textContent, "Completed");
+    assert.equal(el("result-fields").children[1].textContent, "2");
+    assert.equal(el("read").disabled, false);
+    assert.equal(JSON.parse(el("raw-result").textContent).job_id, "C");
+    assert.equal(el("copy").disabled, false);
+    el("workspaces").children[1].events.click();
+    assert.equal(el("result-fields").children[1].textContent, "OFF");
+    el("workspaces").children[0].events.click();
+    await el("clear").events.click();
+    assert.equal(el("history-rows").children.length, 0);
+    assert.equal(el("copy").disabled, true);
+  }
   assert.equal(submissions, 0);
 }
 
@@ -192,7 +270,7 @@ try {
   }
   writeFileSync(join(tempDir, "package.json"), '{"type":"module"}');
   await verify(tempDir);
-  console.log("PASS: refresh recovery, context isolation, selected detail, history and Copy JSON (including partial failures).");
+  console.log("PASS: refresh recovery, context isolation, selected detail, history and Copy JSON (including independent active-job recovery).");
 } finally {
   rmSync(tempDir, { recursive: true, force: true });
 }
