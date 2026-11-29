@@ -69,3 +69,32 @@ pre { background:var(--panel-soft); padding:10px; overflow:auto; max-height:440p
 dialog { background:var(--panel); color:var(--ink); border:1px solid var(--line); border-radius:var(--radius); padding:20px; max-width:90vw; }
 dialog::backdrop { background:#0006; }
 @media(max-width:760px) { .device-grid { grid-template-columns:1fr 1fr; } .workbench { grid-template-columns:1fr; } .workbench nav { flex-direction:row; flex-wrap:wrap; border-right:0; border-bottom:1px solid var(--line); } }
+
+/* Controls follow the shared Scopes button and panel tokens. */
+.danger { color:var(--danger); border-color:var(--danger); }
+.danger:not(:disabled):hover { background:var(--danger); color:#fff; }
+.basic-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr)); gap:12px; }
+.control-panel { border:1px solid var(--line); border-radius:var(--radius); padding:12px; background:var(--panel-soft); }
+.control-panel .workspace-head { padding:0 0 8px; border:0; align-items:center; }
+.control-panel .workspace-head h3,.control-panel .actions h3 { margin:0; }
+.editor-fields { display:grid; grid-template-columns:repeat(auto-fit,minmax(125px,1fr)); gap:10px; margin:8px 0; }
+.editor-fields label { display:grid; gap:4px; min-width:0; }
+.editor-fields input,.editor-fields select { width:100%; }
+.input-summary { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+.input-summary strong { font-size:20px; }
+.workspace-editor { padding:12px 16px 0; }
+.pc-output-setting { margin-top:12px; display:grid; gap:6px; }
+.pc-output-row { display:grid; grid-template-columns:minmax(0,1fr) auto auto; gap:7px; }
+@media (max-width:560px) { .pc-output-row { grid-template-columns:1fr; } }
+.live-metrics { margin-top:10px; }
+.subpanel { margin-top:10px; border:1px solid var(--line); border-radius:var(--radius-sm); padding:8px 12px; }
+.subpanel > summary { cursor:pointer; font-weight:600; }
+.chart-wrap { overflow:auto; }
+#trend-chart { width:100%; min-width:460px; display:block; height:auto; }
+#trend-chart text { font:11px system-ui,sans-serif; fill:var(--muted); }
+.chart-grid { stroke:var(--line-strong); stroke-width:1; }
+.chart-series { fill:none; stroke-width:1.7; }
+.chart-voltage { stroke:var(--accent); }
+.chart-current { stroke:#a16a16; }
+.chart-power { stroke:#33866d; }
+.sample-scroll { max-height:320px; }

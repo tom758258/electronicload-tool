@@ -2,11 +2,14 @@
 
 from time import monotonic, sleep
 import re
+import json
+from pathlib import Path
 
 from fastapi.testclient import TestClient
 import pytest
 
 from electronicload_tool_webui.app import create_app
+from electronicload_tool_webui import desktop
 
 BASE = "http://127.0.0.1:8450"
 
@@ -38,8 +41,11 @@ def payload(context, command):
     }}
 
 
-def terminal(client, command, context):
-    response = client.post("/api/jobs", json=payload(context, command))
+def terminal(client, command, context, parameters=None):
+    body = payload(context, command)
+    if parameters is not None:
+        body["parameters"] = parameters
+    response = client.post("/api/jobs", json=body)
     assert response.status_code == 202, response.text
     deadline = monotonic() + 5
     while monotonic() < deadline:
@@ -60,7 +66,10 @@ def test_metadata_offline_default_and_assets(client):
     workspaces = [item for group in groups for item in group["workspaces"]]
     assert len(workspaces) == len({item["id"] for item in workspaces}) == 24
     assert {item["command"] for item in workspaces if item["implemented"]} == {
-        "identify", "input-state", "measure"}
+        "identify", "input-state", "measure", "fixed-status"}
+    fixed = next(item for item in workspaces if item["id"] == "fixed-mode")
+    assert set(fixed["commands"]) == {"fixed-status", "fixed-slew-status", "set-cc", "set-cv",
+                                      "set-cr", "set-cw"}
     assert all("live" not in item["modes"] for item in workspaces)
     assert client.get("/api/supported-devices").json()[0]["webui_live"] is False
     asset = client.get("/static/app.js")
@@ -90,7 +99,8 @@ def test_offline_commands_and_context(client):
 
 def test_no_live_or_contributor_access(client):
     live = client.get("/api/context").json()
-    for command in ("identify", "input-state", "measure"):
+    for command in ("identify", "input-state", "measure", "fixed-status", "fixed-slew-status",
+                    "set-cc", "set-cv", "set-cr", "set-cw", "input-on", "input-off"):
         assert client.post("/api/jobs", json=payload(live, command)).status_code == 403
     sim = select_mode(client, "simulate")
     for command in ("input-on", "list-resources", "error", "set-cc", "*IDN?"):
@@ -140,3 +150,149 @@ def test_session_and_origin_protection(client):
     assert client.get("/api/jobs", headers={"Sec-Fetch-Site": "cross-site"}).status_code == 403
     assert client.delete("/api/jobs/completed", headers={"Origin": "null"}).status_code == 403
     assert client.get("/api/jobs").json() == []
+
+
+def test_fixed_input_and_measurement_share_offline_state(client):
+    sim = select_mode(client, "simulate")
+    def run(command, parameters=None):
+        job = terminal(client, command, sim, parameters)
+        assert job["status"] == "completed", job
+        return job["result"]
+
+    for command, args, function, value_key, expected in (
+        ("set-cc", {"current": 0.1, "range": "auto", "rise_slew": 0.001, "fall_slew": 0.002},
+         "CC", "current_a", 0.1),
+        ("set-cv", {"voltage": 3, "range": "low"}, "CV", "voltage_v", 3),
+        ("set-cr", {"resistance": 12.125, "range": "auto"}, "CR", "resistance_ohm", 12.125),
+        ("set-cw", {"power": 1.25}, "CW", "power_w", 1.25),
+    ):
+        applied = run(command, args)
+        assert applied["input_state"] == "OFF" and applied[value_key] == expected
+        current = run("fixed-status")
+        assert current["function"] == function and current[value_key] == expected
+        assert current["input_state"] == "OFF"
+        if function == "CC":
+            assert current["configured"] is True
+            assert float(current["rise_slew_a_per_us"]) == 0.001
+            assert float(current["fall_slew_a_per_us"]) == 0.002
+        else:
+            assert "configured" not in current
+        if function == "CW":
+            assert current["range"] is None
+    run("set-cc", {"current": 0.1, "range": "low"})
+    assert run("input-on", {"confirmed": True})["input_state"] == "ON"
+    assert run("input-state")["input_state"] == "ON"
+    assert run("measure")["current_a"] == 0.1
+    blocked = terminal(client, "set-cc", sim, {"current": 0.2, "range": "low"})
+    assert blocked["status"] == "failed"
+    dry = select_mode(client, "dry-run")
+    assert terminal(client, "set-cw", dry, {"power": 2})["status"] == "completed"
+    assert terminal(client, "input-off", dry)["status"] == "completed"
+    sim = select_mode(client, "simulate")
+    assert run("input-state")["input_state"] == "ON"
+    assert run("fixed-status")["current_a"] == 0.1
+    assert run("input-off")["input_state"] == "OFF"
+    assert run("measure")["current_a"] == 0
+
+
+def test_control_parameter_refusal_preserves_decimal_and_confirmation(client):
+    sim = select_mode(client, "simulate")
+    for command, args in (
+        ("set-cc", {"current": True, "range": "low"}),
+        ("set-cc", {"current": "0.1", "range": "low"}),
+        ("set-cc", {"current": 0.1, "range": "invalid"}),
+        ("set-cc", {"current": 0.1, "range": "low", "rise_slew": 0.001}),
+        ("set-cv", {"voltage": 3, "range": "low", "rise_slew": 0.001}),
+        ("set-cr", {"resistance": None, "range": "low"}),
+        ("set-cw", {"power": 1, "range": "auto"}),
+        ("set-cw", {"power": 251}),
+        ("input-on", {}),
+        ("input-on", {"confirmed": 1}),
+        ("input-off", {"confirmed": True}),
+        ("measure", {"current": 1}),
+    ):
+        body = payload(sim, command)
+        body["parameters"] = args
+        assert client.post("/api/jobs", json=body).status_code == 400
+    body = json.dumps(payload(sim, "set-cc"))
+    for args in ('{"current":0.10000000000000000001,"range":"low"}',
+                 '{"current":0.1,"current":0.2,"range":"low"}',
+                 '{"current":NaN,"range":"low"}'):
+        raw = body.replace('"parameters": {}', '"parameters": ' + args)
+        assert client.post("/api/jobs", content=raw, headers={
+            "Content-Type": "application/json"}).status_code == 400
+    assert client.get("/api/jobs").json() == []
+    assert terminal(client, "input-state", sim)["result"]["input_state"] == "OFF"
+
+
+def wait_monitor(client, predicate):
+    deadline = monotonic() + 5
+    while monotonic() < deadline:
+        snapshot = client.get("/api/monitor").json()
+        if predicate(snapshot):
+            return snapshot
+        sleep(0.01)
+    pytest.fail("Monitor state did not arrive.")
+
+
+def test_monitor_endpoints_and_session_scope(client):
+    live = client.get("/api/context").json()
+    assert client.post("/api/monitor/start", json={
+        "context_generation": live["context_generation"]}).status_code == 403
+    dry = select_mode(client, "dry-run")
+    assert client.post("/api/monitor/start", json={
+        "context_generation": dry["context_generation"]}).status_code == 403
+    sim = select_mode(client, "simulate")
+    payload = {"context_generation": sim["context_generation"]}
+    assert client.get("/api/monitor").json()["active"] is False
+    assert client.post("/api/monitor/start", json=payload,
+                       headers={"Origin": "null"}).status_code == 403
+    started = client.post("/api/monitor/start", json=payload)
+    assert started.status_code == 200
+    monitor_id = started.json()["monitor_id"]
+    assert client.post("/api/monitor/start", json=payload).status_code == 409
+    sample = wait_monitor(client, lambda s: s["samples"])
+    assert sample["samples"][-1]["input_state"] == "OFF"
+    assert sample["samples"][-1]["current_a"] == 0
+    assert sample["last_success"] == sample["samples"][-1]["timestamp"]
+    assert client.get("/api/jobs").json() == []
+    events = f"/api/monitor/{monitor_id}/events"
+    assert client.get(events, headers={"X-WebUI-Session": "wrong"}).status_code == 403
+    stopped = client.post("/api/monitor/stop", json={**payload, "monitor_id": monitor_id})
+    assert stopped.status_code == 200
+    last = wait_monitor(client, lambda s: not s["active"])
+    assert last["status"] == "stopped" and last["samples"]
+    stream = client.get(events)
+    assert stream.status_code == 200 and stream.headers["content-type"].startswith("text/event-stream")
+    event = json.loads(next(line[6:] for line in stream.text.splitlines() if line.startswith("data: ")))
+    assert event["samples"] == last["samples"] and not event["active"]
+    select_mode(client, "dry-run")
+    assert client.get("/api/monitor").json()["samples"] == []
+    assert client.get(events).status_code == 404
+    assert client.post("/api/monitor/start", json=payload).status_code == 409
+
+
+def test_pc_output_folder_explicit_requests(client, monkeypatch, tmp_path):
+    picker = iter([None, tmp_path])
+    monkeypatch.setattr(desktop, "select_directory_with_dialog", lambda: next(picker))
+    assert client.post("/api/pc-output/select-folder", json={}).json() == {
+        "selected": False, "folder_path": None}
+    assert client.post("/api/pc-output/select-folder", json={}).json() == {
+        "selected": True, "folder_path": str(tmp_path)}
+    opened = []
+    monkeypatch.setattr(desktop, "_is_windows", lambda: True)
+    monkeypatch.setattr(desktop.os, "startfile", opened.append, raising=False)
+    target = tmp_path / "output"
+    assert not target.exists()
+    assert client.post("/api/pc-output/open-folder", json={"pc_output_dir": str(target)}).json() == {"ok": True}
+    assert target.is_dir() and opened == [str(target.resolve())]
+    file = tmp_path / "not-folder.txt"
+    file.write_text("file")
+    for invalid_path in (42, "\x00", str(file), "bad|folder"):
+        assert client.post("/api/pc-output/open-folder",
+                           json={"pc_output_dir": invalid_path}).status_code == 400
+    monkeypatch.setattr(desktop, "open_directory_in_shell", opened.append)
+    assert client.post("/api/pc-output/open-folder", json={"pc_output_dir": "  "}).status_code == 200
+    assert opened[-1] == Path("data")
+    assert client.post("/api/pc-output/open-folder", json={"pc_output_dir": "data"},
+                       headers={"X-WebUI-Session": "bad"}).status_code == 403

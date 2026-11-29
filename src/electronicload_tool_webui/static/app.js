@@ -2,10 +2,16 @@ import { request } from "./api.js";
 import { t, localized, setLocale } from "./i18n.js";
 import { active, pollJob } from "./jobs.js";
 import { createState, recordResult, pruneResults, resultKey, retainHistory } from "./state.js";
+import { createBasicControls } from "./basic.js";
+import { createLiveData } from "./live-data.js";
+import { initializePcOutput } from "./pc-output.js";
 
 const el = id => document.getElementById(id);
 const state = createState();
 const text = (id, value) => { el(id).textContent = value; };
+const basic = createBasicControls({ state, el, t, submit, available, notify });
+const live = createLiveData({ state, el, t, notify, onSample: basic.recordMonitor });
+initializePcOutput(el, notify);
 function make(tag, value) { const node = document.createElement(tag); node.textContent = value; return node; }
 function selected() { return state.groups.find(g => g.id === state.category)?.workspaces.find(w => w.id === state.workspace); }
 function notify(key, detail = "") {
@@ -28,8 +34,10 @@ function syncControls() {
   el("read").disabled = !available(selected()?.command);
   el("refresh").disabled = contextLocked || state.polling;
   el("clear").disabled = !context || contextLocked || state.polling;
+  basic.sync(selected()); live.sync();
 }
 function renderContext(resetResource = true) {
+  basic.contextChanged(); live.setContext();
   if (!state.context) {
     el("mode").value = "";
     el("resource").value = "";
@@ -83,11 +91,16 @@ function renderWorkspace() {
     return;
   }
   const reason = !workspace.implemented ? "notImplemented" : state.context.mode === "live" ? "liveDenied" : state.busy ? "busy" : "offlineReady";
-  const extra = workspace.id === "system-information" ? "partialSystem" : workspace.id === "input-control" ? "partialInput" : null;
+  const extra = workspace.id === "system-information" ? "partialSystem" : null;
   text("workspace-reason", [t(reason), extra && t(extra)].filter(Boolean).join(" "));
-  const entry = state.results.get(resultKey(state.context.context_generation, workspace.command)) || {};
-  const result = entry.success?.result;
-  text("workspace-message", result ? t(entry.success.context.mode === "dry-run" ? "plan" : "simulated") : t("noResult"));
+  const entries = (workspace.commands || [workspace.command]).map(command =>
+    state.results.get(resultKey(state.context.context_generation, command)) || {});
+  const latest = key => entries.map(item => item[key]).filter(Boolean)
+    .sort((a, b) => b.finished_at.localeCompare(a.finished_at))[0];
+  const entry = { success: latest("success"), error: latest("error") };
+  if (entry.success && entry.error && entry.success.finished_at >= entry.error.finished_at) entry.error = null;
+  const result = entry.success?.result || entry.error?.error?.details?.partial;
+  text("workspace-message", result ? t((entry.success || entry.error).context.mode === "dry-run" ? "plan" : "simulated") : t("noResult"));
   el("result-fields").replaceChildren();
   if (result) {
     for (const [key, value] of Object.entries(result)) {
@@ -157,6 +170,7 @@ function updateJob(job) {
   state.history = retainHistory([summary, ...state.history.filter(item => item.job_id !== job.job_id)]);
   state.busy = active(job);
   recordResult(state, job);
+  basic.recordJob(job);
   if (state.detailId && !state.history.some(item => item.job_id === state.detailId)) {
     state.detailId = null;
     invalidateDetail();
@@ -226,6 +240,7 @@ async function recoverHistoryViews(history, resume) {
       const slot = result.status === "completed" ? "success" : "error";
       if (!entry[slot] || entry[slot].finished_at <= result.finished_at) entry[slot] = result;
       state.results.set(resultKey(generation, summary.command), entry);
+      basic.recordJob(result);
     }
     for (const entry of state.results.values()) {
       if (entry.success && entry.error && entry.success.finished_at >= entry.error.finished_at) delete entry.error;
@@ -234,15 +249,15 @@ async function recoverHistoryViews(history, resume) {
   }
   if (state.detailId) await loadDetail(state.detailId);
 }
-async function submit(command) {
+async function submit(command, parameters = {}, numeric = []) {
   if (!available(command)) return;
   state.submitting = true; state.busy = true; syncControls(); notify(null);
   const context = state.context;
   try {
-    const job = await request("/api/jobs", "POST", { command, parameters: {}, runtime: {
+    const job = await request("/api/jobs", "POST", { command, parameters, runtime: {
       mode: context.mode, backend: context.backend, planning_model_id: context.planning_model_id,
       context_generation: context.context_generation,
-    }});
+    }}, numeric);
     state.submitting = false;
     await followJob(job.job_id);
   } catch (err) {
@@ -263,11 +278,12 @@ async function changeContext() {
   try { state.context = await request("/api/context", "POST", payload); notify(null); }
   catch (err) { notify("requestError", err.message); try { state.context = await request("/api/context"); } catch (_) { state.context = null; } }
   finally { state.updatingContext = false; renderContext(); renderWorkspace(); syncControls(); }
+  await live.refresh();
 }
 function renderSupported() {
   el("supported-content").replaceChildren(...state.supported.map(model => make("p", `${model.canonical_model} (${model.model_id}) — ${t("liveDenied")}`)));
 }
-function renderAll() { renderContext(false); renderCatalog(); renderHistory(); renderDetail(); renderSupported(); renderNotice(); }
+function renderAll() { renderContext(false); renderCatalog(); renderHistory(); renderDetail(); renderSupported(); renderNotice(); basic.renderValues(); live.render(); }
 function getSetting(key, fallback) { try { return localStorage.getItem(key) ?? fallback; } catch (_) { return fallback; } }
 function setSetting(key, value) { try { localStorage.setItem(key, value); } catch (_) {} }
 function theme(value) { document.documentElement.dataset.theme = ["system", "light", "dark"].includes(value) ? value : "system"; }
@@ -299,7 +315,7 @@ el("refresh").addEventListener("click", async () => {
     }
     renderContext();
     renderWorkspace(); // Context isolation must not depend on a successful history GET.
-    await reloadHistory();
+    await Promise.all([reloadHistory(), live.refresh()]);
   }
   catch (err) { notify("requestError", err.message); }
   finally { state.refreshing = false; syncControls(); }
@@ -337,7 +353,7 @@ async function initialize() {
     state.groups = groups; state.models = models; state.supported = supported; state.context = context;
     state.category = groups[0].id; state.workspace = groups[0].workspaces[0].id;
     el("model").replaceChildren(...models.map(model => { const option = make("option", model.canonical_model); option.value = model.model_id; return option; }));
-    text("version", `v${health.version}`); renderContext(); renderAll(); await reloadHistory();
+    text("version", `v${health.version}`); renderContext(); renderAll(); await Promise.all([reloadHistory(), live.refresh()]);
   } catch (err) { state.context = null; renderContext(); renderWorkspace(); notify("requestError", err.message); }
   finally { state.refreshing = false; syncControls(); }
 }

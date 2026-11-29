@@ -33,6 +33,7 @@ async function verify(tempDir) {
     documentElement: new Element(),
     getElementById: el,
     createElement: () => new Element(),
+    createElementNS: () => new Element(),
     querySelector: selector => selector.includes("meta") ? { content: "test-session" } : el("help-link"),
     querySelectorAll: () => [],
   };
@@ -54,6 +55,8 @@ async function verify(tempDir) {
   let activeJob = null, otherJob = null, releaseHistorical, releaseActive;
   let deferHistorical = false, deferActive = false, failHistorical = false;
   let boundedHistory = null, releaseEvicted, deferEvicted = false;
+  let extended = false, submitted = [], monitor = null, monitorStarts = 0, streamRead = null;
+  let folderChoice = null, folderOpen = null;
   const response = data => ({ ok: true, status: 200, json: async () => JSON.parse(JSON.stringify(data)) });
   globalThis.fetch = async (path, options) => {
     if (path === bootstrapFailure) throw Error("Bootstrap temporarily unavailable");
@@ -64,7 +67,9 @@ async function verify(tempDir) {
       label_zh: "量測", workspaces: [{ id: "measurement", label: "Measurement",
         label_zh: "量測", command: "measure", implemented: true },
         { id: "input-control", label: "Input Control", label_zh: "輸入控制",
-          command: "input-state", implemented: true }] }]);
+          command: "input-state", implemented: true }] }, { id: "input-fixed", label: "Input / Fixed",
+          label_zh: "輸入 / 固定", workspaces: [{ id: "fixed-mode", label: "Fixed Mode", label_zh: "固定模式",
+          command: "fixed-status", commands: ["fixed-status", "set-cc", "set-cv", "set-cr", "set-cw"], implemented: true }] }]);
     if (path === "/api/context" && options.method === "POST") {
       mutations++;
       const request = JSON.parse(options.body);
@@ -81,6 +86,38 @@ async function verify(tempDir) {
       const snapshot = { ...context };
       if (deferContext) await new Promise(resolve => { releaseContext = resolve; });
       return response(snapshot);
+    }
+    if (path === "/api/monitor") {
+      if (monitor?.context_generation !== context.context_generation) monitor = null;
+      return response(monitor || { context_generation: context.context_generation, monitor_id: null, active: false, status: "idle", revision: 0, samples: [] });
+    }
+    if (extended && path === "/api/monitor/start") {
+      monitorStarts++;
+      assert.equal(JSON.parse(options.body).context_generation, context.context_generation);
+      monitor = { context_generation: context.context_generation, monitor_id: "monitor-A", active: true, status: "running", revision: 1, samples: [] };
+      return response(monitor);
+    }
+    if (extended && path === "/api/monitor/stop") {
+      assert.equal(JSON.parse(options.body).monitor_id, "monitor-A");
+      monitor = { ...monitor, active: false, status: "stopped", revision: monitor.revision + 1 };
+      return response(monitor);
+    }
+    if (extended && path === "/api/monitor/monitor-A/events") {
+      assert.equal(options.headers["X-WebUI-Session"], "test-session");
+      return { ok: true, body: { getReader: () => ({ read: () => new Promise(resolve => {
+        streamRead = resolve;
+        options.signal.addEventListener("abort", () => resolve({ done: true }), { once: true });
+      }), releaseLock() {} }) } };
+    }
+    if (extended && path === "/api/pc-output/select-folder") return response({ selected: !!folderChoice, folder_path: folderChoice });
+    if (extended && path === "/api/pc-output/open-folder") { folderOpen = JSON.parse(options.body).pc_output_dir; return response({ ok: true }); }
+    if (extended && path === "/api/jobs" && options.method === "POST") {
+      const body = JSON.parse(options.body);
+      submitted.push({ ...body, raw: options.body });
+      const fixed = { function: "CC", active_mode: "fixed", range: "low", current_a: 0.2, input_state: "OFF", configured: true, rise_slew_a_per_us: "0.001", fall_slew_a_per_us: "0.002" };
+      const result = body.command === "input-on" ? { input_state: "ON" } : body.command === "input-off" ? { input_state: "OFF" } : body.command === "fixed-status" ? fixed : body.command === "set-cw" ? { function: "POW", power_w: body.parameters.power, input_state: "OFF" } : { ...fixed, current_a: body.parameters.current };
+      job = { job_id: "A", command: body.command, context: { ...context }, status: "completed", created_at: "2026-01-02T00:00:00Z", started_at: "2026-01-02T00:00:00Z", finished_at: new Date(Date.UTC(2026,0,2,0,0,submitted.length)).toISOString(), result, error: null };
+      return response({ ok: true, job_id: "A", status: "queued", status_url: "/api/jobs/A" });
     }
     if (path === "/api/jobs" && options.method === "POST") {
       submissions++;
@@ -485,6 +522,104 @@ async function verify(tempDir) {
   assert.equal(el("result-fields").children.length, 0);
   assert.equal(el("copy").disabled, true);
   assert.equal(submissions, previousSubmissions + 3);
+
+  // New controls use the same public jobs path, exact numeric tokens and shared drafts.
+  extended = true; boundedHistory = activeJob = otherJob = job = null;
+  context = { ...context, context_generation: context.context_generation + 1 };
+  await el("refresh").events.click();
+  el("categories").children[1].events.click();
+  assert.equal(el("fixed-editor").hidden, false);
+  el("basic-function").value = "CR"; el("basic-function").events.change();
+  assert.equal(el("workspace-function").value, "CR");
+  assert.equal(el("basic-unit").textContent, "Ω");
+  el("workspace-function").value = "CC"; el("workspace-function").events.change();
+  el("workspace-setpoint").value = "0.1000"; el("workspace-setpoint").events.input();
+  assert.equal(el("basic-setpoint").value, "0.1000");
+  el("rise-slew").value = "0.001"; el("rise-slew").events.input();
+  el("fall-slew").value = "0.002"; el("fall-slew").events.input();
+  await el("basic-apply").events.click();
+  assert.deepEqual(submitted.at(-1).parameters, { current: 0.1, range: "auto" });
+  assert.match(submitted.at(-1).raw, /"current":0\.1000[,}]/);
+  await el("workspace-apply").events.click();
+  assert.deepEqual(submitted.at(-1).parameters, { current: 0.1, range: "auto", rise_slew: 0.001, fall_slew: 0.002 });
+  el("basic-setpoint").value = "0.1234"; el("basic-setpoint").events.input();
+  await el("read").events.click();
+  assert.equal(el("workspace-setpoint").value, "0.1234");
+  el("use-readback").events.click();
+  assert.equal(el("basic-setpoint").value, "0.2");
+  el("basic-function").value = "CW"; el("basic-function").events.change();
+  assert.equal(el("workspace-range-field").hidden, true);
+  assert.equal(el("fixed-advanced").hidden, true);
+  el("workspace-setpoint").value = "1.25"; el("workspace-setpoint").events.input();
+  await el("workspace-apply").events.click();
+  assert.deepEqual(submitted.at(-1).parameters, { power: 1.25 });
+  assert.equal(el("basic-input-value").textContent, "OFF");
+  await el("basic-on").events.click();
+  assert.deepEqual(submitted.at(-1).parameters, { confirmed: true });
+  assert.equal(el("workspace-input-value").textContent, "ON");
+  assert.equal(el("live-input-value").textContent, "ON");
+  await el("workspace-off").events.click();
+  assert.equal(el("basic-input-value").textContent, "OFF");
+  assert.equal(submitted.at(-1).command, "input-off");
+  assert.deepEqual(submitted.at(-1).parameters, {});
+  const appliedCount = submitted.length;
+  el("locale").value = "zh-TW"; el("locale").events.change();
+  el("theme").value = "light"; el("theme").events.change();
+  el("locale").value = "en"; el("locale").events.change();
+  assert.equal(el("workspace-setpoint").value, "1.25");
+  assert.equal(submitted.length, appliedCount);
+
+  // SSE is explicitly started, uses the session header, accepts fragmented frames,
+  // and reconnects to the existing run after Refresh without another Start.
+  await el("monitor-start").events.click();
+  await until(() => !!streamRead);
+  assert.equal(monitorStarts, 1);
+  const sample = { sequence: 1, timestamp: "2026-01-03T00:00:00Z",
+    voltage_v: 5, current_a: 0.1, power_w: 0.4, input_state: "OFF" };
+  monitor = { ...monitor, revision: 2, last_success: sample.timestamp, samples: [sample] };
+  const frame = new TextEncoder().encode("data: " + JSON.stringify(monitor) + "\n\n");
+  let release = streamRead; streamRead = null;
+  release({ done: false, value: frame.slice(0, 17) });
+  await until(() => !!streamRead);
+  release = streamRead; streamRead = null;
+  release({ done: false, value: frame.slice(17) });
+  await until(() => el("live-power").textContent === "0.4 W" && !!streamRead);
+  assert.equal(el("measure-power").textContent, "0.4 W");
+  assert.equal(el("sample-count").textContent, "1 / 5000");
+  assert.equal(el("statistics-rows").children[2].children[3].textContent, "0.4");
+  el("samples-panel").open = true; el("samples-panel").events.toggle();
+  assert.equal(el("sample-rows").children.length, 1);
+  release = streamRead; streamRead = null; release({ done: true });
+  await until(() => el("monitor-status").textContent.includes("Stream disconnected"));
+  await el("refresh").events.click();
+  await until(() => !!streamRead);
+  assert.equal(monitorStarts, 1);
+  await el("monitor-stop").events.click();
+  assert.match(el("monitor-status").textContent, /Monitor stopped/);
+  assert.equal(el("sample-count").textContent, "1 / 5000");
+  assert.equal(submitted.length, appliedCount);
+  const { retainSamples, statistics } = await import(pathToFileURL(join(tempDir, "live-data.js")).href);
+  const many = Array.from({ length: 5001 }, (_, index) => ({ ...sample, sequence: index + 1 }));
+  const retained = retainSamples([], many);
+  assert.equal(retained.length, 5000);
+  assert.equal(retained[0].sequence, 2);
+  assert.deepEqual(statistics([{ power_w: 1 }, { power_w: null }, { power_w: NaN }, { power_w: 3 }], "power_w"),
+    { min: 1, max: 3, avg: 2, count: 2 });
+
+  el("pc-output-dir").value = "existing";
+  await el("select-folder").events.click();
+  assert.equal(el("pc-output-dir").value, "existing");
+  folderChoice = "selected";
+  await el("select-folder").events.click();
+  assert.equal(el("pc-output-dir").value, "selected");
+  el("pc-output-dir").value = "";
+  await el("open-folder").events.click();
+  assert.equal(folderOpen, "data");
+  el("mode").value = "dry-run";
+  await el("mode").events.change();
+  assert.equal(el("monitor-start").disabled, true);
+  assert.equal(el("sample-count").textContent, "0 / 5000");
+  assert.equal(el("live-power").textContent, "— W");
 }
 
 mkdirSync(".tmp_tests", { recursive: true });
@@ -498,7 +633,7 @@ try {
   }
   writeFileSync(join(tempDir, "package.json"), '{"type":"module"}');
   await verify(tempDir);
-  console.log("PASS: bootstrap and refresh recovery, explicit Read, context isolation, selected detail, bounded history and Copy JSON (including independent active-job recovery and eviction).");
+  console.log("PASS: bootstrap and refresh recovery, explicit Read, context isolation, selected detail, bounded history and Copy JSON (including independent active-job recovery and eviction), Fixed/Input, Monitor SSE, statistics and PC folder interactions.");
 } finally {
   rmSync(tempDir, { recursive: true, force: true });
 }

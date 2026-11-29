@@ -1,9 +1,9 @@
 # Electronic Load WebUI HTTP Contract
 
 This local browser interface is separate from the CLI JSONL and Common v3
-Worker contracts. Core continues to own instrument behavior. The only supported
-WebUI operations are `identify`, `input-state` and `measure` in `simulate` or
-`dry-run`; all WebUI LIVE is blocked, including discovery.
+Worker contracts. Core continues to own instrument behavior. WebUI supports
+Identify, Fixed Mode, Input Control and Measurement in `simulate` or `dry-run`,
+and monitoring only in `simulate`. All WebUI LIVE is blocked, including discovery.
 
 ## Local access
 
@@ -30,6 +30,12 @@ The session is not a hardware authorization and expires on server restart.
 | GET | `/api/jobs` | Most recent finished jobs and any active job, summaries |
 | GET | `/api/jobs/{job_id}` | Full job status, snapshot, result/error |
 | DELETE | `/api/jobs/completed` | Remove only finished jobs |
+| GET | `/api/monitor` | Monitor state and retained samples |
+| POST | `/api/monitor/start` | Explicitly start simulated monitoring |
+| POST | `/api/monitor/stop` | Cooperatively stop the identified monitor |
+| GET | `/api/monitor/{monitor_id}/events` | Session-protected SSE snapshots |
+| POST | `/api/pc-output/select-folder` | Windows directory picker |
+| POST | `/api/pc-output/open-folder` | Explicitly create/open a directory |
 
 Context updates include `context_generation`, `mode`, an applicable model field
 (`expected_model_id` or `planning_model_id`) and optionally `resource` only
@@ -53,10 +59,26 @@ Submit an offline job as JSON:
 }
 ```
 
-The generation must equal the current server context. `parameters` is an empty
-object for these three commands. Unknown fields, duplicate keys, nonfinite
-numbers, invalid types, unsupported modes and unimplemented commands are
-rejected. There are no Contributor or authorization override fields.
+The generation must equal the current server context. The catalog lists the
+primary Read command and the `commands` available in each workspace.
+
+| Command | `parameters` |
+| --- | --- |
+| `identify`, `input-state`, `measure`, `fixed-status`, `fixed-slew-status`, `input-off` | `{}` |
+| `set-cc` | `current`, `range`; optional paired `rise_slew`, `fall_slew` |
+| `set-cv` | `voltage`, `range` |
+| `set-cr` | `resistance`, `range` |
+| `set-cw` | `power` |
+| `input-on` | `{"confirmed": true}` |
+
+Setpoints and slew rates are finite JSON numbers, not strings or booleans.
+Ranges are `auto`, `low` or `high`. Numeric validation uses Core dry-run before
+admission and preserves decimal input. Fixed-status reads slew only for CC;
+if the secondary read fails, the structured error can include `details.partial`
+with the successful base readback. Dry-run reports the conditional read rather
+than querying the simulator. Unknown fields, duplicate keys, nonfinite numbers,
+invalid types, unsupported modes and unimplemented commands are rejected.
+There are no Contributor or authorization override fields.
 
 HTTP 202 returns `ok`, `job_id`, `status` and `status_url`, meaning only
 admission. Status progresses through `queued`, `running`, `completed` or
@@ -80,3 +102,38 @@ Rejected requests create no job. There is a single foreground slot with no
 backlog. Finished results are retained in memory up to 100 jobs. Clear does
 not remove an active job. Server shutdown stops admission and drains owned
 work; browser disconnect alone does not stop a job or change hardware state.
+
+## Monitor
+
+Start accepts only `{"context_generation": n}`; Stop accepts
+`{"context_generation": n, "monitor_id": "..."}`. Both return the current
+snapshot. Only Simulate is admitted. Start is rejected while another monitor
+is active or stopping. Stop does not turn Input OFF and waits cooperatively
+for the in-flight read pair. A context change invalidates the old monitor.
+Foreground admission has priority and waits for the current pair to release
+I/O. The next read is scheduled one second after a pair finishes; no ticks
+are queued. Monitor reads use the same simulator as foreground operations.
+
+Snapshots include `monitor_id`, `context_generation`, `active`, `status`,
+`stale`, `error`, `revision`, `last_success` and `samples`. An idle snapshot
+has a null monitor ID. Each sample contains `sequence`, UTC `timestamp`,
+`voltage_v`, `current_a`, `power_w` and `input_state`. Failed or invalid reads
+retain successful samples and mark the data stale. At most 5000 samples are
+retained. Monitor activity is not recorded in job history or CSV files.
+
+The GET snapshot and SSE stream do not start monitoring. The stream starts
+with the retained snapshot and then sends updated state with new samples as
+JSON `data:` events; keepalive comments may appear. Refresh may reconnect to
+the existing monitor, and old monitor streams end on context change or stop.
+Browser disconnect does not stop the monitor. Shutdown stops monitoring and
+drains active work before closing streams and the server.
+
+## PC output folder
+
+Select Folder accepts an empty object and returns `selected` and
+`folder_path` (null when cancelled). Open Folder accepts an optional
+`pc_output_dir` string; a blank or omitted value uses `data`. It creates a
+missing directory only on explicit request, opens it in the Windows shell,
+and returns `{"ok": true}`. Invalid paths are rejected; unavailable native
+GUI/shell operations return HTTP 503. These endpoints do not read/write files
+or select a VISA resource. Both require the existing session and Origin checks.

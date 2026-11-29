@@ -1,0 +1,102 @@
+"""Small Windows desktop integrations used by the local WebUI."""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path, PureWindowsPath
+import sys
+import threading
+
+
+class FolderSelectionUnavailable(RuntimeError):
+    """Raised when the native folder selection dialog cannot be opened."""
+
+
+class FolderOpenUnavailable(RuntimeError):
+    """Raised when a PC output folder cannot be opened."""
+
+
+_FOLDER_PICKER_LOCK = threading.Lock()
+
+
+def _is_windows() -> bool:
+    return sys.platform == "win32"
+
+
+def _ask_directory(title: str) -> str:
+    """Show a native picker owned by an invisible, topmost Tk window."""
+    import tkinter as tk
+    from tkinter import filedialog
+
+    owner = tk.Tk()
+    try:
+        # A mapped owner (rather than a withdrawn root) makes the native
+        # dialog topmost and keeps it above the browser that requested it.
+        # The transparent, borderless owner does not appear on the taskbar.
+        owner.withdraw()
+        owner.overrideredirect(True)
+        owner.attributes("-alpha", 0.0)
+        owner.attributes("-topmost", True)
+        owner.geometry(
+            f"1x1+{owner.winfo_screenwidth() // 2}+{owner.winfo_screenheight() // 2}"
+        )
+        owner.deiconify()
+        owner.update()
+        owner.lift()
+        owner.focus_force()
+        return filedialog.askdirectory(parent=owner, title=title, mustexist=True)
+    finally:
+        owner.destroy()
+
+
+def select_directory_with_dialog() -> Path | None:
+    """Select a Windows folder without spawning PowerShell or a console."""
+    if not _is_windows():
+        raise FolderSelectionUnavailable("folder selection dialog is unavailable")
+    if not _FOLDER_PICKER_LOCK.acquire(blocking=False):
+        raise FolderSelectionUnavailable("folder selection dialog is already open")
+    try:
+        try:
+            selected = _ask_directory("Select PC output folder")
+        except Exception as exc:  # pragma: no cover - native GUI/runtime dependent
+            raise FolderSelectionUnavailable("folder selection dialog is unavailable") from exc
+    finally:
+        _FOLDER_PICKER_LOCK.release()
+    return Path(selected) if selected else None
+
+
+def output_directory(value) -> Path:
+    if not isinstance(value, str) or len(value) > 32767:
+        raise ValueError("PC output folder must be a valid path string.")
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError as exc:
+        raise ValueError("PC output folder must contain valid Unicode.") from exc
+    if "\x00" in value:
+        raise ValueError("PC output folder contains a null character.")
+    normalized = value.strip() or "data"
+    if _is_windows():
+        if normalized.startswith(("\\\\.\\", "\\\\?\\")):
+            raise ValueError("Windows device paths are not output folders.")
+        path = PureWindowsPath(normalized)
+        for part in path.parts[1:] if path.anchor else path.parts:
+            if (any(ch in part for ch in '<>:"|?*') or any(ord(ch) < 32 for ch in part)
+                    or PureWindowsPath(part).is_reserved()):
+                raise ValueError("Invalid PC output folder path.")
+    return Path(normalized)
+
+
+def open_directory_in_shell(folder: Path) -> Path:
+    """Create/open only an explicitly requested directory, never a file."""
+    opener = getattr(os, "startfile", None)
+    if opener is None or not _is_windows():
+        raise FolderOpenUnavailable("Folder opening is unavailable on this platform.")
+    try:
+        path = folder.resolve()
+        if path.exists() and not path.is_dir():
+            raise ValueError("PC output path is not a directory.")
+        path.mkdir(parents=True, exist_ok=True)
+        opener(str(path))
+    except (OSError, RuntimeError) as exc:
+        raise FolderOpenUnavailable("Could not create or open the PC output folder.") from exc
+    return path

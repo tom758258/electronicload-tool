@@ -1,5 +1,12 @@
+export function createDraft() {
+  return { function: "CC", setpoint: "", range: "auto", rise: "", fall: "" };
+}
+export function createControlState(generation = null) {
+  return { generation, draft: createDraft(), input: null, measured: null, fixed: null,
+    applied: null, readback: null };
+}
 export function createState() {
-  return { context: null, groups: [], models: [], supported: [], history: [], results: new Map(),
+  return { controls: createControlState(), context: null, groups: [], models: [], supported: [], history: [], results: new Map(),
     category: null, workspace: null, detail: null, detailId: null, detailRequest: 0, busy: false,
     updatingContext: false, polling: false, submitting: false, refreshing: false, notice: null };
 }

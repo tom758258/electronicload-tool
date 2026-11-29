@@ -1,6 +1,8 @@
 """Standalone numeric-loopback server and shared launcher runtime."""
 
 import argparse
+import asyncio
+import logging
 from dataclasses import dataclass
 import json
 import socket
@@ -79,7 +81,14 @@ def create_runtime(sock):
     app = create_app(port, instance_id=instance_id)
     config = uvicorn.Config(app, host=HOST, port=port, access_log=False,
                             proxy_headers=False, lifespan="on", ws="none")
-    return Runtime(sock, uvicorn.Server(config), app.state.jobs, instance_id, port)
+    class OwnedServer(uvicorn.Server):
+        async def shutdown(self, sockets=None):
+            # Close monitor streams and drain I/O before Uvicorn waits for clients.
+            while not await asyncio.to_thread(app.state.jobs.shutdown):
+                logging.getLogger(__name__).error("Shutdown incomplete; waiting for offline work.")
+            await super().shutdown(sockets=sockets)
+
+    return Runtime(sock, OwnedServer(config), app.state.jobs, instance_id, port)
 
 
 def main(argv=None):

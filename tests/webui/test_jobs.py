@@ -97,3 +97,137 @@ def test_history_limit_clear_and_error(manager, monkeypatch):
     assert failure["error"]["details"]["partial"] == {"value": 1}
     manager.clear()
     assert manager.history() == []
+
+
+def wait_snapshot(manager, predicate, timeout=5):
+    deadline = monotonic() + timeout
+    while monotonic() < deadline:
+        value = manager.monitor_snapshot()
+        if predicate(value):
+            return value
+        sleep(0.002)
+    pytest.fail("Monitor state did not arrive.")
+
+
+def test_monitor_yields_io_to_foreground_and_stops_cooperatively(manager, monkeypatch):
+    current = context(manager, "simulate")
+    reading, release_read, foreground, release_job = Event(), Event(), Event(), Event()
+    calls = []
+
+    def execute(command, snapshot, simulator):
+        calls.append(command)
+        if command == "measure":
+            reading.set()
+            assert release_read.wait(3)
+            return {"voltage_v": 5.0, "current_a": 0.1, "power_w": 0.4}
+        if command == "identify":
+            foreground.set()
+            assert release_job.wait(3)
+            return {"model": "test"}
+        return {"input_state": "OFF"}
+
+    monkeypatch.setattr(commands, "execute", execute)
+    payload = {"context_generation": current["context_generation"]}
+    monitor = manager.start_monitor(payload)
+    try:
+        assert reading.wait(1)
+        job = submit(manager, current, "identify")
+        assert manager.monitor_snapshot()["status"] == "busy"
+        assert not foreground.is_set()
+        release_read.set()
+        assert foreground.wait(2)
+        assert calls == ["measure", "input-state", "identify"]
+        sample = manager.monitor_snapshot()["samples"][-1]
+        assert sample["power_w"] == 0.4  # Core's actual value, not V × I.
+        manager.stop_monitor({**payload, "monitor_id": monitor["monitor_id"]})
+        wait_snapshot(manager, lambda s: not s["active"])
+        assert calls == ["measure", "input-state", "identify"]
+    finally:
+        release_read.set()
+        release_job.set()
+    assert finish(manager, job["job_id"])["status"] == "completed"
+    assert len(manager.history()) == 1
+
+
+def test_monitor_waits_after_io_and_preserves_last_success_on_failure(manager, monkeypatch):
+    current = context(manager, "simulate")
+    times, ends = [], []
+
+    def execute(command, snapshot, simulator):
+        if command == "measure":
+            times.append(monotonic())
+            if len(times) == 2:
+                raise LoadError("test_error", "Read failed")
+            return {"voltage_v": 5, "current_a": 0, "power_w": 0}
+        ends.append(monotonic())
+        return {"input_state": "OFF"}
+
+    monkeypatch.setattr(commands, "execute", execute)
+    monitor = manager.start_monitor({"context_generation": current["context_generation"]})
+    first = wait_snapshot(manager, lambda s: bool(s["samples"]))
+    failed = wait_snapshot(manager, lambda s: s["error"] == "test_error")
+    assert failed["stale"] and failed["samples"] == first["samples"]
+    assert failed["last_success"] == first["last_success"]
+    assert times[1] - ends[0] >= 1.0
+    manager.stop_monitor({"context_generation": current["context_generation"],
+                          "monitor_id": monitor["monitor_id"]})
+    wait_snapshot(manager, lambda s: not s["active"])
+    assert len(times) == 2 and manager.history() == []
+
+
+def test_monitor_context_invalidation_and_shutdown_wait_for_read(manager, monkeypatch):
+    current = context(manager, "simulate")
+    entered, release = Event(), Event()
+
+    def execute(command, snapshot, simulator):
+        if command == "measure":
+            entered.set()
+            assert release.wait(3)
+            return {"voltage_v": 5, "current_a": 0, "power_w": 0}
+        return {"input_state": "OFF"}
+
+    monkeypatch.setattr(commands, "execute", execute)
+    manager.start_monitor({"context_generation": current["context_generation"]})
+    try:
+        assert entered.wait(1)
+        new = context(manager, "dry-run")
+        assert manager.monitor_snapshot()["context_generation"] == new["context_generation"]
+        assert manager.monitor_snapshot()["samples"] == []
+        assert not manager.shutdown(timeout=0.01)
+    finally:
+        release.set()
+    assert manager.shutdown()
+    assert manager.monitor_snapshot()["samples"] == []
+
+
+def test_monitor_bounded_sample_retention(manager, monkeypatch):
+    from electronicload_tool_webui import monitor
+
+    current = context(manager, "simulate")
+    reached, release = Event(), Event()
+    count = 0
+
+    def execute(command, snapshot, simulator):
+        nonlocal count
+        if command == "measure":
+            count += 1
+            if count == monitor.SAMPLE_LIMIT + 2:
+                reached.set()
+                assert release.wait(3)
+            return {"voltage_v": 5, "current_a": 0, "power_w": 0}
+        return {"input_state": "OFF"}
+
+    monkeypatch.setattr(monitor, "INTERVAL", 0)
+    monkeypatch.setattr(commands, "execute", execute)
+    payload = {"context_generation": current["context_generation"]}
+    started = manager.start_monitor(payload)
+    try:
+        assert reached.wait(5)
+        manager.stop_monitor({**payload, "monitor_id": started["monitor_id"]})
+    finally:
+        release.set()
+    stopped = wait_snapshot(manager, lambda s: not s["active"])
+    assert len(stopped["samples"]) == 5000
+    assert stopped["samples"][0]["sequence"] == 2
+    assert stopped["samples"][-1]["sequence"] == 5001
+    assert manager.history() == []

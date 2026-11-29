@@ -38,16 +38,34 @@
   </details>
   <details open class="panel">
     <summary data-i18n="liveData">Live Data</summary>
-    <div class="panel-body"><div class="metrics">
-      <div class="metric"><span data-i18n="voltage">Voltage</span><strong>— <small>V</small></strong></div>
-      <div class="metric"><span data-i18n="current">Current</span><strong>— <small>A</small></strong></div>
-      <div class="metric"><span data-i18n="power">Power</span><strong>— <small>W</small></strong></div>
-      <div class="metric"><span data-i18n="input">Input State</span><strong data-i18n="unknown">Unknown</strong></div>
-    </div><p class="muted" data-i18n="monitorUnavailable">Live Monitor is not available.</p></div>
+
+    <div class="panel-body">
+      <div class="actions"><button id="monitor-start" class="primary" disabled data-i18n="startMonitor">Start Monitor</button><button id="monitor-stop" class="secondary" disabled data-i18n="stopMonitor">Stop Monitor</button><span id="monitor-status" role="status" class="muted"></span></div>
+      <div class="metrics live-metrics"><div class="metric"><span data-i18n="voltage">Voltage</span><strong id="live-voltage">— V</strong></div><div class="metric"><span data-i18n="current">Current</span><strong id="live-current">— A</strong></div><div class="metric"><span data-i18n="power">Power</span><strong id="live-power">— W</strong></div>
+        <div class="metric"><span data-i18n="input">Input State</span><strong id="live-input-value">UNKNOWN</strong><span id="live-input-time">—</span></div>
+      </div>
+      <p class="muted"><span data-i18n="lastUpdate">Last Successful Update</span>: <span id="live-last-update">—</span> · <span data-i18n="lastMonitorUpdate">Last Monitor Update</span>: <span id="monitor-last-update">—</span></p>
+      <details open class="subpanel"><summary data-i18n="trendChart">Trend Chart</summary><div class="chart-wrap"><svg id="trend-chart" role="img" aria-label="V/A/W" viewBox="0 0 780 330"></svg><p id="chart-empty" class="muted" data-i18n="noSamples">No samples.</p></div></details>
+      <details class="subpanel" id="statistics-panel"><summary data-i18n="statistics">Statistics</summary><div class="table-scroll"><table><thead><tr><th data-i18n="quantity">Quantity</th><th data-i18n="min">Min</th><th data-i18n="max">Max</th><th data-i18n="avg">Avg</th><th data-i18n="count">Count</th></tr></thead><tbody id="statistics-rows"></tbody></table></div></details>
+      <details class="subpanel" id="samples-panel"><summary data-i18n="recentSamples">Recent Samples</summary><p id="sample-count" class="muted">0 / 5000</p><div class="table-scroll sample-scroll"><table><thead><tr><th data-i18n="sampleTime">Time</th><th>V</th><th>A</th><th>W</th></tr></thead><tbody id="sample-rows"></tbody></table></div></details>
+    </div>
   </details>
   <details open class="panel">
     <summary data-i18n="basic">Basic Commands</summary>
-    <div class="panel-body metrics"><div class="metric"><strong data-i18n="fixed">Fixed Mode</strong><span data-i18n="unavailable">Not available</span></div><div class="metric"><strong data-i18n="inputControl">Input Control</strong><span data-i18n="unavailable">Not available</span></div></div>
+
+    <div class="panel-body">
+      <div class="basic-grid">
+        <section class="control-panel"><div class="workspace-head"><h3 data-i18n="fixed">Fixed Mode</h3><button id="basic-apply" class="primary" disabled data-i18n="apply">Apply</button></div><div class="editor-fields">
+        <label><span data-i18n="functionLabel">Function</span><select id="basic-function"><option>CC</option><option>CV</option><option>CR</option><option>CW</option></select></label>
+        <label><span data-i18n="setpoint">Setpoint</span> (<span id="basic-unit">A</span>)<input id="basic-setpoint" inputmode="decimal" autocomplete="off"></label>
+        <label id="basic-range-field"><span data-i18n="range">Range</span><select id="basic-range"><option value="auto" data-i18n="auto">Auto</option><option value="low" data-i18n="low">Low</option><option value="high" data-i18n="high">High</option></select></label>
+      </div></section>
+        <section class="control-panel"><h3 data-i18n="inputControl">Input Control</h3><div class="input-summary"><strong id="basic-input-value">UNKNOWN</strong><span class="muted"><span data-i18n="lastConfirmed">Last Confirmed</span>: <span id="basic-input-time">—</span></span></div>
+      <p class="error" data-i18n="inputWarning">Input ON enables the load. Verify the source, DUT and settings before proceeding.</p>
+      <div class="actions"><button id="basic-on" class="primary" disabled data-i18n="inputOn">Input ON</button><button id="basic-off" class="danger" disabled data-i18n="inputOff">Input OFF</button></div></section>
+      </div>
+      <div class="pc-output-setting"><label for="pc-output-dir" data-i18n="pcFolder">PC output folder</label><div class="pc-output-row"><input id="pc-output-dir" autocomplete="off" spellcheck="false" placeholder="data"><button id="select-folder" class="secondary" data-i18n="selectFolder">Select Folder</button><button id="open-folder" class="secondary" data-i18n="openFolder">Open Folder</button></div><span class="muted" data-i18n="pcFolderHint">Blank uses data. Live Data does not create files.</span></div>
+    </div>
   </details>
   <details open class="panel">
     <summary data-i18n="workbench">Command Workbench</summary>
@@ -55,7 +73,24 @@
       <nav id="categories" aria-label="Categories"></nav>
       <nav id="workspaces" aria-label="Workspaces"></nav>
       <section class="workspace">
-        <div class="workspace-head"><div><h2 id="workspace-title">System Information</h2><p id="workspace-reason" class="muted"></p></div><button id="read" class="secondary" disabled data-i18n="read">Read</button></div>
+        <div class="workspace-head"><div><h2 id="workspace-title">System Information</h2><p id="workspace-reason" class="muted"></p></div><div class="actions"><button id="read" class="secondary" disabled data-i18n="read">Read</button><button id="workspace-apply" class="primary" hidden disabled data-i18n="apply">Apply</button></div></div>
+        <div id="fixed-editor" class="workspace-editor" hidden>
+          <div class="editor-fields">
+        <label><span data-i18n="functionLabel">Function</span><select id="workspace-function"><option>CC</option><option>CV</option><option>CR</option><option>CW</option></select></label>
+        <label><span data-i18n="setpoint">Setpoint</span> (<span id="workspace-unit">A</span>)<input id="workspace-setpoint" inputmode="decimal" autocomplete="off"></label>
+        <label id="workspace-range-field"><span data-i18n="range">Range</span><select id="workspace-range"><option value="auto" data-i18n="auto">Auto</option><option value="low" data-i18n="low">Low</option><option value="high" data-i18n="high">High</option></select></label>
+      </div>
+      <details id="fixed-advanced" class="subpanel"><summary data-i18n="advanced">Advanced Options</summary>
+        <div class="editor-fields"><label><span data-i18n="riseSlew">Rise Slew (A/µs)</span><input id="rise-slew" inputmode="decimal" autocomplete="off"></label>
+        <label><span data-i18n="fallSlew">Fall Slew (A/µs)</span><input id="fall-slew" inputmode="decimal" autocomplete="off"></label></div>
+        <p class="muted" data-i18n="slewHint">Optional; enter both values or leave both blank.</p>
+      </details>
+          <div class="control-panel"><div class="actions"><h3 data-i18n="currentState">Current State</h3><button id="use-readback" class="secondary" disabled data-i18n="useReadback">Use Readback</button></div><p class="muted"><span data-i18n="lastConfirmed">Last Confirmed</span>: <span id="fixed-current-time">—</span> · <span data-i18n="lastReadback">Last Readback</span>: <span id="fixed-readback-time">—</span></p><dl id="fixed-current-fields"></dl><h3 data-i18n="appliedSettings">Applied Settings</h3><p class="muted" id="fixed-applied-time">—</p><dl id="fixed-applied-fields"></dl></div>
+        </div>
+        <div id="input-editor" class="workspace-editor" hidden><div class="input-summary"><strong id="workspace-input-value">UNKNOWN</strong><span class="muted"><span data-i18n="lastConfirmed">Last Confirmed</span>: <span id="workspace-input-time">—</span></span></div>
+      <p class="error" data-i18n="inputWarning">Input ON enables the load. Verify the source, DUT and settings before proceeding.</p>
+      <div class="actions"><button id="workspace-on" class="primary" disabled data-i18n="inputOn">Input ON</button><button id="workspace-off" class="danger" disabled data-i18n="inputOff">Input OFF</button></div></div>
+        <div id="measurement-editor" class="workspace-editor" hidden><div class="metrics"><div class="metric"><span data-i18n="voltage">Voltage</span><strong id="measure-voltage">— V</strong></div><div class="metric"><span data-i18n="current">Current</span><strong id="measure-current">— A</strong></div><div class="metric"><span data-i18n="power">Power</span><strong id="measure-power">— W</strong></div></div><p id="measure-time" class="muted"></p></div>
         <div class="workspace-result"><h3 data-i18n="workspaceResult">Workspace Result</h3><p id="workspace-message" class="muted"></p><dl id="result-fields"></dl><p id="workspace-error" class="error" role="status"></p></div>
       </section>
     </div>
@@ -73,7 +108,7 @@
   </details>
   <details class="panel" id="help">
     <summary data-i18n="help">Help</summary>
-    <div class="panel-body"><p data-i18n="helpText">Choose Simulate or Dry-run, then select a supported workspace and press Read. Simulate displays simulated data; Dry-run displays a command plan. Live access and load control are unavailable. Closing this tab does not stop the server.</p></div>
+    <div class="panel-body"><p data-i18n="helpText">Choose Simulate or Dry-run. Apply Fixed Mode settings, use the independent Input ON/OFF buttons and Read the supported workspaces. Start Monitor is available in Simulate only. Dry-run displays a command plan; LIVE is unavailable. Closing this tab does not stop the server.</p></div>
   </details>
   <dialog id="supported-dialog"><h2 data-i18n="supported">Supported Devices</h2><div id="supported-content"></div><form method="dialog"><button class="secondary" data-i18n="close">Close</button></form></dialog>
 </main>

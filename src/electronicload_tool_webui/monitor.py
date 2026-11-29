@@ -1,0 +1,169 @@
+"""Bounded offline monitor sharing the foreground manager's I/O ownership."""
+
+from collections import deque
+from copy import deepcopy
+from datetime import datetime, timezone
+import math
+from threading import Thread
+from time import monotonic
+from uuid import uuid4
+
+from electronicload_tool_core.errors import LoadError
+from electronicload_tool_core.visa import require_trusted_session
+
+from . import commands
+
+SAMPLE_LIMIT = 5000
+INTERVAL = 1.0
+METRICS = ("voltage_v", "current_a", "power_w")
+
+
+class Monitor:
+    """All state transitions are under the JobManager condition.
+
+    The monitor owns I/O only during a complete measure/input-state pair.
+    Foreground admission prevents a new pair and waits for the current pair.
+    """
+
+    def __init__(self, condition, simulator, foreground_active):
+        self.cv = condition
+        self.simulator = simulator
+        self.foreground_active = foreground_active
+        self.thread = None
+        self.reading = False
+        self.cancel = False
+        self.data = None
+        self.samples = deque(maxlen=SAMPLE_LIMIT)
+
+    @property
+    def running(self):
+        return self.thread is not None
+
+    def _change(self, **values):
+        if self.data is not None and any(self.data.get(k) != v for k, v in values.items()):
+            self.data.update(values)
+            self.data["revision"] += 1
+
+    def start(self, context):
+        self.cancel = False
+        self.samples.clear()
+        self.data = {"monitor_id": uuid4().hex, "context_generation": context["context_generation"],
+                     "active": True, "status": "busy" if self.foreground_active() else "running",
+                     "stale": False, "error": None, "revision": 1, "last_success": None}
+        self.thread = Thread(target=self._run, args=(context,), name="eload-webui-monitor")
+        try:
+            self.thread.start()
+        except RuntimeError:
+            self.thread = None
+            self.data = None
+            raise
+
+    def stop(self):
+        if self.running:
+            self.cancel = True
+            self._change(status="stopping")
+            self.cv.notify_all()
+
+    def invalidate(self):
+        self.stop()
+        self.data = None
+        self.samples.clear()
+
+    def foreground_changed(self, error=None):
+        if not self.running or self.cancel or self.data is None:
+            return
+        if self.foreground_active():
+            self._change(status="busy", stale=self.data["last_success"] is not None or self.data["stale"])
+        else:
+            # No auto-resume after loss of trust or an uncertain execution.
+            details = (error or {}).get("details") or {}
+            try:
+                require_trusted_session(self.simulator)
+                unsafe = ((error or {}).get("code") == "execution_failed"
+                          or details.get("input_state") == "UNKNOWN"
+                          or details.get("cleanup_failed") is True)
+            except LoadError:
+                unsafe = True
+            if unsafe:
+                self.cancel = True
+                self._change(status="stopping", stale=True, error="monitor_untrusted")
+            else:
+                self._change(status="running")
+        self.cv.notify_all()
+
+    def snapshot(self, generation, after=0):
+        if self.data is None:
+            return {"monitor_id": None, "context_generation": generation, "active": False,
+                    "status": "idle", "stale": False, "error": None, "revision": 0,
+                    "last_success": None, "samples": []}
+        return {**deepcopy(self.data),
+                "samples": [deepcopy(s) for s in self.samples if s["sequence"] > after]}
+
+    def _run(self, context):
+        next_read = monotonic()
+        sequence = 0
+        try:
+            while True:
+                with self.cv:
+                    while not self.cancel:
+                        if self.foreground_active():
+                            self._change(status="busy", stale=self.data["last_success"] is not None or self.data["stale"])
+                            self.cv.wait()
+                        else:
+                            remaining = next_read - monotonic()
+                            if remaining <= 0:
+                                break
+                            self.cv.wait(remaining)
+                    if self.cancel:
+                        return
+                    self.reading = True
+                    self._change(status="running")
+                sample = None
+                error = None
+                unsafe = False
+                try:
+                    measurement = commands.execute("measure", context, self.simulator)
+                    input_result = commands.execute("input-state", context, self.simulator)
+                    values = {key: measurement.get(key) for key in METRICS}
+                    if any(type(v) not in (float, int) or not math.isfinite(v)
+                           for v in values.values()):
+                        raise LoadError("invalid_response", "Monitor returned invalid measurements.")
+                    input_state = input_result.get("input_state")
+                    if input_state not in ("ON", "OFF"):
+                        raise LoadError("invalid_response", "Monitor returned an unknown Input state.")
+                    sequence += 1
+                    sample = {**values, "input_state": input_state, "sequence": sequence,
+                              "timestamp": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")}
+                except LoadError as exc:
+                    error = exc.code
+                    try:
+                        require_trusted_session(self.simulator)
+                    except LoadError:
+                        unsafe = True
+                except Exception:
+                    error = "execution_failed"
+                    unsafe = True
+                finally:
+                    with self.cv:
+                        # Stop/context invalidation does not publish a late reading.
+                        self.reading = False
+                        next_read = monotonic() + INTERVAL
+                        if not self.cancel:
+                            if sample is not None:
+                                self.samples.append(sample)
+                                self.data["revision"] += 1
+                                self._change(last_success=sample["timestamp"], stale=False, error=None)
+                            else:
+                                self._change(stale=True, error=error)
+                            if self.foreground_active():
+                                self._change(status="busy", stale=self.data["last_success"] is not None
+                                             or self.data["stale"])
+                            if unsafe:
+                                self.cancel = True
+                        self.cv.notify_all()
+        finally:
+            with self.cv:
+                self.reading = False
+                self.thread = None
+                self._change(active=False, status="stopped")
+                self.cv.notify_all()

@@ -9,11 +9,11 @@ from pathlib import Path
 import secrets
 
 from fastapi import FastAPI, Request
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import __version__, commands
-from .jobs import JobManager, RequestError, invalid
+from . import __version__, commands, desktop
+from .jobs import JobManager, RequestError, exact_fields, invalid
 
 STATIC = Path(__file__).with_name("static")
 SERVICE = "electronicload-tool-webui"
@@ -155,5 +155,70 @@ def create_app(port: int, *, instance_id: str | None = None, manager: JobManager
     @app.get("/api/jobs/{job_id}")
     def get(job_id: str):
         return jobs.get(job_id)
+
+    @app.get("/api/monitor")
+    def monitor():
+        return jobs.monitor_snapshot()
+
+    @app.post("/api/monitor/start")
+    async def start_monitor(request: Request):
+        return jobs.start_monitor(await read_object(request))
+
+    @app.post("/api/monitor/stop")
+    async def stop_monitor(request: Request):
+        return jobs.stop_monitor(await read_object(request))
+
+    @app.get("/api/monitor/{monitor_id}/events")
+    async def monitor_events(monitor_id: str, request: Request):
+        snapshot = jobs.monitor_snapshot()
+        if snapshot["monitor_id"] != monitor_id:
+            raise RequestError(404, "monitor_not_found", "Monitor is not available.")
+
+        async def events():
+            after = 0
+            revision = None
+            heartbeat = 0
+            while not await request.is_disconnected():
+                current = jobs.monitor_snapshot(after)
+                if current["monitor_id"] != monitor_id:
+                    break
+                if current["revision"] != revision:
+                    revision = current["revision"]
+                    if current["samples"]:
+                        after = current["samples"][-1]["sequence"]
+                    yield "data: " + json.dumps(current, allow_nan=False) + "\n\n"
+                    heartbeat = 0
+                if not current["active"]:
+                    break
+                await asyncio.sleep(0.1)
+                heartbeat += 1
+                if heartbeat >= 100:
+                    yield ": keepalive\n\n"
+                    heartbeat = 0
+
+        return StreamingResponse(events(), media_type="text/event-stream",
+                                 headers={"X-Accel-Buffering": "no"})
+
+    @app.post("/api/pc-output/select-folder")
+    async def select_folder(request: Request):
+        exact_fields(await read_object(request), ())
+        try:
+            selected = await asyncio.to_thread(desktop.select_directory_with_dialog)
+        except desktop.FolderSelectionUnavailable as exc:
+            raise RequestError(503, "folder_unavailable", str(exc)) from exc
+        return {"selected": selected is not None, "folder_path": str(selected) if selected else None}
+
+    @app.post("/api/pc-output/open-folder")
+    async def open_folder(request: Request):
+        payload = await read_object(request)
+        exact_fields(payload, (), ("pc_output_dir",))
+        try:
+            folder = desktop.output_directory(payload.get("pc_output_dir", "data"))
+            await asyncio.to_thread(desktop.open_directory_in_shell, folder)
+        except ValueError as exc:
+            raise invalid(str(exc)) from exc
+        except desktop.FolderOpenUnavailable as exc:
+            raise RequestError(503, "folder_unavailable", str(exc)) from exc
+        return {"ok": True}
 
     return app

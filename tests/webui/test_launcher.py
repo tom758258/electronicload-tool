@@ -34,11 +34,15 @@ def test_readiness_and_shutdown():
             runtime.instance_id = "not-the-owned-server"
             assert not runtime.ready()
             runtime.instance_id = instance_id
+            context = runtime.manager.update_context({"mode": "simulate", "context_generation": 0})
+            runtime.manager.start_monitor({"context_generation": context["context_generation"]})
         finally:
-            assert runtime.manager.shutdown()
+            # Direct Uvicorn shutdown must stop a monitor before waiting for clients.
             runtime.server.should_exit = True
             thread.join(5)
+            assert runtime.manager.shutdown()
         assert not thread.is_alive()
+        assert not runtime.manager.monitor_snapshot()["active"]
 
 
 def test_launcher_auto_start_and_explicit_default_port(monkeypatch):
