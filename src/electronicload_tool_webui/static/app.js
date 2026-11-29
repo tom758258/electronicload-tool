@@ -26,7 +26,7 @@ function syncControls() {
   el("identify").disabled = !available("identify");
   el("supported").disabled = !context;
   el("read").disabled = !available(selected()?.command);
-  el("refresh").disabled = !state.groups.length || contextLocked || state.polling;
+  el("refresh").disabled = contextLocked || state.polling;
   el("clear").disabled = !context || contextLocked || state.polling;
 }
 function renderContext(resetResource = true) {
@@ -277,6 +277,9 @@ el("supported").addEventListener("click", () => el("supported-dialog").showModal
 document.querySelector('a[href="#help"]').addEventListener("click", () => { el("help").open = true; });
 el("refresh").addEventListener("click", async () => {
   if (state.refreshing || state.updatingContext || state.submitting || state.polling) return;
+  // A failed initial metadata request leaves no catalog to synchronize.
+  // Retry the complete bootstrap rather than just context and history.
+  if (!state.groups.length) { await initialize(); return; }
   state.refreshing = true; syncControls(); notify(null);
   if (state.detailId) invalidateDetail();
   try {
@@ -318,7 +321,7 @@ el("copy").addEventListener("click", async () => {
   catch (_) { notify("copyFailed"); }
 });
 async function initialize() {
-  state.refreshing = true;
+  state.refreshing = true; syncControls(); notify(null);
   try {
     const [health, groups, models, supported, context] = await Promise.all([
       request("/api/health"), request("/api/commands"), request("/api/models"), request("/api/supported-devices"), request("/api/context"),

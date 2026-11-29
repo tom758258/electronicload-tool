@@ -47,6 +47,7 @@ async function verify(tempDir) {
     created_at: "2026-01-01T00:00:00Z", started_at: "2026-01-01T00:00:00Z",
     finished_at: null, result: null, error: null };
   let failPoll = true, deferContext = false, releaseContext, mutations = 0, submissions = 0;
+  let bootstrapFailure = "/api/health", allowSubmission = false, submittedGets = 0;
   let failContextPost = false, applyFailedContextPost = false, failContextGet = false;
   let failHistory = false, deferDetailFailure = false, releaseDetailFailure, completedGets = 0;
   let missingDetail = false;
@@ -54,9 +55,10 @@ async function verify(tempDir) {
   let deferHistorical = false, deferActive = false, failHistorical = false;
   const response = data => ({ ok: true, status: 200, json: async () => JSON.parse(JSON.stringify(data)) });
   globalThis.fetch = async (path, options) => {
+    if (path === bootstrapFailure) throw Error("Bootstrap temporarily unavailable");
     if (path === "/api/health") return response({ version: "0.1.0" });
     if (path === "/api/models") return response([{ model_id: model, canonical_model: "IT8812C" }]);
-    if (path === "/api/supported-devices") return response([]);
+    if (path === "/api/supported-devices") return response([{ model_id: model, canonical_model: "IT8812C" }]);
     if (path === "/api/commands") return response([{ id: "measurement", label: "Measurement",
       label_zh: "量測", workspaces: [{ id: "measurement", label: "Measurement",
         label_zh: "量測", command: "measure", implemented: true },
@@ -79,7 +81,19 @@ async function verify(tempDir) {
       if (deferContext) await new Promise(resolve => { releaseContext = resolve; });
       return response(snapshot);
     }
-    if (path === "/api/jobs" && options.method === "POST") { submissions++; assert.fail("Unexpected submission"); }
+    if (path === "/api/jobs" && options.method === "POST") {
+      submissions++;
+      assert.equal(allowSubmission, true, "Unexpected submission");
+      const body = JSON.parse(options.body);
+      assert.deepEqual(body, { command: "measure", parameters: {}, runtime: {
+        mode: "simulate", backend: "system", planning_model_id: model,
+        context_generation: context.context_generation,
+      } });
+      job = { job_id: "A", command: body.command, context: { ...context }, status: "completed",
+        created_at: "2026-01-01T00:00:05Z", started_at: "2026-01-01T00:00:05Z",
+        finished_at: "2026-01-01T00:00:06Z", result: { current_a: 0 }, error: null };
+      return response({ ok: true, job_id: "A", status: "queued", status_url: "/api/jobs/A" });
+    }
     if (path === "/api/jobs/completed" && options.method === "DELETE") {
       job = otherJob = null;
       if (activeJob?.status === "completed") activeJob = null;
@@ -98,6 +112,7 @@ async function verify(tempDir) {
     }
     if (path === "/api/jobs/C") return response(otherJob);
     if (path === "/api/jobs/A") {
+      if (allowSubmission) submittedGets++;
       if (deferHistorical) {
         deferHistorical = false;
         await new Promise(resolve => { releaseHistorical = resolve; });
@@ -116,7 +131,38 @@ async function verify(tempDir) {
     assert.fail(`Unexpected fetch ${path}`);
   };
   await import(pathToFileURL(join(tempDir, "app.js")).href);
+  // A failed first bootstrap must have a usable recovery action, even when
+  // a second attempt fails at a different metadata/context endpoint.
+  await until(() => el("notice").textContent.includes("Bootstrap temporarily unavailable"));
+  const assertBootstrapUnavailable = () => {
+    assert.equal(el("refresh").disabled, false);
+    assert.equal(el("mode").value, "");
+    assert.equal(el("mode").disabled, true);
+    assert.equal(el("read").disabled, true);
+    assert.equal(el("identify").disabled, true);
+    assert.equal(el("supported").disabled, true);
+    assert.equal(el("categories").children.length, 0);
+    assert.equal(el("version").textContent, "");
+    assert.equal(submissions, 0);
+    assert.equal(mutations, 0);
+  };
+  assertBootstrapUnavailable();
+  bootstrapFailure = "/api/context";
+  await el("refresh").events.click();
+  assertBootstrapUnavailable();
+  assert.match(el("notice").textContent, /Bootstrap temporarily unavailable/);
+  bootstrapFailure = null;
+  await el("refresh").events.click();
   await until(() => !el("refresh").disabled && el("notice").textContent.includes("Status is unavailable"));
+  assert.equal(el("version").textContent, "v0.1.0");
+  assert.equal(el("model").value, model);
+  assert.equal(el("model").children[0].textContent, "IT8812C");
+  assert.equal(el("supported-content").children.length, 1);
+  assert.equal(el("categories").children[0].textContent, "Measurement");
+  assert.equal(el("workspaces").children.length, 2);
+  assert.equal(el("mode").value, "simulate");
+  assert.equal(submissions, 0);
+  assert.equal(mutations, 0);
   const row = el("history-rows").children[0];
   assert.match(row.children[2].textContent, /itech-it8812c.*1/);
   row.children.at(-1).children[0].events.click();
@@ -328,6 +374,18 @@ async function verify(tempDir) {
   assert.equal(el("device-status").textContent, "WebUI LIVE access is not authorized.");
   assert.equal(el("read").disabled, true);
   assert.equal(submissions, 0);
+  // The recovered workbench still admits an ordinary explicit offline Read.
+  el("mode").value = "simulate";
+  await el("mode").events.change();
+  assert.equal(el("read").disabled, false);
+  allowSubmission = true;
+  await el("read").events.click();
+  allowSubmission = false;
+  assert.equal(submissions, 1);
+  assert.equal(submittedGets, 1);
+  assert.equal(el("history-rows").children[0].children[3].textContent, "Completed");
+  assert.equal(el("result-fields").children[1].textContent, "0");
+  assert.equal(el("read").disabled, false);
 }
 
 mkdirSync(".tmp_tests", { recursive: true });
@@ -341,7 +399,7 @@ try {
   }
   writeFileSync(join(tempDir, "package.json"), '{"type":"module"}');
   await verify(tempDir);
-  console.log("PASS: refresh recovery, context isolation, selected detail, history and Copy JSON (including independent active-job recovery).");
+  console.log("PASS: bootstrap and refresh recovery, explicit Read, context isolation, selected detail, history and Copy JSON (including independent active-job recovery).");
 } finally {
   rmSync(tempDir, { recursive: true, force: true });
 }
