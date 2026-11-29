@@ -24,6 +24,7 @@ const words = {
   liveDenied: ["WebUI LIVE access is not authorized.", "WebUI 尚未獲准實機操作。"],
   notImplemented: ["This workspace is not available.", "此工作區尚未開放。"],
   offlineReady: ["Offline execution only.", "僅支援離線執行。"],
+  contextUnavailable: ["Device context is unconfirmed. Use Refresh to synchronize.", "裝置情境尚未確認，請重新整理以同步。"],
   simulated: ["Simulated result (not a physical reading).", "模擬結果（非實機讀值）。"],
   plan: ["Dry-run plan (no instrument access).", "Dry-run 計畫（未存取儀器）。"],
   busy: ["A foreground job is active.", "目前有前景工作正在執行。"],

@@ -47,6 +47,7 @@ async function verify(tempDir) {
     created_at: "2026-01-01T00:00:00Z", started_at: "2026-01-01T00:00:00Z",
     finished_at: null, result: null, error: null };
   let failPoll = true, deferContext = false, releaseContext, mutations = 0, submissions = 0;
+  let failContextPost = false, applyFailedContextPost = false, failContextGet = false;
   let failHistory = false, deferDetailFailure = false, releaseDetailFailure, completedGets = 0;
   let missingDetail = false;
   let activeJob = null, otherJob = null, releaseHistorical, releaseActive;
@@ -65,11 +66,15 @@ async function verify(tempDir) {
       mutations++;
       const request = JSON.parse(options.body);
       assert.equal(request.context_generation, context.context_generation);
-      context = { ...context, mode: request.mode, resource: request.resource ?? null,
-        context_generation: context.context_generation + 1 };
+      if (!failContextPost || applyFailedContextPost) {
+        context = { ...context, mode: request.mode, resource: request.resource ?? null,
+          context_generation: context.context_generation + 1 };
+      }
+      if (failContextPost) throw Error("Context update response unavailable");
       return response(context);
     }
     if (path === "/api/context") {
+      if (failContextGet) throw Error("Context read unavailable");
       const snapshot = { ...context };
       if (deferContext) await new Promise(resolve => { releaseContext = resolve; });
       return response(snapshot);
@@ -256,6 +261,72 @@ async function verify(tempDir) {
     assert.equal(el("history-rows").children.length, 0);
     assert.equal(el("copy").disabled, true);
   }
+  // A failed context mutation can be rejected or applied with a lost reply.
+  // Neither outcome is confirmed when the recovery GET also fails.
+  const assertUnknownContext = () => {
+    assert.equal(el("mode").value, "");
+    assert.equal(el("resource").value, "");
+    assert.equal(el("model").value, "");
+    assert.equal(el("model-label").textContent, "Model");
+    assert.equal(el("device-status").textContent, "Device context is unconfirmed. Use Refresh to synchronize.");
+    assert.equal(el("workspace-reason").textContent, el("device-status").textContent);
+    assert.equal(el("result-fields").children.length, 0);
+    assert.equal(el("mode").disabled, true);
+    assert.equal(el("resource").disabled, true);
+    assert.equal(el("read").disabled, true);
+    assert.equal(el("identify").disabled, true);
+    assert.equal(el("refresh").disabled, false);
+  };
+  for (const applied of [false, true]) {
+    failContextPost = failContextGet = true;
+    applyFailedContextPost = applied;
+    el("mode").value = "live";
+    await el("mode").events.change();
+    assert.equal(context.mode, applied ? "live" : "simulate");
+    assertUnknownContext();
+    const mutationCount = mutations;
+    el("locale").value = "zh-TW";
+    el("locale").events.change();
+    assert.equal(el("device-status").textContent, "裝置情境尚未確認，請重新整理以同步。");
+    assert.equal(el("workspace-reason").textContent, el("device-status").textContent);
+    assert.equal(el("model-label").textContent, "型號");
+    el("theme").value = "dark";
+    el("theme").events.change();
+    el("locale").value = "en";
+    el("locale").events.change();
+    assertUnknownContext();
+    await el("read").events.click();
+    await el("identify").events.click();
+    await el("refresh").events.click(); // GET still fails; remain unknown.
+    assertUnknownContext();
+    failContextPost = failContextGet = false;
+    await el("refresh").events.click();
+    assert.equal(el("mode").value, context.mode);
+    assert.equal(el("read").disabled, applied);
+    assert.equal(el("identify").disabled, applied);
+    assert.equal(mutations, mutationCount);
+  }
+  // An unconfirmed typed resource is not a confirmed selection.
+  failContextPost = failContextGet = true;
+  applyFailedContextPost = false;
+  el("resource").value = "fictional-unconfirmed-resource";
+  await el("resource").events.change();
+  assert.equal(context.resource, null);
+  assertUnknownContext();
+  failContextPost = failContextGet = false;
+  await el("refresh").events.click();
+  assert.equal(el("mode").value, "live");
+  assert.equal(el("resource").value, "");
+  assert.equal(el("read").disabled, true);
+  // A standalone Refresh context failure must invalidate the last snapshot too.
+  failContextGet = true;
+  await el("refresh").events.click();
+  assertUnknownContext();
+  failContextGet = false;
+  await el("refresh").events.click();
+  assert.equal(el("mode").value, "live");
+  assert.equal(el("device-status").textContent, "WebUI LIVE access is not authorized.");
+  assert.equal(el("read").disabled, true);
   assert.equal(submissions, 0);
 }
 

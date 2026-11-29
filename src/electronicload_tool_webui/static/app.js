@@ -30,7 +30,17 @@ function syncControls() {
   el("clear").disabled = !context || contextLocked || state.polling;
 }
 function renderContext(resetResource = true) {
-  if (!state.context) return;
+  if (!state.context) {
+    el("mode").value = "";
+    el("resource").value = "";
+    el("model-label").dataset.i18n = "model";
+    text("model-label", t("model"));
+    el("model").value = "";
+    text("detected", "—");
+    text("device-status", t("contextUnavailable"));
+    syncControls();
+    return;
+  }
   const context = state.context;
   el("mode").value = context.mode;
   if (resetResource) el("resource").value = context.resource ?? "";
@@ -62,18 +72,19 @@ function renderCatalog() {
 function renderWorkspace() {
   const workspace = selected();
   if (!workspace) return;
+  text("workspace-title", localized(workspace));
+  el("read").hidden = !workspace.implemented;
   if (!state.context) {
+    text("workspace-reason", t(workspace.implemented ? "contextUnavailable" : "notImplemented"));
     text("workspace-message", t("noResult"));
     el("result-fields").replaceChildren();
     text("workspace-error", "");
     syncControls();
     return;
   }
-  text("workspace-title", localized(workspace));
   const reason = !workspace.implemented ? "notImplemented" : state.context.mode === "live" ? "liveDenied" : state.busy ? "busy" : "offlineReady";
   const extra = workspace.id === "system-information" ? "partialSystem" : workspace.id === "input-control" ? "partialInput" : null;
   text("workspace-reason", [t(reason), extra && t(extra)].filter(Boolean).join(" "));
-  el("read").hidden = !workspace.implemented;
   const entry = state.results.get(resultKey(state.context.context_generation, workspace.command)) || {};
   const result = entry.success?.result;
   text("workspace-message", result ? t(entry.success.context.mode === "dry-run" ? "plan" : "simulated") : t("noResult"));
@@ -269,7 +280,12 @@ el("refresh").addEventListener("click", async () => {
   state.refreshing = true; syncControls(); notify(null);
   if (state.detailId) invalidateDetail();
   try {
-    state.context = await request("/api/context");
+    try { state.context = await request("/api/context"); }
+    catch (err) {
+      state.context = null;
+      renderContext(); renderWorkspace();
+      throw err;
+    }
     renderContext();
     renderWorkspace(); // Context isolation must not depend on a successful history GET.
     await reloadHistory();
@@ -311,7 +327,7 @@ async function initialize() {
     state.category = groups[0].id; state.workspace = groups[0].workspaces[0].id;
     el("model").replaceChildren(...models.map(model => { const option = make("option", model.canonical_model); option.value = model.model_id; return option; }));
     text("version", `v${health.version}`); renderContext(); renderAll(); await reloadHistory();
-  } catch (err) { state.context = null; syncControls(); notify("requestError", err.message); }
+  } catch (err) { state.context = null; renderContext(); renderWorkspace(); notify("requestError", err.message); }
   finally { state.refreshing = false; syncControls(); }
 }
 void initialize();
