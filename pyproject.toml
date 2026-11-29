@@ -15,14 +15,21 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+webui = ["fastapi>=0.115.0", "uvicorn>=0.30.0"]
+all = ["fastapi>=0.115.0", "uvicorn>=0.30.0"]
 dev = [
     "build",
     "pytest>=8",
     "ruff",
+    "fastapi>=0.115.0",
+    "uvicorn>=0.30.0",
+    "httpx2>=2.5.0",
 ]
 
 [project.scripts]
 electronicload-tool = "electronicload_tool_cli.cli:main"
+electronicload-tool-webui = "electronicload_tool_webui.server:main"
+electronicload-tool-webui-launcher = "electronicload_tool_webui.launcher:main"
 
 [tool.setuptools]
 package-dir = {"" = "src"}
@@ -34,7 +41,12 @@ include = [
     "electronicload_tool_core.*",
     "electronicload_tool_cli",
     "electronicload_tool_cli.*",
+    "electronicload_tool_webui",
+    "electronicload_tool_webui.*",
 ]
+
+[tool.setuptools.package-data]
+electronicload_tool_webui = ["static/*.html", "static/*.css", "static/*.js"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -1,0 +1,504 @@
+import assert from "node:assert/strict";
+import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+
+// Deferred HTTP replies exercise the actual workbench handlers without a browser.
+class Element {
+  constructor() {
+    this.children = []; this.events = {}; this.dataset = {};
+    this.value = ""; this.textContent = ""; this.disabled = false;
+  }
+  addEventListener(name, callback) { this.events[name] = callback; }
+  setAttribute() {}
+  replaceChildren(...nodes) { this.children = nodes; }
+  append(...nodes) { this.children.push(...nodes); }
+}
+const tick = () => new Promise(resolve => setImmediate(resolve));
+async function until(predicate) {
+  for (let i = 0; i < 100; i++) {
+    if (predicate()) return;
+    await tick();
+  }
+  assert.fail("Expected workbench state was not reached");
+}
+
+async function verify(tempDir) {
+  const nodes = new Map();
+  const el = id => {
+    if (!nodes.has(id)) nodes.set(id, new Element());
+    return nodes.get(id);
+  };
+  globalThis.document = {
+    documentElement: new Element(),
+    getElementById: el,
+    createElement: () => new Element(),
+    querySelector: selector => selector.includes("meta") ? { content: "test-session" } : el("help-link"),
+    querySelectorAll: () => [],
+  };
+  let copied;
+  Object.defineProperty(globalThis, "navigator", {
+    configurable: true, value: { clipboard: { writeText: async value => { copied = value; } } },
+  });
+  const model = "itech-it8812c";
+  let context = { mode: "simulate", backend: "system", planning_model_id: model,
+    expected_model_id: model, resource: null, context_generation: 1 };
+  let job = { job_id: "A", command: "measure", context: { ...context }, status: "running",
+    created_at: "2026-01-01T00:00:00Z", started_at: "2026-01-01T00:00:00Z",
+    finished_at: null, result: null, error: null };
+  let failPoll = true, deferContext = false, releaseContext, mutations = 0, submissions = 0;
+  let bootstrapFailure = "/api/health", allowSubmission = false, submittedGets = 0;
+  let failContextPost = false, applyFailedContextPost = false, failContextGet = false;
+  let failHistory = false, deferDetailFailure = false, releaseDetailFailure, completedGets = 0;
+  let missingDetail = false;
+  let activeJob = null, otherJob = null, releaseHistorical, releaseActive;
+  let deferHistorical = false, deferActive = false, failHistorical = false;
+  let boundedHistory = null, releaseEvicted, deferEvicted = false;
+  const response = data => ({ ok: true, status: 200, json: async () => JSON.parse(JSON.stringify(data)) });
+  globalThis.fetch = async (path, options) => {
+    if (path === bootstrapFailure) throw Error("Bootstrap temporarily unavailable");
+    if (path === "/api/health") return response({ version: "0.1.0" });
+    if (path === "/api/models") return response([{ model_id: model, canonical_model: "IT8812C" }]);
+    if (path === "/api/supported-devices") return response([{ model_id: model, canonical_model: "IT8812C" }]);
+    if (path === "/api/commands") return response([{ id: "measurement", label: "Measurement",
+      label_zh: "量測", workspaces: [{ id: "measurement", label: "Measurement",
+        label_zh: "量測", command: "measure", implemented: true },
+        { id: "input-control", label: "Input Control", label_zh: "輸入控制",
+          command: "input-state", implemented: true }] }]);
+    if (path === "/api/context" && options.method === "POST") {
+      mutations++;
+      const request = JSON.parse(options.body);
+      assert.equal(request.context_generation, context.context_generation);
+      if (!failContextPost || applyFailedContextPost) {
+        context = { ...context, mode: request.mode, resource: request.resource ?? null,
+          context_generation: context.context_generation + 1 };
+      }
+      if (failContextPost) throw Error("Context update response unavailable");
+      return response(context);
+    }
+    if (path === "/api/context") {
+      if (failContextGet) throw Error("Context read unavailable");
+      const snapshot = { ...context };
+      if (deferContext) await new Promise(resolve => { releaseContext = resolve; });
+      return response(snapshot);
+    }
+    if (path === "/api/jobs" && options.method === "POST") {
+      submissions++;
+      assert.equal(allowSubmission, true, "Unexpected submission");
+      const body = JSON.parse(options.body);
+      assert.deepEqual(body, { command: "measure", parameters: {}, runtime: {
+        mode: "simulate", backend: "system", planning_model_id: model,
+        context_generation: context.context_generation,
+      } });
+      job = { job_id: "A", command: body.command, context: { ...context }, status: "completed",
+        created_at: "2026-01-01T00:00:05Z", started_at: "2026-01-01T00:00:05Z",
+        finished_at: "2026-01-01T00:00:06Z", result: { current_a: 0 }, error: null };
+      if (boundedHistory) {
+        job = { ...job, job_id: `new-${submissions}`, finished_at: "2026-01-01T00:00:09Z" };
+        boundedHistory = [job, ...boundedHistory].slice(0, 100);
+      }
+      return response({ ok: true, job_id: job.job_id, status: "queued", status_url: `/api/jobs/${job.job_id}` });
+    }
+    if (path === "/api/jobs/completed" && options.method === "DELETE") {
+      job = otherJob = null;
+      if (activeJob?.status === "completed") activeJob = null;
+      if (boundedHistory) boundedHistory = boundedHistory.filter(item => ["queued", "running"].includes(item.status));
+      return response({ ok: true });
+    }
+    if (path === "/api/jobs") {
+      if (failHistory) throw Error("History transport unavailable");
+      return response((boundedHistory ?? [activeJob, job, otherJob].filter(Boolean)).map(({ result, error, ...summary }) => summary));
+    }
+    if (boundedHistory && path.startsWith("/api/jobs/")) {
+      const id = path.split("/").at(-1);
+      const item = boundedHistory.find(entry => entry.job_id === id);
+      if (!item) return { ok: false, status: 404, json: async () => ({ error: { message: "Job is not available." } }) };
+      if (id === "bounded-active" && deferActive) {
+        deferActive = false;
+        await new Promise(resolve => { releaseActive = resolve; });
+        return response(boundedHistory.find(entry => entry.job_id === id));
+      }
+      if (id === "old-99" && deferEvicted) {
+        deferEvicted = false;
+        const snapshot = JSON.parse(JSON.stringify(item));
+        await new Promise(resolve => { releaseEvicted = resolve; });
+        return response(snapshot);
+      }
+      return response(item);
+    }
+    if (path === "/api/jobs/B") {
+      if (deferActive) {
+        deferActive = false;
+        await new Promise(resolve => { releaseActive = resolve; });
+      }
+      return response(activeJob);
+    }
+    if (path === "/api/jobs/C") return response(otherJob);
+    if (path === "/api/jobs/A") {
+      if (allowSubmission) submittedGets++;
+      if (deferHistorical) {
+        deferHistorical = false;
+        await new Promise(resolve => { releaseHistorical = resolve; });
+        if (failHistorical) throw Error("Historical result transport unavailable");
+      }
+      if (failPoll) { failPoll = false; throw Error("Interrupted polling"); }
+      if (missingDetail) {
+        return { ok: false, status: 404, json: async () => ({ error: { message: "Job is not available." } }) };
+      }
+      if (deferDetailFailure && job.status === "completed" && ++completedGets === 2) {
+        await new Promise(resolve => { releaseDetailFailure = resolve; });
+        throw Error("Detail transport unavailable");
+      }
+      return response(job);
+    }
+    assert.fail(`Unexpected fetch ${path}`);
+  };
+  await import(pathToFileURL(join(tempDir, "app.js")).href);
+  // A failed first bootstrap must have a usable recovery action, even when
+  // a second attempt fails at a different metadata/context endpoint.
+  await until(() => el("notice").textContent.includes("Bootstrap temporarily unavailable"));
+  const assertBootstrapUnavailable = () => {
+    assert.equal(el("refresh").disabled, false);
+    assert.equal(el("mode").value, "");
+    assert.equal(el("mode").disabled, true);
+    assert.equal(el("read").disabled, true);
+    assert.equal(el("identify").disabled, true);
+    assert.equal(el("supported").disabled, true);
+    assert.equal(el("categories").children.length, 0);
+    assert.equal(el("version").textContent, "");
+    assert.equal(submissions, 0);
+    assert.equal(mutations, 0);
+  };
+  assertBootstrapUnavailable();
+  bootstrapFailure = "/api/context";
+  await el("refresh").events.click();
+  assertBootstrapUnavailable();
+  assert.match(el("notice").textContent, /Bootstrap temporarily unavailable/);
+  bootstrapFailure = null;
+  await el("refresh").events.click();
+  await until(() => !el("refresh").disabled && el("notice").textContent.includes("Status is unavailable"));
+  assert.equal(el("version").textContent, "v0.1.0");
+  assert.equal(el("model").value, model);
+  assert.equal(el("model").children[0].textContent, "IT8812C");
+  assert.equal(el("supported-content").children.length, 1);
+  assert.equal(el("categories").children[0].textContent, "Measurement");
+  assert.equal(el("workspaces").children.length, 2);
+  assert.equal(el("mode").value, "simulate");
+  assert.equal(submissions, 0);
+  assert.equal(mutations, 0);
+  const row = el("history-rows").children[0];
+  assert.match(row.children[2].textContent, /itech-it8812c.*1/);
+  row.children.at(-1).children[0].events.click();
+  await until(() => !el("copy").disabled);
+  assert.equal(JSON.parse(el("raw-result").textContent).status, "running");
+  job = { ...job, status: "completed", finished_at: "2026-01-01T00:00:01Z", result: { current_a: 0 } };
+  // History and workspace recovery succeed, but selected detail GET fails.
+  deferDetailFailure = true;
+  const partialDetail = el("refresh").events.click();
+  await until(() => !!releaseDetailFailure);
+  assert.equal(el("history-rows").children[0].children[3].textContent, "Completed");
+  assert.equal(el("result-fields").children[1].textContent, "0");
+  assert.equal(el("copy").disabled, true);
+  assert.equal(el("raw-result").textContent, "");
+  await el("copy").events.click();
+  assert.equal(copied, undefined);
+  releaseDetailFailure();
+  await partialDetail;
+  deferDetailFailure = false;
+  assert.equal(el("copy").disabled, true);
+  assert.equal(el("raw-result").textContent, "");
+  assert.match(el("notice").textContent, /Detail transport unavailable/);
+
+  deferContext = true;
+  const refresh = el("refresh").events.click();
+  await until(() => !!releaseContext);
+  assert.equal(el("mode").disabled, true);
+  assert.equal(el("resource").disabled, true);
+  el("mode").value = "dry-run";
+  await el("mode").events.change();
+  assert.equal(mutations, 0);
+  releaseContext(); deferContext = false;
+  await refresh;
+  assert.equal(el("mode").value, "simulate");
+  assert.equal(JSON.parse(el("raw-result").textContent).status, "completed");
+  await el("copy").events.click();
+  assert.equal(JSON.parse(copied).status, "completed");
+  // A second client changed the server context; only the context GET succeeds.
+  context = { ...context, mode: "dry-run", context_generation: 2 };
+  failHistory = true;
+  await el("refresh").events.click();
+  assert.equal(el("mode").value, "dry-run");
+  assert.equal(el("result-fields").children.length, 0);
+  assert.equal(el("workspace-message").textContent, "No result available.");
+  assert.equal(el("workspace-error").textContent, "");
+  assert.equal(el("copy").disabled, true);
+  assert.match(el("notice").textContent, /History transport unavailable/);
+  failHistory = false;
+  await el("refresh").events.click();
+  assert.equal(el("result-fields").children.length, 0);
+  assert.equal(el("read").disabled, false);
+  assert.equal(JSON.parse(el("raw-result").textContent).context.context_generation, 1);
+  await el("copy").events.click();
+  assert.equal(JSON.parse(copied).status, "completed");
+
+  el("mode").value = "simulate";
+  await el("mode").events.change();
+  assert.equal(context.mode, "simulate");
+  el("mode").value = "dry-run";
+  await el("mode").events.change();
+  assert.equal(context.mode, "dry-run");
+  assert.equal(el("mode").value, "dry-run");
+  assert.equal(el("result-fields").children.length, 0);
+  assert.equal(JSON.parse(el("raw-result").textContent).context.context_generation, 1);
+  el("mode").value = "live";
+  await el("mode").events.change();
+  el("resource").value = "fictional-resource";
+  await el("resource").events.change();
+  assert.equal(context.resource, "fictional-resource");
+  assert.equal(el("read").disabled, true);
+  // A missing detail clears selection; reselecting a retained job still works.
+  missingDetail = true;
+  await el("history-rows").children[0].children.at(-1).children[0].events.click();
+  assert.equal(el("copy").disabled, true);
+  assert.match(el("notice").textContent, /no longer in history/);
+  missingDetail = false;
+  await el("history-rows").children[0].children.at(-1).children[0].events.click();
+  assert.equal(JSON.parse(el("raw-result").textContent).status, "completed");
+  // Clearing succeeds even though the follow-up history query fails.
+  failHistory = true;
+  await el("clear").events.click();
+  assert.equal(el("copy").disabled, true);
+  assert.equal(el("raw-result").textContent, "");
+  assert.equal(el("history-rows").children.length, 0);
+  failHistory = false;
+  await el("refresh").events.click();
+  assert.equal(el("history-rows").children.length, 0);
+  // A failed historical result must not block active polling, other historical
+  // workspaces, or the selected detail. A late successful historical result
+  // must not replace the newer result delivered by the active poll.
+  el("mode").value = "simulate";
+  await el("mode").events.change();
+  for (const completeFirst of [false, true]) {
+    const makeJob = (id, command, status, result, seconds) => ({
+      job_id: id, command, context: { ...context }, status,
+      created_at: `2026-01-01T00:00:0${seconds}Z`,
+      started_at: `2026-01-01T00:00:0${seconds}Z`,
+      finished_at: status === "completed" ? `2026-01-01T00:00:0${seconds}Z` : null,
+      result, error: null,
+    });
+    job = makeJob("A", "measure", "completed", { current_a: 1 }, 2);
+    otherJob = makeJob("C", "input-state", "completed", { input_state: "OFF" }, 1);
+    activeJob = makeJob("B", "measure", "running", null, 3);
+    deferHistorical = deferActive = true;
+    failHistorical = !completeFirst;
+    releaseHistorical = releaseActive = null;
+    const recovery = el("refresh").events.click();
+    await until(() => !!releaseHistorical && !!releaseActive);
+    assert.equal(el("read").disabled, true);
+    assert.equal(el("history-rows").children[0].children[3].textContent, "Running");
+    // Select a different historical detail while both requests are pending.
+    await el("history-rows").children[2].children.at(-1).children[0].events.click();
+    assert.equal(JSON.parse(el("raw-result").textContent).job_id, "C");
+    const finishActive = () => {
+      activeJob = { ...activeJob, status: "completed", finished_at: "2026-01-01T00:00:04Z",
+        result: { current_a: 2 } };
+      releaseActive();
+    };
+    if (completeFirst) {
+      finishActive();
+      await until(() => el("history-rows").children[0].children[3].textContent === "Completed");
+      assert.equal(el("result-fields").children[1].textContent, "2");
+    }
+    releaseHistorical();
+    await recovery;
+    if (!completeFirst) {
+      assert.match(el("notice").textContent, /Historical result transport unavailable/);
+      assert.equal(el("history-rows").children[0].children[3].textContent, "Running");
+      assert.equal(el("read").disabled, true);
+      finishActive();
+    }
+    await until(() => !el("refresh").disabled);
+    assert.equal(el("history-rows").children[0].children[3].textContent, "Completed");
+    assert.equal(el("result-fields").children[1].textContent, "2");
+    assert.equal(el("read").disabled, false);
+    assert.equal(JSON.parse(el("raw-result").textContent).job_id, "C");
+    assert.equal(el("copy").disabled, false);
+    el("workspaces").children[1].events.click();
+    assert.equal(el("result-fields").children[1].textContent, "OFF");
+    el("workspaces").children[0].events.click();
+    await el("clear").events.click();
+    assert.equal(el("history-rows").children.length, 0);
+    assert.equal(el("copy").disabled, true);
+  }
+  // A failed context mutation can be rejected or applied with a lost reply.
+  // Neither outcome is confirmed when the recovery GET also fails.
+  const assertUnknownContext = () => {
+    assert.equal(el("mode").value, "");
+    assert.equal(el("resource").value, "");
+    assert.equal(el("model").value, "");
+    assert.equal(el("model-label").textContent, "Model");
+    assert.equal(el("device-status").textContent, "Device context is unconfirmed. Use Refresh to synchronize.");
+    assert.equal(el("workspace-reason").textContent, el("device-status").textContent);
+    assert.equal(el("result-fields").children.length, 0);
+    assert.equal(el("mode").disabled, true);
+    assert.equal(el("resource").disabled, true);
+    assert.equal(el("read").disabled, true);
+    assert.equal(el("identify").disabled, true);
+    assert.equal(el("refresh").disabled, false);
+  };
+  for (const applied of [false, true]) {
+    failContextPost = failContextGet = true;
+    applyFailedContextPost = applied;
+    el("mode").value = "live";
+    await el("mode").events.change();
+    assert.equal(context.mode, applied ? "live" : "simulate");
+    assertUnknownContext();
+    const mutationCount = mutations;
+    el("locale").value = "zh-TW";
+    el("locale").events.change();
+    assert.equal(el("device-status").textContent, "裝置情境尚未確認，請重新整理以同步。");
+    assert.equal(el("workspace-reason").textContent, el("device-status").textContent);
+    assert.equal(el("model-label").textContent, "型號");
+    el("theme").value = "dark";
+    el("theme").events.change();
+    el("locale").value = "en";
+    el("locale").events.change();
+    assertUnknownContext();
+    await el("read").events.click();
+    await el("identify").events.click();
+    await el("refresh").events.click(); // GET still fails; remain unknown.
+    assertUnknownContext();
+    failContextPost = failContextGet = false;
+    await el("refresh").events.click();
+    assert.equal(el("mode").value, context.mode);
+    assert.equal(el("read").disabled, applied);
+    assert.equal(el("identify").disabled, applied);
+    assert.equal(mutations, mutationCount);
+  }
+  // An unconfirmed typed resource is not a confirmed selection.
+  failContextPost = failContextGet = true;
+  applyFailedContextPost = false;
+  el("resource").value = "fictional-unconfirmed-resource";
+  await el("resource").events.change();
+  assert.equal(context.resource, null);
+  assertUnknownContext();
+  failContextPost = failContextGet = false;
+  await el("refresh").events.click();
+  assert.equal(el("mode").value, "live");
+  assert.equal(el("resource").value, "");
+  assert.equal(el("read").disabled, true);
+  // A standalone Refresh context failure must invalidate the last snapshot too.
+  failContextGet = true;
+  await el("refresh").events.click();
+  assertUnknownContext();
+  failContextGet = false;
+  await el("refresh").events.click();
+  assert.equal(el("mode").value, "live");
+  assert.equal(el("device-status").textContent, "WebUI LIVE access is not authorized.");
+  assert.equal(el("read").disabled, true);
+  assert.equal(submissions, 0);
+  // The recovered workbench still admits an ordinary explicit offline Read.
+  el("mode").value = "simulate";
+  await el("mode").events.change();
+  assert.equal(el("read").disabled, false);
+  allowSubmission = true;
+  await el("read").events.click();
+  allowSubmission = false;
+  assert.equal(submissions, 1);
+  assert.equal(submittedGets, 1);
+  assert.equal(el("history-rows").children[0].children[3].textContent, "Completed");
+  assert.equal(el("result-fields").children[1].textContent, "0");
+  assert.equal(el("read").disabled, false);
+
+  // History owns at most 100 terminal jobs plus the active job. A terminal
+  // poll must enforce that bound even if final history reconciliation fails.
+  boundedHistory = Array.from({ length: 100 }, (_, i) => ({
+    ...job, job_id: `old-${i}`, command: i === 99 ? "input-state" : "measure",
+    result: i === 99 ? { input_state: "OFF" } : { current_a: i },
+    finished_at: "2026-01-01T00:00:07Z",
+  }));
+  await el("refresh").events.click();
+  assert.equal(el("history-rows").children.length, 100);
+  el("workspaces").children[1].events.click();
+  assert.equal(el("result-fields").children[1].textContent, "OFF");
+  el("workspaces").children[0].events.click();
+  const running = { ...job, job_id: "bounded-active", status: "running",
+    finished_at: null, result: null };
+  boundedHistory.unshift(running);
+  deferActive = deferEvicted = true;
+  releaseActive = releaseEvicted = null;
+  const boundedRefresh = el("refresh").events.click();
+  await until(() => !!releaseActive && !!releaseEvicted);
+  assert.equal(el("history-rows").children.length, 101);
+  assert.equal(el("history-rows").children[0].children[3].textContent, "Running");
+  assert.equal(el("read").disabled, true);
+  // Select the oldest row while both independent requests are pending.
+  await el("history-rows").children[100].children.at(-1).children[0].events.click();
+  assert.equal(JSON.parse(el("raw-result").textContent).job_id, "old-99");
+  assert.equal(el("copy").disabled, false);
+  running.status = "completed";
+  running.result = { current_a: 9 };
+  running.finished_at = "2026-01-01T00:00:08Z";
+  boundedHistory = boundedHistory.slice(0, 100);
+  failHistory = true;
+  releaseActive();
+  await until(() => el("history-rows").children[0].children[3].textContent === "Completed");
+  assert.equal(el("history-rows").children.length, 100);
+  assert.equal(el("copy").disabled, true);
+  assert.equal(el("raw-result").textContent, "");
+  // An old result GET that began before eviction must not restore the cache.
+  releaseEvicted();
+  await boundedRefresh;
+  await until(() => !el("refresh").disabled);
+  assert.match(el("notice").textContent, /Job status is confirmed.*History transport unavailable/);
+  assert.equal(el("result-fields").children[1].textContent, "9");
+  el("workspaces").children[1].events.click();
+  assert.equal(el("result-fields").children.length, 0);
+  el("workspaces").children[0].events.click();
+
+  const previousSubmissions = submissions;
+  allowSubmission = true;
+  for (let i = 0; i < 3; i++) {
+    await el("read").events.click();
+    assert.equal(el("history-rows").children.length, 100);
+    assert.equal(el("history-rows").children[0].children[3].textContent, "Completed");
+    assert.equal(el("read").disabled, false);
+    assert.match(el("notice").textContent, /Job status is confirmed/);
+  }
+  allowSubmission = false;
+  assert.equal(submissions, previousSubmissions + 3);
+  el("locale").value = "zh-TW";
+  el("locale").events.change();
+  assert.match(el("notice").textContent, /工作狀態已確認，但歷程尚未同步/);
+  el("locale").value = "en";
+  el("locale").events.change();
+  failHistory = false;
+  await el("refresh").events.click();
+  assert.equal(el("history-rows").children.length, 100);
+  assert.equal(submissions, previousSubmissions + 3);
+  await el("history-rows").children[0].children.at(-1).children[0].events.click();
+  assert.equal(JSON.parse(el("raw-result").textContent).job_id, `new-${submissions}`);
+  await el("copy").events.click();
+  assert.equal(JSON.parse(copied).job_id, `new-${submissions}`);
+  await el("clear").events.click();
+  assert.equal(el("history-rows").children.length, 0);
+  assert.equal(el("result-fields").children.length, 0);
+  assert.equal(el("copy").disabled, true);
+  assert.equal(submissions, previousSubmissions + 3);
+}
+
+mkdirSync(".tmp_tests", { recursive: true });
+const tempDir = mkdtempSync(join(process.cwd(), ".tmp_tests", "webui-js-"));
+try {
+  // Keep the installed browser modules unchanged. Give their temporary copies
+  // an explicit ES-module package boundary, including on older Node runners.
+  const source = new URL("../../src/electronicload_tool_webui/static/", import.meta.url);
+  for (const file of readdirSync(source).filter(name => name.endsWith(".js"))) {
+    copyFileSync(new URL(file, source), join(tempDir, file));
+  }
+  writeFileSync(join(tempDir, "package.json"), '{"type":"module"}');
+  await verify(tempDir);
+  console.log("PASS: bootstrap and refresh recovery, explicit Read, context isolation, selected detail, bounded history and Copy JSON (including independent active-job recovery and eviction).");
+} finally {
+  rmSync(tempDir, { recursive: true, force: true });
+}

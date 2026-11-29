@@ -5,8 +5,8 @@
 # Electronic Load Tool
 
 Electronic Load Tool 是電子負載的儀器控制及自動化工具。
-透過共用 Core、獨立 CLI 及隨附的 Common v3 Worker 提供身分識別、診斷、量測、
-負載設定與工作流程。初始支援型號為 ITECH IT8812C（`itech-it8812c`）。
+透過共用 Core、獨立 CLI、隨附的 Common v3 Worker 及供離線操作的本機 WebUI
+提供身分識別、診斷、量測、負載設定與工作流程。初始支援型號為 ITECH IT8812C（`itech-it8812c`）。
 
 Product LIVE 限於 [Product LIVE 支援](docs/core/supported-models.zh-TW.md#product-live-support)
 所列 IT8812C 範圍。Core 強制型號與 Range 限制，不需要選用的 Safety Config。
@@ -38,13 +38,14 @@ Input ON 需要明確確認。模擬與 dry-run 絕不授予硬體操作權限�
 - `pyproject.toml` 定義單一 `electronicload-tool` 發行套件。
 - `src/electronicload_tool_core/` 負責 Core 功能。
 - `src/electronicload_tool_cli/` 負責 CLI 入口及隨附 Worker。
+- `src/electronicload_tool_webui/` 負責本機 WebUI Server、Launcher 及瀏覽器資源。
 - `scripts/` 包含離線 Preflight 及受控儀器驗證。
 - `tests/` 包含無硬體自動化檢查。
-- `docs/` 包含 Core 與 CLI 參考文件、支援型號及整合合約。
+- `docs/` 包含 Core、CLI 與 WebUI 參考文件、支援型號及整合合約。
 
 Core 負責型號限制、身分識別、支援政策、查詢、解析、VISA 生命週期及模擬。
-CLI 處理參數與呈現。Core 不得匯入 CLI。WebUI 尚未實作。
-隨附 Worker 為 CLI 套件的一部分，並使用相同 Core。
+CLI 與 WebUI 為彼此獨立的 Core Adapter，不互相匯入。
+Core 不得匯入 CLI 或 WebUI。隨附 Worker 為 CLI 套件的一部分，並使用相同 Core。
 
 Core 目前實作一個型號 ITECH IT8812C。選定第二個實體型號時才套用多型號設計。
 架構請參閱 [Core README](docs/core/README.zh-TW.md)，精確支援範圍請參閱
@@ -60,10 +61,12 @@ Core 目前實作一個型號 ITECH IT8812C。選定第二個實體型號時才�
 | [PyVISA](https://pyvisa.readthedocs.io/) | VISA 通訊 |
 | System VISA（PyVISA `@ivi`） | 授權 USB INSTR LIVE 指令及 ASRL INSTR Contributor 驗證所需的外部執行環境 |
 | [uv](https://docs.astral.sh/uv/) | 鎖定的本機開發環境 |
+| FastAPI / Uvicorn | 選用的本機 WebUI 執行環境（`webui` extra） |
 | pytest / Ruff / build | `pyproject.toml` 宣告的選用開發工具 |
 
 單一 Python 發行套件及其依賴定義於 [pyproject.toml](pyproject.toml) 與 [uv.lock](uv.lock)。
-目前沒有已實作的 WebUI 或 Desktop 元件。
+WebUI 支援離線 Identify、Input State 及 Measurement。所有 WebUI LIVE 操作均遭拒絕，
+包含 Resource 探索。尚未實作 Desktop 元件。
 
 <a id="visa-connections-and-live-support"></a>
 
@@ -122,6 +125,14 @@ uv sync --all-extras --link-mode=copy
 Short ON/OFF 與明確 Input OFF）使用同一模擬 Worker。
 詳細指令、限制、模式 Sequence 與安全用法請參閱 [CLI README](docs/cli/README.zh-TW.md)。
 
+安裝 WebUI 依賴後啟動本機 WebUI Launcher：
+
+```powershell
+.\.venv\Scripts\electronicload-tool-webui-launcher.exe
+```
+
+離線操作及啟動選項請參閱 [WebUI README](docs/webui/README.zh-TW.md)。
+
 <a id="build"></a>
 
 ## 建置
@@ -158,6 +169,8 @@ New-Item -ItemType Directory -Force .tmp_tests | Out-Null
 ## 文件
 
 - [CLI README — 詳細指令及驗證](docs/cli/README.zh-TW.md)
+- [WebUI README — 本機瀏覽器介面](docs/webui/README.zh-TW.md)
+- [WebUI HTTP 合約](docs/contracts/electronicload-webui-api-contract.md)
 - [Core README — 架構及權責](docs/core/README.zh-TW.md)
 - [支援型號](docs/core/supported-models.zh-TW.md)
 - [Electronic Load CLI JSON / JSONL 合約](docs/contracts/electronicload-cli-jsonl-contract.md)

@@ -13,8 +13,10 @@ Core 負責型號身分、型號限制、請求驗證、精確 LIVE 支援決策
 VISA Session 生命週期、模擬，以及工作流程中面向電子負載的行為。
 CLI 與隨附 Common v3 Worker 是 `electronicload_tool_cli` 中的 Adapter。
 它們使用 Core，不平行實作型號專屬規則。CLI 負責參數解析及呈現；
-Worker 負責協定、Job 接受、狀態及生命週期。Core 不得匯入 CLI 或 WebUI。
-WebUI 與 Desktop 尚未實作。
+Worker 負責協定、Job 接受、狀態及生命週期。本機 WebUI 是
+`electronicload_tool_webui` 中獨立的 Adapter，負責瀏覽器呈現、HTTP 請求及 Job 管理。
+CLI 與 WebUI 不得互相匯入。Core 不得匯入 CLI 或 WebUI。
+WebUI 限於離線操作；Desktop 尚未實作。
 
 精確支援矩陣請參閱[支援型號](supported-models.zh-TW.md)。
 安裝及建置說明屬於[專案 README](../../README.zh-TW.md#install)。
@@ -50,7 +52,7 @@ Core 使用單一型號實作。身分匹配、SCPI 行為與型號限制直接�
 實體身分來自實際 `*IDN?` 回覆，而非請求的規劃型號。
 Core 檢查完整廠商及型號欄位。標準型號 token、偵測值、Alias 與穩定 ID 彼此獨立。
 未知或不符的身分在負載控制前遭拒絕。
-CLI 與 Worker 使用 Core 結果；不選取替代 Driver 以繞過身分或支援檢查。
+CLI、Worker 與 WebUI 使用 Core 結果；不選取替代 Driver 以繞過身分或支援檢查。
 
 <a id="multi-model-architecture"></a>
 
@@ -128,7 +130,8 @@ Input ON 需要明確確認及適用額外 Worker Gate。
 ## 模擬與 Dry-run
 
 模擬使用確定性儀器設定及量測值，而非電路模型或實體時間校正。
-Standalone CLI 模擬每次重新開始；模擬 Worker 跨 Job 保留狀態。
+Standalone CLI 模擬每次重新開始；模擬 Worker 與 WebUI 分別於各自程序生命週期內
+跨 Job 保留自己的模擬器狀態。
 Dry-run 驗證輸入並預覽操作，不存取實體 VISA 或變更模擬器。
 兩種模式都不授予 LIVE 權限。
 
@@ -140,7 +143,7 @@ Core 透過模組層級函式及類別提供已實作功能，而非獨立發行
 Adapter 使用 `readonly`、`control`、`readback`、`protection`、`trace`、`sequence`
 與 `workflows` 中的操作入口、`discovery` 的探索，以及獨立範圍的 Contributor Dispatcher。
 這些模組亦提供驗證及模擬器 Helper。
-公開整合合約記載於 CLI 與 Worker 文件；
+公開整合合約記載於 CLI、Worker 與 WebUI 文件；
 可匯入本身不構成穩定外部 Python API 或 LIVE 權限。
 
 <a id="validation"></a>
@@ -160,6 +163,8 @@ Adapter 使用 `readonly`、`control`、`readback`、`protection`、`trace`、`s
 - [專案 README](../../README.zh-TW.md)
 - [支援型號](supported-models.zh-TW.md)
 - [CLI README](../cli/README.zh-TW.md)
+- [WebUI README](../webui/README.zh-TW.md)
+- [WebUI HTTP 合約](../contracts/electronicload-webui-api-contract.md)
 - [Electronic Load Worker 合約](../contracts/electronicload-worker-contract.md)
 - [Electronic Load CLI JSON / JSONL 合約](../contracts/electronicload-cli-jsonl-contract.md)
 - [Testing Guidelines](../testing-guidelines.md)

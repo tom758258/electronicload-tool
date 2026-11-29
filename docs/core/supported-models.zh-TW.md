@@ -114,7 +114,8 @@ Hardware Power 讀回最大值 260 W，及獨立範圍的儀器 MAX Defaults／�
 Fixed CV/CR/CW、擴充量測、設定讀回、輔助控制、Timer、Transient、LIST、Trigger、
 Protection、TRACE、Software Sequence 及基本工作流程不會因離線或 Contributor 支援而取得 Product 或 Worker LIVE。
 原生 CV/CR/CW LIST 及原生 OCP/OPP/Battery Test 不屬於已實作 LIST 介面。
-有載 MANUAL Contributor Trigger 仍遭拒絕。WebUI 與 Desktop 尚未實作。
+有載 MANUAL Contributor Trigger 仍遭拒絕。WebUI 僅允許 Simulate 與 Dry-run 的 Identify、Input State 及 Measurement；
+所有 WebUI LIVE 操作（包含 Resource 探索）均遭拒絕。Desktop 尚未實作。
 
 <a id="current-implementation"></a>
 <a id="multi-model-architecture"></a>

@@ -1,0 +1,344 @@
+import { request } from "./api.js";
+import { t, localized, setLocale } from "./i18n.js";
+import { active, pollJob } from "./jobs.js";
+import { createState, recordResult, pruneResults, resultKey, retainHistory } from "./state.js";
+
+const el = id => document.getElementById(id);
+const state = createState();
+const text = (id, value) => { el(id).textContent = value; };
+function make(tag, value) { const node = document.createElement(tag); node.textContent = value; return node; }
+function selected() { return state.groups.find(g => g.id === state.category)?.workspaces.find(w => w.id === state.workspace); }
+function notify(key, detail = "") {
+  state.notice = key ? { key, detail } : null;
+  renderNotice();
+}
+function renderNotice() {
+  el("notice").hidden = !state.notice;
+  text("notice", state.notice ? [t(state.notice.key), state.notice.detail].filter(Boolean).join(" — ") : "");
+}
+function available(command) { return !!state.context && state.context.mode !== "live" && !!command && !state.busy && !state.updatingContext && !state.submitting && !state.polling && !state.refreshing; }
+function syncControls() {
+  const context = state.context;
+  const contextLocked = state.updatingContext || state.refreshing || state.submitting;
+  el("mode").disabled = !context || contextLocked;
+  el("model").disabled = true; // The only registered profile is explicitly displayed.
+  el("resource").disabled = !context || context.mode !== "live" || contextLocked;
+  el("identify").disabled = !available("identify");
+  el("supported").disabled = !context;
+  el("read").disabled = !available(selected()?.command);
+  el("refresh").disabled = contextLocked || state.polling;
+  el("clear").disabled = !context || contextLocked || state.polling;
+}
+function renderContext(resetResource = true) {
+  if (!state.context) {
+    el("mode").value = "";
+    el("resource").value = "";
+    el("model-label").dataset.i18n = "model";
+    text("model-label", t("model"));
+    el("model").value = "";
+    text("detected", "—");
+    text("device-status", t("contextUnavailable"));
+    syncControls();
+    return;
+  }
+  const context = state.context;
+  el("mode").value = context.mode;
+  if (resetResource) el("resource").value = context.resource ?? "";
+  const label = context.mode === "live" ? "expected" : "planning";
+  el("model-label").dataset.i18n = label;
+  text("model-label", t(label));
+  el("model").value = context.mode === "live" ? context.expected_model_id : context.planning_model_id;
+  text("detected", "—");
+  text("device-status", t(context.mode === "live" ? "liveDenied" : "offlineReady"));
+  syncControls();
+}
+function navButton(item, selectedId, action) {
+  const button = make("button", localized(item));
+  button.type = "button";
+  button.setAttribute("aria-current", String(item.id === selectedId));
+  button.addEventListener("click", action);
+  return button;
+}
+function renderCatalog() {
+  el("categories").replaceChildren(...state.groups.map(group => navButton(group, state.category, () => {
+    state.category = group.id; state.workspace = group.workspaces[0].id; renderCatalog();
+  })));
+  const group = state.groups.find(g => g.id === state.category);
+  el("workspaces").replaceChildren(...(group?.workspaces ?? []).map(workspace => navButton(workspace, state.workspace, () => {
+    state.workspace = workspace.id; renderCatalog();
+  })));
+  renderWorkspace();
+}
+function renderWorkspace() {
+  const workspace = selected();
+  if (!workspace) return;
+  text("workspace-title", localized(workspace));
+  el("read").hidden = !workspace.implemented;
+  if (!state.context) {
+    text("workspace-reason", t(workspace.implemented ? "contextUnavailable" : "notImplemented"));
+    text("workspace-message", t("noResult"));
+    el("result-fields").replaceChildren();
+    text("workspace-error", "");
+    syncControls();
+    return;
+  }
+  const reason = !workspace.implemented ? "notImplemented" : state.context.mode === "live" ? "liveDenied" : state.busy ? "busy" : "offlineReady";
+  const extra = workspace.id === "system-information" ? "partialSystem" : workspace.id === "input-control" ? "partialInput" : null;
+  text("workspace-reason", [t(reason), extra && t(extra)].filter(Boolean).join(" "));
+  const entry = state.results.get(resultKey(state.context.context_generation, workspace.command)) || {};
+  const result = entry.success?.result;
+  text("workspace-message", result ? t(entry.success.context.mode === "dry-run" ? "plan" : "simulated") : t("noResult"));
+  el("result-fields").replaceChildren();
+  if (result) {
+    for (const [key, value] of Object.entries(result)) {
+      el("result-fields").append(make("dt", t(key)), make("dd", typeof value === "string" ? value : JSON.stringify(value, null, 2)));
+    }
+  }
+  text("workspace-error", entry.error ? `${t("failed")}: ${entry.error.error?.code ?? ""} — ${entry.error.error?.message ?? ""}` : "");
+  syncControls();
+}
+function renderHistory() {
+  const rows = state.history.map(job => {
+    const row = document.createElement("tr");
+    const end = job.finished_at && job.started_at ? (Date.parse(job.finished_at) - Date.parse(job.started_at)) / 1000 : null;
+    const contextLabel = [job.context.resource ?? job.context.planning_model_id,
+      `${t("generation")} ${job.context.context_generation}`].filter(Boolean).join(" · ");
+    for (const value of [job.command, job.context.mode, contextLabel, t(job.status), new Date(job.created_at).toLocaleString(), end === null ? "—" : `${end.toFixed(3)} s`]) row.append(make("td", value));
+    const cell = make("td", "");
+    const button = make("button", t("detail"));
+    button.className = "secondary";
+    button.addEventListener("click", () => selectDetail(job.job_id));
+    cell.append(button); row.append(cell); return row;
+  });
+  el("history-rows").replaceChildren(...rows);
+  el("history-empty").hidden = rows.length !== 0;
+}
+function renderDetail() {
+  text("raw-result", state.detail ? JSON.stringify(state.detail, null, 2) : "");
+  el("copy").disabled = !state.detail;
+  el("detail-empty").hidden = !!state.detail;
+  if (!state.detail) text("detail-empty", t("noResult"));
+}
+function invalidateDetail() {
+  // A refresh may discover a newer state or a removed job. Do not expose the
+  // previous JSON as current while synchronization is pending or has failed.
+  ++state.detailRequest;
+  state.detail = null;
+  renderDetail();
+}
+async function loadDetail(id) {
+  invalidateDetail();
+  const sequence = state.detailRequest;
+  try {
+    const job = await request(`/api/jobs/${encodeURIComponent(id)}`);
+    if (state.detailId === id && state.detailRequest === sequence) {
+      state.detail = job;
+      renderDetail();
+    }
+  } catch (err) {
+    if (state.detailId !== id || state.detailRequest !== sequence) return;
+    if (err.status === 404) {
+      state.detail = state.detailId = null;
+      renderDetail();
+      notify("missingDetail", err.message);
+    } else {
+      notify("requestError", err.message);
+    }
+  }
+}
+async function selectDetail(id) {
+  state.detailId = id;
+  el("detail-panel").open = true;
+  await loadDetail(id);
+}
+function updateJob(job) {
+  const { result, error, ...summary } = job;
+  // Enforce the local bound even if the following server history GET fails.
+  state.history = retainHistory([summary, ...state.history.filter(item => item.job_id !== job.job_id)]);
+  state.busy = active(job);
+  recordResult(state, job);
+  if (state.detailId && !state.history.some(item => item.job_id === state.detailId)) {
+    state.detailId = null;
+    invalidateDetail();
+  } else if (state.detailId === job.job_id) {
+    ++state.detailRequest; // A late detail GET must not overwrite a newer poll result.
+    state.detail = job;
+    renderDetail();
+  }
+  renderHistory(); renderWorkspace();
+}
+async function followJob(jobId, recovery = null) {
+  if (state.polling) return;
+  state.polling = true; syncControls();
+  let terminal = false;
+  try {
+    await pollJob(jobId, updateJob);
+    terminal = true;
+    // Status updates are independent of view recovery. Only reconcile the final
+    // history snapshot after that recovery settles, to avoid competing snapshots.
+    if (recovery) await recovery;
+    await reloadHistory(false);
+  } catch (err) {
+    if (!terminal && state.detailId === jobId && active(state.detail ?? { status: "running" })) invalidateDetail();
+    notify(terminal ? "historySyncError" : "pollingError", err.message);
+  }
+  finally { state.polling = false; syncControls(); }
+}
+async function reloadHistory(resume = true) {
+  if (state.detailId) invalidateDetail();
+  const history = await request("/api/jobs");
+  state.history = history;
+  const ids = new Set(history.map(item => item.job_id));
+  pruneResults(state, ids);
+  if (state.detailId) {
+    // Also discard a detail request started before this history snapshot.
+    if (!ids.has(state.detailId)) state.detailId = null;
+    invalidateDetail();
+  }
+  const job = history.find(active);
+  state.busy = !!job;
+  renderHistory(); renderWorkspace();
+  // Track active work even while historical results or detail are unavailable.
+  const recovery = recoverHistoryViews(history, resume);
+  if (resume && job && !state.polling) void followJob(job.job_id, recovery);
+  await recovery;
+}
+async function recoverHistoryViews(history, resume) {
+  // Recover current context's recent results after browser reload or interrupted polling.
+  if (resume && state.context) {
+    const generation = state.context.context_generation;
+    const found = new Set();
+    for (const summary of history) {
+      if (summary.context.context_generation !== generation || active(summary)) continue;
+      const key = `${summary.command}:${summary.status}`;
+      if (found.has(key)) continue;
+      found.add(key);
+      let result;
+      try { result = await request(`/api/jobs/${encodeURIComponent(summary.job_id)}`); }
+      catch (err) {
+        if (err.status !== 404) notify("requestError", err.message);
+        continue;
+      }
+      if (state.context?.context_generation !== generation) return;
+      // Active polling can evict this historical job while its GET is pending.
+      if (!state.history.some(item => item.job_id === summary.job_id)) continue;
+      const entry = state.results.get(resultKey(generation, summary.command)) || {};
+      const slot = result.status === "completed" ? "success" : "error";
+      if (!entry[slot] || entry[slot].finished_at <= result.finished_at) entry[slot] = result;
+      state.results.set(resultKey(generation, summary.command), entry);
+    }
+    for (const entry of state.results.values()) {
+      if (entry.success && entry.error && entry.success.finished_at >= entry.error.finished_at) delete entry.error;
+    }
+    renderWorkspace();
+  }
+  if (state.detailId) await loadDetail(state.detailId);
+}
+async function submit(command) {
+  if (!available(command)) return;
+  state.submitting = true; state.busy = true; syncControls(); notify(null);
+  const context = state.context;
+  try {
+    const job = await request("/api/jobs", "POST", { command, parameters: {}, runtime: {
+      mode: context.mode, backend: context.backend, planning_model_id: context.planning_model_id,
+      context_generation: context.context_generation,
+    }});
+    state.submitting = false;
+    await followJob(job.job_id);
+  } catch (err) {
+    state.busy = false;
+    notify("requestError", err.message);
+    try { await reloadHistory(); } catch (_) { state.busy = true; }
+  } finally { state.submitting = false; syncControls(); }
+}
+async function changeContext() {
+  if (!state.context || state.updatingContext || state.refreshing || state.submitting) return;
+  const mode = el("mode").value;
+  const payload = { context_generation: state.context.context_generation, mode };
+  if (mode === "live") {
+    payload.resource = el("resource").value.trim() || null;
+    payload.expected_model_id = state.context.expected_model_id;
+  } else payload.planning_model_id = state.context.planning_model_id;
+  state.updatingContext = true; syncControls();
+  try { state.context = await request("/api/context", "POST", payload); notify(null); }
+  catch (err) { notify("requestError", err.message); try { state.context = await request("/api/context"); } catch (_) { state.context = null; } }
+  finally { state.updatingContext = false; renderContext(); renderWorkspace(); syncControls(); }
+}
+function renderSupported() {
+  el("supported-content").replaceChildren(...state.supported.map(model => make("p", `${model.canonical_model} (${model.model_id}) — ${t("liveDenied")}`)));
+}
+function renderAll() { renderContext(false); renderCatalog(); renderHistory(); renderDetail(); renderSupported(); renderNotice(); }
+function getSetting(key, fallback) { try { return localStorage.getItem(key) ?? fallback; } catch (_) { return fallback; } }
+function setSetting(key, value) { try { localStorage.setItem(key, value); } catch (_) {} }
+function theme(value) { document.documentElement.dataset.theme = ["system", "light", "dark"].includes(value) ? value : "system"; }
+el("locale").value = getSetting("eload-locale", "en") === "zh-TW" ? "zh-TW" : "en";
+el("theme").value = getSetting("eload-theme", "system");
+if (!el("theme").value) el("theme").value = "system";
+setLocale(el("locale").value); theme(el("theme").value);
+el("locale").addEventListener("change", () => { setLocale(el("locale").value); setSetting("eload-locale", el("locale").value); renderAll(); });
+el("theme").addEventListener("change", () => { theme(el("theme").value); setSetting("eload-theme", el("theme").value); });
+el("mode").addEventListener("change", changeContext);
+el("resource").addEventListener("change", changeContext);
+el("read").addEventListener("click", () => submit(selected()?.command));
+el("identify").addEventListener("click", () => submit("identify"));
+el("supported").addEventListener("click", () => el("supported-dialog").showModal());
+document.querySelector('a[href="#help"]').addEventListener("click", () => { el("help").open = true; });
+el("refresh").addEventListener("click", async () => {
+  if (state.refreshing || state.updatingContext || state.submitting || state.polling) return;
+  // A failed initial metadata request leaves no catalog to synchronize.
+  // Retry the complete bootstrap rather than just context and history.
+  if (!state.groups.length) { await initialize(); return; }
+  state.refreshing = true; syncControls(); notify(null);
+  if (state.detailId) invalidateDetail();
+  try {
+    try { state.context = await request("/api/context"); }
+    catch (err) {
+      state.context = null;
+      renderContext(); renderWorkspace();
+      throw err;
+    }
+    renderContext();
+    renderWorkspace(); // Context isolation must not depend on a successful history GET.
+    await reloadHistory();
+  }
+  catch (err) { notify("requestError", err.message); }
+  finally { state.refreshing = false; syncControls(); }
+});
+el("clear").addEventListener("click", async () => {
+  if (!state.context || state.refreshing || state.updatingContext || state.submitting || state.polling) return;
+  state.refreshing = true; syncControls();
+  if (state.detailId) invalidateDetail();
+  try {
+    await request("/api/jobs/completed", "DELETE");
+    // The deletion succeeded even if the follow-up GET fails. Remove locally
+    // known finished jobs; the next history snapshot reconciles active jobs.
+    state.history = state.history.filter(active);
+    const ids = new Set(state.history.map(job => job.job_id));
+    pruneResults(state, ids);
+    if (state.detailId && !ids.has(state.detailId)) state.detailId = null;
+    invalidateDetail();
+    renderHistory(); renderWorkspace();
+    await reloadHistory();
+  }
+  catch (err) { notify("requestError", err.message); }
+  finally { state.refreshing = false; syncControls(); }
+});
+el("copy").addEventListener("click", async () => {
+  if (!state.detail) return;
+  try { await navigator.clipboard.writeText(JSON.stringify(state.detail, null, 2)); notify("copied"); }
+  catch (_) { notify("copyFailed"); }
+});
+async function initialize() {
+  state.refreshing = true; syncControls(); notify(null);
+  try {
+    const [health, groups, models, supported, context] = await Promise.all([
+      request("/api/health"), request("/api/commands"), request("/api/models"), request("/api/supported-devices"), request("/api/context"),
+    ]);
+    state.groups = groups; state.models = models; state.supported = supported; state.context = context;
+    state.category = groups[0].id; state.workspace = groups[0].workspaces[0].id;
+    el("model").replaceChildren(...models.map(model => { const option = make("option", model.canonical_model); option.value = model.model_id; return option; }));
+    text("version", `v${health.version}`); renderContext(); renderAll(); await reloadHistory();
+  } catch (err) { state.context = null; renderContext(); renderWorkspace(); notify("requestError", err.message); }
+  finally { state.refreshing = false; syncControls(); }
+}
+void initialize();

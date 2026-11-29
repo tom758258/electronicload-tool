@@ -12,8 +12,10 @@ simulation, and the load-facing behavior of workflows. CLI and the bundled
 Common v3 Worker are adapters in `electronicload_tool_cli`. They use Core
 rather than implementing parallel model-specific rules. CLI owns argument
 parsing and presentation; the Worker owns its protocol, job admission,
-status and lifecycle. Core must not import CLI or WebUI. WebUI and Desktop
-are not implemented.
+status and lifecycle. The local WebUI is an independent adapter in
+`electronicload_tool_webui`; it owns browser presentation, HTTP requests and
+job management. CLI and WebUI must not import each other. Core must not import
+CLI or WebUI. WebUI is limited to offline operations; Desktop is not implemented.
 
 See [Supported Models](supported-models.md) for the precise support matrix.
 Installation and build instructions belong to the [project README](../../README.md#install).
@@ -46,7 +48,7 @@ Physical identity comes from the actual `*IDN?` response, not a requested
 planning model. Core checks the complete manufacturer and model fields.
 The canonical model token, detected values, aliases and stable ID remain
 distinct. An unknown or mismatched identity is rejected before load control.
-CLI and Worker consume Core results; they do not choose an alternative driver
+CLI, Worker and WebUI consume Core results; they do not choose an alternative driver
 to bypass identity or support checks.
 
 ## Multi-Model Architecture
@@ -129,7 +131,8 @@ operator safety procedure rather than blind retries.
 
 Simulation uses deterministic instrument settings and measurement values,
 not a circuit model or physical timing calibration. Standalone CLI
-simulations start fresh; a simulated Worker retains state across jobs.
+simulations start fresh; a simulated Worker and the WebUI each retain their own
+simulator state across jobs for the lifetime of their respective process.
 Dry-run validates inputs and previews operations without physical VISA
 access or simulator mutation. Neither mode grants LIVE authorization.
 
@@ -141,7 +144,7 @@ the operation entry points in `readonly`, `control`, `readback`,
 `protection`, `trace`, `sequence` and `workflows`, discovery in
 `discovery`, and the separately scoped contributor dispatchers. These
 modules also provide validation and simulator helpers. The public
-integration contracts are documented for CLI and Worker; importability alone
+integration contracts are documented for CLI, Worker and WebUI; importability alone
 does not establish a stable external Python API or LIVE permission.
 
 ## Validation
@@ -159,6 +162,8 @@ No documentation change itself authorizes hardware operation.
 - [Project README](../../README.md)
 - [Supported Models](supported-models.md)
 - [CLI README](../cli/README.md)
+- [WebUI README](../webui/README.md)
+- [WebUI HTTP Contract](../contracts/electronicload-webui-api-contract.md)
 - [Electronic Load Worker Contract](../contracts/electronicload-worker-contract.md)
 - [Electronic Load CLI JSON / JSONL Contract](../contracts/electronicload-cli-jsonl-contract.md)
 - [Testing Guidelines](../testing-guidelines.md)

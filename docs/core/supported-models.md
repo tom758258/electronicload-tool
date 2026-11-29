@@ -106,7 +106,8 @@ LIST, Trigger, Protection, TRACE, Software Sequence and basic workflows do
 not gain Product or Worker LIVE from offline or contributor support. Native
 CV/CR/CW LIST and native OCP/OPP/Battery tests are outside the implemented
 LIST interface. Powered MANUAL Contributor Trigger remains blocked.
-WebUI and Desktop are not implemented.
+WebUI permits only Identify, Input State and Measurement in Simulate and Dry-run;
+all WebUI LIVE operations, including discovery, are refused. Desktop is not implemented.
 
 <a id="current-implementation"></a>
 <a id="multi-model-architecture"></a>

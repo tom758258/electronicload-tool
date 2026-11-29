@@ -1,0 +1,194 @@
+"""Single foreground job, immutable admission snapshot and bounded results."""
+
+from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor
+from copy import deepcopy
+from datetime import datetime, timezone
+import json
+from threading import Condition
+from time import monotonic
+from uuid import uuid4
+
+from electronicload_tool_core.errors import LoadError
+from electronicload_tool_core.identity import MODEL_ID
+from electronicload_tool_core.simulator import ControlSimulator
+
+from . import commands
+
+HISTORY_LIMIT = 100
+
+
+class RequestError(Exception):
+    def __init__(self, status: int, code: str, message: str):
+        super().__init__(message)
+        self.status = status
+        self.code = code
+
+
+def invalid(message):
+    return RequestError(400, "invalid_request", message)
+
+
+def exact_fields(value, required, optional=()):
+    if not isinstance(value, dict) or not set(required) <= set(value):
+        raise invalid("Missing required object fields.")
+    if set(value) - set(required) - set(optional):
+        raise invalid("Unknown or inapplicable object fields.")
+
+
+def timestamp():
+    return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+class JobManager:
+    def __init__(self):
+        self._cv = Condition()
+        self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="eload-webui")
+        self._simulator = ControlSimulator()
+        self._jobs = OrderedDict()
+        self._active = None
+        self._closing = False
+        self._context = {
+            "mode": "live", "resource": None, "backend": "system",
+            "expected_model_id": MODEL_ID, "detected_model_id": None,
+            "planning_model_id": MODEL_ID, "context_generation": 0,
+            "hardware_writes": "locked",
+        }
+
+    def context(self):
+        with self._cv:
+            return deepcopy(self._context)
+
+    def update_context(self, payload):
+        exact_fields(payload, ("context_generation", "mode"), ("resource", "planning_model_id",
+                                                                "expected_model_id"))
+        mode = payload["mode"]
+        if not isinstance(mode, str) or mode not in commands.MODES:
+            raise invalid("Invalid execution mode.")
+        resource = payload.get("resource")
+        if resource is not None and (mode != "live" or not isinstance(resource, str)
+                                     or not resource.strip() or len(resource) > 512):
+            raise invalid("Resource is allowed only in Live mode.")
+        if resource is not None:
+            try:
+                resource.encode("utf-8")
+            except UnicodeEncodeError as exc:
+                raise invalid("Resource must contain valid Unicode text.") from exc
+        for field in ("planning_model_id", "expected_model_id"):
+            if field in payload and payload[field] != MODEL_ID:
+                raise invalid("Model is not registered.")
+        if (mode == "live" and "planning_model_id" in payload
+                or mode != "live" and "expected_model_id" in payload):
+            raise invalid("Model field is not applicable to this mode.")
+        with self._cv:
+            self._check_generation(payload["context_generation"])
+            if self._closing:
+                raise RequestError(503, "shutting_down", "Server is stopping.")
+            normalized_resource = resource.strip() if resource is not None else None
+            if mode != self._context["mode"] or normalized_resource != self._context["resource"]:
+                self._context.update(mode=mode, resource=normalized_resource,
+                                     detected_model_id=None, hardware_writes="locked",
+                                     context_generation=self._context["context_generation"] + 1)
+            return deepcopy(self._context)
+
+    def _check_generation(self, generation):
+        if type(generation) is not int:
+            raise invalid("Context generation must be an integer.")
+        if generation != self._context["context_generation"]:
+            raise RequestError(409, "stale_context", "Device context changed; refresh first.")
+
+    def submit(self, payload):
+        exact_fields(payload, ("command", "runtime", "parameters"))
+        command, runtime, parameters = (payload[k] for k in ("command", "runtime", "parameters"))
+        if not isinstance(command, str) or command not in commands.COMMANDS:
+            raise invalid("Command is not implemented in this WebUI.")
+        if not isinstance(parameters, dict) or parameters:
+            raise invalid("This command requires an empty parameters object.")
+        exact_fields(runtime, ("mode", "backend", "context_generation"),
+                     ("resource", "expected_model_id", "planning_model_id"))
+        mode = runtime["mode"]
+        if not isinstance(mode, str) or mode not in commands.MODES or runtime["backend"] != "system":
+            raise invalid("Invalid execution mode or backend.")
+        if mode == "live":
+            raise RequestError(403, "live_not_authorized", "WebUI LIVE is not authorized.")
+        if ("resource" in runtime or "expected_model_id" in runtime
+                or runtime.get("planning_model_id") != MODEL_ID):
+            raise invalid("Offline requests require the registered planning model only.")
+        with self._cv:
+            self._check_generation(runtime["context_generation"])
+            if mode != self._context["mode"]:
+                raise RequestError(409, "stale_context", "Execution mode changed; refresh first.")
+            if self._closing:
+                raise RequestError(503, "shutting_down", "Server is stopping.")
+            if self._active is not None:
+                raise RequestError(409, "busy", "A foreground job is already active.")
+            job_id = uuid4().hex
+            job = {"job_id": job_id, "command": command, "context": deepcopy(self._context),
+                   "status": "queued", "created_at": timestamp(), "started_at": None,
+                   "finished_at": None, "result": None, "error": None}
+            self._jobs[job_id] = job
+            self._active = job_id
+            try:
+                self._executor.submit(self._run, job_id)
+            except RuntimeError as exc:
+                self._jobs.pop(job_id)
+                self._active = None
+                raise RequestError(503, "unavailable", "Executor is unavailable.") from exc
+            return {"ok": True, "job_id": job_id, "status": job["status"],
+                    "status_url": f"/api/jobs/{job_id}"}
+
+    def _run(self, job_id):
+        with self._cv:
+            job = self._jobs[job_id]
+            job.update(status="running", started_at=timestamp())
+        result = error = None
+        status = "failed"
+        try:
+            result = commands.execute(job["command"], job["context"], self._simulator)
+            json.dumps(result, allow_nan=False)
+            status = "completed"
+        except LoadError as exc:
+            error = exc.as_dict()
+            try:
+                json.dumps(error, allow_nan=False)
+            except (ValueError, TypeError):
+                error = {"code": exc.code, "message": "Core error details cannot be serialized."}
+            result = None
+        except Exception:
+            result = None
+            error = {"code": "execution_failed", "message": "Command execution failed."}
+        finally:
+            with self._cv:
+                job.update(status=status, result=result, error=error, finished_at=timestamp())
+                self._active = None
+                while len(self._jobs) > HISTORY_LIMIT:
+                    self._jobs.popitem(last=False)
+                self._cv.notify_all()
+
+    def get(self, job_id):
+        with self._cv:
+            if job_id not in self._jobs:
+                raise RequestError(404, "job_not_found", "Job is not available.")
+            return deepcopy(self._jobs[job_id])
+
+    def history(self):
+        with self._cv:
+            return [{k: deepcopy(v) for k, v in job.items() if k not in {"result", "error"}}
+                    for job in reversed(self._jobs.values())]
+
+    def clear(self):
+        with self._cv:
+            self._jobs = OrderedDict((key, job) for key, job in self._jobs.items()
+                                     if key == self._active)
+
+    def shutdown(self, timeout=10.0):
+        deadline = monotonic() + timeout
+        with self._cv:
+            self._closing = True
+            while self._active is not None:
+                remaining = deadline - monotonic()
+                if remaining <= 0:
+                    return False
+                self._cv.wait(remaining)
+        self._executor.shutdown(wait=True)
+        return True

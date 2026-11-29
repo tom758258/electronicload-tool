@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en" data-theme="system">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="webui-session" content="__SESSION__">
+  <title>Electronic Load Tool</title>
+  <link rel="stylesheet" href="/static/styles.css?v=__ASSET_VERSION__">
+  <script type="module" src="/static/app.js?v=__ASSET_VERSION__"></script>
+</head>
+<body>
+<header class="header">
+  <h1>Electronic Load Tool <span id="version"></span></h1>
+  <div class="actions">
+    <label><span data-i18n="language">Language</span> <select id="locale"><option value="en">English</option><option value="zh-TW">繁體中文</option></select></label>
+    <label><span data-i18n="theme">Theme</span> <select id="theme"><option value="system" data-i18n="system">System</option><option value="light" data-i18n="light">Light</option><option value="dark" data-i18n="dark">Dark</option></select></label>
+    <a class="secondary button" href="#help" data-i18n="help">Help</a>
+  </div>
+</header>
+<main>
+  <div id="notice" class="notice" role="status" aria-live="polite" hidden></div>
+  <details open class="panel" id="device-panel">
+    <summary data-i18n="device">Device / Resource</summary>
+    <div class="panel-body device-grid">
+      <label><span data-i18n="mode">Execution Mode</span><select id="mode" disabled><option value="live">Live</option><option value="simulate">Simulate</option><option value="dry-run">Dry-run</option><option value="" disabled hidden data-i18n="unknown">Unknown</option></select></label>
+      <label><span id="model-label" data-i18n="expected">Expected Model</span><select id="model" disabled></select></label>
+      <label><span data-i18n="resource">VISA Resource</span><input id="resource" disabled autocomplete="off" placeholder="—"></label>
+      <div><span data-i18n="backend">Backend</span><div class="value">System VISA</div></div>
+      <div><span data-i18n="detected">Detected Model</span><div class="value" id="detected">—</div></div>
+      <div><span data-i18n="writes">Hardware Writes</span><div class="value locked" data-i18n="locked">Locked</div></div>
+      <div class="actions span-all">
+        <button class="secondary" disabled data-i18n="scan">Scan Device</button>
+        <button class="secondary" disabled id="identify" data-i18n="identify">Identify</button>
+        <button class="secondary" disabled id="supported" data-i18n="supported">Supported Devices</button>
+        <span id="device-status" class="muted"></span>
+      </div>
+    </div>
+  </details>
+  <details open class="panel">
+    <summary data-i18n="liveData">Live Data</summary>
+    <div class="panel-body"><div class="metrics">
+      <div class="metric"><span data-i18n="voltage">Voltage</span><strong>— <small>V</small></strong></div>
+      <div class="metric"><span data-i18n="current">Current</span><strong>— <small>A</small></strong></div>
+      <div class="metric"><span data-i18n="power">Power</span><strong>— <small>W</small></strong></div>
+      <div class="metric"><span data-i18n="input">Input State</span><strong data-i18n="unknown">Unknown</strong></div>
+    </div><p class="muted" data-i18n="monitorUnavailable">Live Monitor is not available.</p></div>
+  </details>
+  <details open class="panel">
+    <summary data-i18n="basic">Basic Commands</summary>
+    <div class="panel-body metrics"><div class="metric"><strong data-i18n="fixed">Fixed Mode</strong><span data-i18n="unavailable">Not available</span></div><div class="metric"><strong data-i18n="inputControl">Input Control</strong><span data-i18n="unavailable">Not available</span></div></div>
+  </details>
+  <details open class="panel">
+    <summary data-i18n="workbench">Command Workbench</summary>
+    <div class="workbench">
+      <nav id="categories" aria-label="Categories"></nav>
+      <nav id="workspaces" aria-label="Workspaces"></nav>
+      <section class="workspace">
+        <div class="workspace-head"><div><h2 id="workspace-title">System Information</h2><p id="workspace-reason" class="muted"></p></div><button id="read" class="secondary" disabled data-i18n="read">Read</button></div>
+        <div class="workspace-result"><h3 data-i18n="workspaceResult">Workspace Result</h3><p id="workspace-message" class="muted"></p><dl id="result-fields"></dl><p id="workspace-error" class="error" role="status"></p></div>
+      </section>
+    </div>
+  </details>
+  <details open class="panel">
+    <summary data-i18n="history">Job History</summary>
+    <div class="panel-body"><div class="actions"><button id="refresh" class="secondary" disabled data-i18n="refresh">Refresh</button><button id="clear" class="secondary" disabled data-i18n="clear">Clear History</button></div>
+      <div class="table-scroll"><table><thead><tr><th data-i18n="command">Command</th><th data-i18n="mode">Execution Mode</th><th data-i18n="context">Device Context</th><th data-i18n="status">Status</th><th data-i18n="created">Created</th><th data-i18n="duration">Duration</th><th data-i18n="detail">Detail</th></tr></thead><tbody id="history-rows"></tbody></table></div>
+      <p id="history-empty" class="muted" data-i18n="noJobs">No jobs submitted.</p>
+    </div>
+  </details>
+  <details class="panel" id="detail-panel">
+    <summary data-i18n="detail">Result Detail</summary>
+    <div class="panel-body"><button id="copy" disabled class="secondary" data-i18n="copy">Copy JSON</button><pre id="raw-result"></pre><p id="detail-empty" class="muted" data-i18n="noResult">No result available.</p></div>
+  </details>
+  <details class="panel" id="help">
+    <summary data-i18n="help">Help</summary>
+    <div class="panel-body"><p data-i18n="helpText">Choose Simulate or Dry-run, then select a supported workspace and press Read. Simulate displays simulated data; Dry-run displays a command plan. Live access and load control are unavailable. Closing this tab does not stop the server.</p></div>
+  </details>
+  <dialog id="supported-dialog"><h2 data-i18n="supported">Supported Devices</h2><div id="supported-content"></div><form method="dialog"><button class="secondary" data-i18n="close">Close</button></form></dialog>
+</main>
+</body>
+</html>

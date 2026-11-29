@@ -10,17 +10,33 @@ owning layer. Permanent tests cover CLI help/version, read-only Core policy,
 identity, query parsing, session cleanup, and CLI output/exit integration.
 Default tests replace VISA with a recording fake; an autouse fixture blocks
 accidental creation of a real resource manager. Add focused tests for implemented
-fixed-CC/Input switching, offline CV/CR/CW/Transient/LIST CC, and Common v3 Worker behavior. Do not add tests for
-unimplemented WebUI or unsupported modes.
+fixed-CC/Input switching, offline CV/CR/CW/Transient/LIST CC, Common v3 Worker
+behavior and implemented WebUI contracts. Do not add tests for unsupported modes.
 
 Avoid tests tied to private helpers, source text, exact help prose, or document
 formatting. Packaging and installation are checked with actual build artifacts;
 do not duplicate those checks in a second permanent test suite.
 
+## WebUI focused checks
+
+Run `python -m pytest -q tests/webui` from the repository root using the locked
+all-extras environment. Verify admission, context, result retention, local
+session/Origin/Host restrictions, LIVE refusal before Core or VISA access and
+owned-server shutdown. Use the existing no-hardware fixture. Check modified
+JavaScript modules with `node --input-type=module --check` on standard input.
+Run the workbench interaction checks with
+`node tests/webui/test_frontend.mjs`.
+These checks exercise deferred HTTP replies without a graphical browser.
+For packaging changes, install the actual wheel and sdist into isolated
+environments with the WebUI extra and run `tests/webui/installed_smoke.py`
+from outside the source checkout. Preserve the separate CLI-only smoke.
+Check the native launcher and browser interaction in a suitable GUI environment;
+report blocked or skipped checks rather than claiming they ran.
+
 ## CI test boundaries
 
 CI uses the same Linux/Windows Python-version names as the other Tool projects.
-Linux Python 3.13 runs the complete no-hardware Core, CLI, Worker and Fake VISA
+Linux Python 3.13 runs the complete no-hardware Core, CLI, Worker, WebUI and Fake VISA
 suite, excluding the PowerShell script tests. Linux Python 3.10–3.12 and
 Windows Python 3.10, 3.12 and 3.13 run the same selected compatibility and
 critical safety contracts, including Windows-relevant subprocess, HTTP/JSONL,
