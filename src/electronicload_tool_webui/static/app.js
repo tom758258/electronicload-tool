@@ -108,8 +108,16 @@ function renderDetail() {
   el("detail-empty").hidden = !!state.detail;
   if (!state.detail) text("detail-empty", t("noResult"));
 }
+function invalidateDetail() {
+  // A refresh may discover a newer state or a removed job. Do not expose the
+  // previous JSON as current while synchronization is pending or has failed.
+  ++state.detailRequest;
+  state.detail = null;
+  renderDetail();
+}
 async function loadDetail(id) {
-  const sequence = ++state.detailRequest;
+  invalidateDetail();
+  const sequence = state.detailRequest;
   try {
     const job = await request(`/api/jobs/${encodeURIComponent(id)}`);
     if (state.detailId === id && state.detailRequest === sequence) {
@@ -129,9 +137,7 @@ async function loadDetail(id) {
 }
 async function selectDetail(id) {
   state.detailId = id;
-  state.detail = null;
   el("detail-panel").open = true;
-  renderDetail();
   await loadDetail(id);
 }
 function updateJob(job) {
@@ -152,18 +158,22 @@ async function followJob(jobId) {
   try {
     await pollJob(jobId, updateJob);
     await reloadHistory(false);
-  } catch (err) { notify("pollingError", err.message); }
+  } catch (err) {
+    if (state.detailId === jobId && active(state.detail ?? { status: "running" })) invalidateDetail();
+    notify("pollingError", err.message);
+  }
   finally { state.polling = false; syncControls(); }
 }
 async function reloadHistory(resume = true) {
+  if (state.detailId) invalidateDetail();
   const history = await request("/api/jobs");
   state.history = history;
   const ids = new Set(history.map(item => item.job_id));
   pruneResults(state, ids);
-  if (state.detailId && !ids.has(state.detailId)) {
-    ++state.detailRequest;
-    state.detail = state.detailId = null;
-    renderDetail();
+  if (state.detailId) {
+    // Also discard a detail request started before this history snapshot.
+    if (!ids.has(state.detailId)) state.detailId = null;
+    invalidateDetail();
   }
   const job = history.find(active);
   state.busy = !!job;
@@ -246,18 +256,37 @@ document.querySelector('a[href="#help"]').addEventListener("click", () => { el("
 el("refresh").addEventListener("click", async () => {
   if (state.refreshing || state.updatingContext || state.submitting || state.polling) return;
   state.refreshing = true; syncControls(); notify(null);
-  try { state.context = await request("/api/context"); renderContext(); await reloadHistory(); }
+  if (state.detailId) invalidateDetail();
+  try {
+    state.context = await request("/api/context");
+    renderContext();
+    renderWorkspace(); // Context isolation must not depend on a successful history GET.
+    await reloadHistory();
+  }
   catch (err) { notify("requestError", err.message); }
   finally { state.refreshing = false; syncControls(); }
 });
 el("clear").addEventListener("click", async () => {
   if (!state.context || state.refreshing || state.updatingContext || state.submitting || state.polling) return;
   state.refreshing = true; syncControls();
-  try { await request("/api/jobs/completed", "DELETE"); await reloadHistory(); }
+  if (state.detailId) invalidateDetail();
+  try {
+    await request("/api/jobs/completed", "DELETE");
+    // The deletion succeeded even if the follow-up GET fails. Remove locally
+    // known finished jobs; the next history snapshot reconciles active jobs.
+    state.history = state.history.filter(active);
+    const ids = new Set(state.history.map(job => job.job_id));
+    pruneResults(state, ids);
+    if (state.detailId && !ids.has(state.detailId)) state.detailId = null;
+    invalidateDetail();
+    renderHistory(); renderWorkspace();
+    await reloadHistory();
+  }
   catch (err) { notify("requestError", err.message); }
   finally { state.refreshing = false; syncControls(); }
 });
 el("copy").addEventListener("click", async () => {
+  if (!state.detail) return;
   try { await navigator.clipboard.writeText(JSON.stringify(state.detail, null, 2)); notify("copied"); }
   catch (_) { notify("copyFailed"); }
 });

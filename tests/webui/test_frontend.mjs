@@ -47,6 +47,8 @@ async function verify(tempDir) {
     created_at: "2026-01-01T00:00:00Z", started_at: "2026-01-01T00:00:00Z",
     finished_at: null, result: null, error: null };
   let failPoll = true, deferContext = false, releaseContext, mutations = 0, submissions = 0;
+  let failHistory = false, deferDetailFailure = false, releaseDetailFailure, completedGets = 0;
+  let missingDetail = false;
   const response = data => ({ ok: true, status: 200, json: async () => JSON.parse(JSON.stringify(data)) });
   globalThis.fetch = async (path, options) => {
     if (path === "/api/health") return response({ version: "0.1.0" });
@@ -70,9 +72,19 @@ async function verify(tempDir) {
     }
     if (path === "/api/jobs" && options.method === "POST") { submissions++; assert.fail("Unexpected submission"); }
     if (path === "/api/jobs/completed" && options.method === "DELETE") { job = null; return response({ ok: true }); }
-    if (path === "/api/jobs") return response(job ? [job] : []);
+    if (path === "/api/jobs") {
+      if (failHistory) throw Error("History transport unavailable");
+      return response(job ? [job] : []);
+    }
     if (path === "/api/jobs/A") {
       if (failPoll) { failPoll = false; throw Error("Interrupted polling"); }
+      if (missingDetail) {
+        return { ok: false, status: 404, json: async () => ({ error: { message: "Job is not available." } }) };
+      }
+      if (deferDetailFailure && job.status === "completed" && ++completedGets === 2) {
+        await new Promise(resolve => { releaseDetailFailure = resolve; });
+        throw Error("Detail transport unavailable");
+      }
       return response(job);
     }
     assert.fail(`Unexpected fetch ${path}`);
@@ -85,6 +97,23 @@ async function verify(tempDir) {
   await until(() => !el("copy").disabled);
   assert.equal(JSON.parse(el("raw-result").textContent).status, "running");
   job = { ...job, status: "completed", finished_at: "2026-01-01T00:00:01Z", result: { current_a: 0 } };
+  // History and workspace recovery succeed, but selected detail GET fails.
+  deferDetailFailure = true;
+  const partialDetail = el("refresh").events.click();
+  await until(() => !!releaseDetailFailure);
+  assert.equal(el("history-rows").children[0].children[3].textContent, "Completed");
+  assert.equal(el("result-fields").children[1].textContent, "0");
+  assert.equal(el("copy").disabled, true);
+  assert.equal(el("raw-result").textContent, "");
+  await el("copy").events.click();
+  assert.equal(copied, undefined);
+  releaseDetailFailure();
+  await partialDetail;
+  deferDetailFailure = false;
+  assert.equal(el("copy").disabled, true);
+  assert.equal(el("raw-result").textContent, "");
+  assert.match(el("notice").textContent, /Detail transport unavailable/);
+
   deferContext = true;
   const refresh = el("refresh").events.click();
   await until(() => !!releaseContext);
@@ -99,6 +128,27 @@ async function verify(tempDir) {
   assert.equal(JSON.parse(el("raw-result").textContent).status, "completed");
   await el("copy").events.click();
   assert.equal(JSON.parse(copied).status, "completed");
+  // A second client changed the server context; only the context GET succeeds.
+  context = { ...context, mode: "dry-run", context_generation: 2 };
+  failHistory = true;
+  await el("refresh").events.click();
+  assert.equal(el("mode").value, "dry-run");
+  assert.equal(el("result-fields").children.length, 0);
+  assert.equal(el("workspace-message").textContent, "No result available.");
+  assert.equal(el("workspace-error").textContent, "");
+  assert.equal(el("copy").disabled, true);
+  assert.match(el("notice").textContent, /History transport unavailable/);
+  failHistory = false;
+  await el("refresh").events.click();
+  assert.equal(el("result-fields").children.length, 0);
+  assert.equal(el("read").disabled, false);
+  assert.equal(JSON.parse(el("raw-result").textContent).context.context_generation, 1);
+  await el("copy").events.click();
+  assert.equal(JSON.parse(copied).status, "completed");
+
+  el("mode").value = "simulate";
+  await el("mode").events.change();
+  assert.equal(context.mode, "simulate");
   el("mode").value = "dry-run";
   await el("mode").events.change();
   assert.equal(context.mode, "dry-run");
@@ -111,8 +161,22 @@ async function verify(tempDir) {
   await el("resource").events.change();
   assert.equal(context.resource, "fictional-resource");
   assert.equal(el("read").disabled, true);
+  // A missing detail clears selection; reselecting a retained job still works.
+  missingDetail = true;
+  await el("history-rows").children[0].children.at(-1).children[0].events.click();
+  assert.equal(el("copy").disabled, true);
+  assert.match(el("notice").textContent, /no longer in history/);
+  missingDetail = false;
+  await el("history-rows").children[0].children.at(-1).children[0].events.click();
+  assert.equal(JSON.parse(el("raw-result").textContent).status, "completed");
+  // Clearing succeeds even though the follow-up history query fails.
+  failHistory = true;
   await el("clear").events.click();
   assert.equal(el("copy").disabled, true);
+  assert.equal(el("raw-result").textContent, "");
+  assert.equal(el("history-rows").children.length, 0);
+  failHistory = false;
+  await el("refresh").events.click();
   assert.equal(el("history-rows").children.length, 0);
   assert.equal(submissions, 0);
 }
@@ -128,7 +192,7 @@ try {
   }
   writeFileSync(join(tempDir, "package.json"), '{"type":"module"}');
   await verify(tempDir);
-  console.log("PASS: refresh recovery, context isolation, selected detail, history and Copy JSON.");
+  console.log("PASS: refresh recovery, context isolation, selected detail, history and Copy JSON (including partial failures).");
 } finally {
   rmSync(tempDir, { recursive: true, force: true });
 }
