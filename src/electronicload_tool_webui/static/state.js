@@ -1,0 +1,25 @@
+export function createState() {
+  return { context: null, groups: [], models: [], supported: [], history: [], results: new Map(),
+    category: null, workspace: null, detail: null, detailId: null, busy: false,
+    updatingContext: false, polling: false, submitting: false, refreshing: false, notice: null };
+}
+export function resultKey(generation, command) { return `${generation}:${command}`; }
+export function recordResult(state, job) {
+  if (!["completed", "failed"].includes(job.status)) return;
+  const key = resultKey(job.context.context_generation, job.command);
+  const entry = state.results.get(key) || {};
+  if (job.status === "completed") { entry.success = job; entry.error = null; }
+  else { entry.error = job; }
+  state.results.set(key, entry);
+  // Bound view caches to retained history; no duplicate unbounded result copies.
+  const ids = new Set(state.history.map(item => item.job_id));
+  ids.add(job.job_id);
+  pruneResults(state, ids);
+}
+export function pruneResults(state, ids) {
+  for (const [key, entry] of state.results) {
+    if (entry.success && !ids.has(entry.success.job_id)) delete entry.success;
+    if (entry.error && !ids.has(entry.error.job_id)) delete entry.error;
+    if (!entry.success && !entry.error) state.results.delete(key);
+  }
+}

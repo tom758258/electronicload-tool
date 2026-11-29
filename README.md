@@ -3,7 +3,7 @@
 Electronic Load Tool is an instrument-control and automation tool for electronic
 loads. It provides identification, diagnostics, measurements, load configuration
 and workflows through a shared Core, standalone CLI and bundled Common v3
-Worker. The initial supported model is ITECH IT8812C (`itech-it8812c`).
+Worker, and an offline local WebUI. The initial supported model is ITECH IT8812C (`itech-it8812c`).
 
 Product LIVE is limited to the IT8812C scope listed in
 [Product LIVE Support](docs/core/supported-models.md#product-live-support).
@@ -33,13 +33,14 @@ Simulation and dry-run never grant hardware authorization.
 - `pyproject.toml` defines the single `electronicload-tool` distribution.
 - `src/electronicload_tool_core/` owns Core functionality.
 - `src/electronicload_tool_cli/` owns the CLI entry point and bundled Worker.
+- `src/electronicload_tool_webui/` owns the local WebUI server, launcher and browser assets.
 - `scripts/` contains offline preflight and controlled instrument validation.
 - `tests/` contains hardware-free automated checks.
 - `docs/` contains the CLI reference, Core support policy and integration contracts.
 
 Core owns model limits, identity, support policy, queries, parsing, VISA lifetime,
-and simulation. CLI handles arguments and presentation. Core must not import
-CLI. WebUI is not implemented. The bundled Worker is part of the CLI package and uses the same Core.
+and simulation. CLI and WebUI are independent adapters of Core; neither imports
+the other. The bundled Worker is part of the CLI package and uses the same Core.
 
 Core currently implements one model, ITECH IT8812C. The multi-model design
 applies when a second physical model is selected. See
@@ -53,11 +54,13 @@ applies when a second physical model is selected. See
 | [PyVISA](https://pyvisa.readthedocs.io/) | VISA communication |
 | System VISA (PyVISA `@ivi`) | Required external runtime for authorized USB INSTR LIVE commands and ASRL INSTR contributor validation |
 | [uv](https://docs.astral.sh/uv/) | Locked local development environment |
+| FastAPI / Uvicorn | Optional local WebUI runtime (`webui` extra) |
 | pytest / Ruff / build | Optional development tools declared in `pyproject.toml` |
 
 The single Python distribution and its dependencies are defined in
 [pyproject.toml](pyproject.toml) and [uv.lock](uv.lock).
-There is no implemented WebUI or Desktop component.
+The WebUI supports offline Identify, Input State and Measurement. All WebUI LIVE
+access is blocked. No Desktop component is implemented.
 
 ### VISA Connections and LIVE Support
 
@@ -148,6 +151,8 @@ is implied by a documentation change.
 ## Documentation
 
 - [CLI README — detailed commands and validation](docs/cli/README.md)
+- [WebUI README](docs/webui/README.md) ([繁體中文](docs/webui/README.zh-TW.md))
+- [WebUI HTTP Contract](docs/contracts/electronicload-webui-api-contract.md)
 - [Supported Models and Multi-Model Architecture](docs/core/supported-models.md)
 - [Electronic Load CLI JSON / JSONL Contract](docs/contracts/electronicload-cli-jsonl-contract.md)
 - [Electronic Load Orchestrator Workflows](docs/contracts/electronicload-orchestrator-workflows.md)

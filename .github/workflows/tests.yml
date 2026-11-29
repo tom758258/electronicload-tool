@@ -30,6 +30,13 @@ jobs:
         run: python -c "from pathlib import Path; Path('.tmp_tests').mkdir(exist_ok=True)"
       - name: Run Ruff
         run: uv run --no-sync python -m ruff check src tests
+      - name: Check WebUI JavaScript modules
+        shell: bash
+        run: |
+          set -euo pipefail
+          for file in src/electronicload_tool_webui/static/*.js; do
+            node --input-type=module --check < "$file"
+          done
 
   pytest-linux:
     name: Linux Python ${{ matrix.python-version }}
@@ -52,7 +59,7 @@ jobs:
         run: uv sync --python ${{ matrix.python-version }} --all-extras --locked --link-mode=copy
       - name: Prepare ignored test directory
         run: python -c "from pathlib import Path; Path('.tmp_tests').mkdir(exist_ok=True)"
-      - name: Run primary offline Core, CLI and Worker suite
+      - name: Run primary offline Core, CLI, Worker and WebUI suite
         if: matrix.python-version == '3.13'
         run: uv run --no-sync python -m pytest -q tests --ignore=tests/test_live_validation_script.py
       - name: Run Python compatibility and critical safety contracts
@@ -60,6 +67,7 @@ jobs:
         run: >-
           uv run --no-sync python -m pytest -q -rs
           tests/test_foundation.py
+          tests/webui
           tests/test_readonly_core.py
           tests/test_readonly_cli.py
           tests/test_asrl.py
@@ -144,6 +152,7 @@ jobs:
         run: >-
           uv run --no-sync python -m pytest -q -rs
           tests/test_foundation.py
+          tests/webui
           tests/test_readonly_core.py
           tests/test_readonly_cli.py
           tests/test_asrl.py
@@ -260,6 +269,8 @@ jobs:
               - 'uv.lock'
               - '.github/workflows/tests.yml'
             packaging:
+              - 'src/electronicload_tool_webui/**'
+              - 'tests/webui/installed_smoke.py'
               - 'pyproject.toml'
               - 'uv.lock'
               - 'src/electronicload_tool_cli/cli.py'
@@ -339,3 +350,19 @@ jobs:
           "$GITHUB_WORKSPACE/.tmp_tests/install-venv/bin/electronicload-tool" --help > /dev/null
           "$GITHUB_WORKSPACE/.tmp_tests/install-venv/bin/electronicload-tool" --version
           "$GITHUB_WORKSPACE/.tmp_tests/install-venv/bin/electronicload-tool" manifest --json > /dev/null
+
+      - name: Install actual wheel and sdist with WebUI extra and smoke
+        shell: bash
+        run: |
+          set -euo pipefail
+          wheel="$(find "$GITHUB_WORKSPACE/.tmp_tests/dist" -maxdepth 1 -name '*.whl' -print -quit)"
+          sdist="$(find "$GITHUB_WORKSPACE/.tmp_tests/dist" -maxdepth 1 -name '*.tar.gz' -print -quit)"
+          for artifact in "$wheel" "$sdist"; do
+            if [[ "$artifact" == *.whl ]]; then kind=wheel; else kind=sdist; fi
+            envdir="$GITHUB_WORKSPACE/.tmp_tests/webui-$kind"
+            uv venv "$envdir" --python 3.13
+            uv pip install --python "$envdir/bin/python" "${artifact}[webui]"
+            "$envdir/bin/electronicload-tool-webui" --help > /dev/null
+            "$envdir/bin/electronicload-tool-webui-launcher" --version
+            (cd "$RUNNER_TEMP" && "$envdir/bin/python" "$GITHUB_WORKSPACE/tests/webui/installed_smoke.py")
+          done
