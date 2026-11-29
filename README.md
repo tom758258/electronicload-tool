@@ -1,9 +1,11 @@
+[繁體中文](README.zh-TW.md)
+
 # Electronic Load Tool
 
 Electronic Load Tool is an instrument-control and automation tool for electronic
 loads. It provides identification, diagnostics, measurements, load configuration
 and workflows through a shared Core, standalone CLI and bundled Common v3
-Worker, and an offline local WebUI. The initial supported model is ITECH IT8812C (`itech-it8812c`).
+Worker, and a local WebUI for offline operation. The initial supported model is ITECH IT8812C (`itech-it8812c`).
 
 Product LIVE is limited to the IT8812C scope listed in
 [Product LIVE Support](docs/core/supported-models.md#product-live-support).
@@ -36,15 +38,17 @@ Simulation and dry-run never grant hardware authorization.
 - `src/electronicload_tool_webui/` owns the local WebUI server, launcher and browser assets.
 - `scripts/` contains offline preflight and controlled instrument validation.
 - `tests/` contains hardware-free automated checks.
-- `docs/` contains the CLI reference, Core support policy and integration contracts.
+- `docs/` contains the Core, CLI and WebUI references, supported models and integration contracts.
 
 Core owns model limits, identity, support policy, queries, parsing, VISA lifetime,
 and simulation. CLI and WebUI are independent adapters of Core; neither imports
-the other. The bundled Worker is part of the CLI package and uses the same Core.
+the other. Core must not import CLI or WebUI. The bundled Worker is part of the
+CLI package and uses the same Core.
 
 Core currently implements one model, ITECH IT8812C. The multi-model design
-applies when a second physical model is selected. See
-[Supported Models](docs/core/supported-models.md).
+applies when a second physical model is selected. See the
+[Core README](docs/core/README.md) for architecture and
+[Supported Models](docs/core/supported-models.md) for exact support.
 
 ## Key Dependencies
 
@@ -60,7 +64,7 @@ applies when a second physical model is selected. See
 The single Python distribution and its dependencies are defined in
 [pyproject.toml](pyproject.toml) and [uv.lock](uv.lock).
 The WebUI supports offline Identify, Input State and Measurement. All WebUI LIVE
-access is blocked. No Desktop component is implemented.
+access is blocked, including discovery. No Desktop component is implemented.
 
 ### VISA Connections and LIVE Support
 
@@ -119,6 +123,14 @@ for multi-command sequences such as setup, confirmed Input ON, Short ON/OFF,
 and explicit Input OFF. See the [CLI README](docs/cli/README.md) for detailed
 commands, limits, mode sequences and safe usage.
 
+Start the local WebUI launcher after installing the WebUI dependencies:
+
+```powershell
+.\.venv\Scripts\electronicload-tool-webui-launcher.exe
+```
+
+See the [WebUI README](docs/webui/README.md) for offline operation and startup options.
+
 ## Build
 
 The project is a single Python distribution. Build the wheel and source
@@ -151,9 +163,10 @@ is implied by a documentation change.
 ## Documentation
 
 - [CLI README — detailed commands and validation](docs/cli/README.md)
-- [WebUI README](docs/webui/README.md) ([繁體中文](docs/webui/README.zh-TW.md))
+- [WebUI README — local browser interface](docs/webui/README.md)
 - [WebUI HTTP Contract](docs/contracts/electronicload-webui-api-contract.md)
-- [Supported Models and Multi-Model Architecture](docs/core/supported-models.md)
+- [Core README — architecture and ownership](docs/core/README.md)
+- [Supported Models](docs/core/supported-models.md)
 - [Electronic Load CLI JSON / JSONL Contract](docs/contracts/electronicload-cli-jsonl-contract.md)
 - [Electronic Load Orchestrator Workflows](docs/contracts/electronicload-orchestrator-workflows.md)
 - [Electronic Load Worker Contract](docs/contracts/electronicload-worker-contract.md)

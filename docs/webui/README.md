@@ -6,6 +6,12 @@ operations are Identify, Input State and Measurement in Simulate and Dry-run
 modes. Live instrument discovery, hardware writes, monitoring and other
 workspaces are unavailable. Simulator values are not physical measurements.
 
+## Documentation Set
+
+- [Project README](../../README.md) — project overview, installation and build.
+- [Core README](../core/README.md) — Core ownership and architecture.
+- [Supported Models](../core/supported-models.md) — exact LIVE support.
+
 ## Install and start
 
 From a source checkout with the locked development environment:
@@ -52,4 +58,4 @@ Closing the browser tab does not stop the server or turn an instrument OFF.
 
 See [WebUI Change Rules](web-ui-change-rules.md) and the
 [WebUI API contract](../contracts/electronicload-webui-api-contract.md) for
-maintainer and integration boundaries. See [繁體中文](README.zh-TW.md).
+maintainer and integration boundaries.

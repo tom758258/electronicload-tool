@@ -1,9 +1,21 @@
+<a id="electronic-load-tool-webui"></a>
+
 # Electronic Load Tool WebUI
 
 WebUI 是 Electronic Load Tool 的本機瀏覽器介面，與 CLI 共用 Core，
 不透過 CLI 子程序執行。可使用 Simulate 與 Dry-run 的 Identify、
 Input State 及 Measurement。實機掃描、硬體寫入、即時監控及其他工作區
 尚未開放。模擬資料不是實機量測結果。
+
+<a id="documentation-set"></a>
+
+## 文件組合
+
+- [專案 README](../../README.zh-TW.md) — 專案概覽、安裝及建置。
+- [Core README](../core/README.zh-TW.md) — Core 權責及架構。
+- [支援型號](../core/supported-models.zh-TW.md) — 精確 LIVE 支援範圍。
+
+<a id="install-and-start"></a>
 
 ## 安裝與啟動
 
@@ -28,6 +40,8 @@ Launcher 需要具有圖形介面的 Python/Tk 環境。使用預設 Port 時，
 被占用時會提示錯誤，不會任意更換。WebUI 僅綁定數字 IPv4 loopback，
 不支援遠端主機服務。
 
+<a id="use-the-workbench"></a>
+
 ## 使用命令工作區
 
 選擇 Simulate 或 Dry-run 及已註冊的規劃型號，再進入 System Information、
@@ -47,4 +61,3 @@ Clear History 只清除已結束的工作。重新啟動 Server 將清除工作�
 
 維護者與整合邊界請參考 [WebUI Change Rules](web-ui-change-rules.md) 及
 [WebUI API contract](../contracts/electronicload-webui-api-contract.md)。
-另見 [English](README.md)。

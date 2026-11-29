@@ -3,7 +3,8 @@
 ## Documentation Set
 
 - [Project README](../../README.md) — project overview, installation and build.
-- [Supported Models](../core/supported-models.md) — exact LIVE support and Core architecture.
+- [Core README](../core/README.md) — Core ownership, architecture and extension.
+- [Supported Models](../core/supported-models.md) — exact LIVE support.
 - [Electronic Load CLI JSON / JSONL Contract](../contracts/electronicload-cli-jsonl-contract.md) — machine-readable results, Manifest and client output.
 - [Electronic Load Orchestrator Workflows](../contracts/electronicload-orchestrator-workflows.md) — consumer sequencing, job completion and cleanup.
 - [Electronic Load Worker Contract](../contracts/electronicload-worker-contract.md) — command arguments, execution, state and safety.

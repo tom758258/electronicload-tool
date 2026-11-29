@@ -1,0 +1,200 @@
+[English](README.md)
+
+<a id="electronic-load-tool"></a>
+
+# Electronic Load Tool
+
+Electronic Load Tool 是電子負載的儀器控制及自動化工具。
+透過共用 Core、獨立 CLI、隨附的 Common v3 Worker 及供離線操作的本機 WebUI
+提供身分識別、診斷、量測、負載設定與工作流程。初始支援型號為 ITECH IT8812C（`itech-it8812c`）。
+
+Product LIVE 限於 [Product LIVE 支援](docs/core/supported-models.zh-TW.md#product-live-support)
+所列 IT8812C 範圍。Core 強制型號與 Range 限制，不需要選用的 Safety Config。
+Input ON 需要明確確認。模擬與 dry-run 絕不授予硬體操作權限。
+
+<a id="features"></a>
+
+## 功能特性
+
+- VISA Resource 探索、身分識別、Input 狀態及 V/I/P 量測。
+- Standalone USB 系統診斷：SCPI 版本、顯示模式及 Error Queue。
+- [RS-232 Contributor 驗證](docs/cli/README.zh-TW.md#asrl-contributor-validation)：透過明確 ASRL INSTR Resource 使用共用 IT8812C 驗證矩陣。
+- Fixed CC 與明確 Input ON/OFF，保留既有硬體安全 Gate。
+- 離線 Fixed CV/CR/CW 與 Fixed CC/CV/CR 的軟體 Auto Range。
+- 離線 Fixed CC 選用成對 Slew、獨立 VON 設定／狀態，以及 Fixed 模式 Short ON/OFF／狀態。
+- 離線 Fixed Input Timer 設定／啟用／停用／狀態，與 Short 及 Dynamic 模式互斥。
+- 離線 Transient CC/CV/CR/CW（Continuous、Pulse、Toggle）與原生 LIST CC。
+- 離線 Protection 狀態、設定及 Clear，以及另行核准的 Contributor 驗證。
+- 目前模式的[設定讀回](docs/cli/README.zh-TW.md#configuration-readback)及專用狀態指令。
+- 無硬體模擬與 dry-run；供自動化使用 JSON/JSONL 的 Common v3 Worker。
+- 型號、指令、傳輸與 Backend 權限 fail closed；不隱式 Input ON。
+- 離線 Software Sequence，具 JSON 預覽、模擬器及每次執行一個 Worker Job。參閱 [CLI 指南](docs/cli/README.zh-TW.md#software-sequence)。
+- [離線工作流程](docs/cli/README.zh-TW.md#basic-workflows)：透過 CLI 或 Worker 執行週期或條件式量測、定時 CC 負載與 CC 放電。
+
+<a id="project-structure"></a>
+
+## 專案結構
+
+- `pyproject.toml` 定義單一 `electronicload-tool` 發行套件。
+- `src/electronicload_tool_core/` 負責 Core 功能。
+- `src/electronicload_tool_cli/` 負責 CLI 入口及隨附 Worker。
+- `src/electronicload_tool_webui/` 負責本機 WebUI Server、Launcher 及瀏覽器資源。
+- `scripts/` 包含離線 Preflight 及受控儀器驗證。
+- `tests/` 包含無硬體自動化檢查。
+- `docs/` 包含 Core、CLI 與 WebUI 參考文件、支援型號及整合合約。
+
+Core 負責型號限制、身分識別、支援政策、查詢、解析、VISA 生命週期及模擬。
+CLI 與 WebUI 為彼此獨立的 Core Adapter，不互相匯入。
+Core 不得匯入 CLI 或 WebUI。隨附 Worker 為 CLI 套件的一部分，並使用相同 Core。
+
+Core 目前實作一個型號 ITECH IT8812C。選定第二個實體型號時才套用多型號設計。
+架構請參閱 [Core README](docs/core/README.zh-TW.md)，精確支援範圍請參閱
+[支援型號](docs/core/supported-models.zh-TW.md)。
+
+<a id="key-dependencies"></a>
+
+## 主要依賴
+
+| 元件 | 用途 |
+| --- | --- |
+| Python 3.10+ | 執行環境 |
+| [PyVISA](https://pyvisa.readthedocs.io/) | VISA 通訊 |
+| System VISA（PyVISA `@ivi`） | 授權 USB INSTR LIVE 指令及 ASRL INSTR Contributor 驗證所需的外部執行環境 |
+| [uv](https://docs.astral.sh/uv/) | 鎖定的本機開發環境 |
+| FastAPI / Uvicorn | 選用的本機 WebUI 執行環境（`webui` extra） |
+| pytest / Ruff / build | `pyproject.toml` 宣告的選用開發工具 |
+
+單一 Python 發行套件及其依賴定義於 [pyproject.toml](pyproject.toml) 與 [uv.lock](uv.lock)。
+WebUI 支援離線 Identify、Input State 及 Measurement。所有 WebUI LIVE 操作均遭拒絕，
+包含 Resource 探索。尚未實作 Desktop 元件。
+
+<a id="visa-connections-and-live-support"></a>
+
+### VISA 連線與 LIVE 支援
+
+一般 IT8812C LIVE 操作使用 USB INSTR 與 System VISA。
+Standalone CLI 亦允許無 Contributor 範圍的基本 System Query（`scpi-version`、`display-mode`、`error`）。
+Worker LIVE 與 ASRL Contributor 權限分開。
+參閱[支援型號](docs/core/supported-models.zh-TW.md#product-live-support)
+及 [CLI 連線參考](docs/cli/README.zh-TW.md#visa-connection-behavior)。
+
+<a id="install"></a>
+
+## 安裝
+
+需要 Python 3.10 或更新版本。於 PowerShell 從儲存庫根目錄視需要安裝 uv：
+
+```powershell
+py -m pip install --user uv
+uv --version
+```
+
+建立或重用儲存庫本機 `.venv`，從已提交的 Lockfile 安裝專案及開發依賴：
+
+```powershell
+uv sync --all-extras --locked --link-mode=copy
+```
+
+遵循與 Meters Tool、Powers Tool 相同的 uv 工作流程。
+透過 Git 共用 `pyproject.toml` 與 `uv.lock`；各機器重新建立 `.venv` 而非複製。
+Pull 變更後執行相同鎖定 Sync 指令。若 Lockfile 需要更新會失敗，不會默默變更依賴。
+
+有意變更依賴時，更新 `pyproject.toml`、執行下列指令並一起審查兩份檔案：
+
+```powershell
+uv sync --all-extras --link-mode=copy
+```
+
+專案採 Editable 安裝，因此修改 Python 原始碼不需重新安裝即可使用。
+下列指令直接使用 `.venv`，不需啟用。
+
+<a id="quick-start"></a>
+
+## 快速開始
+
+從儲存庫根目錄執行安全的無硬體指令：
+
+```powershell
+.\.venv\Scripts\electronicload-tool.exe --help
+.\.venv\Scripts\electronicload-tool.exe identify --simulate --json
+.\.venv\Scripts\electronicload-tool.exe set-cc --simulate --current 1 --range auto --json
+.\.venv\Scripts\electronicload-tool.exe set-cc --dry-run --current 1 --range low --rise-slew 0.1 --fall-slew 0.2 --json
+```
+
+每次 Standalone 模擬以新狀態開始。多指令 Sequence（例如設定、確認 Input ON、
+Short ON/OFF 與明確 Input OFF）使用同一模擬 Worker。
+詳細指令、限制、模式 Sequence 與安全用法請參閱 [CLI README](docs/cli/README.zh-TW.md)。
+
+安裝 WebUI 依賴後啟動本機 WebUI Launcher：
+
+```powershell
+.\.venv\Scripts\electronicload-tool-webui-launcher.exe
+```
+
+離線操作及啟動選項請參閱 [WebUI README](docs/webui/README.zh-TW.md)。
+
+<a id="build"></a>
+
+## 建置
+
+專案為單一 Python 發行套件。從儲存庫根目錄使用已安裝的開發依賴建置 Wheel 及原始碼封存檔：
+
+```powershell
+.\.venv\Scripts\python.exe -m build
+```
+
+尚未實作 Desktop 或獨立執行檔 Bundle。
+
+<a id="test"></a>
+
+## 測試
+
+遵循 [Testing Guidelines](docs/testing-guidelines.md) 及 [AGENTS.md](AGENTS.md)。
+從儲存庫根目錄針對實際變更的檔案或行為使用最窄無硬體檢查。
+先準備忽略的測試目錄：
+
+```powershell
+New-Item -ItemType Directory -Force .tmp_tests | Out-Null
+.\.venv\Scripts\python.exe -m pytest -q tests/test_foundation.py
+```
+
+聚焦 CLI Preflight 為 `scripts/preflight-cli.ps1 -FixedSlewVonShortOnly`。
+它不授權 LIVE 操作。程序及限制請參閱
+[CLI 驗證腳本](docs/cli/README.zh-TW.md#cli-validation-scripts)及
+[受控儀器驗證](docs/cli/README.zh-TW.md#controlled-instrument-validation)。
+文件變更不代表須例行執行完整本機測試或實機測試。
+
+<a id="documentation"></a>
+
+## 文件
+
+- [CLI README — 詳細指令及驗證](docs/cli/README.zh-TW.md)
+- [WebUI README — 本機瀏覽器介面](docs/webui/README.zh-TW.md)
+- [WebUI HTTP 合約](docs/contracts/electronicload-webui-api-contract.md)
+- [Core README — 架構及權責](docs/core/README.zh-TW.md)
+- [支援型號](docs/core/supported-models.zh-TW.md)
+- [Electronic Load CLI JSON / JSONL 合約](docs/contracts/electronicload-cli-jsonl-contract.md)
+- [Electronic Load Orchestrator 工作流程](docs/contracts/electronicload-orchestrator-workflows.md)
+- [Electronic Load Worker 合約](docs/contracts/electronicload-worker-contract.md)
+- [Common Worker Protocol](docs/contracts/common-worker-protocol.md)
+- [Common CLI JSON / JSONL 合約](docs/contracts/common-cli-jsonl-contract.md)
+- [Testing Guidelines](docs/testing-guidelines.md)
+- [AGENTS.md](AGENTS.md) — 貢獻及安全界線
+
+<a id="contributing"></a>
+
+## 參與貢獻
+
+變更程式碼或文件前閱讀 [AGENTS.md](AGENTS.md) 與
+[Testing Guidelines](docs/testing-guidelines.md)。
+Core 保持為儀器行為與精確 LIVE 支援的權責所在。使用聚焦離線檢查；
+實機驗證須獨立核准，且不得揭露私有儀器資訊。
+
+<a id="license-and-disclaimer"></a>
+
+## 授權與免責聲明
+
+MIT。參閱 [LICENSE](LICENSE)。這是獨立的非官方軟體工具，
+與 ITECH 無隸屬關係，也未獲其背書。
+硬體操作需要適當儀器、Source/DUT 安全預防措施及明確授權。
+離線結果不證明實體硬體支援。
