@@ -25,7 +25,7 @@ session/Origin/Host restrictions, LIVE refusal before Core or VISA access and
 owned-server shutdown. Use the existing no-hardware fixture. Check modified
 JavaScript modules with `node --input-type=module --check` on standard input.
 Run the workbench interaction checks with
-`node --experimental-default-type=module --test tests/webui/test_frontend.mjs`.
+`node tests/webui/test_frontend.mjs`.
 These checks exercise deferred HTTP replies without a graphical browser.
 For packaging changes, install the actual wheel and sdist into isolated
 environments with the WebUI extra and run `tests/webui/installed_smoke.py`

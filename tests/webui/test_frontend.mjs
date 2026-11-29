@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 
 // Deferred HTTP replies exercise the actual workbench handlers without a browser.
 class Element {
@@ -21,7 +23,7 @@ async function until(predicate) {
   assert.fail("Expected workbench state was not reached");
 }
 
-test("refresh recovers selected job and serializes context changes", async () => {
+async function verify(tempDir) {
   const nodes = new Map();
   const el = id => {
     if (!nodes.has(id)) nodes.set(id, new Element());
@@ -75,7 +77,7 @@ test("refresh recovers selected job and serializes context changes", async () =>
     }
     assert.fail(`Unexpected fetch ${path}`);
   };
-  await import("../../src/electronicload_tool_webui/static/app.js");
+  await import(pathToFileURL(join(tempDir, "app.js")).href);
   await until(() => !el("refresh").disabled && el("notice").textContent.includes("Status is unavailable"));
   const row = el("history-rows").children[0];
   assert.match(row.children[2].textContent, /itech-it8812c.*1/);
@@ -113,4 +115,20 @@ test("refresh recovers selected job and serializes context changes", async () =>
   assert.equal(el("copy").disabled, true);
   assert.equal(el("history-rows").children.length, 0);
   assert.equal(submissions, 0);
-});
+}
+
+mkdirSync(".tmp_tests", { recursive: true });
+const tempDir = mkdtempSync(join(process.cwd(), ".tmp_tests", "webui-js-"));
+try {
+  // Keep the installed browser modules unchanged. Give their temporary copies
+  // an explicit ES-module package boundary, including on older Node runners.
+  const source = new URL("../../src/electronicload_tool_webui/static/", import.meta.url);
+  for (const file of readdirSync(source).filter(name => name.endsWith(".js"))) {
+    copyFileSync(new URL(file, source), join(tempDir, file));
+  }
+  writeFileSync(join(tempDir, "package.json"), '{"type":"module"}');
+  await verify(tempDir);
+  console.log("PASS: refresh recovery, context isolation, selected detail, history and Copy JSON.");
+} finally {
+  rmSync(tempDir, { recursive: true, force: true });
+}
