@@ -1,3 +1,5 @@
+[繁體中文](README.zh-TW.md)
+
 # Electronic Load Tool
 
 Electronic Load Tool is an instrument-control and automation tool for electronic
@@ -35,15 +37,16 @@ Simulation and dry-run never grant hardware authorization.
 - `src/electronicload_tool_cli/` owns the CLI entry point and bundled Worker.
 - `scripts/` contains offline preflight and controlled instrument validation.
 - `tests/` contains hardware-free automated checks.
-- `docs/` contains the CLI reference, Core support policy and integration contracts.
+- `docs/` contains the Core and CLI references, supported models and integration contracts.
 
 Core owns model limits, identity, support policy, queries, parsing, VISA lifetime,
 and simulation. CLI handles arguments and presentation. Core must not import
 CLI. WebUI is not implemented. The bundled Worker is part of the CLI package and uses the same Core.
 
 Core currently implements one model, ITECH IT8812C. The multi-model design
-applies when a second physical model is selected. See
-[Supported Models](docs/core/supported-models.md).
+applies when a second physical model is selected. See the
+[Core README](docs/core/README.md) for architecture and
+[Supported Models](docs/core/supported-models.md) for exact support.
 
 ## Key Dependencies
 
@@ -148,7 +151,8 @@ is implied by a documentation change.
 ## Documentation
 
 - [CLI README — detailed commands and validation](docs/cli/README.md)
-- [Supported Models and Multi-Model Architecture](docs/core/supported-models.md)
+- [Core README — architecture and ownership](docs/core/README.md)
+- [Supported Models](docs/core/supported-models.md)
 - [Electronic Load CLI JSON / JSONL Contract](docs/contracts/electronicload-cli-jsonl-contract.md)
 - [Electronic Load Orchestrator Workflows](docs/contracts/electronicload-orchestrator-workflows.md)
 - [Electronic Load Worker Contract](docs/contracts/electronicload-worker-contract.md)
