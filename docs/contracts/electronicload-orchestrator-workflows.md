@@ -115,8 +115,10 @@ Require each terminal to succeed before its dependent step.
 | 5 | `measure` | `{}`; consume V/I/P, without assuming synchronous or fresh power. |
 | 6 | `input-off` | `{}`; require confirmed OFF. |
 
-For offline CV/CR/CW substitute the corresponding complete Fixed setup
-and follow [Fixed mode rules](../cli/README.md#fixed-modes-and-input-control).
+For CV/CR/CW substitute the corresponding complete Fixed setup and follow
+[Fixed mode rules](../cli/README.md#fixed-modes-and-input-control). In LIVE,
+use only combinations authorized by the shared Core policy, including the
+ordinary CR-to-CC handoff restriction.
 If a state check fails, do not continue the normal sequence. Use the
 [Stop and cleanup](#stop-and-cleanup) rules below. Input ON is never a
 side effect of setup. Simulator results are not an electrical safety proof.
@@ -133,11 +135,14 @@ checks the actual starting Input state before execution. It does not change
 a load that starts ON. A Stop interrupts the run cooperatively. Preserve
 partial progress and cleanup evidence on failure; do not assume a rollback
 or restart a failed Sequence. See [Sequence behavior](electronicload-worker-contract.md#software-sequence).
-This command is offline-only in Worker.
+For LIVE, use the shared Core policy, including the ordinary CR-to-CC handoff
+and combined Sequence slew restrictions. A Sequence containing Input ON also
+requires the LIVE Worker startup gate.
 
 ## Basic measurement and CC workflows
 
-Use the following as separate offline jobs, not overlapping commands:
+Use the following simulated examples as separate jobs, not overlapping commands.
+The examples are not powered LIVE settings:
 
 | Command | Example arguments | Completion evidence |
 | --- | --- | --- |
@@ -154,25 +159,33 @@ samples. Inspect `stop_reason` and cleanup rather than merely
 `ok`. For Stop, timeout or export failure, preserve partial evidence.
 Unconfirmed cleanup requires independent manual action. See
 [Basic Workflows](electronicload-worker-contract.md#basic-workflows) for
-the authoritative result/cleanup/CSV semantics. No Worker LIVE permission
-is granted by contributor CLI validation of these workflows.
+the authoritative result/cleanup/CSV semantics. Product LIVE measurement
+workflows require confirmed Input OFF at entry. Powered LIVE CC workflows use
+only the bounded settings in the CLI guide, require both Input ON gates, and
+retain the independent source/DUT cutoff; the simulated timed-load and
+discharge examples above are not LIVE requests. Contributor CLI validation
+does not itself grant Worker permission.
 
 ## Transient, LIST and Trigger
 
-The following are simulated Worker workflows only. Use the complete argument
-schemas and interlocks in [Transient](electronicload-worker-contract.md#offline-transient-cc--cv--cr--cw),
+The following workflow patterns apply in simulation and, only within the
+shared Core policy, in LIVE. Use the complete argument schemas and interlocks
+in [Transient](electronicload-worker-contract.md#offline-transient-cc--cv--cr--cw),
 [LIST](electronicload-worker-contract.md#offline-native-list-cc),
 and [Trigger Setup](electronicload-worker-contract.md#trigger-setup).
 
 - Transient: confirm OFF, configure the selected CC/CV/CR/CW waveform,
   enable Transient, explicitly confirm Input ON, issue the permitted
-  software trigger (HOLD/BUS), explicitly turn Input OFF, then disable
-  Transient if returning to Fixed setup. Verify each terminal.
+  software trigger (HOLD/BUS in simulation; HOLD in LIVE), explicitly turn
+  Input OFF, then disable Transient if returning to Fixed setup. LIVE powered
+  Transient also supports CC TIMER (instrument-driven, not software trigger).
+  Verify each terminal using the mode-specific result contract.
 - LIST: confirm OFF and disabled Transient; set the complete CC LIST
   or recall a known saved slot; optionally save with explicit overwrite
   intent. Confirm Input ON, issue the permitted software trigger,
-  explicitly confirm OFF and exit LIST if returning to Fixed. Save/Recall
-  and LIST Exit have their own OFF guards.
+  explicitly confirm OFF and exit LIST if returning to Fixed. LIVE permits only
+  finite CC LIST with the supported BUS/EXTERNAL powered combinations; EXTERNAL
+  is not a software trigger. Save/Recall and LIST Exit have their own OFF guards.
 - Trigger source selection is a separate OFF-only configuration operation.
   Do not issue software trigger commands for MANUAL, TIMER or EXTERNAL
   source as if they were HOLD/BUS. The contributor physical observation
@@ -190,8 +203,8 @@ restoration or extra trigger behavior.
 
 ## TRACE and cancellation
 
-In one simulated Worker, confirm Input OFF for `trace-configure`.
-For example use `{"source":"TWO","points":4,"interval_s":1}`.
+In one Worker, confirm Input OFF for `trace-configure`; LIVE also requires
+the shared Core TRACE preconditions. For example, in simulation use `{"source":"TWO","points":4,"interval_s":1}`.
 Wait for its terminal, then submit `trace-start` with `{}` or
 an explicit CSV request. Follow the [TRACE prechecks and result contract](electronicload-worker-contract.md#offline-trace)
 for Feed, TBF, current mode, Input and buffer conditions. TRACE Start may
@@ -218,9 +231,9 @@ Cancel is not Worker Stop and neither performs Input OFF.
 
 ## Protection and configuration readback
 
-Use simulated `readback`, `fixed-status` and the relevant
-mode-specific status command for configuration; GET status remains a
-Worker-only observation. Use simulated `protection-status` to obtain
+Use `readback`, `fixed-status` and the relevant mode-specific status command
+for configuration; GET status remains a Worker-only observation. In LIVE,
+use only the shared Core readback and Protection scope. Use `protection-status` to obtain
 condition and settings; request `events: true` only when the
 read-and-clear event register is intentionally consumed. For settings or
 Clear, require confirmed Input OFF and explicit `confirm: true`, and
@@ -228,10 +241,11 @@ apply only the requested settings or one named Defaults group. Inspect
 the verified settings and condition/cleanup fields. Do not repeatedly
 clear or assume an empty event register proves absence of a fault.
 See [Protection](electronicload-worker-contract.md#offline-protection).
-Other offline settings (VON, Short, Current Slow Rise, Average, Input Timer)
+Other settings (VON, Short, Current Slow Rise, Average, Input Timer)
 follow their individual interlocks in the Worker contract. For example,
 Short OFF does not turn Input OFF and Timer must be disabled before
-incompatible mode selection.
+incompatible mode selection. LIVE Short is Input-OFF-only Fixed CC; do not
+enable Input with Short ON.
 
 ## Result and CSV ownership
 
@@ -249,21 +263,20 @@ do not invent artifacts or infer ownership from client job IDs.
 ## LIVE boundary
 
 Use [Supported Models](../core/supported-models.md#product-live-support)
-as the exact authorization source. The current Worker LIVE scope is IT8812C,
-explicit USB INSTR resource, System VISA and only identify, input-state,
-measure, restricted Fixed CC, confirmed Input ON and explicit Input OFF.
-Standalone USB System Queries are not Worker LIVE permissions. ASRL and
-the other separately controlled contributor validation paths are not
-available through Worker requests. Never guess, scan or rotate resources
-inside a failed workflow, fall back to simulation, or pass contributor
-options via context.
+as the exact authorization source. Product Worker LIVE supports IT8812C
+with an explicit USB INSTR or ASRL INSTR resource and System VISA, for the
+feature families and conditions in the shared Core policy (including System
+Queries). ASRL uses the Product serial defaults; Contributor serial overrides,
+observation and trial commands remain separate and are not Worker requests.
+Never guess, scan or rotate resources inside a failed workflow, fall back to
+simulation, or pass Contributor options via context.
 
 For separately authorized LIVE operation the launch mode must be live,
 with an operator-selected resource and System backend. Input ON additionally
 requires the Worker startup `--allow-input-on` and per-request
-`confirm_input_on: true`. Do not automatically enable that startup
-gate. Core checks actual physical identity, Fixed CC, range/current and
-Input/Transient/Short interlocks. Range limits alone do not ensure DUT
+`confirm_input_on: true`, including Sequence containing Input ON and powered
+CC workflows. Do not automatically enable that startup gate. Core checks
+actual physical identity, selected mode, settings and applicable interlocks. Range limits alone do not ensure DUT
 safety. The operator must provide appropriate source/DUT limits and an
 independent cutoff. No powered LIVE example is implied by the simulated
 sequence above. Never rely on remembered setpoints, a simulator pass,
