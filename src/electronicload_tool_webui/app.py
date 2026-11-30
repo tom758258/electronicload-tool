@@ -140,6 +140,10 @@ def create_app(port: int, *, instance_id: str | None = None, manager: JobManager
     async def update_context(request: Request):
         return jobs.update_context(await read_object(request))
 
+    @app.post("/api/validate-settings")
+    async def validate_settings(request: Request):
+        return jobs.validate_settings(await read_object(request))
+
     @app.post("/api/jobs", status_code=202)
     async def submit(request: Request):
         return jobs.submit(await read_object(request))

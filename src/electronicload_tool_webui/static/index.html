@@ -73,7 +73,7 @@
       <nav id="categories" aria-label="Categories"></nav>
       <nav id="workspaces" aria-label="Workspaces"></nav>
       <section class="workspace">
-        <div class="workspace-head"><div><h2 id="workspace-title">System Information</h2><p id="workspace-reason" class="muted"></p></div><div class="actions"><button id="read" class="secondary" disabled data-i18n="read">Read</button><button id="workspace-apply" class="primary" hidden disabled data-i18n="apply">Apply</button><button id="phase-apply" class="primary" hidden disabled data-i18n="apply">Apply</button><button id="phase-error-all" class="secondary" hidden disabled data-i18n="readAll">Read All</button></div></div>
+        <div class="workspace-head"><div><h2 id="workspace-title">System Information</h2><p id="workspace-reason" class="muted"></p></div><div class="actions"><button id="read" class="secondary" disabled data-i18n="read">Read</button><button id="workspace-apply" class="primary" hidden disabled data-i18n="apply">Apply</button><button id="phase-apply" class="primary" hidden disabled data-i18n="apply">Apply</button><button id="dynamic-apply" class="primary" hidden disabled data-i18n="apply">Apply</button><button id="phase-error-all" class="secondary" hidden disabled data-i18n="readAll">Read All</button></div></div>
         <div id="fixed-editor" class="workspace-editor" hidden>
           <div class="editor-fields">
         <label><span data-i18n="functionLabel">Function</span><select id="workspace-function"><option>CC</option><option>CV</option><option>CR</option><option>CW</option></select></label>
@@ -110,6 +110,70 @@
             <dl id="phase-current-fields"></dl>
             <div id="phase-metrics" class="metrics" hidden></div>
             <div id="phase-applied-panel" hidden><h3 data-i18n="appliedSettings">Applied Settings</h3><p class="muted" id="phase-applied-time"></p><dl id="phase-applied-fields"></dl></div>
+          </div>
+        </div>
+
+        <div id="dynamic-editor" class="workspace-editor" hidden>
+          <div id="dyn-transient-panel" hidden>
+            <div class="editor-fields">
+              <label id="dyn-transient-function-field"><span data-i18n="functionLabel">functionLabel</span><select id="dyn-transient-function"><option value="CC">CC</option><option value="CV">CV</option><option value="CR">CR</option><option value="CW">CW</option></select></label>
+              <label id="dyn-transient-range-field"><span data-i18n="range">range</span><select id="dyn-transient-range"><option value="auto" data-i18n="auto">Auto</option><option value="low" data-i18n="low">Low</option><option value="high" data-i18n="high">High</option></select></label>
+              <label id="dyn-transient-transient_mode-field"><span data-i18n="dynMode">Transient Mode</span><select id="dyn-transient-transient_mode"><option value="continuous" data-i18n="dynContinuous">Continuous</option><option value="pulse" data-i18n="dynPulse">Pulse</option><option value="toggle" data-i18n="dynToggle">Toggle</option></select></label>
+              <label id="dyn-transient-level_a-field"><span><span data-i18n="dynLevelA">Level A</span> (<span id="dyn-level-a-unit">A</span>)</span><input id="dyn-transient-level_a" inputmode="decimal" autocomplete="off"></label>
+              <label id="dyn-transient-level_b-field"><span><span data-i18n="dynLevelB">Level B</span> (<span id="dyn-level-b-unit">A</span>)</span><input id="dyn-transient-level_b" inputmode="decimal" autocomplete="off"></label>
+              <label id="dyn-transient-rise_slew-field"><span data-i18n="riseSlew">riseSlew</span><input id="dyn-transient-rise_slew" inputmode="decimal" autocomplete="off"></label>
+              <label id="dyn-transient-fall_slew-field"><span data-i18n="fallSlew">fallSlew</span><input id="dyn-transient-fall_slew" inputmode="decimal" autocomplete="off"></label>
+              <label id="dyn-transient-width_a-field"><span data-i18n="dynWidthA">Width A (s)</span><input id="dyn-transient-width_a" inputmode="decimal" autocomplete="off"></label>
+              <label id="dyn-transient-width_b-field"><span data-i18n="dynWidthB">Width B (s)</span><input id="dyn-transient-width_b" inputmode="decimal" autocomplete="off"></label>
+              <label id="dyn-transient-pulse_width-field"><span data-i18n="dynPulseWidth">Pulse Width (s)</span><input id="dyn-transient-pulse_width" inputmode="decimal" autocomplete="off"></label>
+            </div>
+            <div class="control-panel dynamic-panel"><h3 data-i18n="dynPreview">Conceptual Waveform Preview</h3><p id="dyn-transient-preview-note" class="muted" data-i18n="dynPreviewNote">Nominal settings only, not a measured waveform or completion evidence. Slew transitions are idealized.</p><div class="chart-wrap"><svg id="dyn-transient-preview" class="dynamic-preview" viewBox="0 0 600 240" role="img" hidden></svg></div><p id="dyn-transient-preview-empty" class="muted"></p></div>
+            <p id="dyn-transient-hint" class="muted" data-i18n="dynTransientHint">Apply with Input OFF and Transient disabled. Enable, Input ON, Trigger, Input OFF and Disable are separate actions. Exit LIST explicitly first.</p>
+            <p id="dyn-transient-live-hint" class="muted" data-i18n="dynLiveTransientHint">LIVE setup establishes HOLD except for CC with TIMER already selected. Read Trigger Setup to confirm the actual source. Only HOLD software triggering is supported for powered Transient; CC also supports instrument TIMER.</p>
+            <div class="actions"><p class="muted"><span data-i18n="dynTriggerSource">Trigger Source</span>: <strong id="dyn-transient-source">UNKNOWN</strong> · <span id="dyn-transient-source-time">—</span></p><button type="button" id="dyn-transient-goto" class="secondary" disabled data-i18n="dynTriggerSetup">Open Trigger Setup</button></div><p id="dyn-transient-source-hint" class="muted"></p>
+            <div class="actions"><button type="button" id="dyn-transient-enable" class="primary" disabled data-i18n="enable">enable</button><button type="button" id="dyn-transient-disable" class="secondary" disabled data-i18n="disable">disable</button><button type="button" id="dyn-transient-trigger" class="secondary" disabled data-i18n="dynTrigger">Trigger</button></div>
+          </div>
+          <div id="dyn-list-panel" hidden>
+            <div class="editor-fields">
+              <label id="dyn-list-range-field"><span data-i18n="range">range</span><select id="dyn-list-range"><option value="auto" data-i18n="auto">Auto</option><option value="low" data-i18n="low">Low</option><option value="high" data-i18n="high">High</option></select></label>
+              <label id="dyn-list-repeat_count-field"><span data-i18n="dynRepeat">Repeat Count</span><input id="dyn-list-repeat_count" inputmode="numeric" autocomplete="off"></label>
+            </div>
+            <p id="dyn-list-infinite" class="muted" hidden data-i18n="dynInfinite">Infinite (65536)</p>
+            <div class="actions"><h3 data-i18n="dynSteps">LIST Steps</h3><button type="button" id="dyn-list-add" class="secondary" disabled data-i18n="dynAdd">Add Step</button><span id="dyn-list-count" class="muted"></span></div>
+            <div class="table-scroll"><table class="dynamic-steps"><thead><tr>
+              <th data-i18n="dynStep">Step</th><th data-i18n="dynCurrentA">Current (A)</th><th data-i18n="dynSlew">Slew (A/µs)</th><th data-i18n="dynWidth">Width (s)</th><th data-i18n="dynActions">Actions</th>
+            </tr></thead><tbody id="dyn-list-rows"></tbody></table></div>
+            <div class="control-panel dynamic-panel"><h3 data-i18n="dynPreview">Conceptual Waveform Preview</h3><p id="dyn-list-preview-note" class="muted" data-i18n="dynPreviewNote">Nominal settings only, not a measured waveform or completion evidence. Slew transitions are idealized.</p><div class="chart-wrap"><svg id="dyn-list-preview" class="dynamic-preview" viewBox="0 0 600 240" role="img" hidden></svg></div><p id="dyn-list-preview-empty" class="muted"></p><p id="dyn-list-duration" class="muted"></p></div>
+            <div class="control-panel dynamic-panel"><h3 data-i18n="dynPcFile">PC Configuration File</h3><p id="dyn-file-hint" class="muted" data-i18n="dynFileHint">PC draft only; independent of the CSV folder and instrument slots. Loading does not Apply.</p>
+              <input type="file" id="dyn-list-file" accept=".json,application/json" hidden>
+              <div class="actions"><button type="button" id="dyn-list-load" class="secondary" disabled data-i18n="dynLoad">Load JSON</button><button type="button" id="dyn-list-save-json" class="secondary" disabled data-i18n="dynSave">Save JSON</button></div>
+            </div>
+            <div class="control-panel dynamic-panel"><h3 data-i18n="dynMemory">Instrument Memory Slot</h3><p id="dyn-slot-hint" class="muted" data-i18n="dynSlotHint">Save uses the working buffer, not the draft. Physical slot identity is not inferred. Simulated slots last until server restart.</p>
+              <div class="actions"><label id="dyn-list-slot-field"><span data-i18n="dynSlot">Slot</span><select id="dyn-list-slot"><option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option><option value="5">5</option><option value="6">6</option><option value="7">7</option></select></label><button type="button" id="dyn-list-save" class="secondary" disabled data-i18n="dynSaveSlot">Save Slot</button><button type="button" id="dyn-list-recall" class="secondary" disabled data-i18n="dynRecallSlot">Recall Slot</button></div>
+            </div>
+            <p id="dyn-list-hint" class="muted" data-i18n="dynListHint">Native CC LIST only. Input OFF and Exit LIST are independent. Exit does not restore a prior Fixed setpoint.</p>
+            <p id="dyn-list-live-hint" class="muted" data-i18n="dynLiveListHint">LIVE Apply and Recall require finite repeats. Powered LIST uses BUS or EXTERNAL; EXTERNAL is not software triggering.</p>
+            <p id="dyn-list-live-infinite" class="error" data-i18n="dynLiveInfinite">Infinite LIST cannot be applied in LIVE. It may be saved as a PC draft.</p>
+            <div class="actions"><p class="muted"><span data-i18n="dynTriggerSource">Trigger Source</span>: <strong id="dyn-list-source">UNKNOWN</strong> · <span id="dyn-list-source-time">—</span></p><button type="button" id="dyn-list-goto" class="secondary" disabled data-i18n="dynTriggerSetup">Open Trigger Setup</button></div><p id="dyn-list-source-hint" class="muted"></p>
+            <div class="actions"><button type="button" id="dyn-list-trigger" class="secondary" disabled data-i18n="dynTrigger">Trigger</button><button type="button" id="dyn-list-exit" class="secondary" disabled data-i18n="dynExit">Exit LIST</button></div>
+          </div>
+          <div id="dyn-trigger-panel" hidden>
+            <div class="editor-fields"><label id="dyn-trigger-source-field"><span data-i18n="dynTriggerSource">Trigger Source</span><select id="dyn-trigger-source"><option value="MANUAL">MANUAL</option><option value="BUS">BUS</option><option value="HOLD">HOLD</option><option value="TIMER">TIMER</option><option value="EXTERNAL">EXTERNAL</option></select></label><label id="dyn-trigger-interval_s-field"><span data-i18n="dynInterval">Trigger Timer Interval (s)</span><input id="dyn-trigger-interval_s" inputmode="decimal" autocomplete="off"></label></div>
+            <p id="dyn-trigger-description" class="muted"></p><p id="dyn-trigger-hint" class="muted" data-i18n="dynTriggerHint">Apply requires Input OFF. Trigger Timer is independent of Input Timer.</p>
+          </div>
+          <p id="dyn-validation" class="muted" role="status"></p>
+          <div class="control-panel dynamic-panel">
+            <div class="actions"><h3 data-i18n="currentState">Current State</h3><button type="button" id="dyn-use-readback" class="secondary" disabled data-i18n="useReadback">useReadback</button></div>
+            <p class="muted"><span data-i18n="dynActive">Active Mode</span>: <strong id="dyn-active">UNKNOWN</strong> · <span id="dyn-active-time">—</span></p>
+            <p class="muted"><span data-i18n="input_state">Input State</span>: <strong id="dyn-input">UNKNOWN</strong> · <span id="dyn-input-time">—</span></p>
+            <p id="dyn-input-hint" class="muted" data-i18n="dynInputHint">Input State is shared with Basic Controls and Live Data.</p>
+            <p id="dyn-current-time" class="muted"></p><pre id="dyn-current"></pre>
+            <p id="dyn-failure" class="error" role="status"></p>
+            <div id="dyn-dispatch-panel"><p class="muted" data-i18n="dynDispatch">Last software trigger command</p><p id="dyn-dispatch">—</p><p id="dyn-dispatch-hint" class="muted" data-i18n="dynDispatchNote">Dispatch/acceptance does not establish waveform or LIST completion.</p></div>
+            <p id="dyn-slot-target" class="muted"></p>
+            <h3 data-i18n="dynReadback">Last Readback</h3><p id="dyn-readback-time" class="muted"></p><pre id="dyn-readback"></pre>
+            <p id="dyn-readback-hint" class="muted" data-i18n="dynReadOnly">Readback may exceed programming limits; Use Readback copies without rounding and Apply requires validation.</p>
+            <h3 data-i18n="appliedSettings">Applied Settings</h3><p id="dyn-applied-time" class="muted"></p><pre id="dyn-applied"></pre>
           </div>
         </div>
         <div class="workspace-result"><h3 data-i18n="workspaceResult">Workspace Result</h3><p id="workspace-message" class="muted"></p><dl id="result-fields"></dl><p id="workspace-error" class="error" role="status"></p></div>

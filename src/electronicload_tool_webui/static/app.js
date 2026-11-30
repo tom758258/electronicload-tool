@@ -1,9 +1,10 @@
-import { request } from "./api.js";
+import { request, jobPayload } from "./api.js";
 import { t, localized, setLocale } from "./i18n.js";
 import { active, pollJob } from "./jobs.js";
 import { compareTimestamps, createState, recordResult, pruneResults, resultKey, retainHistory } from "./state.js";
 import { createBasicControls } from "./basic.js";
 import { createPhase3Controls } from "./phase3.js";
+import { createDynamicControls } from "./dynamic.js";
 import { createLiveData } from "./live-data.js";
 import { initializePcOutput } from "./pc-output.js";
 
@@ -12,7 +13,19 @@ const state = createState();
 const text = (id, value) => { el(id).textContent = value; };
 const basic = createBasicControls({ state, el, t, submit, available, notify });
 const phase3 = createPhase3Controls({ state, el, t, submit, available, notify });
-const live = createLiveData({ state, el, t, notify, onSample: basic.recordMonitor });
+const dynamic = createDynamicControls({ state, el, t, submit, available, notify, goTrigger: () => {
+  state.category = "trigger"; state.workspace = "trigger-setup"; renderCatalog();
+}});
+let identityRequest = 0, readingContext = false, deferredIdentityGeneration = null;
+const live = createLiveData({ state, el, t, notify,
+  onSample: sample => { basic.recordMonitor(sample); dynamic.syncEvidence(); },
+  onTrustLoss: time => {
+    basic.recordTrustLoss(time); phase3.recordTrustLoss(time); dynamic.recordTrustLoss(time);
+    syncControls();
+    // This is a server-context GET, not a VISA Identify or foreground job.
+    void syncLiveIdentity();
+  },
+});
 initializePcOutput(el, notify);
 function make(tag, value) { const node = document.createElement(tag); node.textContent = value; return node; }
 function selected() { return state.groups.find(g => g.id === state.category)?.workspaces.find(w => w.id === state.workspace); }
@@ -45,10 +58,10 @@ function syncControls() {
   el("read").disabled = !available(selected()?.command);
   el("refresh").disabled = contextLocked || state.polling;
   el("clear").disabled = !context || contextLocked || state.polling;
-  basic.sync(selected()); phase3.sync(selected()); live.sync();
+  basic.sync(selected()); phase3.sync(selected()); dynamic.sync(selected()); live.sync();
 }
 function renderContext(resetResource = true) {
-  basic.contextChanged(); phase3.contextChanged(); live.setContext();
+  basic.contextChanged(); phase3.contextChanged(); dynamic.contextChanged(); live.setContext();
   if (!state.context) {
     el("mode").value = "";
     el("resource").value = "";
@@ -187,6 +200,7 @@ function updateJob(job) {
   recordResult(state, job);
   basic.recordJob(job);
   phase3.recordJob(job);
+  dynamic.recordJob(job);
   if (job.status === "completed" && job.command === "list-resources" &&
       job.context.context_generation === state.context?.context_generation) {
     el("resource-options").replaceChildren(...(job.result?.resources ?? []).map(item => {
@@ -204,6 +218,49 @@ function updateJob(job) {
   }
   renderHistory(); renderWorkspace();
 }
+// Full context reads and mutations supersede older identity-only GETs.
+// A loss observed during a full read may postdate its server snapshot. Re-read
+// the same generation before publishing it, rather than losing that notification.
+async function replaceContext(read) {
+  ++identityRequest;
+  readingContext = true;
+  try {
+    let context = await read();
+    while (context?.mode === "live" && deferredIdentityGeneration === context.context_generation) {
+      deferredIdentityGeneration = null;
+      try { context = await request("/api/context"); }
+      catch (_) { context = { ...context, detected_model_id: null }; }
+    }
+    state.context = context;
+  } finally {
+    deferredIdentityGeneration = null;
+    readingContext = false;
+  }
+}
+async function syncLiveIdentity() {
+  if (state.context?.mode !== "live") return false;
+  const generation = state.context.context_generation;
+  if (readingContext) {
+    deferredIdentityGeneration = generation;
+    return false;
+  }
+  const version = ++identityRequest;
+  const current = () => identityRequest === version && state.context?.context_generation === generation &&
+    !readingContext;
+  try {
+    const context = await request("/api/context");
+    if (current() && context.context_generation === generation) {
+      state.context = context; renderContext(false);
+      return true;
+    }
+  } catch (_) {
+    if (current()) {
+      state.context = { ...state.context, detected_model_id: null };
+      renderContext(false);
+    }
+  }
+  return false;
+}
 async function followJob(jobId, recovery = null) {
   if (state.polling) return;
   state.polling = true; syncControls();
@@ -212,21 +269,7 @@ async function followJob(jobId, recovery = null) {
     await pollJob(jobId, updateJob);
     terminal = true;
     // Synchronize server-owned identification and write lock after explicit LIVE work.
-    if (state.context?.mode === "live" && !state.updatingContext) {
-      const generation = state.context.context_generation;
-      try {
-        const context = await request("/api/context");
-        if (state.context?.context_generation === generation && context.context_generation === generation && !state.updatingContext) {
-          state.context = context; renderContext(false);
-          await live.refresh();
-        }
-      } catch (_) {
-        if (state.context?.context_generation === generation) {
-          state.context = { ...state.context, detected_model_id: null };
-          renderContext(false);
-        }
-      }
-    }
+    if (await syncLiveIdentity()) await live.refresh();
     // Status updates are independent of view recovery. Only reconcile the final
     // history snapshot after that recovery settles, to avoid competing snapshots.
     if (recovery) await recovery;
@@ -281,6 +324,7 @@ async function recoverHistoryViews(history, resume) {
       state.results.set(resultKey(generation, summary.command), entry);
       basic.recordJob(result);
       phase3.recordJob(result);
+      dynamic.recordJob(result);
     }
     for (const entry of state.results.values()) {
       if (entry.success && entry.error && compareTimestamps(entry.success.finished_at, entry.error.finished_at) >= 0) delete entry.error;
@@ -294,12 +338,7 @@ async function submit(command, parameters = {}, numeric = []) {
   state.submitting = true; state.busy = true; syncControls(); notify(null);
   const context = state.context;
   try {
-    const job = await request("/api/jobs", "POST", { command, parameters, runtime: {
-      mode: context.mode, backend: context.backend,
-      ...(context.mode === "live" ? { resource: context.resource, expected_model_id: context.expected_model_id }
-        : { planning_model_id: context.planning_model_id }),
-      context_generation: context.context_generation,
-    }}, numeric);
+    const job = await request("/api/jobs", "POST", jobPayload(context, command, parameters), numeric);
     state.submitting = false;
     await followJob(job.job_id);
   } catch (err) {
@@ -317,9 +356,18 @@ async function changeContext() {
     payload.expected_model_id = state.context.expected_model_id;
   } else payload.planning_model_id = state.context.planning_model_id;
   state.updatingContext = true; syncControls();
-  try { state.context = await request("/api/context", "POST", payload); notify(null); }
-  catch (err) { notify("requestError", err.message); try { state.context = await request("/api/context"); } catch (_) { state.context = null; } }
-  finally { state.updatingContext = false; renderContext(); renderWorkspace(); syncControls(); }
+  try {
+    await replaceContext(async () => {
+      try {
+        const context = await request("/api/context", "POST", payload);
+        notify(null);
+        return context;
+      } catch (err) {
+        notify("requestError", err.message);
+        try { return await request("/api/context"); } catch (_) { return null; }
+      }
+    });
+  } finally { state.updatingContext = false; renderContext(); renderWorkspace(); syncControls(); }
   await live.refresh();
 }
 function renderSupported() {
@@ -350,7 +398,7 @@ el("refresh").addEventListener("click", async () => {
   state.refreshing = true; syncControls(); notify(null);
   if (state.detailId) invalidateDetail();
   try {
-    try { state.context = await request("/api/context"); }
+    try { await replaceContext(() => request("/api/context")); }
     catch (err) {
       state.context = null;
       renderContext(); renderWorkspace();

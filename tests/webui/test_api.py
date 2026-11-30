@@ -70,7 +70,8 @@ def test_metadata_offline_default_and_assets(client):
     assert {item["command"] for item in workspaces if item["implemented"]} == {
         "system-information", "input-state", "measure", "fixed-status", "readback", "error",
         "von-status", "short-status", "cr-led-status", "current-slow-rise-status",
-        "input-timer-status", "measure-min-max", "measure-discharge", "average-status"}
+        "input-timer-status", "measure-min-max", "measure-discharge", "average-status",
+        "transient-status", "list-status", "trigger-status"}
     fixed = next(item for item in workspaces if item["id"] == "fixed-mode")
     assert set(fixed["commands"]) == {"fixed-status", "fixed-slew-status", "set-cc", "set-cv",
                                       "set-cr", "set-cw"}
@@ -271,6 +272,7 @@ def test_monitor_endpoints_and_session_scope(client):
     assert stream.status_code == 200 and stream.headers["content-type"].startswith("text/event-stream")
     event = json.loads(next(line[6:] for line in stream.text.splitlines() if line.startswith("data: ")))
     assert event["samples"] == last["samples"] and not event["active"]
+    assert event["last_trust_loss"] is None
     select_mode(client, "dry-run")
     assert client.get("/api/monitor").json()["samples"] == []
     assert client.get(events).status_code == 404
@@ -346,6 +348,7 @@ def test_live_identify_measure_and_context_use_shared_core(client, fake_visa):
     ("set-cr", {"resistance": 1000, "range": "high"}, False),
     ("set-cw", {"power": 1}, False),
     ("set-average", {"count": 8}, False),
+    ("list-trigger", {}, True),
     ("input-on", {"confirmed": True}, True),
 ])
 def test_live_monitor_failure_blocks_waiting_control(client, monkeypatch, command, parameters, stop_monitor):
@@ -389,11 +392,61 @@ def test_live_monitor_failure_blocks_waiting_control(client, monkeypatch, comman
         sleep(0.01)
     assert job["status"] == "failed" and job["error"]["code"] == "monitor_untrusted"
     assert calls == ["measure"]
-    wait_monitor(client, lambda snapshot: not snapshot["active"])
+    stopped = wait_monitor(client, lambda snapshot: not snapshot["active"])
+    assert stopped["last_trust_loss"] is not None
+    assert stopped["stale"] and stopped["error"] == "query_failed"
     assert client.get("/api/context").json()["detected_model_id"] is None
     # A new explicit request can undergo Core checks; never retry the old job.
     assert terminal(client, "input-off", live)["status"] == "completed"
     assert calls == ["measure", "input-off"]
+
+
+def test_live_monitor_loss_evidence_survives_restart_and_context_isolation(client, monkeypatch):
+    from datetime import datetime
+    from electronicload_tool_core.errors import LoadError
+    from electronicload_tool_webui import commands, monitor
+
+    live = client.post("/api/context", json={"mode": "live", "context_generation": 0,
+                       "resource": "ASRL999::INSTR"}).json()
+    generation = {"context_generation": live["context_generation"]}
+    fail = Event()
+    monkeypatch.setattr(monitor, "INTERVAL", 0.01)
+
+    def execute(name, context, simulator, parameters=None):
+        if name == "measure":
+            if fail.is_set():
+                raise LoadError("query_failed", "Synthetic communication failure.", 3)
+            return {"voltage_v": 5, "current_a": 0, "power_w": 0}
+        return {"input_state": "OFF"}
+
+    monkeypatch.setattr(commands, "execute", execute)
+    started = client.post("/api/monitor/start", json=generation).json()
+    sample = wait_monitor(client, lambda s: s["samples"])
+    assert sample["last_trust_loss"] is None
+    fail.set()
+    stopped = wait_monitor(client, lambda s: not s["active"])
+    loss = stopped["last_trust_loss"]
+    # Python 3.10 requires a numeric UTC offset instead of the Z suffix.
+    loss_time = datetime.fromisoformat(loss.replace("Z", "+00:00"))
+    assert loss_time >= datetime.fromisoformat(stopped["last_success"].replace("Z", "+00:00"))
+    assert stopped["samples"] and stopped["stale"] and stopped["error"] == "query_failed"
+    events = client.get(f'/api/monitor/{started["monitor_id"]}/events')
+    snapshot = json.loads(next(line[6:] for line in events.text.splitlines() if line.startswith("data: ")))
+    assert snapshot["last_trust_loss"] == loss
+    assert client.get("/api/jobs").json() == []
+
+    fail.clear()
+    restarted = client.post("/api/monitor/start", json=generation).json()
+    assert restarted["monitor_id"] != started["monitor_id"]
+    assert restarted["last_trust_loss"] == loss
+    recovered = wait_monitor(client, lambda s: s["samples"])
+    assert datetime.fromisoformat(recovered["last_success"].replace("Z", "+00:00")) > loss_time
+    assert recovered["last_trust_loss"] == loss
+    assert client.post("/api/monitor/stop", json={
+        **generation, "monitor_id": restarted["monitor_id"]}).status_code == 200
+    wait_monitor(client, lambda s: not s["active"])
+    select_mode(client, "simulate")
+    assert client.get("/api/monitor").json()["last_trust_loss"] is None
 
 
 def test_live_passive_discovery_preserves_context(client, monkeypatch):
@@ -584,3 +637,224 @@ def test_phase3_asrl_dispatch_uses_product_serial_path(client, monkeypatch):
     assert job["status"] == "completed", job
     assert "current_min_a" in job["result"] and job["result"]["transport"] == "asrl"
     assert seen == [("ASRL999::INSTR", visa.SerialOptions().overrides(), True)]
+
+
+def dynamic_transient(function="cc", mode="continuous"):
+    config = {"transient_mode": mode, "level_a": 1, "level_b": 2}
+    if function != "cw":
+        config["range"] = "auto"
+    if function == "cc":
+        config.update(rise_slew=0.1, fall_slew=0.2)
+    if mode == "continuous":
+        config.update(width_a=0.001, width_b=0.002)
+    elif mode == "pulse":
+        config["pulse_width"] = 0.001
+    return config
+
+
+def dynamic_list(repeat=1):
+    return {"range": "auto", "repeat_count": repeat, "steps": [
+        {"current_a": 1, "slew_a_per_us": 0.1, "width_s": 0.001},
+        {"current_a": 2, "slew_a_per_us": 0.2, "width_s": 0.002},
+    ]}
+
+
+@pytest.mark.parametrize("function", ["cc", "cv", "cr", "cw"])
+@pytest.mark.parametrize("mode", ["continuous", "pulse", "toggle"])
+def test_dynamic_transient_http_mapping(client, function, mode):
+    sim = select_mode(client, "simulate")
+    setup = terminal(client, "set-transient-" + function, sim, dynamic_transient(function, mode))
+    assert setup["status"] == "completed", setup
+    assert setup["result"]["function"] == function.upper()
+    assert setup["result"]["mode"] == mode and not setup["result"]["enabled"]
+    assert terminal(client, "transient-status", sim)["result"]["configuration"] == setup["result"]["configuration"]
+    assert terminal(client, "input-state", sim)["result"]["input_state"] == "OFF"
+
+
+def test_dynamic_commands_share_simulator_and_dry_run_isolation(client):
+    sim = select_mode(client, "simulate")
+
+    def run(command, parameters=None, context=sim):
+        job = terminal(client, command, context, parameters)
+        assert job["status"] == "completed", job
+        return job["result"]
+
+    for source in ("MANUAL", "BUS", "HOLD", "EXTERNAL", "TIMER"):
+        params = {"source": source, **({"interval_s": 0.125} if source == "TIMER" else {})}
+        assert run("trigger-configure", params)["source"] == source
+    assert run("trigger-configure", {"source": "HOLD"})["interval_s"] == "0.125"
+    assert run("trigger-status")["source"] == "HOLD"
+    run("set-transient-cc", dynamic_transient())
+    run("transient-enable")
+    run("input-on", {"confirmed": True})
+    assert run("transient-trigger")["last_trigger"]["sequence"] == 1
+    assert terminal(client, "trigger-configure", sim, {"source": "BUS"})["status"] == "failed"
+    run("input-off")
+    assert run("transient-status")["enabled"]
+    run("transient-disable")
+    assert not run("transient-status")["enabled"]
+    run("set-list-cc", dynamic_list(65536))
+    run("list-save", {"slot": 7})
+    run("input-on", {"confirmed": True})
+    assert run("list-trigger")["last_trigger"]["sequence"] == 1
+    run("input-off")
+    run("list-exit")
+    assert not run("list-status")["selected"]
+    assert terminal(client, "list-recall", sim, {"slot": 1})["status"] == "failed"
+    run("list-recall", {"slot": 7})
+    before = run("list-status")
+    assert before["selected"] and before["configuration"]["repeat_count"] == 65536
+    assert run("readback")["active_mode"] == "list"
+
+    dry = select_mode(client, "dry-run")
+    plans = {"transient-status": {}, "transient-enable": {}, "transient-disable": {},
+             "transient-trigger": {}, "set-list-cc": dynamic_list(), "list-status": {},
+             "list-save": {"slot": 1}, "list-recall": {"slot": 1}, "list-trigger": {},
+             "list-exit": {}, "trigger-status": {}, "trigger-configure": {"source": "BUS"}}
+    plans.update({"set-transient-" + fn: dynamic_transient(fn) for fn in ("cc", "cv", "cr", "cw")})
+    for command, parameters in plans.items():
+        assert run(command, parameters, dry)["hardware_access"] is False
+    restored = select_mode(client, "simulate")
+    assert run("list-status", context=restored) == before
+    assert run("trigger-status", context=restored)["source"] == "HOLD"
+    assert run("input-state", context=restored)["input_state"] == "OFF"
+
+
+def test_dynamic_validation_is_pure_and_preserves_exact_nested_numbers(client, fake_visa):
+    sim = select_mode(client, "simulate")
+    data = dynamic_list()
+    raw = json.dumps(data).replace('"width_s": 0.001', '"width_s": 0.001000000000000000001')
+    raw = raw.replace('"slew_a_per_us": 0.1', '"slew_a_per_us": 0.1234567890123456789')
+    request = ('{"command":"set-list-cc","context_generation":%d,"parameters":%s}'
+               % (sim["context_generation"], raw))
+    headers = {"Content-Type": "application/json"}
+    def validate(body):
+        return client.post("/api/validate-settings", content=body, headers=headers)
+
+    assert validate(request).json() == {"ok": True, "context_generation": sim["context_generation"]}
+    for bad in (
+        request.replace('"repeat_count": 1', '"repeat_count": 1.0'),
+        request.replace('"repeat_count": 1', '"repeat_count": 1,"repeat_count": 2'),
+        request.replace('"current_a": 1', '"current_a": true'),
+        request.replace('"current_a": 1', '"current_a": "1"'),
+        request.replace('"current_a": 1', '"current_a": 61'),
+        request.replace('"current_a": 1', '"current_a": NaN'),
+        request.replace('"current_a": 1', '"current_a": 1,"unexpected": 0'),
+        request.replace('"width_s": 0.002', '"width_s": 0.00001'),
+        request.replace('"set-list-cc"', '"input-on"'),
+        request.replace('"set-list-cc"', '"list-save"'),
+    ):
+        assert validate(bad).status_code == 400
+    assert client.get("/api/jobs").json() == [] and not fake_visa.calls
+    assert terminal(client, "list-status", sim)["result"]["configured"] is False
+    job_body = json.dumps(payload(sim, "set-list-cc")).replace('"parameters": {}', '"parameters": ' + raw)
+    response = client.post("/api/jobs", content=job_body, headers=headers)
+    assert response.status_code == 202, response.text
+    deadline = monotonic() + 5
+    while monotonic() < deadline:
+        job = client.get(response.json()["status_url"]).json()
+        if job["status"] in {"completed", "failed"}:
+            break
+        sleep(0.01)
+    assert job["status"] == "completed", job
+    step = job["result"]["configuration"]["steps"][0]
+    assert step["width_s"] == "0.001000000000000000001"
+    assert step["slew_a_per_us"] == "0.1234567890123456789"
+    select_mode(client, "dry-run")
+    assert validate(request).status_code == 409
+    assert client.post("/api/validate-settings", content=request,
+                       headers={**headers, "Origin": "http://example.invalid"}).status_code == 403
+
+
+@pytest.mark.parametrize("command,parameters", [
+    ("set-transient-cc", {**dynamic_transient(), "rise_slew": "0.1"}),
+    ("set-transient-cw", {**dynamic_transient("cw"), "range": "auto"}),
+    ("set-transient-cv", {**dynamic_transient("cv", "toggle"), "width_a": 1}),
+    ("set-transient-cc", {**dynamic_transient(), "width_a": 0.0000201}),
+    ("set-list-cc", {**dynamic_list(), "repeat_count": True}),
+    ("set-list-cc", {**dynamic_list(), "steps": [{"current_a": 1}]}),
+    ("list-save", {"slot": 8}), ("list-recall", {"slot": 1.0}),
+    ("trigger-configure", {"source": "HOLD", "interval_s": 1}),
+    ("trigger-configure", {"source": "TIMER"}),
+    ("trigger-configure", {"source": "TIMER", "interval_s": False}),
+    ("list-trigger", {"confirmed": True}),
+])
+def test_dynamic_http_schema_refusals(client, command, parameters):
+    sim = select_mode(client, "simulate")
+    body = payload(sim, command)
+    body["parameters"] = parameters
+    assert client.post("/api/jobs", json=body).status_code == 400
+    assert client.get("/api/jobs").json() == []
+
+
+@pytest.mark.parametrize("transport", ["usb", "asrl"])
+def test_dynamic_live_uses_shared_product_core(client, monkeypatch, transport):
+    from contextlib import contextmanager
+    from electronicload_tool_core import visa
+    from test_control_core import RESOURCE, session
+    from test_trigger import TriggerFake
+
+    fake = TriggerFake()
+    slots = {}
+    seen = []
+
+    def slot_write(device, command):
+        if command == "LIST:SAV 1" and device.mode == "LIST":
+            slots[1] = device.list_steps.copy()
+        elif command == "LIST:RCL 1" and device.mode == "FIX":
+            device.list_steps = slots[1].copy()
+
+    fake.after_write = slot_write
+    session(fake, monkeypatch)
+
+    @contextmanager
+    def open_serial(resource, overrides, *, contributor):
+        seen.append((resource, overrides, contributor))
+        yield fake, {"backend": "system"}
+
+    monkeypatch.setattr(visa, "open_asrl_session", open_serial)
+    resource = RESOURCE if transport == "usb" else "ASRL999::INSTR"
+    live = client.post("/api/context", json={"mode": "live", "context_generation": 0,
+                       "resource": resource}).json()
+
+    def run(command, parameters=None):
+        job = terminal(client, command, live, parameters)
+        assert job["status"] == "completed", job
+        assert "validation_only" not in job["result"]
+        return job["result"]
+
+    assert run("trigger-status")["source"] == "EXTERNAL"
+    setup = run("set-transient-cc", dynamic_transient())
+    assert setup["enabled"] is False and setup["input_state"] == "OFF"
+    assert run("trigger-status")["source"] == "HOLD"
+    run("transient-enable")
+    run("input-on", {"confirmed": True})
+    triggered = run("transient-trigger")
+    assert triggered["waveform_completion_known"] is False and triggered["last_trigger"] is None
+    run("input-off")
+    assert run("transient-disable")["configuration"] is None
+    assert run("transient-status")["enabled"] is False
+    run("trigger-configure", {"source": "BUS"})
+    run("set-list-cc", dynamic_list())
+    saved = run("list-save", {"slot": 1})
+    assert saved["save_dispatched"] and saved["slot"] == 1
+    assert run("list-status")["slot"] is None
+    run("list-exit")
+    alternate = dynamic_list()
+    alternate["steps"][0]["current_a"] = 3
+    run("set-list-cc", alternate)
+    recalled = run("list-recall", {"slot": 1})
+    assert recalled["configuration_readback"] and recalled["configuration"]["steps"][0]["current_a"] == 1
+    run("input-on", {"confirmed": True})
+    assert run("list-trigger")["waveform_completion_known"] is False
+    run("input-off")
+    run("list-exit")
+    assert not fake.input and fake.mode == "FIX"
+    assert "TRIG:IMM" in fake.calls and "*TRG" in fake.calls
+    fake.calls.clear()
+    assert terminal(client, "set-list-cc", live, dynamic_list(65536))["status"] == "failed"
+    assert all("?" in call for call in fake.calls)
+    if transport == "asrl":
+        assert seen and all(item == (resource, visa.SerialOptions().overrides(), True) for item in seen)
+    else:
+        assert seen == []

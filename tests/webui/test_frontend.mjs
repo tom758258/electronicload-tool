@@ -11,6 +11,8 @@ class Element {
   }
   addEventListener(name, callback) { this.events[name] = callback; }
   setAttribute(name, value) { (this.attributes ??= {})[name] = value; }
+  removeAttribute(name) { if (this.attributes) delete this.attributes[name]; }
+  hasAttribute(name) { return Object.hasOwn(this.attributes ?? {}, name); }
   replaceChildren(...nodes) { this.children = nodes; }
   append(...nodes) { this.children.push(...nodes); }
 }
@@ -48,6 +50,7 @@ async function verify(tempDir) {
     created_at: "2026-01-01T00:00:00Z", started_at: "2026-01-01T00:00:00Z",
     finished_at: null, result: null, error: null };
   let failPoll = true, deferContext = false, releaseContext, mutations = 0, submissions = 0;
+  let contextReads = 0;
   let bootstrapFailure = "/api/health", allowSubmission = false, submittedGets = 0;
   let failContextPost = false, applyFailedContextPost = false, failContextGet = false;
   let failHistory = false, deferDetailFailure = false, releaseDetailFailure, completedGets = 0;
@@ -85,7 +88,9 @@ async function verify(tempDir) {
         { id: "system", label: "System", label_zh: "系統", workspaces: [
           { id: "system-information", label: "System Information", label_zh: "系統資訊",
             command: "system-information", commands: ["system-information", "identify", "scpi-version", "display-mode"], modes: ["live", "simulate", "dry-run"], implemented: true },
-          workspace("configuration-readback", "readback"), workspace("scpi-error-queue", "error")] }]);
+          workspace("configuration-readback", "readback"), workspace("scpi-error-queue", "error")] },
+        { id: "transient", label: "Transient", label_zh: "Transient",
+          workspaces: [workspace("transient-setup", "transient-status")] }]);
     if (path === "/api/context" && options.method === "POST") {
       mutations++;
       const request = JSON.parse(options.body);
@@ -98,6 +103,7 @@ async function verify(tempDir) {
       return response(context);
     }
     if (path === "/api/context") {
+      contextReads++;
       if (failContextGet) throw Error("Context read unavailable");
       const snapshot = { ...context };
       if (deferContext) await new Promise(resolve => { releaseContext = resolve; });
@@ -110,15 +116,15 @@ async function verify(tempDir) {
     if (extended && path === "/api/monitor/start") {
       monitorStarts++;
       assert.equal(JSON.parse(options.body).context_generation, context.context_generation);
-      monitor = { context_generation: context.context_generation, monitor_id: "monitor-A", active: true, status: "running", revision: 1, samples: [] };
+      monitor = { context_generation: context.context_generation, monitor_id: "monitor-" + monitorStarts, active: true, status: "running", revision: 1, samples: [] };
       return response(monitor);
     }
     if (extended && path === "/api/monitor/stop") {
-      assert.equal(JSON.parse(options.body).monitor_id, "monitor-A");
+      assert.equal(JSON.parse(options.body).monitor_id, monitor.monitor_id);
       monitor = { ...monitor, active: false, status: "stopped", revision: monitor.revision + 1 };
       return response(monitor);
     }
-    if (extended && path === "/api/monitor/monitor-A/events") {
+    if (extended && path === "/api/monitor/" + monitor?.monitor_id + "/events") {
       assert.equal(options.headers["X-WebUI-Session"], "test-session");
       return { ok: true, body: { getReader: () => ({ read: () => new Promise(resolve => {
         streamRead = resolve;
@@ -1143,6 +1149,632 @@ async function verify(tempDir) {
   await el("monitor-stop").events.click();
   assert.equal(submitted.length, beforeSnapshots);
 
+  // No foreground job is needed to deliver a LIVE monitor loss. The retained
+  // sample is historical; the loss timestamp must win even after Refresh.
+  await recover([{ ...crApplied, finished_at: "2026-01-06T00:00:00Z" }]); select(1, 3);
+  context = { ...context, detected_model_id: model };
+  await el("refresh").events.click();
+  assert.equal(el("detected").textContent, model);
+  select(3, 0);
+  assert.equal(el("dyn-active").textContent, "fixed");
+  assert.equal(el("dyn-input").textContent, "OFF");
+  await el("monitor-start").events.click();
+  await until(() => !!streamRead);
+  monitor = { ...monitor, revision: 2, last_success: offSample.timestamp, samples: [offSample] };
+  release = streamRead; streamRead = null;
+  release({ done: false, value: new TextEncoder().encode("data: " + JSON.stringify(monitor) + "\n\n") });
+  await until(() => !!streamRead);
+  const lossTime = "2026-01-06T00:00:02Z";
+  context = { ...context, detected_model_id: null };
+  monitor = { ...monitor, revision: 3, active: false, status: "stopped", stale: true,
+    error: "query_failed", last_trust_loss: lossTime };
+  release = streamRead; streamRead = null;
+  release({ done: false, value: new TextEncoder().encode("data: " + JSON.stringify(monitor) + "\n\n") });
+  await until(() => el("detected").textContent === "—");
+  assertInput("UNKNOWN", offSample.timestamp);
+  assert.equal(el("dyn-active").textContent, "UNKNOWN");
+  assert.equal(el("dyn-input").textContent, "UNKNOWN");
+  assert.equal(el("dyn-input-time").textContent, new Date(offSample.timestamp).toLocaleString());
+  select(1, 3);
+  assert.equal(el("fixed-current-fields").children.length, 0);
+  assert.equal(el("phase-stale").hidden, false);
+  assert.equal(el("sample-count").textContent, "1 / 5000");
+  await el("refresh").events.click();
+  assertInput("UNKNOWN", offSample.timestamp);
+  assert.equal(el("fixed-current-fields").children.length, 0);
+  // A later explicit confirmation wins over the older failure and sample.
+  const recoveredTime = "2026-01-06T00:00:03Z";
+  context = { ...context, detected_model_id: model };
+  boundedHistory = [{ ...boundedHistory[0], command: "fixed-status", job_id: "monitor-recovered",
+    finished_at: recoveredTime, result: { ...crFixedRead, input_state: "ON" } }, ...boundedHistory];
+  await el("refresh").events.click();
+  assertInput("ON", recoveredTime);
+  assert.equal(el("phase-stale").hidden, true);
+  assert.equal(el("detected").textContent, model);
+  select(3, 0);
+  assert.equal(el("dyn-active").textContent, "fixed");
+  assert.equal(el("dyn-input").textContent, "ON");
+  assert.equal(submitted.length, beforeSnapshots);
+
+  // Exercise the same SSE/Refresh handlers with deliberately reordered context
+  // replies. A stopped monitor can be restarted with a different monitor ID.
+  const startIdentityMonitor = async () => {
+    streamRead = null;
+    await el("monitor-start").events.click();
+    await until(() => !!streamRead);
+  };
+  const loseIdentity = async time => {
+    context = { ...context, detected_model_id: null };
+    monitor = { ...monitor, revision: monitor.revision + 1, active: false,
+      status: "stopped", stale: true, error: "query_failed", last_trust_loss: time };
+    const send = streamRead; streamRead = null;
+    send({ done: false, value: new TextEncoder().encode("data: " + JSON.stringify(monitor) + "\n\n") });
+    await until(() => el("monitor-status").textContent.includes("query_failed"));
+  };
+  const restoreIdentity = async () => {
+    // A separate explicit Identify on the server has succeeded.
+    context = { ...context, detected_model_id: model };
+    await el("refresh").events.click();
+    assert.equal(el("detected").textContent, model);
+  };
+
+  // A: a full Refresh snapshot precedes loss, but its response is delayed.
+  await startIdentityMonitor();
+  const readsBeforeA = contextReads;
+  releaseContext = null; deferContext = true;
+  const delayedRefresh = el("refresh").events.click();
+  await until(() => !!releaseContext);
+  const releaseRefresh = releaseContext; deferContext = false;
+  await loseIdentity("2026-01-06T00:00:04Z");
+  releaseRefresh();
+  await delayedRefresh;
+  assert.equal(el("detected").textContent, "—");
+  assert.equal(el("basic-input-value").textContent, "UNKNOWN");
+  assert.equal(contextReads, readsBeforeA + 2);
+
+  // B: an older loss GET must not overwrite a newer explicit Refresh.
+  await restoreIdentity();
+  await startIdentityMonitor();
+  releaseContext = null; deferContext = true;
+  await loseIdentity("2026-01-06T00:00:05Z");
+  await until(() => !!releaseContext);
+  const releaseLoss = releaseContext; deferContext = false;
+  await restoreIdentity();
+  releaseLoss(); await tick();
+  assert.equal(el("detected").textContent, model);
+
+  // C: loss while recovering a rejected Context POST must not be dropped.
+  await startIdentityMonitor();
+  const originalResource = context.resource, originalGeneration = context.context_generation;
+  const readsBeforeC = contextReads;
+  failContextPost = true; releaseContext = null; deferContext = true;
+  el("resource").value = "ASRL999::INSTR";
+  const rejectedChange = el("resource").events.change();
+  await until(() => !!releaseContext);
+  const releaseRecovery = releaseContext; deferContext = false;
+  await loseIdentity("2026-01-06T00:00:06Z");
+  releaseRecovery(); await rejectedChange; failContextPost = false;
+  assert.equal(context.context_generation, originalGeneration);
+  assert.equal(el("resource").value, originalResource);
+  assert.equal(el("detected").textContent, "—");
+  assert.equal(contextReads, readsBeforeC + 2);
+
+  // A successful context change must discard old-generation identity GETs.
+  await restoreIdentity();
+  await startIdentityMonitor();
+  releaseContext = null; deferContext = true;
+  await loseIdentity("2026-01-06T00:00:07Z");
+  await until(() => !!releaseContext);
+  const releaseOldGeneration = releaseContext; deferContext = false;
+  el("mode").value = "dry-run";
+  await el("mode").events.change();
+  releaseOldGeneration(); await tick();
+  assert.equal(el("mode").value, "dry-run");
+  assert.equal(context.context_generation, originalGeneration + 1);
+  assert.equal(el("detected").textContent, "—");
+  assert.equal(submitted.length, beforeSnapshots);
+}
+
+
+async function verifyDynamic(tempDir) {
+  const settings = await import(pathToFileURL(join(tempDir, "dynamic-settings.js")).href);
+  const { createDynamicControls, createDynamicEvidence, recordDynamicEvidence, softwareSourceAvailable } =
+    await import(pathToFileURL(join(tempDir, "dynamic.js")).href);
+  const { createControlState } = await import(pathToFileURL(join(tempDir, "state.js")).href);
+  const { createBasicControls } = await import(pathToFileURL(join(tempDir, "basic.js")).href);
+  const { createPhase3Controls } = await import(pathToFileURL(join(tempDir, "phase3.js")).href);
+  const { jobBodyFits, jobPayload, encodeParameters } = await import(pathToFileURL(join(tempDir, "api.js")).href);
+
+  for (const fn of ["CC", "CV", "CR", "CW"]) {
+    for (const mode of ["continuous", "pulse", "toggle"]) {
+      const d = { ...settings.initialTransient(), function: fn, transient_mode: mode,
+        level_a: "1", level_b: "2", rise_slew: "0.1", fall_slew: "0.2",
+        width_a: "0.001", width_b: "0.002", pulse_width: "0.003" };
+      const req = settings.transientRequest(d);
+      assert.equal(req.command, "set-transient-" + fn.toLowerCase());
+      assert.equal("range" in req.parameters, fn !== "CW");
+      assert.equal("rise_slew" in req.parameters, fn === "CC");
+      assert.equal("fall_slew" in req.parameters, fn === "CC");
+      assert.equal("width_a" in req.parameters, mode === "continuous");
+      assert.equal("width_b" in req.parameters, mode === "continuous");
+      assert.equal("pulse_width" in req.parameters, mode === "pulse");
+      const preview = settings.previewSeries(req);
+      assert.ok(preview.points.length > 1);
+      assert.equal(preview.unit, settings.units[fn]);
+    }
+  }
+
+  const raw = '{"range":"auto","repeat_count":1,"steps":[{"current_a":0.1,"slew_a_per_us":0.1234567890123456789,"width_s":5.00000000000000001e-1},{"current_a":0.2,"slew_a_per_us":0.1,"width_s":1.0}]}';
+  const draft = settings.parseListJson(raw);
+  assert.equal(settings.saveListJson(draft).trim(), raw);
+  for (const bad of [
+    raw.replace('"range":"auto"', '"range":"auto","range":"low"'),
+    raw.replace('"range":"auto"', '"range":"auto","r\\u0061nge":"low"'),
+    raw.replace('"repeat_count":1', '"repeat_count":1.0'),
+    raw.replace('"repeat_count":1', '"repeat_count":true'),
+    raw.replace('"current_a":0.1', '"current_a":"0.1"'),
+    raw.replace('"current_a":0.1', '"current_a":NaN'),
+    raw.replace('"current_a":0.1', '"current_a":0.1,"current_a":0.2'),
+    raw.replace('"width_s":1.0', '"width_s":1.0,"extra":0'),
+    raw + "x",
+  ]) {
+    let rejected = false;
+    try { settings.parseListJson(bad); } catch (_) { rejected = true; }
+    assert.ok(rejected, bad);
+  }
+  const finite = settings.previewSeries(settings.listRequest(draft));
+  assert.equal(finite.cycle, 1.5);
+  assert.equal(finite.total, 1.5);
+  const infinite = settings.previewSeries(settings.listRequest({ ...draft, repeat_count: "65536" }));
+  assert.equal(infinite.infinite, true);
+  assert.equal(infinite.total, null);
+  for (const source of ["MANUAL", "BUS", "HOLD", "TIMER", "EXTERNAL"]) {
+    const req = settings.triggerRequest({ source, interval_s: "0.01000000000000001" });
+    assert.equal("interval_s" in req.parameters, source === "TIMER");
+    assert.equal(softwareSourceAvailable("transient", source, "live"), source === "HOLD");
+    assert.equal(softwareSourceAvailable("list", source, "live"), source === "BUS");
+    assert.equal(softwareSourceAvailable("list", source, "simulate"), ["HOLD", "BUS"].includes(source));
+  }
+
+  // Evidence is ordered by actual host timestamps, not delivery order.
+  const gen = 51;
+  const ctx = { mode: "live", context_generation: gen };
+  const event = (command, time, result, error) => ({ command, context: ctx,
+    finished_at: "2026-01-02T00:00:00." + time + "Z", status: error ? "failed" : "completed", result, error });
+  const listRead = event("list-status", "000001", { selected: true, slot: null,
+    configuration: { range: "low", repeat_count: 1, steps: draft.steps }, last_trigger: null });
+  const slotSave = event("list-save", "000002", { selected: true, slot: 2, save_dispatched: true,
+    configuration: listRead.result.configuration });
+  const exit = event("list-exit", "000003", { input_state: "OFF" });
+  const triggerRead = event("trigger-status", "000004", { source: "TIMER", interval_s: "0.5" });
+  const setup = event("set-transient-cc", "000005", { enabled: false, function: "CC",
+    configuration: { transient_mode: "toggle", range: "low", level_a_a: 0.1, level_b_a: 0.2,
+      rise_slew_a_per_us: "0.1", fall_slew_a_per_us: "0.1" } });
+  const failed = event("transient-enable", "000006", null, { code: "cleanup_failed", details: { communication_untrusted: true } });
+  const recovered = event("trigger-status", "000007", { source: "HOLD", interval_s: "0.5" });
+  const events = [listRead, slotSave, exit, triggerRead, setup, failed, recovered];
+  for (const order of [events, [...events].reverse()]) {
+    const evidence = createDynamicEvidence();
+    order.forEach(job => recordDynamicEvidence(evidence, job));
+    assert.equal(evidence.active.value, null);
+    assert.equal(evidence.transient.current.value, null);
+    assert.equal(evidence.list.current.value, null);
+    assert.equal(evidence.list.readback.value.slot, null);
+    assert.equal(evidence.list.slotAction.value.slot, 2);
+    assert.equal(evidence.trigger.current.value.source, "HOLD");
+    assert.equal(evidence.transient.applied.value.configuration.level_a_a, 0.1);
+    const dry = { ...recovered, context: { ...ctx, mode: "dry-run" }, result: { source: "BUS" },
+      finished_at: "2026-01-03T00:00:00Z" };
+    recordDynamicEvidence(evidence, dry);
+    assert.equal(evidence.trigger.current.value.source, "HOLD");
+  }
+
+  // Actual editor handlers, with deferred pure validation and no instrument I/O.
+  const nodes = new Map();
+  const el = id => {
+    if (!nodes.has(id)) nodes.set(id, new Element());
+    return nodes.get(id);
+  };
+  let downloads = [];
+  globalThis.document = {
+    documentElement: new Element(), getElementById: el,
+    createElement: tag => {
+      const node = new Element();
+      if (tag === "a") node.click = () => downloads.push(node.download);
+      return node;
+    },
+    createElementNS: () => new Element(),
+    querySelector: () => ({ content: "test-session" }), querySelectorAll: () => [],
+  };
+  // Newer positive mode evidence must invalidate older Fixed/CR-LED current
+  // evidence, regardless of live/simulated result shape or history order.
+  for (const mode of ["live", "simulate"]) {
+    const oldFixed = event("fixed-status", "000010", {
+      active_mode: "fixed", function: "CR", resistance_ohm: 1, range: "low", input_state: "OFF",
+    });
+    const newFixed = { ...oldFixed, finished_at: "2026-01-02T00:00:00.000014Z" };
+    const listTrigger = event("list-trigger", "000011", {
+      function_mode: "LIST", configuration: listRead.result.configuration, input_state: "ON",
+      ...(mode === "simulate" ? { selected: true } : { waveform_completion_known: false }),
+    });
+    const transientTrigger = event("transient-trigger", "000011", {
+      ...setup.result, enabled: true, input_state: "ON",
+      ...(mode === "live" ? { function_mode: "FIX", waveform_completion_known: false } : {}),
+    });
+    const transientRead = { ...transientTrigger, command: "transient-status" };
+    const inactiveSave = event("list-save", "000011", {
+      selected: false, function_mode: "FIX", slot: 2, configuration: listRead.result.configuration,
+    });
+    const cases = [listTrigger, { ...slotSave, finished_at: listTrigger.finished_at },
+      transientTrigger, { ...listRead, finished_at: listTrigger.finished_at },
+      { ...transientTrigger, command: "transient-enable" }, transientRead];
+    if (mode === "simulate") cases.push(inactiveSave);
+    for (const positive of cases) {
+      for (const reverse of [false, true]) {
+        for (const recover of [false, true]) {
+          const shared = { context: { ...ctx, mode }, controls: createControlState(gen) };
+          const options = { state: shared, el, t: key => key, submit: () => assert.fail("Evidence must not submit a job"),
+            available: () => true, notify: () => {} };
+          const basic = createBasicControls(options), phase3 = createPhase3Controls(options);
+          basic.contextChanged(); phase3.contextChanged();
+          const dynamic = createDynamicEvidence();
+          const history = [oldFixed, positive, ...(recover ? [newFixed] : [])];
+          if (reverse) history.reverse();
+          for (const entry of history) {
+            const job = { ...entry, context: shared.context };
+            basic.recordJob(job); phase3.recordJob(job); recordDynamicEvidence(dynamic, job);
+          }
+          phase3.sync({ id: "cr-led-setup" });
+          const fields = el("phase-current-fields").children.map(node => node.textContent);
+          const fixedExpected = recover || positive === inactiveSave;
+          assert.equal(shared.controls.fixed.value?.function ?? null, fixedExpected ? "CR" : null);
+          assert.equal(fields[fields.indexOf("fixed_cr") + 1], fixedExpected ? "on" : "off");
+          assert.equal(shared.controls.readback.value.function, "CR");
+          if (recover) {
+            assert.equal(dynamic.active.value, "fixed");
+            assert.equal(dynamic.list.current.value.selected, false);
+            assert.equal(dynamic.transient.current.value.enabled, false);
+          }
+        }
+      }
+    }
+    // A newer enabled Transient read or trigger supersedes selected LIST,
+    // while a disabled status alone cannot prove a Fixed selection.
+    for (const positive of [transientRead, transientTrigger]) {
+      for (const reverse of [false, true]) {
+        const history = [listRead, positive];
+        if (reverse) history.reverse();
+        const dynamic = createDynamicEvidence();
+        history.forEach(job => recordDynamicEvidence(dynamic, { ...job, context: { ...ctx, mode } }));
+        assert.equal(dynamic.active.value, "transient");
+        assert.equal(dynamic.list.current.value.selected, false);
+        assert.equal(dynamic.transient.current.value.enabled, true);
+        assert.equal(dynamic.list.readback.value.selected, true);
+        recordDynamicEvidence(dynamic, { ...transientRead, result: { ...transientRead.result, enabled: false },
+          context: { ...ctx, mode }, finished_at: "2026-01-02T00:00:00.000013Z" });
+        assert.equal(dynamic.active.value, null);
+      }
+    }
+  }
+
+  // LIVE loss of trust is shared across read, mutation, and Monitor refusal.
+  // Non-communication refusal and offline evidence must not erase confirmed OFF.
+  const known = event("input-state", "000020", { input_state: "OFF" });
+  const on = event("input-state", "000022", { input_state: "ON" });
+  for (const command of ["transient-status", "list-status", "trigger-status", "measure", "fixed-status", "readback", "transient-enable"]) {
+    for (const code of ["query_failed", "cleanup_failed", "monitor_untrusted", "unsafe_mode"]) {
+      const loss = event(command, "000021", null, { code });
+      for (const reverse of [false, true]) {
+        const shared = { context: ctx, controls: createControlState(gen) };
+        const basic = createBasicControls({ state: shared, el, t: key => key,
+          submit: () => assert.fail("Evidence must not submit"), available: () => true, notify: () => {} });
+        basic.contextChanged();
+        const history = [known, loss]; if (reverse) history.reverse();
+        history.forEach(job => basic.recordJob(job));
+        assert.equal(shared.controls.input.value, code === "unsafe_mode" ? "OFF" : "UNKNOWN");
+        assert.equal(shared.controls.input.confirmedTime, known.finished_at);
+        basic.recordJob(on);
+        assert.equal(shared.controls.input.value, "ON");
+        assert.equal(shared.controls.input.confirmedTime, on.finished_at);
+        basic.recordJob(loss);
+        assert.equal(shared.controls.input.value, "ON");
+      }
+    }
+  }
+  // Extend the same loss matrix to the other Current views, including
+  // positive recovery and newest-first history, without a new Core test suite.
+  const oldCr = event("fixed-status", "000020", { active_mode: "fixed", function: "CR",
+    resistance_ohm: 1, range: "low", input_state: "OFF" });
+  const newCr = event("fixed-status", "000022", { ...oldCr.result, resistance_ohm: 2, input_state: "ON" });
+  for (const command of ["transient-status", "list-status", "trigger-status"]) {
+    for (const code of ["query_failed", "cleanup_failed", "monitor_untrusted", "unsafe_mode"]) {
+      for (const reverse of [false, true]) {
+        for (const recover of [false, true]) {
+          const shared = { context: ctx, controls: createControlState(gen) };
+          const args = { state: shared, el, t: key => key, submit: () => assert.fail("No implicit job"),
+            available: () => true, notify: () => {} };
+          const basic = createBasicControls(args), phase3 = createPhase3Controls(args);
+          basic.contextChanged(); phase3.contextChanged();
+          const dynamic = createDynamicEvidence();
+          const history = [oldCr, event(command, "000021", null, { code }), ...(recover ? [newCr] : [])];
+          if (reverse) history.reverse();
+          for (const job of history) {
+            basic.recordJob(job); phase3.recordJob(job); recordDynamicEvidence(dynamic, job);
+          }
+          phase3.sync({ id: "cr-led-setup" });
+          const lost = code !== "unsafe_mode" && !recover;
+          assert.equal(shared.controls.fixed.value?.resistance_ohm ?? null, lost ? null : recover ? 2 : 1);
+          assert.equal(el("phase-stale").hidden, !lost);
+          assert.equal(shared.controls.input.value, lost ? "UNKNOWN" : recover ? "ON" : "OFF");
+          assert.equal(shared.controls.readback.value.resistance_ohm, recover ? 2 : 1);
+          assert.equal(dynamic.active.value, lost ? null : "fixed");
+        }
+      }
+    }
+  }
+  const partialShared = { context: ctx, controls: createControlState(gen) };
+  const partialBasic = createBasicControls({ state: partialShared, el, t: key => key,
+    submit: () => assert.fail("No implicit job"), available: () => true, notify: () => {} });
+  partialBasic.contextChanged();
+  partialBasic.recordJob(known);
+  partialBasic.recordJob(event("trigger-status", "000021", null, { code: "query_failed",
+    details: { partial: { input_state: "OFF" } } }));
+  assert.equal(partialShared.controls.input.value, "UNKNOWN");
+  assert.equal(partialShared.controls.input.confirmedTime, known.finished_at);
+  // Raw simulated TRAN selection is not proof of Enable. Preserve compatible
+  // prior confirmed active mode, but prevent older LIST from being revived.
+  const selectedList = event("list-status", "000030", { selected: true, function_mode: "LIST" });
+  const enabledTransient = event("transient-status", "000031", { ...setup.result, enabled: true });
+  const disabledTransient = event("transient-disable", "000031", { ...setup.result, enabled: false });
+  const tranListRead = event("list-status", "000032", { selected: false, function_mode: "TRAN",
+    configuration: listRead.result.configuration });
+  for (const [middle, expected] of [[enabledTransient, "transient"], [disabledTransient, "fixed"], [null, null]]) {
+    for (const reverse of [false, true]) {
+      const history = [selectedList, ...(middle ? [middle] : []), tranListRead];
+      if (reverse) history.reverse();
+      const dynamic = createDynamicEvidence();
+      history.forEach(job => recordDynamicEvidence(dynamic, { ...job, context: { ...ctx, mode: "simulate" } }));
+      assert.equal(dynamic.active?.value ?? null, expected);
+      if (middle) assert.equal(dynamic.active.time, middle.finished_at);
+      assert.equal(dynamic.list.current.value.selected, false);
+      assert.equal(dynamic.list.readback.value.function_mode, "TRAN");
+    }
+  }
+  // FIX/TRAN raw selection is not proof of enabled Transient; disabled
+  // Transient also does not prove a Fixed selection. Check both directions.
+  for (const mode of ["live", "simulate"]) {
+    for (const [first, last, expected] of [
+      [selectedList, event("transient-status", "000032", { enabled: false }), "list"],
+      [disabledTransient, event("list-status", "000032", { selected: false, function_mode: "FIX" }), mode === "simulate" ? "fixed" : null],
+      [enabledTransient, event("list-status", "000032", { selected: false, function_mode: "FIX" }), "transient"],
+      [event("list-exit", "000031", { input_state: "OFF" }), event("list-status", "000032", { selected: false, function_mode: "FIX" }), "fixed"],
+      [enabledTransient, event("transient-status", "000032", { enabled: false }), null],
+      [selectedList, event("list-status", "000032", { selected: false, function_mode: "FIX" }), null],
+    ]) {
+      for (const reverse of [false, true]) {
+        const history = [first, last]; if (reverse) history.reverse();
+        const dynamic = createDynamicEvidence();
+        history.forEach(job => recordDynamicEvidence(dynamic, { ...job, context: { ...ctx, mode } }));
+        assert.equal(dynamic.active?.value ?? null, expected);
+        if (expected) assert.equal(dynamic.active.time, first.finished_at);
+      }
+    }
+  }
+  const state = { context: { ...ctx, mode: "simulate", backend: "system", planning_model_id: "itech-it8812c" },
+    controls: createControlState(gen), updatingContext: false };
+  const submitted = [], validations = [], notices = [];
+  let release, defer = false, busy = false, navigations = 0;
+  globalThis.fetch = async (path, options) => {
+    assert.equal(path, "/api/validate-settings");
+    assert.equal(options.headers["X-WebUI-Session"], "test-session");
+    const body = JSON.parse(options.body);
+    validations.push({ ...body, raw: options.body });
+    if (defer) { defer = false; await new Promise(resolve => { release = resolve; }); }
+    const invalid = body.parameters.steps?.some(step => step.current_a > 60);
+    return { ok: !invalid, status: invalid ? 400 : 200, json: async () => invalid
+      ? { error: { code: "invalid_request", message: "Invalid test draft" } }
+      : { ok: true, context_generation: body.context_generation } };
+  };
+  const editor = createDynamicControls({ state, el, t: key => key,
+    submit: (command, parameters = {}, numeric = []) => { submitted.push({ command, parameters, numeric }); },
+    available: command => !!command && !busy && !state.updatingContext, notify: (...args) => notices.push(args),
+    goTrigger: () => { navigations++; editor.sync({ id: "trigger-setup" }); } });
+  const select = id => editor.sync({ id });
+  const change = (id, value, type = "input") => { el(id).value = value; el(id).events[type](); };
+  const waitValidation = async () => {
+    await new Promise(resolve => setTimeout(resolve, 180));
+    await until(() => el("dyn-validation").textContent !== "dynValidating");
+  };
+  editor.contextChanged();
+  // These nodes are SVG, not HTMLElement; hidden is an attribute, not a
+  // reflected property. Seed the markup's real initial state.
+  for (const id of ["dyn-transient-preview", "dyn-list-preview"]) el(id).setAttribute("hidden", "");
+  select("transient-setup");
+  assert.equal(el("dyn-transient-preview").hasAttribute("hidden"), true);
+  for (const [key, value] of Object.entries({ level_a: "0.1", level_b: "0.2", rise_slew: "0.1",
+    fall_slew: "0.2", width_a: "0.001", width_b: "0.002" })) change("dyn-transient-" + key, value);
+  await waitValidation();
+  assert.equal(el("dyn-transient-preview").hasAttribute("hidden"), false);
+  assert.ok(el("dyn-transient-preview").children.some(node => node.attributes?.class === "wave"));
+  change("dyn-transient-level_a", "");
+  assert.equal(el("dyn-transient-preview").hasAttribute("hidden"), true);
+  assert.equal(el("dynamic-apply").disabled, true);
+  change("dyn-transient-level_a", "0.1");
+  await waitValidation();
+  assert.equal(el("dyn-transient-preview").hasAttribute("hidden"), false);
+  assert.equal(submitted.length, 0);
+  el("dynamic-apply").events.click();
+  assert.equal(submitted.at(-1).command, "set-transient-cc");
+  assert.equal(submitted.at(-1).parameters.level_a, "0.1");
+  editor.recordJob({ ...setup, context: state.context, command: "transient-status" });
+  select("transient-setup");
+  assert.equal(el("dyn-transient-transient_mode").value, "continuous");
+  el("dyn-use-readback").events.click();
+  await waitValidation();
+  assert.equal(el("dyn-transient-transient_mode").value, "toggle");
+  assert.equal(el("dyn-transient-width_a-field").hidden, true);
+  el("dyn-transient-goto").events.click();
+  assert.equal(navigations, 1);
+  assert.equal(el("dyn-trigger-interval_s-field").hidden, true);
+  const beforeHold = submitted.length;
+  assert.equal(el("dyn-trigger-source").value, "HOLD");
+  await waitValidation();
+  assert.equal(el("dynamic-apply").disabled, false);
+  assert.equal(submitted.length, beforeHold);
+  assert.deepEqual(validations.at(-1).parameters, { source: "HOLD" });
+  el("dynamic-apply").events.click();
+  assert.deepEqual(submitted.at(-1).parameters, { source: "HOLD" });
+  assert.equal(submitted.at(-1).command, "trigger-configure");
+  change("dyn-trigger-source", "TIMER", "change");
+  change("dyn-trigger-interval_s", "0.125");
+  await waitValidation();
+  el("dynamic-apply").events.click();
+  assert.equal(submitted.at(-1).parameters.interval_s, "0.125");
+  change("dyn-trigger-source", "BUS", "change");
+  await waitValidation();
+  el("dynamic-apply").events.click();
+  assert.deepEqual(submitted.at(-1).parameters, { source: "BUS" });
+
+  select("list-editor");
+  assert.equal(el("dyn-list-rows").children.length, 2);
+  const initialSubmits = submitted.length;
+  const file = text => ({ size: text.length, arrayBuffer: async () => new TextEncoder().encode(text).buffer });
+  el("dyn-list-file").files = [file(raw)];
+  await el("dyn-list-file").events.change();
+  assert.equal(el("dyn-list-preview").hasAttribute("hidden"), false);
+  assert.ok(el("dyn-list-preview").children.some(node => node.attributes?.class === "wave"));
+  assert.match(validations.at(-1).raw, /0\.1234567890123456789/);
+  assert.equal(submitted.length, initialSubmits);
+  const rows = () => el("dyn-list-rows").children;
+  const field = (i, column) => rows()[i].children[column].children[0];
+  assert.equal(field(0, 2).value, "0.1234567890123456789");
+  // The actual Apply envelope (including UTF-8 resource/model/runtime) is
+  // larger than the pure validation request. Exact-size boundary, no rounding.
+  for (const context of [state.context, { ...ctx, mode: "live", backend: "system",
+    expected_model_id: "itech-it8812c", resource: "ASRL999::INSTR" }]) {
+    const req = settings.listRequest(draft);
+    const body = jobPayload(context, req.command, req.parameters);
+    const size = new TextEncoder().encode(JSON.stringify(body).replace(
+      JSON.stringify(req.parameters), encodeParameters(req.parameters, req.numeric))).byteLength;
+    const exact = settings.parseListJson(raw.replace('"current_a":0.1', '"current_a":0.1' + "0".repeat(65536 - size)));
+    const exactReq = settings.listRequest(exact);
+    assert.equal(jobBodyFits(context, exactReq.command, exactReq.parameters, exactReq.numeric), true);
+    exact.steps[0].current_a += "0";
+    const over = settings.listRequest(exact);
+    assert.equal(jobBodyFits(context, over.command, over.parameters, over.numeric), false);
+  }
+  const hugeRaw = raw.replace('"current_a":0.1', '"current_a":0.1' + "0".repeat(65468 - raw.length));
+  const hugeReq = settings.listRequest(settings.parseListJson(hugeRaw));
+  assert.equal(jobBodyFits(state.context, hugeReq.command, hugeReq.parameters, hugeReq.numeric), false);
+  const beforeHuge = validations.length;
+  el("dyn-list-file").files = [file(hugeRaw)];
+  await el("dyn-list-file").events.change();
+  assert.equal(validations.length, beforeHuge);
+  assert.equal(field(0, 1).value, "0.1");
+  assert.deepEqual(notices.at(-1), ["dynFileError", "dynRequestTooLarge"]);
+  assert.equal(submitted.length, initialSubmits);
+  field(0, 1).value = settings.parseListJson(hugeRaw).steps[0].current_a;
+  field(0, 1).events.input();
+  await waitValidation();
+  assert.equal(el("dynamic-apply").disabled, true);
+  assert.equal(el("dyn-list-preview").hasAttribute("hidden"), true);
+  assert.match(el("dyn-validation").textContent, /dynRequestTooLarge/);
+  field(0, 1).value = "0.1"; field(0, 1).events.input();
+  await waitValidation();
+  assert.equal(el("dynamic-apply").disabled, false);
+  assert.equal(el("dyn-list-preview").hasAttribute("hidden"), false);
+  el("dyn-list-file").files = [file(raw.replace('"current_a":0.1', '"current_a":61'))];
+  await el("dyn-list-file").events.change();
+  assert.equal(field(0, 1).value, "0.1");
+  assert.equal(notices.at(-1)[0], "dynFileError");
+  el("dyn-list-file").files = [];
+  await el("dyn-list-file").events.change();
+  assert.equal(field(0, 1).value, "0.1");
+  await el("dyn-list-save-json").events.click();
+  assert.equal(downloads.at(-1), "list.json");
+  const action = (i, n) => rows()[i].children[4].children[0].children[n];
+  action(0, 2).events.click(); // Duplicate.
+  assert.equal(rows().length, 3);
+  action(2, 0).events.click(); // Move up.
+  assert.equal(field(1, 1).value, "0.2");
+  action(0, 3).events.click(); // Delete.
+  assert.equal(rows().length, 2);
+  assert.equal(action(0, 3).disabled, true);
+  assert.equal(submitted.length, initialSubmits);
+  await waitValidation();
+
+  let warnings = [];
+  globalThis.confirm = message => { warnings.push(message); return false; };
+  el("dyn-list-slot").value = "7";
+  el("dyn-list-save").events.click();
+  assert.equal(submitted.length, initialSubmits);
+  assert.match(warnings.at(-1), /7/);
+  globalThis.confirm = message => { warnings.push(message); return true; };
+  el("dyn-list-save").events.click();
+  el("dyn-list-recall").events.click();
+  assert.deepEqual(submitted.slice(-2).map(job => [job.command, job.parameters]),
+    [["list-save", { slot: 7 }], ["list-recall", { slot: 7 }]]);
+  delete globalThis.confirm;
+  editor.recordJob({ ...recovered, context: state.context });
+  select("list-editor");
+  el("dyn-list-trigger").events.click();
+  assert.equal(submitted.at(-1).command, "list-trigger");
+  busy = true; select("list-editor");
+  assert.equal(el("dyn-list-trigger").disabled, true);
+  assert.equal(el("dynamic-apply").disabled, true);
+  busy = false;
+
+  // A failed context update keeps the original generation. Pure validation
+  // must settle, whether the timer or the response occurs during the update.
+  for (const id of ["trigger-setup", "list-editor", "transient-setup"]) {
+    select(id);
+    const field = { "trigger-setup": "dyn-trigger-source", "list-editor": "dyn-list-repeat_count",
+      "transient-setup": "dyn-transient-level_a" }[id];
+    const values = id === "trigger-setup" ? ["HOLD", "BUS"] : ["3", "4"];
+    for (const [index, value] of values.entries()) {
+      release = null; defer = true;
+      const before = submitted.length;
+      change(field, value, id === "trigger-setup" ? "change" : "input");
+      if (index === 1) { // The debounce timer also fires while switching.
+        state.updatingContext = true; select(id);
+      }
+      await new Promise(resolve => setTimeout(resolve, 180));
+      await until(() => !!release);
+      state.updatingContext = true; select(id);
+      release(); await tick();
+      assert.equal(el("dynamic-apply").disabled, true);
+      assert.equal(submitted.length, before);
+      state.updatingContext = false;
+      editor.contextChanged(); select(id);
+      assert.equal(el("dyn-validation").textContent, "dynValid");
+      assert.equal(el("dynamic-apply").disabled, false);
+    }
+  }
+  select("list-editor");
+  // Late validation cannot turn a different context's blank draft into a plan.
+  release = null; defer = true;
+  change("dyn-list-repeat_count", "2");
+  await new Promise(resolve => setTimeout(resolve, 180));
+  await until(() => !!release);
+  state.context = { ...state.context, mode: "live", context_generation: gen + 1 };
+  state.controls = createControlState(gen + 1);
+  editor.contextChanged(); select("list-editor");
+  release(); await tick();
+  assert.equal(el("dyn-list-preview").hasAttribute("hidden"), true);
+  assert.equal(el("dynamic-apply").disabled, true);
+  assert.equal(el("dyn-list-repeat_count").value, "1");
+  editor.recordJob({ ...listRead, context: ctx });
+  select("list-editor");
+  assert.equal(el("dyn-use-readback").disabled, true);
+  select("trigger-setup");
+  await waitValidation(); // Validate the new generation's complete HOLD draft.
+  assert.deepEqual(validations.at(-1).parameters, { source: "HOLD" });
+  assert.equal(validations.at(-1).context_generation, gen + 1);
+  const beforeNavigation = validations.length, beforeJobs = submitted.length;
+  select("list-editor"); select("trigger-setup"); select("list-editor");
+  await new Promise(resolve => setTimeout(resolve, 180));
+  assert.equal(validations.length, beforeNavigation);
+  assert.equal(submitted.length, beforeJobs);
 }
 
 mkdirSync(".tmp_tests", { recursive: true });
@@ -1156,6 +1788,7 @@ try {
   }
   writeFileSync(join(tempDir, "package.json"), '{"type":"module"}');
   await verify(tempDir);
+  await verifyDynamic(tempDir);
   console.log("PASS: bootstrap and refresh recovery, explicit Read, context isolation, selected detail, bounded history and Copy JSON (including independent active-job recovery and eviction), Fixed/Input, Monitor SSE, statistics and PC folder interactions.");
 } finally {
   rmSync(tempDir, { recursive: true, force: true });

@@ -1,4 +1,4 @@
-import { compareTimestamps, createControlState, uncertainFixedMutation } from "./state.js";
+import { compareTimestamps, createControlState, uncertainFixedMutation, uncertainDynamicMutation, dynamicModeMutations, dynamicModeEvidence, liveTrustLost } from "./state.js";
 import { decimalToken } from "./api.js";
 
 const modes = { CC: ["current", "current_a", "A"], CV: ["voltage", "voltage_v", "V"],
@@ -56,20 +56,41 @@ export function createBasicControls({ state, el, t, submit, available, notify })
       update("measured", Object.fromEntries(Object.keys(metrics).map(key => [key, result[key]])), time);
     }
   }
+  function unknownInput(time) {
+    const data = confirmed();
+    if (data && later(time, data.input?.time)) data.input = {
+      value: "UNKNOWN", time, confirmedTime: data.input?.confirmedTime,
+    };
+  }
+  function recordTrustLoss(time, preserveFixed = false) {
+    if (!confirmed()) return;
+    unknownInput(time);
+    if (!preserveFixed) update("fixed", null, time);
+    renderValues();
+  }
   function recordJob(job) {
     if (!confirmed() || job.context.context_generation !== state.controls.generation ||
         !["live", "simulate"].includes(job.context.mode) || !job.finished_at) return;
     const time = job.finished_at;
     const result = job.status === "completed" ? job.result : job.error?.details?.partial;
+    const details = job.error?.details;
+    const inputUnknown = liveTrustLost(job) || (job.status === "failed" &&
+      (details?.input_state === "UNKNOWN" ||
+        (job.error?.code === "execution_failed" && ["input-on", "input-off"].includes(job.command)) ||
+        (uncertainDynamicMutation(job) && (details?.communication_untrusted === true ||
+          details?.cleanup_errors?.length || ["query_failed", "write_failed", "cleanup_failed",
+            "execution_failed", "invalid_response", "invalid_identity", "identity_mismatch"].includes(job.error?.code)))));
     if (result) {
-      inputEvidence(result, time);
+      // A partial reply must not override a loss of trust at the same timestamp.
+      if (!inputUnknown) inputEvidence(result, time);
       if (job.command === "measure") measurementEvidence(result, time);
       const fixedApply = ["set-cc", "set-cv", "set-cr", "set-cw", "set-cr-led"].includes(job.command);
-      if (job.command === "readback") {
+      if (job.command === "readback" && !liveTrustLost(job)) {
         const fixed = result.active_mode === "fixed"
           ? fixedEvidence({ ...result, ...result.configuration }) : null;
         update("fixed", fixed, time);
-      } else if (job.command === "fixed-status" || fixedApply || job.command === "cr-led-status") {
+      } else if ((!liveTrustLost(job) || (job.command === "fixed-status" && result.active_mode === "fixed")) &&
+          (job.command === "fixed-status" || fixedApply || job.command === "cr-led-status")) {
         const fixed = job.command === "cr-led-status" && !result.fixed_cr ? null : fixedEvidence(result);
         if (fixed) {
           update("fixed", fixed, time);
@@ -82,19 +103,21 @@ export function createBasicControls({ state, el, t, submit, available, notify })
         }
       }
     }
-    const details = job.error?.details;
+    if (dynamicModeEvidence(job) || (dynamicModeMutations.has(job.command) && uncertainDynamicMutation(job))) {
+      update("fixed", null, time);
+    }
     if (uncertainFixedMutation(job) || (job.status === "failed" && job.command === "fixed-status" &&
         job.error?.code === "mode_not_fixed" && ["list", "transient"].includes(details?.active_mode))) {
       update("fixed", null, time);
     }
-    if (job.status === "failed" && (job.error?.details?.input_state === "UNKNOWN" ||
-        (job.error?.code === "execution_failed" && ["input-on", "input-off"].includes(job.command)))) {
-      const data = confirmed();
-      if (later(time, data.input?.time)) data.input = {
-        value: "UNKNOWN", time, confirmedTime: data.input?.confirmedTime,
-      };
+    if (liveTrustLost(job)) {
+      // A completed base Fixed read can survive a failed supplementary slew
+      // query. Other untrusted replies do not confirm the current setpoint.
+      recordTrustLoss(time, job.command === "fixed-status" && result?.active_mode === "fixed" && !!fixedEvidence(result));
+    } else {
+      if (inputUnknown) unknownInput(time);
+      renderValues();
     }
-    renderValues();
   }
   function recordMonitor(sample) {
     if (!confirmed() || !sample) return;
@@ -224,5 +247,5 @@ export function createBasicControls({ state, el, t, submit, available, notify })
     renderDraft();
   });
   renderDraft();
-  return { recordJob, recordMonitor, contextChanged, renderValues, sync };
+  return { recordJob, recordMonitor, recordTrustLoss, contextChanged, renderValues, sync };
 }

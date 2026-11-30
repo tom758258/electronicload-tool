@@ -98,3 +98,13 @@ dialog::backdrop { background:#0006; }
 .chart-current { stroke:#a16a16; }
 .chart-power { stroke:#33866d; }
 .sample-scroll { max-height:320px; }
+
+.dynamic-panel { margin:10px 0; }
+.dynamic-panel pre { white-space:pre-wrap; overflow-wrap:anywhere; max-height:280px; overflow:auto; }
+.dynamic-steps input { width:100%; min-width:100px; }
+.dynamic-steps .actions { flex-wrap:nowrap; }
+.dynamic-preview { width:100%; min-width:360px; height:auto; display:block; }
+.dynamic-preview[hidden] { display:none; }
+.dynamic-preview text { font:11px system-ui,sans-serif; fill:var(--muted); }
+.dynamic-preview .wave { stroke:var(--accent); fill:none; stroke-width:2; }
+.dynamic-preview .axis { stroke:var(--line-strong); fill:none; }

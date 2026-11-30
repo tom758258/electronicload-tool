@@ -108,6 +108,27 @@ class JobManager:
         if generation != self._context["context_generation"]:
             raise RequestError(409, "stale_context", "Device context changed; refresh first.")
 
+    def validate_settings(self, payload):
+        exact_fields(payload, ("command", "parameters", "context_generation"))
+        command = payload["command"]
+        if not isinstance(command, str) or command not in commands.DYNAMIC_SETUP_COMMANDS:
+            raise invalid("Only implemented dynamic settings may be validated.")
+        with self._cv:
+            self._check_generation(payload["context_generation"])
+            if self._closing:
+                raise RequestError(503, "shutting_down", "Server is stopping.")
+            model_id = (self._context["expected_model_id"] if self._context["mode"] == "live"
+                        else self._context["planning_model_id"])
+        try:
+            commands.validate_parameters(command, payload["parameters"], model_id)
+        except (ValueError, LoadError, DecimalException, OverflowError) as exc:
+            raise invalid(str(exc)) from exc
+        with self._cv:
+            self._check_generation(payload["context_generation"])
+            if self._closing:
+                raise RequestError(503, "shutting_down", "Server is stopping.")
+        return {"ok": True, "context_generation": payload["context_generation"]}
+
     def submit(self, payload):
         exact_fields(payload, ("command", "runtime", "parameters"))
         command, runtime, parameters = (payload[k] for k in ("command", "runtime", "parameters"))

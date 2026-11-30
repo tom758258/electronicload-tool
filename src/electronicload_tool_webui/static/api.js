@@ -10,12 +10,44 @@ export function decimalToken(value) {
   return (sign === "-" ? "-" : "") + integer + (decimals ? "." + decimals : "") + (exponent || "");
 }
 
+// Explicit decimal paths relative to parameters. Wildcards match array indices
+// only; ordinary string fields are always JSON-quoted.
+export function encodeParameters(parameters, numericFields) {
+  function encode(value, path) {
+    if (numericFields.includes(path)) return decimalToken(value);
+    if (Array.isArray(value)) return "[" + value.map(item => encode(item, path + ".*")).join(",") + "]";
+    if (value !== null && typeof value === "object") {
+      return "{" + Object.entries(value).map(([key, item]) =>
+        JSON.stringify(key) + ":" + encode(item, path ? path + "." + key : key)).join(",") + "}";
+    }
+    return JSON.stringify(value);
+  }
+  return encode(parameters, "");
+}
+
 function encodeJob(data, numericFields) {
-  const parameters = Object.entries(data.parameters).map(([key, value]) =>
-    JSON.stringify(key) + ":" + (numericFields.includes(key) ? decimalToken(value) : JSON.stringify(value))
-  );
-  return '{"command":' + JSON.stringify(data.command) + ',"runtime":' +
-    JSON.stringify(data.runtime) + ',"parameters":{' + parameters.join(",") + '}}';
+  return "{" + Object.entries(data).map(([key, value]) =>
+    JSON.stringify(key) + ":" + (key === "parameters" ? encodeParameters(value, numericFields) : JSON.stringify(value))
+  ).join(",") + "}";
+}
+
+// Use the identical runtime envelope and numeric encoding for draft sizing
+// and actual Job submission. The HTTP limit is measured in UTF-8 bytes.
+export function jobPayload(context, command, parameters) {
+  return { command, parameters, runtime: {
+    mode: context.mode, backend: context.backend,
+    ...(context.mode === "live" ? { resource: context.resource, expected_model_id: context.expected_model_id }
+      : { planning_model_id: context.planning_model_id }),
+    context_generation: context.context_generation,
+  }};
+}
+
+function encodeRequest(data, numericFields) {
+  return numericFields.length ? encodeJob(data, numericFields) : JSON.stringify(data);
+}
+
+export function jobBodyFits(context, command, parameters, numericFields = []) {
+  return new TextEncoder().encode(encodeRequest(jobPayload(context, command, parameters), numericFields)).byteLength <= 65536;
 }
 
 export async function request(path, method = "GET", data, numericFields = []) {
@@ -23,7 +55,7 @@ export async function request(path, method = "GET", data, numericFields = []) {
   const options = { method, headers, cache: "no-store", credentials: "same-origin", redirect: "error" };
   if (data !== undefined) {
     headers["Content-Type"] = "application/json";
-    options.body = numericFields.length ? encodeJob(data, numericFields) : JSON.stringify(data);
+    options.body = encodeRequest(data, numericFields);
   }
   const response = await fetch(path, options);
   const payload = await response.json();

@@ -16,11 +16,11 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def http(url, payload=None):
+def http(url, payload=None, *, timeout=3):
     body = json.dumps(payload).encode() if payload is not None else None
     request = Request(url, body, headers={'Content-Type':'application/json'} if body is not None else {})
     try:
-        with urlopen(request, timeout=3) as r:
+        with urlopen(request, timeout=timeout) as r:
             return r.status, json.load(r)
     except HTTPError as e:
         return e.code, json.load(e)
@@ -537,27 +537,30 @@ def test_stop_waits_for_http_reply_when_active_job_finishes(monkeypatch):
     from http.server import ThreadingHTTPServer
     from electronicload_tool_cli import worker as worker_module
 
+    # Bound the test's waits independently of the intentionally held HTTP reply.
+    wait_timeout = 10
     job_started = threading.Event()
     finish_job = threading.Event()
-    job_finished = threading.Event()
+    finished = queue.Queue()
     reply_waiting = threading.Event()
     release_reply = threading.Event()
+    reply_sent = threading.Event()
     shutdown_called = threading.Event()
     shutdown_calls = []
     runtime = worker_module.Runtime(mode='simulate')
 
     def delayed_execute(command, arguments, context):
         job_started.set()
-        assert finish_job.wait(timeout=3)
+        assert finish_job.wait(timeout=2 * wait_timeout)
         return {'input_state': 'OFF'}
 
     monkeypatch.setattr(runtime, '_execute', delayed_execute)
-    original_emit = runtime.emit
-
+    # This test owns Stop/HTTP ordering, not stdout capture. Record the actual
+    # terminal event without coupling thread synchronization to a captured
+    # stdout flush; the subprocess tests exercise real JSONL output separately.
     def track_events(event, **values):
-        original_emit(event, **values)
         if event == 'job_finished':
-            job_finished.set()
+            finished.put(values)
 
     monkeypatch.setattr(runtime, 'emit', track_events)
     handler = worker_module._handler(runtime)
@@ -566,7 +569,10 @@ def test_stop_waits_for_http_reply_when_active_job_finishes(monkeypatch):
     def delay_stop_reply(self, status, payload):
         if self.path == '/stop' and status == 202:
             reply_waiting.set()
-            assert release_reply.wait(timeout=3)
+            assert release_reply.wait(timeout=2 * wait_timeout)
+            original_send(self, status, payload)
+            reply_sent.set()
+            return
         return original_send(self, status, payload)
 
     monkeypatch.setattr(handler, '_send', delay_stop_reply)
@@ -576,7 +582,7 @@ def test_stop_waits_for_http_reply_when_active_job_finishes(monkeypatch):
         original_shutdown = server.shutdown
 
         def track_shutdown():
-            shutdown_calls.append(1)
+            shutdown_calls.append(reply_sent.is_set())
             shutdown_called.set()
             original_shutdown()
 
@@ -587,7 +593,8 @@ def test_stop_waits_for_http_reply_when_active_job_finishes(monkeypatch):
 
         def request_stop():
             try:
-                stopped['response'] = http(runtime.urls()['stop_url'], {'schema_version':3})
+                stopped['response'] = http(runtime.urls()['stop_url'], {'schema_version':3},
+                                           timeout=3 * wait_timeout)
             except Exception as exc:
                 stopped['error'] = exc
 
@@ -595,32 +602,35 @@ def test_stop_waits_for_http_reply_when_active_job_finishes(monkeypatch):
         try:
             code, accepted = http(runtime.urls()['command_url'], request('input-off'))
             assert code == 202 and accepted['worker_job_id']
-            assert job_started.wait(timeout=3)
+            assert job_started.wait(timeout=wait_timeout)
             stop_thread.start()
-            assert reply_waiting.wait(timeout=3)
+            assert reply_waiting.wait(timeout=wait_timeout)
             finish_job.set()
-            assert job_finished.wait(timeout=3)
+            terminal = finished.get(timeout=wait_timeout)
+            assert terminal['worker_job_id'] == accepted['worker_job_id']
+            assert terminal['state'] == 'succeeded' and terminal['ok'] is True
+            assert terminal['result'] == {'input_state': 'OFF'}
             assert not shutdown_called.wait(timeout=0.2)
             release_reply.set()
-            stop_thread.join(timeout=3)
+            stop_thread.join(timeout=wait_timeout)
             assert not stop_thread.is_alive()
             assert 'error' not in stopped, stopped
             assert stopped['response'] == (202, {
                 'schema_version': 3, 'run_id': runtime.run_id,
                 'status': 'accepted', 'error': None})
-            assert shutdown_called.wait(timeout=3)
-            serving.join(timeout=3)
+            assert shutdown_called.wait(timeout=wait_timeout)
+            serving.join(timeout=wait_timeout)
             assert not serving.is_alive()
-            runtime.job_thread.join(timeout=3)
+            runtime.job_thread.join(timeout=wait_timeout)
             assert not runtime.job_thread.is_alive()
-            assert len(shutdown_calls) == 1
+            assert shutdown_calls == [True]
         finally:
             finish_job.set()
             release_reply.set()
             original_shutdown()
-            serving.join(timeout=3)
+            serving.join(timeout=wait_timeout)
             if runtime.job_thread is not None:
-                runtime.job_thread.join(timeout=3)
+                runtime.job_thread.join(timeout=wait_timeout)
 
 def test_local_lifecycle_client(worker):
     _,out,ready=worker

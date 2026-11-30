@@ -65,7 +65,8 @@ The single Python distribution and its dependencies are defined in
 [pyproject.toml](pyproject.toml) and [uv.lock](uv.lock).
 The WebUI supports System Information, Configuration Readback, SCPI Error Queue,
 Fixed Mode, Input Control, VON, Short, CR-LED, Current Slow Rise, Input Timer,
-Measurement, Min/Max, Discharge Measurement, Average and Live Data monitoring
+Measurement, Min/Max, Discharge Measurement, Average, Transient Setup, LIST Editor,
+Trigger Setup and Live Data monitoring
 using the shared Core LIVE policy and applicable offline modes. Discovery is
 explicit and passive. No Desktop component is implemented.
 
