@@ -56,23 +56,23 @@ applies when a second physical model is selected. See the
 | --- | --- |
 | Python 3.10+ | Runtime |
 | [PyVISA](https://pyvisa.readthedocs.io/) | VISA communication |
-| System VISA (PyVISA `@ivi`) | Required external runtime for authorized USB INSTR LIVE commands and ASRL INSTR contributor validation |
+| System VISA (PyVISA `@ivi`) | Required external runtime for USB INSTR and ASRL INSTR LIVE commands |
 | [uv](https://docs.astral.sh/uv/) | Locked local development environment |
 | FastAPI / Uvicorn | Optional local WebUI runtime (`webui` extra) |
 | pytest / Ruff / build | Optional development tools declared in `pyproject.toml` |
 
 The single Python distribution and its dependencies are defined in
 [pyproject.toml](pyproject.toml) and [uv.lock](uv.lock).
-The WebUI supports offline Identify, Fixed Mode, Input Control and Measurement,
-plus simulated Live Data monitoring. All WebUI LIVE
-access is blocked, including discovery. No Desktop component is implemented.
+The WebUI supports Identify, Fixed Mode, Input Control, Measurement and Live
+Data monitoring using the shared Core LIVE policy or the existing offline
+modes. Discovery is explicit and passive. No Desktop component is implemented.
 
 ### VISA Connections and LIVE Support
 
-Normal IT8812C LIVE operation uses USB INSTR and System VISA. Standalone CLI
-also permits basic System Queries (`scpi-version`, `display-mode`, `error`)
-without a Contributor scope. Worker LIVE and ASRL Contributor permissions are
-separate. See [Supported Models](docs/core/supported-models.md#product-live-support)
+IT8812C LIVE operation uses explicit USB INSTR or ASRL INSTR (RS-232) with
+System VISA. CLI and Worker share Core's verified command policy; WebUI exposes
+its implemented commands under the same policy. Contributor-only validation
+trials remain separate. See [Supported Models](docs/core/supported-models.md#product-live-support)
 and the [CLI connection reference](docs/cli/README.md#visa-connection-behavior).
 
 ## Install

@@ -1,5 +1,11 @@
 # Electronic Load Worker Contract
 
+> **LIVE support:** The current [Supported Models](../core/supported-models.md#product-live-support)
+> policy applies identically to CLI and Worker. References below to earlier
+> offline-only/Contributor-only Product support describe the pre-promotion
+> baseline, not a separate Worker admission rule. Current safety restrictions,
+> command arguments, admission and terminal contracts still apply.
+
 This document defines IT8812C-specific behavior under the existing
 [Common Worker Protocol](common-worker-protocol.md) and
 [Common CLI JSON / JSONL Contract](common-cli-jsonl-contract.md).
@@ -51,34 +57,34 @@ follow the result contract's links for the detailed domain fields.
 | --- | --- | --- |
 | `identify` | `{}` | Physical/simulated identity |
 | `input-state` | `{}` | `input_state` |
-| `readback` | `{}` | Active mode, Input, Short and active configuration summary; offline only |
-| `fixed-status` | `{}` | Fixed setpoint and applicable Range; offline only |
-| `fixed-slew-status` | `{}` | Fixed CC rising and falling slew; offline only |
+| `readback` | `{}` | Active mode, Input, Short and active configuration summary |
+| `fixed-status` | `{}` | Fixed setpoint and applicable Range |
+| `fixed-slew-status` | `{}` | Fixed CC rising and falling slew |
 | `measure` | `{}` | `voltage_v`, `current_a`, `power_w` |
-| `sequence` | `{"document":{...},"confirm_input_on":true}` (confirmation when running with ON) | One async Software Sequence result, offline only |
-| `measure-log` | `{"interval_s":1,"count":60}` | Periodic V/I/P summary, offline only |
-| `measure-until` | `{"interval_s":1,"metric":"voltage","operator":"le","threshold":4.5,"timeout_s":600}` | Conditional measurement summary, offline only |
-| `cc-timed-load` | `{"current":0.5,"duration_s":30,"confirm_input_on":true}` | Timed CC summary, offline only |
-| `cc-discharge` | `{"current":0.5,"cutoff_voltage":3,"timeout_s":7300,"confirm_input_on":true}` | CC discharge summary with calculated Ah, offline only |
-| `measure-min-max` | `{}` or `{"metric":"voltage-min"\|"voltage-max"\|"current-min"\|"current-max"}` | All four native extrema, or only the selected field; offline only |
-| `measure-discharge` | `{}` or `{"metric":"capacity"\|"time"}` | `capacity_ah`, `discharge_time_s`, or only the selected field; offline only |
-| `scpi-version` | `{}` | `scpi_version`, a `YYYY.V` string; offline only |
-| `display-mode` | `{}` | `display_mode`, `NORMAL` or `TEXT`; offline only |
-| `error` | `{}` or `{"all":<boolean>}` | One Error Queue entry or a bounded read summary; offline only |
-| `set-average` | `{"count":<integer 2–16>}` | Integer `average_count`; confirmed Input OFF required; offline only |
-| `average-status` | `{}` | Integer `average_count`, including with Input ON; offline only |
-| `trace-configure` | `{"source":"VOLT"\|"CURR"\|"TWO","points":<integer>,"interval_s":<number>}` | Validated TRACE settings and sample count; offline only |
-| `trace-status` | `{}` | Source, points, interval, delay, filter and Feed; offline only |
-| `trace-start` | `{}` or `{"csv":"PATH","csv_format":"data"\|"full","csv_time_columns":"elapsed,delta"}` | Complete TRACE batch; offline only |
-| `set-cc` | `{"current": <number>, "range": "auto"\|"low"\|"high"}`, with optional paired `rise_slew` and `fall_slew` (numbers, offline only) | Fixed CC settings with Input OFF, plus Slew fields when supplied |
-| `set-cv` | `{"voltage": <number>, "range": "auto"\|"low"\|"high"}` | Offline-only CV setpoint simulation; LIVE refused |
-| `set-cr` | `{"resistance": <number>, "range": "auto"\|"low"\|"high"}` | Fixed CR settings with LED confirmed OFF; offline only |
-| `set-cr-led` | `{"resistance": <number>, "range": "auto"\|"low"\|"high", "vdrop": <number>}` | Fixed CR settings with LED confirmed ON and Vdrop readback; offline only |
-| `cr-led-status` | `{}` | Read-only LED, Vdrop, resistance, Range and mode; offline only |
-| `current-slow-rise-enable` | `{}` | `enabled: true`; Fixed CC and Input OFF required; offline only |
-| `current-slow-rise-disable` | `{}` | `enabled: false`; Input OFF required; offline only |
-| `current-slow-rise-status` | `{}` | Read-only `enabled` flag, available in any mode with Input ON or OFF; offline only |
-| `set-cw` | `{"power": <number>}` | Offline-only Fixed CW setpoint simulation; LIVE refused |
+| `sequence` | `{"document":{...},"confirm_input_on":true}` (confirmation when running with ON) | One async Software Sequence result |
+| `measure-log` | `{"interval_s":1,"count":60}` | Periodic V/I/P summary |
+| `measure-until` | `{"interval_s":1,"metric":"voltage","operator":"le","threshold":4.5,"timeout_s":600}` | Conditional measurement summary |
+| `cc-timed-load` | `{"current":0.5,"duration_s":30,"confirm_input_on":true}` | Timed CC summary |
+| `cc-discharge` | `{"current":0.5,"cutoff_voltage":3,"timeout_s":7300,"confirm_input_on":true}` | CC discharge summary with calculated Ah |
+| `measure-min-max` | `{}` or `{"metric":"voltage-min"\|"voltage-max"\|"current-min"\|"current-max"}` | All four native extrema, or only the selected field |
+| `measure-discharge` | `{}` or `{"metric":"capacity"\|"time"}` | `capacity_ah`, `discharge_time_s`, or only the selected field |
+| `scpi-version` | `{}` | `scpi_version`, a `YYYY.V` string |
+| `display-mode` | `{}` | `display_mode`, `NORMAL` or `TEXT` |
+| `error` | `{}` or `{"all":<boolean>}` | One Error Queue entry or a bounded read summary |
+| `set-average` | `{"count":<integer 2–16>}` | Integer `average_count`; confirmed Input OFF required |
+| `average-status` | `{}` | Integer `average_count`, including with Input ON |
+| `trace-configure` | `{"source":"VOLT"\|"CURR"\|"TWO","points":<integer>,"interval_s":<number>}` | Validated TRACE settings and sample count |
+| `trace-status` | `{}` | Source, points, interval, delay, filter and Feed |
+| `trace-start` | `{}` or `{"csv":"PATH","csv_format":"data"\|"full","csv_time_columns":"elapsed,delta"}` | Complete TRACE batch |
+| `set-cc` | `{"current": <number>, "range": "auto"\|"low"\|"high"}`, with optional paired `rise_slew` and `fall_slew` (numbers) | Fixed CC settings with Input OFF, plus Slew fields when supplied |
+| `set-cv` | `{"voltage": <number>, "range": "auto"\|"low"\|"high"}` | Fixed CV settings and readback |
+| `set-cr` | `{"resistance": <number>, "range": "auto"\|"low"\|"high"}` | Fixed CR settings with LED confirmed OFF |
+| `set-cr-led` | `{"resistance": <number>, "range": "auto"\|"low"\|"high", "vdrop": <number>}` | Fixed CR settings with LED confirmed ON and Vdrop readback |
+| `cr-led-status` | `{}` | Read-only LED, Vdrop, resistance, Range and mode |
+| `current-slow-rise-enable` | `{}` | `enabled: true`; Fixed CC and Input OFF required |
+| `current-slow-rise-disable` | `{}` | `enabled: false`; Input OFF required |
+| `current-slow-rise-status` | `{}` | Read-only `enabled` flag, available in any mode with Input ON or OFF |
+| `set-cw` | `{"power": <number>}` | Fixed CW settings and readback |
 | `set-von` | `{"voltage": <number>, "latch": "on"\|"off"}` | Offline VON settings, confirmed Input OFF required |
 | `von-status` | `{}` | Read-only simulated VON settings |
 | `short-on` | `{}` | Confirmed simulated Short ON, with Input ON and Fixed CC/CV/CR/CW required |
@@ -778,17 +784,14 @@ separate from instrument I/O. The initial read-only commands never switch
 remote mode. Closing the session never means Input OFF or local mode.
 Neither `SYST:RWL` nor `SYST:LOC` is sent.
 
-Product LIVE is open only for the exact IT8812C identity over USB INSTR /
-System VISA: `identify`, `input-state`, `measure`, `set-cc`, `input-on`
-and `input-off` (input-on is physical fixed CC only). The control commands retain Core safety checks, explicit
-Resource requirements, model limits and Input ON confirmation gates.
-The Worker uses the Core Worker scope (not the standalone CLI diagnostic
-exception) and its own startup/per-request
-Input ON authorization; its end-to-end physical LIVE behavior is not implied
-to be hardware-validated by CLI acceptance. The hidden contributor-validation
-CLI option remains for compatibility, is not used by the Worker, and cannot
-bypass identity or connection restrictions. Dry-run/simulation do not certify
-real hardware behavior.
+Product LIVE is governed by the same Core policy for CLI and Worker, for the
+exact IT8812C identity over explicit USB INSTR or ASRL INSTR / System VISA.
+See [Supported Models](../core/supported-models.md#product-live-support).
+The Worker does not require independent physical validation of each command.
+Its startup and per-request Input ON authorization, asynchronous admission,
+terminal results, stop and cleanup contracts remain in force. Contributor
+validation options are not accepted by the Worker. Dry-run and simulation do
+not establish physical evidence.
 
 
 ## Separate CLI hardware validation
@@ -797,8 +800,8 @@ The standalone CLI offers an explicit `--hardware-validation` option for
 controlled contributor CV/CR/CW/Transient and Trigger trials. It is not a Worker command,
 argument, context, feature, or LIVE promotion. The Worker does not forward this
 option or its `validation_settings` and continues to reject extra arguments.
-All LIVE refusal and admission/terminal behavior described above remains in
-force, including for the legacy contributor override. The dedicated CLI path
+Core's shared LIVE policy determines the admitted job's execution; the legacy
+Contributor override is not a Worker authorization mechanism. The dedicated CLI path
 requires complete expected settings for Enable, Input ON and Trigger and
 compares physical readback; its status describes control state, not waveform
 completion. See the [CLI controlled instrument validation procedure](../cli/README.md#controlled-instrument-validation).

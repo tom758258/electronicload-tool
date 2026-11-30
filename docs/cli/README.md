@@ -1,5 +1,10 @@
 # Electronic Load Tool CLI
 
+> **Current LIVE policy:** See [Supported Models](../core/supported-models.md#product-live-support).
+> The approved dual-interface Core policy applies to all entry points.
+> Earlier offline-only support statements in historical validation procedures
+> are not additional Product permission gates.
+
 ## Documentation Set
 
 - [Project README](../../README.md) — project overview, installation and build.
@@ -169,17 +174,14 @@ the device handle before the manager. Open, configuration, query, and cleanup
 errors terminate the request; cleanup failures are reported alongside the
 original error. Neither connection path relies on PyVISA automatic clear or retry.
 
-Core gates LIVE access by canonical model ID, command, transport, VISA backend,
-execution scope, and required feature. IT8812C Product and Worker LIVE require
-USB INSTR and System VISA. The three basic System Queries are standalone-only,
-subject to the exact command permissions in
-[Supported Models](../core/supported-models.md#product-live-support).
-ASRL INSTR is available only for separately authorized Standalone CLI
-Contributor validation via `--validation-connection asrl`, with the relevant
-command-specific scope and confirmation. Optional serial overrides affect ASRL
-only. Passive discovery may list ASRL resources, but automatic identification
-queries USB resources only. See [ASRL contributor validation](#asrl-contributor-validation)
-for serial options and the controlled physical procedure.
+Core gates LIVE access by canonical model ID, command, transport, VISA backend
+and required feature. The shared IT8812C Product policy permits explicit USB
+INSTR and ASRL INSTR (RS-232) with System VISA for CLI and Worker. Use
+`--resource ASRL999::INSTR` with your actual resource, without a Contributor
+scope. Explicit serial overrides and validation-only trials retain their
+Contributor contract. Passive discovery may list ASRL resources; automatic
+identification queries USB resources only. See [Supported Models](../core/supported-models.md#product-live-support)
+and [ASRL contributor validation](#asrl-contributor-validation).
 
 ## Results and exits
 

@@ -1,5 +1,9 @@
 <a id="electronic-load-tool-cli"></a>
 
+> **現行 LIVE 政策：** 以 [支援型號](../core/supported-models.zh-TW.md#product-live-support) 為準。
+> 所有入口共用核准的雙介面 Core 驗證政策；歷史驗證程序的舊有離線限制
+> 不構成額外的 Product 或 Worker 功能開放門檻。
+
 # Electronic Load Tool CLI
 
 <a id="documentation-set"></a>
@@ -175,14 +179,13 @@ ASRL 身分確認成功後，其他查詢使用一般 I/O 逾時。ASRL 擁有�
 先關閉裝置 handle 再關閉 Manager。開啟、設定、查詢與清理錯誤皆終止請求；
 清理失敗與原始錯誤一併回報。兩種連線路徑皆不依賴 PyVISA 自動 Clear 或重試。
 
-Core 依標準 Model ID、指令、傳輸、VISA Backend、執行範圍及必要功能限制 LIVE 存取。
-IT8812C Product 與 Worker LIVE 需要 USB INSTR 與 System VISA。
-三個基本 System Query 僅限 Standalone CLI，依
-[支援型號](../core/supported-models.zh-TW.md#product-live-support) 的精確指令權限。
-ASRL INSTR 僅供另行授權的 Standalone CLI Contributor 驗證使用，透過
-`--validation-connection asrl` 並搭配相關指令專屬範圍及確認。
-選用的序列通訊覆寫僅影響 ASRL。被動探索可以列出 ASRL Resource，但自動身分查詢只查詢 USB。
-序列選項及受控實機程序請參閱 [ASRL Contributor 驗證](#asrl-contributor-validation)。
+Core 依標準 Model ID、指令、傳輸、VISA Backend 及必要功能限制 LIVE 存取。
+IT8812C 的 CLI、Worker 共用 Core 政策，支援明確 USB INSTR 與 ASRL INSTR（RS-232）及 System VISA。
+ASRL 正式操作直接指定實際 `--resource`，不需 Contributor scope。
+序列通訊覆寫及驗證專用試驗維持 Contributor 契約。
+被動探索可以列出 ASRL Resource，但自動身分查詢只查詢 USB。
+參閱 [支援型號](../core/supported-models.zh-TW.md#product-live-support)
+及 [ASRL Contributor 驗證](#asrl-contributor-validation)。
 
 <a id="results-and-exits"></a>
 
