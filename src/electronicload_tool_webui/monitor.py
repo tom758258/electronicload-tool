@@ -1,4 +1,4 @@
-"""Bounded offline monitor sharing the foreground manager's I/O ownership."""
+"""Bounded monitor sharing the foreground manager's I/O ownership."""
 
 from collections import deque
 from copy import deepcopy
@@ -25,10 +25,12 @@ class Monitor:
     Foreground admission prevents a new pair and waits for the current pair.
     """
 
-    def __init__(self, condition, simulator, foreground_active):
+    def __init__(self, condition, simulator, foreground_active, invalidate_identity):
         self.cv = condition
         self.simulator = simulator
         self.foreground_active = foreground_active
+        self.invalidate_identity = invalidate_identity
+        self.mode = None
         self.thread = None
         self.reading = False
         self.cancel = False
@@ -45,6 +47,7 @@ class Monitor:
             self.data["revision"] += 1
 
     def start(self, context):
+        self.mode = context["mode"]
         self.cancel = False
         self.samples.clear()
         self.data = {"monitor_id": uuid4().hex, "context_generation": context["context_generation"],
@@ -69,7 +72,20 @@ class Monitor:
         self.data = None
         self.samples.clear()
 
+    @staticmethod
+    def unsafe_live_error(error):
+        if not error:
+            return False
+        details = error.get("details") or {}
+        return (error.get("code") in {"query_failed", "write_failed", "invalid_response",
+                                      "invalid_identity", "identity_mismatch", "visa_manager_failed",
+                                      "visa_open_failed", "visa_configure_failed", "cleanup_failed",
+                                      "execution_failed", "trace_session_untrusted"}
+                or details.get("input_state") == "UNKNOWN" or bool(details.get("cleanup_errors")))
+
     def _unsafe_error(self, error):
+        if self.mode == "live" and self.unsafe_live_error(error):
+            return True
         error = error or {}
         details = error.get("details") or {}
         try:
@@ -161,6 +177,8 @@ class Monitor:
                                              or self.data["stale"])
                             if unsafe:
                                 self.cancel = True
+                                if self.mode == "live":
+                                    self.invalidate_identity(context["context_generation"])
                         self.cv.notify_all()
         finally:
             with self.cv:
