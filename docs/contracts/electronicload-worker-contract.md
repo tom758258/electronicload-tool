@@ -593,7 +593,10 @@ phase alignment or physical activity/completion state is inferred. No command
 implicitly enables/disables Input or performs rollback. Stop remains a signal,
 never an implicit Input OFF; it blocks new Transient mutations and Input ON.
 
-All eight Transient commands use the [Transient result schema](electronicload-cli-jsonl-contract.md#transient-results), including independent snapshots and trigger records.
+All eight Transient commands use the [Transient result schema](electronicload-cli-jsonl-contract.md#transient-results).
+Simulation retains trigger history; Product LIVE reports only verified settings,
+confirmed state and dispatch evidence. Disable does not read configuration;
+its unobserved fields are null. LIVE trigger dispatch never proves completion.
 
 `transient-status` is an ordinary async domain command. `GET /status` keeps its
 existing Worker/runtime/job shape and makes no instrument queries. Use the
@@ -605,8 +608,9 @@ Common `context.mode: "dry_run"` maps to Core `dry-run`: results contain
 at the top level for setup, including `function`. A plan neither inspects nor mutates simulator state.
 A valid LIVE request keeps existing HTTP 202 admission and uses the shared
 Core policy. Powered Transient supports HOLD for CC/CV/CR/CW and TIMER for CC;
-other powered combinations are refused. Common v3 envelopes, lifecycle and
-single-job admission remain unchanged.
+other powered combinations are refused. The software trigger for LIVE Transient
+is HOLD; TIMER is instrument-driven, not a software trigger. Common v3 envelopes,
+lifecycle and single-job admission remain unchanged.
 
 At normal workflow completion, the Orchestrator must explicitly attempt
 `input-off` and confirm a successful OFF result before requesting Worker Stop.
