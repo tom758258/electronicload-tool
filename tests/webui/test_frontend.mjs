@@ -10,7 +10,7 @@ class Element {
     this.value = ""; this.textContent = ""; this.disabled = false;
   }
   addEventListener(name, callback) { this.events[name] = callback; }
-  setAttribute() {}
+  setAttribute(name, value) { (this.attributes ??= {})[name] = value; }
   replaceChildren(...nodes) { this.children = nodes; }
   append(...nodes) { this.children.push(...nodes); }
 }
@@ -33,6 +33,7 @@ async function verify(tempDir) {
     documentElement: new Element(),
     getElementById: el,
     createElement: () => new Element(),
+    createElementNS: (_, tag) => Object.assign(new Element(), { tagName: tag }),
     querySelector: selector => selector.includes("meta") ? { content: "test-session" } : el("help-link"),
     querySelectorAll: () => [],
   };
@@ -54,6 +55,9 @@ async function verify(tempDir) {
   let activeJob = null, otherJob = null, releaseHistorical, releaseActive;
   let deferHistorical = false, deferActive = false, failHistorical = false;
   let boundedHistory = null, releaseEvicted, deferEvicted = false;
+  let extended = false, submitted = [], monitor = null, monitorStarts = 0, streamRead = null;
+  let folderChoice = null, folderOpen = null, folderLocale = null;
+  let fixedReadback = null, fixedReadError = false;
   const response = data => ({ ok: true, status: 200, json: async () => JSON.parse(JSON.stringify(data)) });
   globalThis.fetch = async (path, options) => {
     if (path === bootstrapFailure) throw Error("Bootstrap temporarily unavailable");
@@ -64,7 +68,9 @@ async function verify(tempDir) {
       label_zh: "量測", workspaces: [{ id: "measurement", label: "Measurement",
         label_zh: "量測", command: "measure", implemented: true },
         { id: "input-control", label: "Input Control", label_zh: "輸入控制",
-          command: "input-state", implemented: true }] }]);
+          command: "input-state", commands: ["input-state", "input-on", "input-off"], implemented: true }] }, { id: "input-fixed", label: "Input / Fixed",
+          label_zh: "輸入 / 固定", workspaces: [{ id: "fixed-mode", label: "Fixed Mode", label_zh: "固定模式",
+          command: "fixed-status", commands: ["fixed-status", "set-cc", "set-cv", "set-cr", "set-cw"], implemented: true }] }]);
     if (path === "/api/context" && options.method === "POST") {
       mutations++;
       const request = JSON.parse(options.body);
@@ -81,6 +87,47 @@ async function verify(tempDir) {
       const snapshot = { ...context };
       if (deferContext) await new Promise(resolve => { releaseContext = resolve; });
       return response(snapshot);
+    }
+    if (path === "/api/monitor") {
+      if (monitor?.context_generation !== context.context_generation) monitor = null;
+      return response(monitor || { context_generation: context.context_generation, monitor_id: null, active: false, status: "idle", revision: 0, samples: [] });
+    }
+    if (extended && path === "/api/monitor/start") {
+      monitorStarts++;
+      assert.equal(JSON.parse(options.body).context_generation, context.context_generation);
+      monitor = { context_generation: context.context_generation, monitor_id: "monitor-A", active: true, status: "running", revision: 1, samples: [] };
+      return response(monitor);
+    }
+    if (extended && path === "/api/monitor/stop") {
+      assert.equal(JSON.parse(options.body).monitor_id, "monitor-A");
+      monitor = { ...monitor, active: false, status: "stopped", revision: monitor.revision + 1 };
+      return response(monitor);
+    }
+    if (extended && path === "/api/monitor/monitor-A/events") {
+      assert.equal(options.headers["X-WebUI-Session"], "test-session");
+      return { ok: true, body: { getReader: () => ({ read: () => new Promise(resolve => {
+        streamRead = resolve;
+        options.signal.addEventListener("abort", () => resolve({ done: true }), { once: true });
+      }), releaseLock() {} }) } };
+    }
+    if (extended && path === "/api/pc-output/select-folder") {
+      folderLocale = JSON.parse(options.body).locale;
+      return response({ selected: !!folderChoice, folder_path: folderChoice });
+    }
+    if (extended && path === "/api/pc-output/open-folder") { folderOpen = JSON.parse(options.body).pc_output_dir; return response({ ok: true }); }
+    if (extended && path === "/api/jobs" && options.method === "POST") {
+      const body = JSON.parse(options.body);
+      submitted.push({ ...body, raw: options.body });
+      const fixed = fixedReadback ?? { function: "CC", active_mode: "fixed", range: "low", current_a: 0.2, input_state: "OFF", configured: true, rise_slew_a_per_us: "0.001", fall_slew_a_per_us: "0.002" };
+      const setCc = { function: "CURR", function_mode: "FIX", range: "low", current_a: body.parameters.current, input_state: "OFF",
+        ...(body.parameters.rise_slew === undefined ? {} : {
+          rise_slew_a_per_us: String(body.parameters.rise_slew), fall_slew_a_per_us: String(body.parameters.fall_slew),
+        }) };
+      const result = body.command === "input-on" ? { input_state: "ON" } : body.command === "input-off" ? { input_state: "OFF" } : body.command === "fixed-status" ? fixed : body.command === "set-cw" ? { function: "POW", power_w: body.parameters.power, input_state: "OFF" } : setCc;
+      const failed = body.command === "fixed-status" && fixedReadError;
+      job = { job_id: "A", command: body.command, context: { ...context }, status: failed ? "failed" : "completed", created_at: "2026-01-02T00:00:00Z", started_at: "2026-01-02T00:00:00Z", finished_at: new Date(Date.UTC(2026,0,2,0,0,submitted.length)).toISOString(),
+        result: failed ? null : result, error: failed ? { code: "read_failed", details: { partial: result } } : null };
+      return response({ ok: true, job_id: "A", status: "queued", status_url: "/api/jobs/A" });
     }
     if (path === "/api/jobs" && options.method === "POST") {
       submissions++;
@@ -485,6 +532,218 @@ async function verify(tempDir) {
   assert.equal(el("result-fields").children.length, 0);
   assert.equal(el("copy").disabled, true);
   assert.equal(submissions, previousSubmissions + 3);
+
+  // New controls use the same public jobs path, exact numeric tokens and shared drafts.
+  extended = true; boundedHistory = activeJob = otherJob = job = null;
+  context = { ...context, context_generation: context.context_generation + 1 };
+  await el("refresh").events.click();
+  el("categories").children[1].events.click();
+  assert.equal(el("fixed-editor").hidden, false);
+  el("basic-function").value = "CR"; el("basic-function").events.change();
+  assert.equal(el("workspace-function").value, "CR");
+  assert.equal(el("basic-unit").textContent, "Ω");
+  el("workspace-function").value = "CC"; el("workspace-function").events.change();
+  el("workspace-setpoint").value = "0.1000"; el("workspace-setpoint").events.input();
+  assert.equal(el("basic-setpoint").value, "0.1000");
+  el("rise-slew").value = "0.001"; el("rise-slew").events.input();
+  el("fall-slew").value = "0.002"; el("fall-slew").events.input();
+  await el("basic-apply").events.click();
+  assert.deepEqual(submitted.at(-1).parameters, { current: 0.1, range: "auto" });
+  assert.match(submitted.at(-1).raw, /"current":0\.1000[,}]/);
+  const fixedFields = id => Object.fromEntries(el(id).children.filter((_, i) => i % 2 === 0)
+    .map((node, i) => [node.textContent, el(id).children[i * 2 + 1].textContent]));
+  const rise = "Rise Slew (A/µs)", fall = "Fall Slew (A/µs)";
+  for (const id of ["fixed-current-fields", "fixed-applied-fields"]) {
+    assert.equal(fixedFields(id)[rise], undefined);
+    assert.equal(fixedFields(id)[fall], undefined);
+  }
+  await el("workspace-apply").events.click();
+  assert.deepEqual(submitted.at(-1).parameters, { current: 0.1, range: "auto", rise_slew: 0.001, fall_slew: 0.002 });
+  for (const id of ["fixed-current-fields", "fixed-applied-fields"]) {
+    assert.equal(fixedFields(id)[rise], "0.001");
+    assert.equal(fixedFields(id)[fall], "0.002");
+  }
+  el("basic-setpoint").value = "0.1234"; el("basic-setpoint").events.input();
+  await el("read").events.click();
+  assert.equal(el("workspace-setpoint").value, "0.1234");
+  el("use-readback").events.click();
+  assert.equal(el("basic-setpoint").value, "0.2");
+  fixedReadback = { function: "CC", active_mode: "fixed", range: "low", current_a: 0.3, input_state: "OFF" };
+  fixedReadError = true;
+  await el("read").events.click();
+  assert.equal(fixedFields("fixed-current-fields")[rise], undefined);
+  assert.equal(fixedFields("fixed-applied-fields")[rise], "0.001");
+  assert.equal(el("workspace-setpoint").value, "0.2");
+  assert.equal(el("rise-slew").value, "0.001");
+  fixedReadError = false;
+  fixedReadback = { ...fixedReadback, configured: false, rise_slew_a_per_us: null, fall_slew_a_per_us: null };
+  await el("read").events.click();
+  assert.equal(fixedFields("fixed-current-fields")["Advanced Options"], "Not configured");
+  el("use-readback").events.click();
+  assert.equal(el("rise-slew").value, "");
+  assert.equal(el("fall-slew").value, "");
+  assert.equal(el("basic-setpoint").value, "0.3");
+  fixedReadback = null;
+  el("basic-function").value = "CW"; el("basic-function").events.change();
+  assert.equal(el("workspace-range-field").hidden, true);
+  assert.equal(el("fixed-advanced").hidden, true);
+  el("workspace-setpoint").value = "1.25"; el("workspace-setpoint").events.input();
+  await el("workspace-apply").events.click();
+  assert.deepEqual(submitted.at(-1).parameters, { power: 1.25 });
+  for (const id of ["fixed-current-fields", "fixed-applied-fields"]) {
+    assert.equal(fixedFields(id)[rise], undefined);
+    assert.equal(fixedFields(id)[fall], undefined);
+  }
+  assert.equal(el("basic-input-value").textContent, "OFF");
+  await el("basic-on").events.click();
+  assert.deepEqual(submitted.at(-1).parameters, { confirmed: true });
+  assert.equal(el("workspace-input-value").textContent, "ON");
+  assert.equal(el("live-input-value").textContent, "ON");
+  await el("workspace-off").events.click();
+  assert.equal(el("basic-input-value").textContent, "OFF");
+  assert.equal(submitted.at(-1).command, "input-off");
+  assert.deepEqual(submitted.at(-1).parameters, {});
+  const appliedCount = submitted.length;
+  el("locale").value = "zh-TW"; el("locale").events.change();
+  el("theme").value = "light"; el("theme").events.change();
+  el("locale").value = "en"; el("locale").events.change();
+  assert.equal(el("workspace-setpoint").value, "1.25");
+  assert.equal(submitted.length, appliedCount);
+
+  // SSE is explicitly started, uses the session header, accepts fragmented frames,
+  // and reconnects to the existing run after Refresh without another Start.
+  await el("monitor-start").events.click();
+  await until(() => !!streamRead);
+  assert.equal(monitorStarts, 1);
+  const sample = { sequence: 1, timestamp: "2026-01-03T00:00:00Z",
+    voltage_v: 5, current_a: 0.1, power_w: 0.4, input_state: "OFF" };
+  monitor = { ...monitor, revision: 2, last_success: sample.timestamp, samples: [sample] };
+  const frame = new TextEncoder().encode("data: " + JSON.stringify(monitor) + "\n\n");
+  let release = streamRead; streamRead = null;
+  release({ done: false, value: frame.slice(0, 17) });
+  await until(() => !!streamRead);
+  release = streamRead; streamRead = null;
+  release({ done: false, value: frame.slice(17) });
+  await until(() => el("live-power").textContent === "0.4 W" && !!streamRead);
+  assert.equal(el("measure-power").textContent, "0.4 W");
+  assert.equal(el("sample-count").textContent, "1 / 5000");
+  const assertDistinctAxes = () => {
+    const ticks = el("trend-chart").children.filter(node =>
+      node.tagName === "text" && node.attributes?.x === "95");
+    assert.equal(ticks.length, 9);
+    for (let i = 0; i < ticks.length; i += 3) {
+      assert.equal(new Set(ticks.slice(i, i + 3).map(node => node.textContent)).size, 3);
+    }
+  };
+  assertDistinctAxes(); // Constant nonzero voltage/power and zero current.
+  assert.equal(el("statistics-rows").children[2].children[3].textContent, "0.4");
+  el("samples-panel").open = true; el("samples-panel").events.toggle();
+  assert.equal(el("sample-rows").children.length, 1);
+  release = streamRead; streamRead = null; release({ done: true });
+  await until(() => el("monitor-status").textContent.includes("Stream disconnected"));
+  await el("refresh").events.click();
+  await until(() => !!streamRead);
+  assert.equal(monitorStarts, 1);
+  await el("monitor-stop").events.click();
+  assert.match(el("monitor-status").textContent, /Monitor stopped/);
+  assert.equal(el("sample-count").textContent, "1 / 5000");
+  assert.equal(submitted.length, appliedCount);
+  monitor = { ...monitor, revision: monitor.revision + 1, samples: [
+    sample, { ...sample, sequence: 2, timestamp: "2026-01-03T00:00:01Z", voltage_v: 5.00000001 },
+  ] };
+  await el("refresh").events.click();
+  assertDistinctAxes(); // Near-constant voltage still has distinguishable ticks.
+  const { retainSamples, statistics } = await import(pathToFileURL(join(tempDir, "live-data.js")).href);
+  const many = Array.from({ length: 5001 }, (_, index) => ({ ...sample, sequence: index + 1 }));
+  const retained = retainSamples([], many);
+  assert.equal(retained.length, 5000);
+  assert.equal(retained[0].sequence, 2);
+  assert.deepEqual(statistics([{ power_w: 1 }, { power_w: null }, { power_w: NaN }, { power_w: 3 }], "power_w"),
+    { min: 1, max: 3, avg: 2, count: 2 });
+
+  el("pc-output-dir").value = "existing";
+  await el("select-folder").events.click();
+  assert.equal(el("pc-output-dir").value, "existing");
+  assert.equal(folderLocale, "en");
+  folderChoice = "selected";
+  el("locale").value = "zh-TW"; el("locale").events.change();
+  await el("select-folder").events.click();
+  assert.equal(folderLocale, "zh-TW");
+  assert.equal(el("pc-output-dir").value, "selected");
+  el("locale").value = "en"; el("locale").events.change();
+  el("pc-output-dir").value = "";
+  await el("open-folder").events.click();
+  assert.equal(folderOpen, "data");
+
+  // Recover UNKNOWN and the latest successful confirmation independently,
+  // including monitor evidence that arrives after history recovery.
+  context = { ...context, context_generation: context.context_generation + 1 };
+  const knownTime = "2026-01-04T00:00:01Z", unknownTime = "2026-01-04T00:00:03Z";
+  const historicalInput = { context: { ...context }, created_at: knownTime, started_at: knownTime };
+  boundedHistory = [
+    { ...historicalInput, job_id: "unknown-input", command: "input-on", status: "failed",
+      finished_at: unknownTime, result: null, error: { code: "input_on_not_confirmed", details: { input_state: "UNKNOWN" } } },
+    { ...historicalInput, job_id: "known-input", command: "input-state", status: "completed",
+      finished_at: knownTime, result: { input_state: "OFF" }, error: null },
+  ];
+  const assertInput = (value, time) => {
+    for (const prefix of ["basic", "workspace", "live"]) {
+      assert.equal(el(prefix + "-input-value").textContent, value);
+      assert.equal(el(prefix + "-input-time").textContent, time ? new Date(time).toLocaleString() : "—");
+    }
+  };
+  await el("refresh").events.click();
+  assertInput("UNKNOWN", knownTime);
+  const intermediateTime = "2026-01-04T00:00:02Z";
+  monitor = { monitor_id: "historical-monitor", context_generation: context.context_generation,
+    active: false, status: "stopped", revision: 1, last_success: intermediateTime,
+    samples: [{ ...sample, timestamp: intermediateTime }] };
+  await el("refresh").events.click();
+  assertInput("UNKNOWN", intermediateTime);
+  const newTime = "2026-01-04T00:00:04Z";
+  monitor = { ...monitor, revision: 2, last_success: newTime,
+    samples: [...monitor.samples, { ...sample, sequence: 2, timestamp: newTime, input_state: "ON" }] };
+  await el("refresh").events.click();
+  assertInput("ON", newTime);
+
+  // Cross-command workspace results must use chronological timestamps, not
+  // string order, and retain a later error even within the same millisecond.
+  const oldTime = "2026-01-05T00:00:00Z";
+  const newerTime = "2026-01-05T00:00:00.900001Z";
+  const errorTime = "2026-01-05T00:00:00.900002Z";
+  const oldFixed = { ...historicalInput, job_id: "old-fixed", command: "set-cc",
+    status: "completed", finished_at: oldTime, result: { current_a: 0.1 }, error: null };
+  const newFixed = { ...oldFixed, job_id: "new-fixed", command: "fixed-status",
+    finished_at: newerTime, result: { current_a: 0.2 } };
+  const failedFixed = { ...newFixed, job_id: "failed-fixed", command: "set-cv",
+    finished_at: errorTime, status: "failed", result: null, error: { code: "later_error" } };
+  boundedHistory = [failedFixed, newFixed, oldFixed];
+  await el("refresh").events.click();
+  el("categories").children[1].events.click();
+  assert.equal(el("result-fields").children[1].textContent, "0.2");
+  assert.match(el("workspace-error").textContent, /later_error/);
+  const newestFixed = { ...oldFixed, job_id: "newest-fixed", finished_at: "2026-01-05T00:00:01Z",
+    result: { current_a: 0.3 } };
+  boundedHistory = [newestFixed, failedFixed, newFixed, oldFixed];
+  await el("refresh").events.click();
+  assert.equal(el("result-fields").children[1].textContent, "0.3");
+  assert.equal(el("workspace-error").textContent, "");
+  const oldInput = { ...oldFixed, job_id: "old-input", command: "input-state", result: { input_state: "OFF" } };
+  const newInput = { ...oldInput, job_id: "new-input", command: "input-on",
+    finished_at: newerTime, result: { input_state: "ON" } };
+  const failedInput = { ...failedFixed, job_id: "failed-input", command: "input-off" };
+  boundedHistory = [failedInput, newInput, oldInput];
+  await el("refresh").events.click();
+  el("categories").children[0].events.click();
+  el("workspaces").children[1].events.click();
+  assert.equal(el("result-fields").children[1].textContent, "ON");
+  assert.match(el("workspace-error").textContent, /later_error/);
+  el("mode").value = "dry-run";
+  await el("mode").events.change();
+  assert.equal(el("monitor-start").disabled, true);
+  assert.equal(el("sample-count").textContent, "0 / 5000");
+  assert.equal(el("live-power").textContent, "— W");
+  assertInput("UNKNOWN", null);
 }
 
 mkdirSync(".tmp_tests", { recursive: true });
@@ -498,7 +757,7 @@ try {
   }
   writeFileSync(join(tempDir, "package.json"), '{"type":"module"}');
   await verify(tempDir);
-  console.log("PASS: bootstrap and refresh recovery, explicit Read, context isolation, selected detail, bounded history and Copy JSON (including independent active-job recovery and eviction).");
+  console.log("PASS: bootstrap and refresh recovery, explicit Read, context isolation, selected detail, bounded history and Copy JSON (including independent active-job recovery and eviction), Fixed/Input, Monitor SSE, statistics and PC folder interactions.");
 } finally {
   rmSync(tempDir, { recursive: true, force: true });
 }

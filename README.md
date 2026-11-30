@@ -63,7 +63,8 @@ applies when a second physical model is selected. See the
 
 The single Python distribution and its dependencies are defined in
 [pyproject.toml](pyproject.toml) and [uv.lock](uv.lock).
-The WebUI supports offline Identify, Input State and Measurement. All WebUI LIVE
+The WebUI supports offline Identify, Fixed Mode, Input Control and Measurement,
+plus simulated Live Data monitoring. All WebUI LIVE
 access is blocked, including discovery. No Desktop component is implemented.
 
 ### VISA Connections and LIVE Support

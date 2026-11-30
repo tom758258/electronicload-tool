@@ -1,0 +1,208 @@
+import { compareTimestamps, createControlState } from "./state.js";
+import { decimalToken } from "./api.js";
+
+const modes = { CC: ["current", "current_a", "A"], CV: ["voltage", "voltage_v", "V"],
+  CR: ["resistance", "resistance_ohm", "Ω"], CW: ["power", "power_w", "W"] };
+const functions = { CC: "CC", CURR: "CC", CURRENT: "CC", CV: "CV", VOLT: "CV", VOLTAGE: "CV",
+  CR: "CR", RES: "CR", RESISTANCE: "CR", CW: "CW", POW: "CW", POWER: "CW" };
+const metrics = { voltage_v: ["voltage", "V"], current_a: ["current", "A"], power_w: ["power", "W"] };
+
+export function fixedParameters(draft, advanced) {
+  const [field] = modes[draft.function];
+  const command = "set-" + draft.function.toLowerCase();
+  const parameters = { [field]: decimalToken(draft.setpoint) };
+  const numeric = [field];
+  if (draft.function !== "CW") parameters.range = draft.range;
+  if (advanced && draft.function === "CC" && (draft.rise.trim() || draft.fall.trim())) {
+    parameters.rise_slew = decimalToken(draft.rise);
+    parameters.fall_slew = decimalToken(draft.fall);
+    numeric.push("rise_slew", "fall_slew");
+  }
+  return { command, parameters, numeric };
+}
+function later(candidate, existing) {
+  return !existing || compareTimestamps(candidate, existing) > 0;
+}
+function fixedEvidence(result) {
+  const fn = functions[result.function];
+  if (!fn || result[modes[fn][1]] == null) return null;
+  return { ...result, function: fn };
+}
+
+export function createBasicControls({ state, el, t, submit, available, notify }) {
+  const showTime = value => value ? new Date(value).toLocaleString() : "—";
+  const write = (id, value) => { el(id).textContent = String(value); };
+  const confirmed = () => state.context && state.controls.generation === state.context.context_generation
+    ? state.controls : null;
+  const update = (field, value, time) => {
+    const data = confirmed();
+    if (data && time && later(time, data[field]?.time)) data[field] = { value, time };
+  };
+  function inputEvidence(result, time) {
+    if (["ON", "OFF"].includes(result?.input_state)) {
+      const data = confirmed();
+      if (!data) return;
+      if (later(time, data.input?.time)) {
+        data.input = { value: result.input_state, time, confirmedTime: time };
+      } else if (later(time, data.input.confirmedTime)) {
+        // An older observation can restore the last confirmation time without
+        // replacing a newer UNKNOWN state (history is recovered newest first).
+        data.input.confirmedTime = time;
+      }
+    }
+  }
+  function measurementEvidence(result, time) {
+    if (Object.keys(metrics).every(key => typeof result?.[key] === "number" && Number.isFinite(result[key]))) {
+      update("measured", Object.fromEntries(Object.keys(metrics).map(key => [key, result[key]])), time);
+    }
+  }
+  function recordJob(job) {
+    if (!confirmed() || job.context.context_generation !== state.controls.generation ||
+        job.context.mode !== "simulate" || !job.finished_at) return;
+    const time = job.finished_at;
+    const result = job.status === "completed" ? job.result : job.error?.details?.partial;
+    if (result) {
+      inputEvidence(result, time);
+      if (job.command === "measure") measurementEvidence(result, time);
+      if (job.command === "fixed-status" || job.command.startsWith("set-")) {
+        const fixed = fixedEvidence(result);
+        if (fixed) {
+          update("fixed", fixed, time);
+          if (job.command === "fixed-status") update("readback", fixed, time);
+          else if (job.status === "completed") update("applied", fixed, time);
+        }
+      }
+    }
+    if (job.status === "failed" && (job.error?.details?.input_state === "UNKNOWN" ||
+        (job.error?.code === "execution_failed" && ["input-on", "input-off"].includes(job.command)))) {
+      const data = confirmed();
+      if (later(time, data.input?.time)) data.input = {
+        value: "UNKNOWN", time, confirmedTime: data.input?.confirmedTime,
+      };
+    }
+    renderValues();
+  }
+  function recordMonitor(sample) {
+    if (!confirmed() || !sample) return;
+    inputEvidence(sample, sample.timestamp);
+    measurementEvidence(sample, sample.timestamp);
+    renderValues();
+  }
+  function contextChanged() {
+    const context = state.context;
+    if (context && context.context_generation !== state.controls.generation) {
+      state.controls = createControlState(context.context_generation);
+      renderDraft();
+    }
+    renderValues();
+  }
+  function renderDraft() {
+    const draft = state.controls.draft;
+    for (const prefix of ["basic", "workspace"]) {
+      for (const field of ["function", "setpoint", "range"]) {
+        const input = el(prefix + "-" + field);
+        if (input.value !== draft[field]) input.value = draft[field];
+      }
+      el(prefix + "-range-field").hidden = draft.function === "CW";
+      write(prefix + "-unit", modes[draft.function][2]);
+    }
+    el("fixed-advanced").hidden = draft.function !== "CC";
+    if (el("rise-slew").value !== draft.rise) el("rise-slew").value = draft.rise;
+    if (el("fall-slew").value !== draft.fall) el("fall-slew").value = draft.fall;
+  }
+  function renderFixed(id, entry, currentInput) {
+    const fields = el(id);
+    fields.replaceChildren();
+    if (!entry) return;
+    const result = entry.value;
+    const fn = result.function;
+    const pairs = [["functionLabel", fn], ["setpoint", result[modes[fn][1]] + " " + modes[fn][2]]];
+    if (fn !== "CW" && result.range != null) pairs.push(["range", result.range]);
+    if (fn === "CC" && result.configured !== false &&
+        result.rise_slew_a_per_us != null && result.fall_slew_a_per_us != null) {
+      pairs.push(["riseSlew", result.rise_slew_a_per_us], ["fallSlew", result.fall_slew_a_per_us]);
+    } else if (fn === "CC" && result.configured === false) pairs.push(["advanced", t("unconfigured")]);
+    if (result.active_mode) pairs.push(["active_mode", result.active_mode]);
+    else if (result.function_mode) pairs.push(["function_mode", result.function_mode]);
+    if (id === "fixed-current-fields") pairs.push(["input", currentInput ?? "UNKNOWN"]);
+    for (const [key, value] of pairs) {
+      const dt = document.createElement("dt"), dd = document.createElement("dd");
+      dt.textContent = t(key); dd.textContent = String(value ?? "—"); fields.append(dt, dd);
+    }
+  }
+  function renderValues() {
+    const data = confirmed();
+    for (const prefix of ["basic", "workspace", "live"]) {
+      write(prefix + "-input-value", data?.input?.value ?? "UNKNOWN");
+      write(prefix + "-input-time", showTime(data?.input?.confirmedTime));
+    }
+    for (const [key, [name, unit]] of Object.entries(metrics)) {
+      for (const prefix of ["live", "measure"]) write(prefix + "-" + name,
+        (data?.measured?.value[key] ?? "—") + " " + unit);
+    }
+    write("live-last-update", showTime(data?.measured?.time));
+    write("measure-time", showTime(data?.measured?.time));
+    renderFixed("fixed-current-fields", data?.fixed, data?.input?.value);
+    write("fixed-current-time", showTime(data?.fixed?.time));
+    write("fixed-applied-time", showTime(data?.applied?.time));
+    write("fixed-readback-time", showTime(data?.readback?.time));
+    renderFixed("fixed-applied-fields", data?.applied);
+  }
+  function sync(workspace) {
+    const fixed = workspace?.id === "fixed-mode";
+    el("fixed-editor").hidden = !fixed;
+    el("workspace-apply").hidden = !fixed;
+    el("input-editor").hidden = workspace?.id !== "input-control";
+    el("measurement-editor").hidden = workspace?.id !== "measurement";
+    for (const prefix of ["basic", "workspace"]) {
+      el(prefix + "-apply").disabled = !available("set-cc");
+      el(prefix + "-on").disabled = !available("input-on");
+      el(prefix + "-off").disabled = !available("input-off");
+      for (const field of ["function", "setpoint", "range"]) el(prefix + "-" + field).disabled = !state.context;
+    }
+    el("rise-slew").disabled = el("fall-slew").disabled = !state.context;
+    el("use-readback").disabled = !confirmed()?.readback || !state.context;
+  }
+  async function apply(advanced) {
+    if (!available("set-cc")) return;
+    let request;
+    try { request = fixedParameters(state.controls.draft, advanced); }
+    catch (_) { notify("invalidFixedDraft"); return; }
+    await submit(request.command, request.parameters, request.numeric);
+  }
+  for (const prefix of ["basic", "workspace"]) {
+    for (const field of ["function", "setpoint", "range"]) {
+      const input = el(prefix + "-" + field);
+      input.addEventListener(field === "setpoint" ? "input" : "change", () => {
+        if (!state.context) return;
+        state.controls.draft[field] = input.value;
+        renderDraft();
+      });
+    }
+    el(prefix + "-apply").addEventListener("click", () => apply(prefix === "workspace"));
+    el(prefix + "-on").addEventListener("click", () => submit("input-on", { confirmed: true }));
+    el(prefix + "-off").addEventListener("click", () => submit("input-off"));
+  }
+  for (const [id, field] of [["rise-slew", "rise"], ["fall-slew", "fall"]]) {
+    el(id).addEventListener("input", () => {
+      if (state.context) state.controls.draft[field] = el(id).value;
+    });
+  }
+  el("use-readback").addEventListener("click", () => {
+    const value = confirmed()?.readback?.value;
+    if (!value) return;
+    const draft = state.controls.draft;
+    draft.function = value.function;
+    draft.setpoint = String(value[modes[value.function][1]]);
+    if (["low", "high"].includes(value.range)) draft.range = value.range;
+    if (value.function === "CC" && value.configured === true) {
+      draft.rise = String(value.rise_slew_a_per_us);
+      draft.fall = String(value.fall_slew_a_per_us);
+    } else if (value.function === "CC" && value.configured === false) {
+      draft.rise = draft.fall = "";
+    }
+    renderDraft();
+  });
+  renderDraft();
+  return { recordJob, recordMonitor, contextChanged, renderValues, sync };
+}

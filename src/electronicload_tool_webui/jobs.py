@@ -4,6 +4,7 @@ from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 from datetime import datetime, timezone
+from decimal import DecimalException
 import json
 from threading import Condition
 from time import monotonic
@@ -14,6 +15,7 @@ from electronicload_tool_core.identity import MODEL_ID
 from electronicload_tool_core.simulator import ControlSimulator
 
 from . import commands
+from .monitor import Monitor
 
 HISTORY_LIMIT = 100
 
@@ -48,6 +50,7 @@ class JobManager:
         self._jobs = OrderedDict()
         self._active = None
         self._closing = False
+        self._monitor = Monitor(self._cv, self._simulator, lambda: self._active is not None)
         self._context = {
             "mode": "live", "resource": None, "backend": "system",
             "expected_model_id": MODEL_ID, "detected_model_id": None,
@@ -86,6 +89,7 @@ class JobManager:
                 raise RequestError(503, "shutting_down", "Server is stopping.")
             normalized_resource = resource.strip() if resource is not None else None
             if mode != self._context["mode"] or normalized_resource != self._context["resource"]:
+                self._monitor.invalidate()
                 self._context.update(mode=mode, resource=normalized_resource,
                                      detected_model_id=None, hardware_writes="locked",
                                      context_generation=self._context["context_generation"] + 1)
@@ -102,8 +106,6 @@ class JobManager:
         command, runtime, parameters = (payload[k] for k in ("command", "runtime", "parameters"))
         if not isinstance(command, str) or command not in commands.COMMANDS:
             raise invalid("Command is not implemented in this WebUI.")
-        if not isinstance(parameters, dict) or parameters:
-            raise invalid("This command requires an empty parameters object.")
         exact_fields(runtime, ("mode", "backend", "context_generation"),
                      ("resource", "expected_model_id", "planning_model_id"))
         mode = runtime["mode"]
@@ -122,6 +124,10 @@ class JobManager:
                 raise RequestError(503, "shutting_down", "Server is stopping.")
             if self._active is not None:
                 raise RequestError(409, "busy", "A foreground job is already active.")
+            try:
+                commands.validate_parameters(command, parameters, runtime["planning_model_id"])
+            except (ValueError, LoadError, DecimalException, OverflowError) as exc:
+                raise invalid(str(exc)) from exc
             job_id = uuid4().hex
             job = {"job_id": job_id, "command": command, "context": deepcopy(self._context),
                    "status": "queued", "created_at": timestamp(), "started_at": None,
@@ -129,22 +135,26 @@ class JobManager:
             self._jobs[job_id] = job
             self._active = job_id
             try:
-                self._executor.submit(self._run, job_id)
+                self._executor.submit(self._run, job_id, deepcopy(parameters))
             except RuntimeError as exc:
                 self._jobs.pop(job_id)
                 self._active = None
                 raise RequestError(503, "unavailable", "Executor is unavailable.") from exc
+            self._monitor.foreground_changed()
+            self._cv.notify_all()
             return {"ok": True, "job_id": job_id, "status": job["status"],
                     "status_url": f"/api/jobs/{job_id}"}
 
-    def _run(self, job_id):
+    def _run(self, job_id, parameters):
         with self._cv:
+            self._cv.wait_for(lambda: not self._monitor.reading)
             job = self._jobs[job_id]
             job.update(status="running", started_at=timestamp())
         result = error = None
         status = "failed"
         try:
-            result = commands.execute(job["command"], job["context"], self._simulator)
+            args = (job["command"], job["context"], self._simulator)
+            result = commands.execute(*args, parameters) if parameters else commands.execute(*args)
             json.dumps(result, allow_nan=False)
             status = "completed"
         except LoadError as exc:
@@ -161,6 +171,7 @@ class JobManager:
             with self._cv:
                 job.update(status=status, result=result, error=error, finished_at=timestamp())
                 self._active = None
+                self._monitor.foreground_changed(error)
                 while len(self._jobs) > HISTORY_LIMIT:
                     self._jobs.popitem(last=False)
                 self._cv.notify_all()
@@ -181,11 +192,44 @@ class JobManager:
             self._jobs = OrderedDict((key, job) for key, job in self._jobs.items()
                                      if key == self._active)
 
+    def start_monitor(self, payload):
+        exact_fields(payload, ("context_generation",))
+        with self._cv:
+            self._check_generation(payload["context_generation"])
+            if self._closing:
+                raise RequestError(503, "shutting_down", "Server is stopping.")
+            if self._context["mode"] != "simulate":
+                raise RequestError(403, "monitor_not_authorized",
+                                   "Monitor is available only in Simulate.")
+            if self._monitor.running:
+                raise RequestError(409, "busy", "Monitor is already running or stopping.")
+            try:
+                self._monitor.start(deepcopy(self._context))
+            except RuntimeError as exc:
+                raise RequestError(503, "unavailable", "Monitor is unavailable.") from exc
+            return self._monitor.snapshot(self._context["context_generation"])
+
+    def stop_monitor(self, payload):
+        exact_fields(payload, ("context_generation", "monitor_id"))
+        with self._cv:
+            self._check_generation(payload["context_generation"])
+            snapshot = self._monitor.snapshot(self._context["context_generation"])
+            if (not isinstance(payload["monitor_id"], str)
+                    or snapshot["monitor_id"] != payload["monitor_id"]):
+                raise RequestError(409, "stale_context", "Monitor changed; refresh first.")
+            self._monitor.stop()
+            return self._monitor.snapshot(self._context["context_generation"])
+
+    def monitor_snapshot(self, after=0):
+        with self._cv:
+            return self._monitor.snapshot(self._context["context_generation"], after)
+
     def shutdown(self, timeout=10.0):
         deadline = monotonic() + timeout
         with self._cv:
             self._closing = True
-            while self._active is not None:
+            self._monitor.stop()
+            while self._active is not None or self._monitor.running:
                 remaining = deadline - monotonic()
                 if remaining <= 0:
                     return False

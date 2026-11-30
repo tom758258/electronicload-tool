@@ -65,7 +65,7 @@ Core 目前實作一個型號 ITECH IT8812C。選定第二個實體型號時才�
 | pytest / Ruff / build | `pyproject.toml` 宣告的選用開發工具 |
 
 單一 Python 發行套件及其依賴定義於 [pyproject.toml](pyproject.toml) 與 [uv.lock](uv.lock)。
-WebUI 支援離線 Identify、Input State 及 Measurement。所有 WebUI LIVE 操作均遭拒絕，
+WebUI 支援離線 Identify、Fixed Mode、Input Control、Measurement 及模擬即時監控。所有 WebUI LIVE 操作均遭拒絕，
 包含 Resource 探索。尚未實作 Desktop 元件。
 
 <a id="visa-connections-and-live-support"></a>

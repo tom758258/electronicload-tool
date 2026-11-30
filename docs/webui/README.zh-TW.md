@@ -3,9 +3,9 @@
 # Electronic Load Tool WebUI
 
 WebUI 是 Electronic Load Tool 的本機瀏覽器介面，與 CLI 共用 Core，
-不透過 CLI 子程序執行。可使用 Simulate 與 Dry-run 的 Identify、
-Input State 及 Measurement。實機掃描、硬體寫入、即時監控及其他工作區
-尚未開放。模擬資料不是實機量測結果。
+不透過 CLI 子程序執行。可使用 Simulate 與 Dry-run 的 Identify、Fixed Mode、
+Input Control 及 Measurement，以及僅限 Simulate 的即時監控。
+實機掃描、硬體寫入及其他工作區尚未開放。模擬資料不是實機量測結果。
 
 <a id="documentation-set"></a>
 
@@ -46,11 +46,26 @@ Launcher 需要具有圖形介面的 Python/Tk 環境。它會自動啟動 Serve
 
 ## 使用命令工作區
 
-選擇 Simulate 或 Dry-run 及已註冊的規劃型號，再進入 System Information、
-Input Control 或 Measurement 並按 Read。Input Control 僅能讀取 Input State。
+選擇 Simulate 或 Dry-run 及已註冊的規劃型號。可讀取 System Information、
+Fixed Mode、Input Control 或 Measurement。Basic Controls 與 Fixed Mode 工作區
+共用功能、設定值及檔位草稿，支援 CC、CV、CR、CW，其中 CW 無檔位欄位。
+僅 Fixed Mode 工作區可套用選填的成對 CC Slew 設定。Read 不覆寫草稿；
+Use Readback 可明確複製最近讀回值。Apply 不會開啟 Input，Input ON 與 OFF
+為獨立的明確操作。
+
 Dry-run 回傳命令計畫而非讀值；Simulate 於同一 Server 生命週期內使用共用模擬器，
 模擬 Input 初始為 OFF。初始模式為 Live，但拒絕執行，Hardware Writes 維持鎖定，
 且不存取 VISA。
+
+在 Simulate 明確按下 Start Monitor 才開始監控。每組讀取完成後等待一秒，
+前景工作優先，最多保留 5000 筆取樣。趨勢圖、統計及樣本表使用 Core 回傳的
+電壓、電流及功率。讀取失敗保留最近成功數值並標示過期狀態。Stop Monitor 只停止取樣，
+不關閉 Input。Refresh 重新連接既有監控，不另行啟動；切換裝置情境時清除舊監控。
+監控不建立 CSV 或前景工作歷程。
+
+PC 輸出資料夾為瀏覽器 Session 設定，留白使用 `data`。可手動輸入路徑，
+或在 Windows 使用 Select Folder，取消選擇保留原設定。明確按下 Open Folder
+會建立尚不存在的資料夾並於 Windows 檔案總管開啟。此設定與監控本身不建立檔案。
 
 Job History 於記憶體內保留最近 100 筆已結束工作及活動工作。選擇 Result Detail
 可檢視及複製結構化結果。切換工作區、語言與佈景主題不會操作儀器。
@@ -58,7 +73,7 @@ Job History 於記憶體內保留最近 100 筆已結束工作及活動工作。
 Clear History 只清除已結束的工作。重新啟動 Server 將清除工作歷程與模擬狀態。
 沒有持久化歷程或隱式檔案輸出。
 
-請使用 Launcher 的 Quit 等待活動工作結束後停止 Server。關閉逾時會顯示錯誤，
+請使用 Launcher 的 Quit 停止監控、等待活動工作結束後停止 Server。關閉逾時會顯示錯誤，
 而不是強制中止 Core 呼叫。關閉瀏覽器頁籤不會停止 Server，也不代表儀器 Input OFF。
 
 維護者與整合邊界請參考 [WebUI Change Rules](web-ui-change-rules.md) 及

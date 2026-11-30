@@ -23,6 +23,9 @@ Use the established Scopes, Powers and Meters WebUI patterns where applicable.
 
 - Use a single foreground admission slot. An active job owns execution until
   completion and required cleanup; don't accumulate deferred control writes.
+  Monitor reads share I/O ownership with the foreground slot. Stop sampling
+  cooperatively, prioritize admitted jobs, and discard obsolete context data.
+  Monitor samples are bounded and separate from foreground job history.
 - Keep UI state, workspace results, job history and result detail distinct.
   Late results may update their originating job, not a different context.
   Keep the most recent successful workspace result separate from a later error.
