@@ -4,10 +4,11 @@ import pytest
 import pyvisa
 from types import SimpleNamespace
 
+from electronicload_tool_core import model_profiles
 from electronicload_tool_core.errors import LoadError
 from electronicload_tool_core.identity import MODEL_ID, parse_identity
 from electronicload_tool_core.readonly import execute
-from electronicload_tool_core.visa import mark_session_untrusted
+from electronicload_tool_core.visa import mark_session_untrusted, open_request_session, open_session
 
 RESOURCE = "USB0::0xFFFF::0x0001::SYNTHETIC::INSTR"
 SYSTEM_SCOPE = {"resource": RESOURCE, "hardware_validation": "system-query"}
@@ -272,6 +273,30 @@ def test_exact_readonly_sequence_and_cleanup(fake_visa, command, queries, result
         "runtime_metadata", *queries, "session_close", "manager_close",
     ]
     assert output["visa"]["manufacturer"] == "FAKE VISA"
+
+
+@pytest.mark.parametrize("delay", [0.0, 0.100])
+def test_usb_session_uses_selected_profile_delay(fake_visa, monkeypatch, delay):
+    # Synthetic profile only exercises the transport boundary, not LIVE admission.
+    model_id = "synthetic-model"
+    monkeypatch.setitem(model_profiles.MODEL_USB_QUERY_DELAYS_S, model_id, delay)
+    with open_request_session(RESOURCE, None, open_session, model_id=model_id):
+        assert ("query_delay", delay) in fake_visa.calls
+    assert fake_visa.calls[-2:] == ["session_close", "manager_close"]
+
+    fake_visa.calls.clear()
+    monkeypatch.setitem(model_profiles.MODEL_USB_QUERY_DELAYS_S, MODEL_ID, delay)
+    assert execute("identify", resource=RESOURCE)["model"] == "IT8812C"
+    assert ("query_delay", delay) in fake_visa.calls
+    assert fake_visa.calls[-2:] == ["session_close", "manager_close"]
+
+
+def test_usb_session_without_registered_profile_is_refused(fake_visa):
+    with pytest.raises(LoadError) as failure:
+        with open_request_session(RESOURCE, None, open_session, model_id="unregistered-model"):
+            pytest.fail("VISA session was opened")
+    assert failure.value.code == "unsupported_model"
+    assert fake_visa.calls == []
 
 
 @pytest.mark.parametrize("reply,state", [("0\n", "OFF"), ("1", "ON"), ("ON", "UNKNOWN"),

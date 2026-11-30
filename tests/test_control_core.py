@@ -279,7 +279,7 @@ class Fake:
 
 def session(fake, monkeypatch):
     @contextmanager
-    def opener(_resource):
+    def opener(_resource, *, query_delay_s):
         yield fake, {'manufacturer': 'FAKE', 'library': 'FAKE'}
     monkeypatch.setattr(control, 'open_session', opener)
 
@@ -751,7 +751,7 @@ def test_input_off_remote_transition_failure_reports_unknown(monkeypatch):
 
 
 def test_offline_control_never_requires_or_opens_remote_hardware(monkeypatch):
-    def forbidden_open(_resource):
+    def forbidden_open(_resource, *, query_delay_s):
         raise AssertionError('Offline request accessed a live VISA session')
 
     monkeypatch.setattr(control, 'open_session', forbidden_open)
@@ -828,7 +828,7 @@ def test_cv_invalid_settings_fail_without_hardware(voltage, range_name, code):
 
 @pytest.mark.parametrize('selection', ['low', 'auto'])
 def test_cv_live_stays_blocked_without_range_hardware_evidence(monkeypatch, selection):
-    def forbidden_open(_resource):
+    def forbidden_open(_resource, *, query_delay_s):
         raise AssertionError('CV attempted real VISA')
 
     monkeypatch.setattr(control, 'open_session', forbidden_open)
@@ -1018,7 +1018,7 @@ def test_slow_rise_preserves_fixed_cc_slew_and_is_readable_with_input_on():
 @pytest.mark.parametrize('validation', [False, True])
 @pytest.mark.parametrize('selection', ['low', 'auto'])
 def test_cr_live_refuses_before_open_even_with_override(monkeypatch, validation, selection):
-    def forbidden_open(_resource):
+    def forbidden_open(_resource, *, query_delay_s):
         pytest.fail('CR attempted to open VISA')
 
     monkeypatch.setattr(control, 'open_session', forbidden_open)
@@ -1119,7 +1119,7 @@ def test_cw_readback_mismatch_fails_without_input_on():
 
 @pytest.mark.parametrize('validation', [False, True])
 def test_cw_live_refuses_before_open_even_with_override(monkeypatch, validation):
-    def forbidden_open(_resource):
+    def forbidden_open(_resource, *, query_delay_s):
         pytest.fail('CW attempted to open VISA')
 
     monkeypatch.setattr(control, 'open_session', forbidden_open)
@@ -1299,7 +1299,7 @@ def test_short_on_stop_and_unknown_state_leave_explicit_off_available():
     ('von-status', {}), ('short-on', {}), ('short-off', {}), ('short-status', {}),
 ])
 def test_fixed_slew_von_short_live_refused_before_visa(monkeypatch, override, command, arguments):
-    monkeypatch.setattr(control, 'open_session', lambda *_: pytest.fail('VISA opened'))
+    monkeypatch.setattr(control, 'open_session', lambda *_, **__: pytest.fail('VISA opened'))
     with pytest.raises(LoadError) as error:
         control.execute(command, resource=RESOURCE, **arguments, **override)
     assert error.value.code == 'unsupported_live_scope'

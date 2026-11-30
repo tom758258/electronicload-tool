@@ -471,7 +471,7 @@ def execute(command, *, mode="live", resource=None, backend="system", model_id=M
     if mode == "live":
         # Contributor-only: no permission change to Worker or Product LIVE.
         # Closing VISA never implies Input OFF.
-        with open_request_session(resource, asrl, open_session) as (session, runtime):
+        with open_request_session(resource, asrl, open_session, model_id=model_id) as (session, runtime):
             result = run(session)
         return {**result, **marker, "visa": runtime}
     return run(simulator if simulator is not None else ControlSimulator())

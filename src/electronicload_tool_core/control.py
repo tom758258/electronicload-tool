@@ -1233,7 +1233,7 @@ def execute(command: str, *, mode: str = "live", resource: str | None = None,
                     range_name, validation_settings, transient, list_configuration, slot, rise_slew,
                     fall_slew, latch, seconds, count, vdrop, trigger_source, trigger_interval))):
             raise LoadError("argument_error", "Readback validation accepts only status commands without arguments.")
-        return execute_readback(command, mode=mode, resource=resource,
+        return execute_readback(command, mode=mode, resource=resource, model_id=model_id,
                                 hardware_validation=hardware_validation, asrl=asrl)
     if command == "set-cc" and hardware_validation == "trigger":
         if confirmed or any(value is not None for value in (voltage, resistance, power,
@@ -1245,7 +1245,7 @@ def execute(command: str, *, mode: str = "live", resource: str | None = None,
         return execute_trigger_fixed_cc(
             mode=mode, resource=resource, current=current, range_name=range_name,
             expected=validation_settings, stop=stop, asrl=asrl,
-            on_baseline=on_trigger_fixed_baseline,
+            on_baseline=on_trigger_fixed_baseline, model_id=model_id,
         )
     if command in TRIGGER_COMMANDS or hardware_validation == "trigger":
         if any(value is not None for value in (current, voltage, resistance, power,
@@ -1259,7 +1259,7 @@ def execute(command: str, *, mode: str = "live", resource: str | None = None,
             return execute_trigger(command, mode=mode, resource=resource, source=trigger_source,
                                    interval=trigger_interval, transient=transient,
                                    list_configuration=list_configuration, expected=validation_settings,
-                                   confirmed=confirmed, stop=stop, asrl=asrl)
+                                   confirmed=confirmed, stop=stop, asrl=asrl, model_id=model_id)
         if (hardware_validation is not None or validation_settings is not None or confirmed
                 or transient is not None or list_configuration is not None):
             raise LoadError("argument_error", "Unexpected Trigger Setup arguments.")
@@ -1326,7 +1326,7 @@ def execute(command: str, *, mode: str = "live", resource: str | None = None,
                         "planned_writes": ["SYST:REM", f"SENS:AVER:COUN {count}"],
                         "queries": ["*IDN?", "INP:STAT?", "INP:STAT?", "SENS:AVER:COUN?"],
                         "average_count": count}
-            with open_request_session(resource, asrl, open_session) as (session, runtime):
+            with open_request_session(resource, asrl, open_session, model_id=model_id) as (session, runtime):
                 require_trusted_session(session)
                 result = _average(session, command, count, stop)
                 return {**result, **marker, "visa": runtime}
@@ -1347,7 +1347,7 @@ def execute(command: str, *, mode: str = "live", resource: str | None = None,
         return execute_input_timer(command, mode=mode, resource=resource, seconds=seconds,
                                    current=current, range_name=range_name, expected=validation_settings,
                                    confirmed=confirmed, stop=stop, asrl=asrl,
-                                   on_write_started=timer_on_write_started)
+                                   on_write_started=timer_on_write_started, model_id=model_id)
     if command in INPUT_TIMER_COMMANDS:
         if mode == "live":
             raise LoadError("unsupported_live_scope", "Input Timer is offline only.")
@@ -1428,7 +1428,8 @@ def execute(command: str, *, mode: str = "live", resource: str | None = None,
                                  resource=resource, current=current, voltage=voltage,
                                  resistance=resistance, power=power, range_name=range_name,
                                  transient=transient, expected=validation_settings,
-                                 confirmed=confirmed, stop=stop, vdrop=vdrop, asrl=asrl)
+                                 confirmed=confirmed, stop=stop, vdrop=vdrop, asrl=asrl,
+                                 model_id=model_id)
     if validation_settings is not None:
         raise LoadError("argument_error", "Validation settings require --hardware-validation.")
     if command in TRANSIENT_COMMANDS:
@@ -1513,7 +1514,7 @@ def execute(command: str, *, mode: str = "live", resource: str | None = None,
             simulated.transient_configuration = None
             simulated.last_trigger = None
         return result
-    with open_request_session(resource, asrl, open_session) as (session, runtime):
+    with open_request_session(resource, asrl, open_session, model_id=model_id) as (session, runtime):
         result = _perform(session, command, current=current, voltage=voltage,
                           resistance=resistance, power=power,
                           range_name=range_name, confirmed=confirmed,

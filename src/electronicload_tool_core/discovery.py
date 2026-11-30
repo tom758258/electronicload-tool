@@ -4,6 +4,9 @@ from .errors import LoadError, communication_error
 from .identity import MODEL_ID, Identity, parse_identity
 from .visa import open_session, query, validate_connection
 
+# Identification happens before a model is known. Preserve the existing USB probe pacing.
+DISCOVERY_QUERY_DELAY_S = 0.020
+
 
 def verify_asrl_identity(session) -> Identity:
     """Verify one explicitly opened ASRL session using its short IDN timeout."""
@@ -54,7 +57,7 @@ def discover_resources(*, live_only: bool = False) -> dict:
             except LoadError:
                 continue
             try:
-                with open_session(resource) as (session, _runtime):
+                with open_session(resource, query_delay_s=DISCOVERY_QUERY_DELAY_S) as (session, _runtime):
                     raw = session.query("*IDN?").strip()
                     if not _generic_idn(raw):
                         continue

@@ -227,7 +227,7 @@ def test_list_dry_run_ignores_state_and_stop(command):
 @pytest.mark.parametrize("command", control.LIST_COMMANDS)
 @pytest.mark.parametrize("validation", [False, True])
 def test_list_live_is_blocked_before_visa(command, validation, monkeypatch):
-    monkeypatch.setattr(control, "open_session", lambda *_: pytest.fail("VISA opened"))
+    monkeypatch.setattr(control, "open_session", lambda *_, **__: pytest.fail("VISA opened"))
     arguments = ({"list_configuration": configuration()} if command == "set-list-cc"
                  else {"slot": 1} if command in {"list-save", "list-recall"} else {})
     with pytest.raises(LoadError) as error:

@@ -312,7 +312,7 @@ def execute(command, *, mode, resource, backend="system", model_id=MODEL_ID,
     if mode == "simulate":
         require_trusted_session(simulator)
         return {**snapshot(simulator or ControlSimulator(), command), "state_source": "simulate"}
-    with open_request_session(resource, asrl, c.open_session) as (session, runtime):
+    with open_request_session(resource, asrl, c.open_session, model_id=model_id) as (session, runtime):
         require_trusted_session(session)
         parse_identity(c._query(session, "*IDN?"))
         result = snapshot(session, command)

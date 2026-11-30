@@ -148,7 +148,7 @@ def test_trigger_worker_persists_exact_setup_without_extending_live(worker, monk
     assert all(manifest['commands'][name]['kind'] == 'async_job'
                for name in ('trigger-status', 'trigger-configure'))
 
-    monkeypatch.setattr(control, 'open_session', lambda *_: pytest.fail('VISA opened'))
+    monkeypatch.setattr(control, 'open_session', lambda *_, **__: pytest.fail('VISA opened'))
     runtime = Runtime(mode='live', resource='USB0::0xFFFF::0x0001::SYNTHETIC::INSTR')
     for command, arguments in [('trigger-status', {}), ('trigger-configure', {'source': 'BUS'})]:
         runtime.run_job({'worker_job_id': command, 'job_id': None, 'command': command},
@@ -208,7 +208,7 @@ def test_cr_led_and_slow_rise_worker_live_refuses_before_visa(monkeypatch, capsy
     from electronicload_tool_cli.worker import Runtime
     from electronicload_tool_core import control
 
-    monkeypatch.setattr(control, 'open_session', lambda *_: pytest.fail('VISA opened'))
+    monkeypatch.setattr(control, 'open_session', lambda *_, **__: pytest.fail('VISA opened'))
     runtime = Runtime(mode='live', resource='USB0::0xFFFF::0x0001::SYNTHETIC::INSTR')
     for command in ('set-cr-led', 'cr-led-status', *control.SLOW_RISE_COMMANDS):
         arguments = {'resistance': 50, 'range': 'auto', 'vdrop': 1} if command == 'set-cr-led' else {}
@@ -810,7 +810,7 @@ def test_cr_live_worker_job_fails_without_visa(monkeypatch, capsys):
     from electronicload_tool_cli.worker import Runtime
     from electronicload_tool_core import control
 
-    def forbidden_open(_resource):
+    def forbidden_open(_resource, *, query_delay_s):
         pytest.fail('CR Worker attempted to open VISA')
 
     monkeypatch.setattr(control, 'open_session', forbidden_open)
@@ -899,7 +899,7 @@ def test_cw_live_worker_job_fails_without_visa(monkeypatch, capsys):
     from electronicload_tool_cli.worker import Runtime
     from electronicload_tool_core import control
 
-    def forbidden_open(_resource):
+    def forbidden_open(_resource, *, query_delay_s):
         pytest.fail('CW Worker attempted to open VISA')
 
     monkeypatch.setattr(control, 'open_session', forbidden_open)
@@ -1043,7 +1043,7 @@ def test_transient_worker_preserves_accepted_slew_through_cli_and_jsonl(worker, 
 def test_transient_live_worker_terminal_refuses_before_visa(command, monkeypatch, capsys):
     from electronicload_tool_cli.worker import Runtime
     from electronicload_tool_core import control
-    monkeypatch.setattr(control, 'open_session', lambda *_: pytest.fail('VISA opened'))
+    monkeypatch.setattr(control, 'open_session', lambda *_, **__: pytest.fail('VISA opened'))
     runtime = Runtime(mode='live', resource='USB0::0xFFFF::0x0001::SYNTHETIC::INSTR')
     job = {'worker_job_id': 'synthetic', 'job_id': None, 'command': command}
     arguments = transient_arguments(function=command[-2:].upper()) if command.startswith('set-transient-') else {}
@@ -1196,7 +1196,7 @@ def test_list_worker_stop_is_io_free_and_blocks_trigger_without_changing_input()
 def test_list_live_worker_terminal_refuses_before_visa(command, monkeypatch, capsys):
     from electronicload_tool_cli.worker import Runtime
     from electronicload_tool_core import control
-    monkeypatch.setattr(control, 'open_session', lambda *_: pytest.fail('VISA opened'))
+    monkeypatch.setattr(control, 'open_session', lambda *_, **__: pytest.fail('VISA opened'))
     runtime = Runtime(mode='live', resource='USB0::0xFFFF::0x0001::SYNTHETIC::INSTR')
     job = {'worker_job_id': 'list-live', 'job_id': None, 'command': command}
     arguments = (list_arguments() if command == 'set-list-cc' else
@@ -1374,7 +1374,7 @@ def test_fixed_slew_von_short_live_worker_refuses_before_visa(command, arguments
     from electronicload_tool_cli.worker import Runtime
     from electronicload_tool_core import control
 
-    monkeypatch.setattr(control, 'open_session', lambda *_: pytest.fail('VISA opened'))
+    monkeypatch.setattr(control, 'open_session', lambda *_, **__: pytest.fail('VISA opened'))
     runtime = Runtime(mode='live', resource='USB0::0xFFFF::0x0001::SYNTHETIC::INSTR')
     job = {'worker_job_id': 'offline-control', 'job_id': None, 'command': command}
     runtime.run_job(job, arguments, {'mode': 'live'})
@@ -1441,7 +1441,7 @@ def test_input_timer_live_worker_terminal_refuses_before_visa(command, monkeypat
     from electronicload_tool_cli.worker import Runtime, _arguments
     from electronicload_tool_core import control
     from electronicload_tool_core.errors import LoadError
-    monkeypatch.setattr(control, 'open_session', lambda *_: pytest.fail('VISA opened'))
+    monkeypatch.setattr(control, 'open_session', lambda *_, **__: pytest.fail('VISA opened'))
     runtime = Runtime(mode='live', resource='USB0::0xFFFF::0x0001::SYNTHETIC::INSTR')
     arguments = {'seconds': 5} if command == 'set-input-timer' else {}
     with pytest.raises(LoadError):

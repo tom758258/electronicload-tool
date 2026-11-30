@@ -812,7 +812,7 @@ def test_new_transient_validation_scpi_plan_and_mismatch(monkeypatch, scope, pre
 
 @pytest.mark.parametrize('scope', ['transient-cv', 'transient-cr', 'transient-cw'])
 def test_new_transient_validation_refuses_wrong_scope_before_visa(monkeypatch, scope):
-    monkeypatch.setattr(control, 'open_session', lambda *_: pytest.fail('VISA opened'))
+    monkeypatch.setattr(control, 'open_session', lambda *_, **__: pytest.fail('VISA opened'))
     with pytest.raises(LoadError) as error:
         control.execute('set-transient-cc', hardware_validation=scope, resource=RESOURCE,
                         transient=transient())

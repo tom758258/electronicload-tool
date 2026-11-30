@@ -66,7 +66,7 @@ def instrument(monkeypatch):
     fake = Instrument()
 
     @contextmanager
-    def open_session(resource):
+    def open_session(resource, *, query_delay_s):
         assert resource == RESOURCE
         yield fake, {"library": "FAKE", "manufacturer": "FAKE"}
 

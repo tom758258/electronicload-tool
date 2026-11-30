@@ -986,7 +986,7 @@ def execute(trial, *, mode, resource, backend, model_id, confirmed, slot=None, p
                 "queries": ["*IDN?", "INP:STAT?", "FUNC:MODE?", "FUNC?", "TRAN?", "INP:TIM?",
                             readback.SHORT_QUERY, *queries[trial]]}
 
-    with open_request_session(resource, asrl, c.open_session) as (session, runtime):
+    with open_request_session(resource, asrl, c.open_session, model_id=model_id) as (session, runtime):
         _stopping(stop)
         parse_identity(c._query(session, "*IDN?"))
         if trial == HANDOFF_TRIAL:

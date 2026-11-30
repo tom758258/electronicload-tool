@@ -9,10 +9,10 @@ from types import SimpleNamespace
 from pyvisa.constants import ControlFlow, Parity, StopBits
 
 from .errors import LoadError, communication_error
+from .model_profiles import usb_query_delay_s
 
 TIMEOUT_MS = 5000
 TERMINATION = "\n"
-QUERY_DELAY_S = 0.020
 # Keep the existing conservative validation estimates independent of USB pacing.
 VALIDATION_QUERY_BUDGET_S = 0.150
 ASRL_OPEN_TIMEOUT_MS = 1000
@@ -108,14 +108,14 @@ def validate_request_connection(resource, backend, *, mode, asrl, allowed):
                         asrl=asrl is not None)
 
 
-def open_request_session(resource, asrl, open_usb):
+def open_request_session(resource, asrl, open_usb, *, model_id):
     if asrl is None:
-        return open_usb(resource)
+        return open_usb(resource, query_delay_s=usb_query_delay_s(model_id))
     return open_asrl_session(resource, asrl.overrides(), contributor=True)
 
 
 @contextmanager
-def open_session(resource: str):
+def open_session(resource: str, *, query_delay_s: float):
     import pyvisa
 
     class USBSession(pyvisa.resources.USBInstrument):
@@ -160,7 +160,7 @@ def open_session(resource: str):
             session.timeout = TIMEOUT_MS
             session.read_termination = TERMINATION
             session.write_termination = TERMINATION
-            session.query_delay = QUERY_DELAY_S
+            session.query_delay = query_delay_s
         except Exception as exc:
             raise communication_error(
                 "visa_configure_failed", "Cannot configure the VISA session.", exc
