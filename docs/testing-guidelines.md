@@ -190,8 +190,8 @@ For offline Fixed CR changes, start with CR cases in `test_control_core.py`,
 (including 10 Ω in both), finite values without fixed decimal steps or rounding,
 simulated readback, OFF-before-setup, confirmed simulated ON and explicit OFF.
 Verify CLI JSON/help, Worker argument rejection/async results/`dry_run` dispatch,
-and Manifest exposure. LIVE CR must fail before VISA access; fake physical CR
-Input ON must fail before writes, including with the contributor override.
+and Manifest exposure. Check supported Product CR native setup/ON/OFF with
+Fake VISA and refusal of unsafe mode, Short/LED state and unsupported resources.
 Run existing CC/CV/Input cases only where their shared paths are affected.
 
 The offline preflight includes CR Low/High simulation and dry-run, explicit
@@ -205,8 +205,8 @@ files first. Cover 0/250 W bounds, exact 0.01 W steps without rounding, invalid
 values, absence of a range argument, simulated readback, Input OFF before setup,
 confirmed simulated ON/explicit OFF, and dry-run without state changes. Verify
 CLI JSON/help, Manifest exposure and Worker argument/async result integration.
-LIVE CW must fail before VISA opens, and fake physical CW Input ON must fail
-before writes, including with the contributor override. Then run only directly
+Check supported Product CW native setup/ON/OFF with Fake VISA, and refusal
+of unsafe state or unsupported resources. Then run only directly
 affected shared Input/parser/dispatch cases and Ruff on modified Python files.
 Do not run unrelated CC/CV/CR suites, release/packaging acceptance or hardware
 validation for offline CW. Prepared CW hardware trials require the dedicated
@@ -367,7 +367,8 @@ exclusive creation, headers before triggering, both formats, optional time
 columns and preservation following failure. Exercise Common v3 cancellation,
 Stop during I/O, terminal and status snapshots, restricted recovery after
 Cancel, deadline cleanup or Configure, and Core and Worker session isolation.
-Verify that LIVE fails before opening VISA and that dry-run
+Verify supported Product LIVE native capture with Fake VISA, rejection of
+unsupported resource/scope, and that dry-run
 leaves simulator state and the filesystem untouched. Use Ruff on modified
 Python files. The configured CI runs its normal offline checks.
 

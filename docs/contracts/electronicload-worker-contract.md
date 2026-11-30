@@ -84,10 +84,10 @@ follow the result contract's links for the detailed domain fields.
 | `current-slow-rise-status` | `{}` | Read-only `enabled` flag, available in any mode with Input ON or OFF |
 | `set-cw` | `{"power": <number>}` | Fixed CW settings and readback |
 | `set-von` | `{"voltage": <number>, "latch": "on"\|"off"}` | Offline VON settings, confirmed Input OFF required |
-| `von-status` | `{}` | Read-only simulated VON settings |
-| `short-on` | `{}` | Confirmed simulated Short ON, with Input ON and Fixed CC/CV/CR/CW required |
+| `von-status` | `{}` | Read-only VON settings |
+| `short-on` | `{}` | Simulate: Input ON and Fixed CC/CV/CR/CW required; LIVE: Fixed CC, Input OFF, Transient OFF, Timer OFF |
 | `short-off` | `{}` | Confirmed simulated Short OFF, independent of Input |
-| `short-status` | `{}` | Read-only simulated Short state |
+| `short-status` | `{}` | Read-only Short state |
 | `set-input-timer` | `{"seconds": <integer 1–60000>}` | Offline Timer seconds and enabled state; confirmed Input OFF and Fixed mode required |
 | `input-timer-enable` | `{}` | Offline Timer state; confirmed Input OFF, Fixed mode and Short OFF required |
 | `input-timer-disable` | `{}` | Offline Timer state; confirmed Input OFF required |
@@ -727,10 +727,11 @@ contracts remain unchanged.
 LIVE requests that can enable Input require two gates: the Worker starts with
 `--allow-input-on`, and the request carries `confirm_input_on: true`. This
 applies to `input-on`, a Sequence containing Input ON, `cc-timed-load` and
-`cc-discharge`. The admission gates do not grant LIVE support to commands
-that remain offline-only. Neither gate replaces Core's physical checks. Before LIVE ON, Core requires physical input OFF,
-CC+FIX, valid current/range within the model range, Transient OFF and Short
-OFF. It does not compare against any previous `set-cc` command. An existing ON
+`cc-discharge`. The admission gates do not grant support to unsupported scopes.
+Neither gate replaces Core's physical checks. Before Fixed CC LIVE ON, Core
+requires physical input OFF, CC+FIX, valid current/range within the model range,
+Transient OFF and Short OFF. Other supported modes use their own verified
+configuration and interlocks. It does not compare against any previous `set-cc` command. An existing ON
 is rejected. Readback failure following an ON attempt returns UNKNOWN, not
 success, and does not trigger automatic OFF.
 

@@ -753,6 +753,33 @@ async function verify(tempDir) {
   assert.equal(el("sample-count").textContent, "0 / 5000");
   assert.equal(el("live-power").textContent, "— W");
   assertInput("UNKNOWN", null);
+
+  // The LIVE browser path must require the operator's confirmation and carry
+  // the exact selected resource, not the offline planning model.
+  boundedHistory = activeJob = otherJob = job = null;
+  el("mode").value = "live";
+  await el("mode").events.change();
+  el("resource").value = "ASRL999::INSTR";
+  await el("resource").events.change();
+  const beforeOn = submitted.length;
+  let confirmationCalls = 0;
+  globalThis.confirm = () => { confirmationCalls++; return false; };
+  await el("basic-on").events.click();
+  assert.equal(confirmationCalls, 1);
+  assert.equal(submitted.length, beforeOn);
+  globalThis.confirm = () => { confirmationCalls++; return true; };
+  await el("workspace-on").events.click();
+  assert.equal(confirmationCalls, 2);
+  assert.equal(submitted.length, beforeOn + 1);
+  assert.equal(submitted.at(-1).command, "input-on");
+  assert.deepEqual(submitted.at(-1).parameters, { confirmed: true });
+  assert.deepEqual(submitted.at(-1).runtime, { mode: "live", backend: "system",
+    expected_model_id: model, resource: "ASRL999::INSTR",
+    context_generation: context.context_generation });
+  await el("basic-off").events.click();
+  assert.equal(submitted.at(-1).command, "input-off");
+  assert.equal(confirmationCalls, 2);
+  delete globalThis.confirm;
 }
 
 mkdirSync(".tmp_tests", { recursive: true });

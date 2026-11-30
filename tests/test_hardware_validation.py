@@ -1224,7 +1224,7 @@ def test_product_transient_cycle(monkeypatch, function):
 
 def test_product_auxiliary_settings_keep_input_off(monkeypatch):
     fake = ValidationFake()
-    fake.values.update({"VOLT:ON": ".5", "VOLT:LATC": "1"})
+    fake.values.update({"VOLT:ON": ".5", "VOLT:LATC": "1", "SENS:AVER:COUN": "2"})
 
     def short_write(device, command):
         if command in {"INP:SHOR 0", "INP:SHOR 1"}:
@@ -1245,4 +1245,6 @@ def test_product_auxiliary_settings_keep_input_off(monkeypatch):
     with pytest.raises(LoadError):
         product("input-on", confirmed=True)
     assert product("short-off")["short_state"] == "OFF"
+    assert product("set-average", count=8)["average_count"] == 8
+    assert product("average-status")["average_count"] == 8
     assert "INP ON" not in fake.calls and not fake.input
