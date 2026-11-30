@@ -60,6 +60,24 @@ def create_app(port: int, *, instance_id: str | None = None, manager: JobManager
     instance_id = instance_id or secrets.token_hex(16)
     host = f"127.0.0.1:{port}"
     origin = f"http://{host}"
+    stream_count = 0
+
+    class LocalStream(StreamingResponse):
+        async def __call__(self, scope, receive, send):
+            nonlocal stream_count
+            try:
+                await super().__call__(scope, receive, send)
+            finally:
+                stream_count -= 1
+
+    def stream_response(events):
+        nonlocal stream_count
+        if stream_count >= 4:
+            raise RequestError(503, "stream_limit", "Too many concurrent WebUI event streams.")
+        response = LocalStream(events, media_type="text/event-stream",
+                               headers={"X-Accel-Buffering": "no"})
+        stream_count += 1
+        return response
 
     @asynccontextmanager
     async def lifespan(app):
@@ -161,6 +179,32 @@ def create_app(port: int, *, instance_id: str | None = None, manager: JobManager
     def get(job_id: str):
         return jobs.get(job_id)
 
+    @app.post("/api/jobs/{job_id}/cancel", status_code=202)
+    async def cancel_job(job_id: str, request: Request):
+        return jobs.cancel(job_id, await read_object(request))
+
+    @app.get("/api/jobs/{job_id}/events")
+    async def job_events(job_id: str, request: Request):
+        job = jobs.subscribe_job(job_id)
+
+        async def events():
+            previous = None
+            heartbeat = 0
+            while not await request.is_disconnected():
+                previous, snapshot = jobs.stream_snapshot(job, previous)
+                if snapshot is not None:
+                    yield "data: " + json.dumps(snapshot, allow_nan=False) + "\n\n"
+                    heartbeat = 0
+                    if snapshot["status"] in {"completed", "failed", "cancelled"}:
+                        break
+                await asyncio.sleep(0.1)
+                heartbeat += 1
+                if heartbeat >= 100:
+                    yield ": keepalive\n\n"
+                    heartbeat = 0
+
+        return stream_response(events())
+
     @app.get("/api/monitor")
     def monitor():
         return jobs.monitor_snapshot()
@@ -201,8 +245,7 @@ def create_app(port: int, *, instance_id: str | None = None, manager: JobManager
                     yield ": keepalive\n\n"
                     heartbeat = 0
 
-        return StreamingResponse(events(), media_type="text/event-stream",
-                                 headers={"X-Accel-Buffering": "no"})
+        return stream_response(events())
 
     @app.post("/api/pc-output/select-folder")
     async def select_folder(request: Request):

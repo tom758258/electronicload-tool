@@ -80,6 +80,9 @@ export function createBasicControls({ state, el, t, submit, available, notify })
         (uncertainDynamicMutation(job) && (details?.communication_untrusted === true ||
           details?.cleanup_errors?.length || ["query_failed", "write_failed", "cleanup_failed",
             "execution_failed", "invalid_response", "invalid_identity", "identity_mismatch"].includes(job.error?.code)))));
+    if (job.command.startsWith("protection-") && !inputUnknown && !result && details?.input_state) {
+      inputEvidence(details, time);
+    }
     if (result) {
       // A partial reply must not override a loss of trust at the same timestamp.
       if (!inputUnknown) inputEvidence(result, time);

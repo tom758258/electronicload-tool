@@ -34,7 +34,7 @@ def finish(manager, job_id):
     deadline = monotonic() + 3
     while monotonic() < deadline:
         job = manager.get(job_id)
-        if job["status"] in {"completed", "failed"}:
+        if job["status"] in {"completed", "failed", "cancelled"}:
             return job
         sleep(0.002)
     pytest.fail("Job did not finish.")
@@ -313,3 +313,84 @@ def test_system_query_simulator_is_persistent_and_separate(monkeypatch):
         assert not system.error_queue
     finally:
         assert manager.shutdown()
+
+def test_trace_cancel_waits_for_cleanup_and_retained_terminal(manager, monkeypatch):
+    current = context(manager, "simulate")
+    entered, stopping, release = Event(), Event(), Event()
+
+    def execute(command, snapshot, simulator, parameters, *, trace_args, cancel):
+        assert command == "trace-start"
+        entered.set()
+        assert cancel.wait(3)
+        stopping.set()
+        assert release.wait(3)
+        raise LoadError("trace_cancelled", "Cancelled.", 3, feed="NEVER")
+
+    monkeypatch.setattr(commands, "execute", execute)
+    admitted = submit(manager, current, "trace-start")
+    job_id = admitted["job_id"]
+    try:
+        assert entered.wait(1)
+        ref = manager.subscribe_job(job_id)
+        before, snapshot = manager.stream_snapshot(ref, None)
+        assert snapshot["status"] == "running" and not snapshot["cancel_requested"]
+        with pytest.raises(RequestError):
+            manager.cancel(job_id, {"context_generation": current["context_generation"] + 1})
+        manager.cancel(job_id, {"context_generation": current["context_generation"]})
+        assert stopping.wait(1)
+        after, snapshot = manager.stream_snapshot(ref, before)
+        assert snapshot["cancel_requested"] and snapshot["status"] == "running"
+        assert manager.stream_snapshot(ref, after)[1] is None
+        with pytest.raises(RequestError) as busy:
+            submit(manager, current)
+        assert busy.value.status == 409
+        assert not manager.shutdown(timeout=0.01)
+    finally:
+        release.set()
+    final = finish(manager, job_id)
+    assert final["status"] == "cancelled"
+    manager.clear()
+    assert manager.stream_snapshot(ref, after)[1] == final
+    with pytest.raises(RequestError):
+        manager.get(job_id)
+
+
+@pytest.mark.parametrize("untrusted", [False, True])
+def test_trace_recovery_survives_context_changes(manager, monkeypatch, untrusted):
+    current = context(manager, "simulate")
+
+    def execute(command, snapshot, simulator, parameters=None, **kwargs):
+        if command == "trace-start":
+            if untrusted:
+                raise LoadError("trace_session_untrusted", "Lost.", 3, input_state="UNKNOWN")
+            raise LoadError("trace_cancel_feed_unconfirmed", "Feed active.", 3,
+                            feed="NEXT", feed_stop_unconfirmed=True)
+        if command == "input-state":
+            return {"input_state": "OFF"}
+        assert command == "trace-configure"
+        return {"source": "VOLT"}
+
+    monkeypatch.setattr(commands, "execute", execute)
+    failure = finish(manager, submit(manager, current, "trace-start")["job_id"])
+    assert failure["status"] == "failed"
+    expected = "session_untrusted" if untrusted else "restricted_recovery"
+    assert manager.context()["trace_safety"]["state"] == expected
+    context(manager, "dry-run")
+    current = context(manager, "simulate")
+    assert manager.context()["trace_safety"]["state"] == expected
+    with pytest.raises(RequestError):
+        submit(manager, current, "measure")
+    with pytest.raises(RequestError):
+        manager.start_monitor({"context_generation": current["context_generation"]})
+    if untrusted:
+        with pytest.raises(RequestError):
+            submit(manager, current, "input-state")
+        return
+    assert finish(manager, submit(manager, current, "input-state")["job_id"])["status"] == "completed"
+    admitted = manager.submit({"command": "trace-configure",
+        "parameters": {"source": "VOLT", "points": 2, "interval_s": 1},
+        "runtime": {"mode": "simulate", "backend": "system",
+                    "planning_model_id": current["planning_model_id"],
+                    "context_generation": current["context_generation"]}})
+    assert finish(manager, admitted["job_id"])["status"] == "completed"
+    assert "trace_safety" not in manager.context()

@@ -4,10 +4,10 @@ The WebUI is a local browser interface for Electronic Load Tool. It uses the
 same Core as the CLI and does not launch CLI subprocesses. System Information,
 Configuration Readback, SCPI Error Queue, Fixed Mode, Input Control, VON,
 Short, CR-LED, Current Slow Rise, Input Timer, Measurement, Min/Max, Discharge
-Measurement, Average, Transient Setup, LIST Editor and Trigger Setup support
+Measurement, Average, Transient Setup, LIST Editor, Trigger Setup, TRACE Capture and Protection Setup support
 Live, Simulate and Dry-run within the shared Core policy. Live Data monitoring
 supports Live and Simulate. Discovery is explicit passive enumeration.
-TRACE, Protection, Sequence and Workflows workspaces are not implemented. Simulator values are not physical measurements.
+Sequence and Workflows workspaces are not implemented. Simulator values are not physical measurements.
 
 ## Documentation Set
 
@@ -121,6 +121,34 @@ stops sampling, not Input. Refresh reconnects to an existing monitor without
 starting another. Changing device context discards the old monitor. Monitoring
 creates no CSV files or foreground job history entries.
 
+### TRACE and Protection
+
+TRACE Read observes the configuration; Apply validates and configures it with
+Input OFF. Start Capture uses the actual instrument or simulated settings, not
+the draft. Choose VOLT, CURR or TWO, 2–1000 points (even for TWO) and an interval
+of 0.001–3600 s, within the Core duration limit. The complete batch and estimated
+elapsed-time plot are shown after acquisition; no intermediate samples or
+physical completion estimates are invented. Readback may exceed programming
+limits. CSV output is optional, enabled by default, with Data/Full and optional
+elapsed/delta columns. Choose one filename ending in .csv or leave it blank for
+automatic naming. Files are not overwritten; failures may retain an incomplete
+file. Dry-run creates no files. Cancel Capture signals the running TRACE only;
+wait for the terminal result, not merely acceptance. Cancel does not turn
+Input OFF. Unconfirmed Feed stop requires the original resource, confirmed
+Input OFF and successful TRACE Configure; lost communication requires manual
+independent safety action. Monitor and ordinary operations are blocked during
+recovery. Restarting the server is not evidence of recovery or safe OFF.
+
+Protection Read observes settings and condition. Apply changes only explicitly
+edited nonempty fields. Use Readback copies values into the draft without
+submitting them. Apply, independent Software/Hardware Power Restore Defaults,
+and Clear Protection require explicit confirmation and Core safety checks.
+Ordinary Hardware Power writes are limited to 250 W, even when MAX reads 260 W.
+Read Events consumes the event register; normal Read and Monitor do not.
+Empty events do not establish absence of a current fault. Failed or partial
+operations preserve confirmed, unconfirmed and not-attempted evidence. Do not
+infer Input OFF from a failed Clear or shutdown.
+
 The PC output folder is a browser-session setting; blank means `data`.
 Type the path or use Select Folder on Windows. Cancel leaves the setting
 unchanged. Open Folder explicitly creates a missing directory and opens it in
@@ -129,7 +157,7 @@ Windows Explorer. No files are created by this setting or by monitoring.
 Job History retains up to 100 finished jobs in memory and any active job.
 Select a row's Result Detail to inspect or copy its structured result. Changing
 workspace, language or theme does not operate the instrument. Refresh recovers
-job state after interrupted polling without submitting the command again.
+job state after an interrupted SSE connection without submitting the command again. Foreground jobs use session-protected SSE snapshots with HTTP status recovery; Live Data retains its independent SSE stream.
 Clear History removes finished jobs, not an active operation. Restarting the
 server clears the job history and simulator state. There is no persistent log
 or implicit file output.

@@ -5,10 +5,10 @@
 WebUI 是 Electronic Load Tool 的本機瀏覽器介面，與 CLI 共用 Core，
 不透過 CLI 子程序執行。System Information、Configuration Readback、SCPI Error Queue、
 Fixed Mode、Input Control、VON、Short、CR-LED、Current Slow Rise、Input Timer、
-Measurement、Min/Max、Discharge Measurement、Average、Transient Setup、LIST Editor 及 Trigger Setup
+Measurement、Min/Max、Discharge Measurement、Average、Transient Setup、LIST Editor、Trigger Setup、TRACE Capture 及 Protection Setup
 在共用 Core 政策範圍內支援 Live、Simulate 與 Dry-run；
 即時監控支援 Live 與 Simulate。Resource 探索須明確啟動且僅被動列舉。
-TRACE、Protection、Sequence 與 Workflows 工作區尚未實作。
+Sequence 與 Workflows 工作區尚未實作。
 模擬資料不是實機量測結果。
 
 <a id="documentation-set"></a>
@@ -111,13 +111,33 @@ LIVE 通訊失信會停止監控，等待該組讀取的前景工作失敗，不
 不關閉 Input。Refresh 重新連接既有監控，不另行啟動；切換裝置情境時清除舊監控。
 監控不建立 CSV 或前景工作歷程。
 
+### TRACE 與 Protection
+
+TRACE Read 讀回設定，Apply 於 Input OFF 時驗證並設定。Start Capture 使用儀器或
+模擬器實際設定，不使用草稿。Source 可選 VOLT、CURR、TWO；點數 2–1000（TWO
+需偶數），間隔 0.001–3600 s，受 Core 擷取時間上限限制。擷取結束後顯示完整批次與
+預估累計時間圖，不虛構中間樣本或實機完成進度。讀回值可能超過寫入界線。
+CSV 預設勾選、可關閉，支援 Data/Full 與選用 elapsed/delta 時間欄位。
+檔名輸入單一 .csv 名稱，或留白自動命名；不覆寫檔案，失敗可能保留不完整檔案，
+Dry-run 不建檔。Cancel Capture 僅通知 TRACE 停止，須等待實際終態而非受理回應，
+不等於 Input OFF。Feed 停止未確認時須使用原資源、確認 Input OFF 後成功設定 TRACE；
+通訊失信須人工獨立處置安全。復原期間封鎖監控及一般操作。
+重新啟動 Server 不代表已復原或 Safe OFF。
+
+Protection Read 讀取設定與 Condition；Apply 僅提交明確編輯且非空白的欄位。
+Use Readback 僅複製至草稿，不提交。Apply、獨立軟體／硬體功率 Restore Defaults
+及 Clear Protection 均需明確確認及 Core 安全檢查。硬體功率一般寫入上限 250 W，
+即使 MAX 讀回 260 W 亦不放寬。Read Events 會消耗事件暫存器，普通 Read 與 Monitor
+不消耗；事件空白不代表無現行故障。失敗或部分操作保留已確認、未確認及未嘗試證據。
+Clear 失敗或 Shutdown 不代表 Input OFF。
+
 PC 輸出資料夾為瀏覽器 Session 設定，留白使用 `data`。可手動輸入路徑，
 或在 Windows 使用 Select Folder，取消選擇保留原設定。明確按下 Open Folder
 會建立尚不存在的資料夾並於 Windows 檔案總管開啟。此設定與監控本身不建立檔案。
 
 Job History 於記憶體內保留最近 100 筆已結束工作及活動工作。選擇 Result Detail
 可檢視及複製結構化結果。切換工作區、語言與佈景主題不會操作儀器。
-狀態查詢中斷後，可使用 Refresh 恢復查詢而不重送命令。
+SSE 連線中斷時可透過狀態查詢及重新訂閱復原，亦可使用 Refresh 同步，不重送命令。前景工作使用受 Session 保護的 SSE 快照，Live Data 維持獨立 SSE 串流。
 Clear History 只清除已結束的工作。重新啟動 Server 將清除工作歷程與模擬狀態。
 沒有持久化歷程或隱式檔案輸出。
 

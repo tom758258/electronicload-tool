@@ -68,6 +68,7 @@ async function verify(tempDir) {
   const response = data => ({ ok: true, status: 200, json: async () => JSON.parse(JSON.stringify(data)) });
   globalThis.fetch = async (path, options) => {
     if (path === bootstrapFailure) throw Error("Bootstrap temporarily unavailable");
+    if (/^\/api\/jobs\/[^/]+\/events$/.test(path)) return { ok: false, status: 503 };
     if (path === "/api/health") return response({ version: "0.1.0" });
     if (path === "/api/models") return response([{ model_id: model, canonical_model: "IT8812C" }]);
     if (path === "/api/supported-devices") return response([{ model_id: model, canonical_model: "IT8812C" }]);
@@ -1777,6 +1778,99 @@ async function verifyDynamic(tempDir) {
   assert.equal(submitted.length, beforeJobs);
 }
 
+async function verifyJobSseAndNewEditors(tempDir) {
+  const { followJobStream } = await import(pathToFileURL(join(tempDir, "jobs.js")).href);
+  const { createTraceControls } = await import(pathToFileURL(join(tempDir, "trace.js")).href);
+  const { createProtectionControls } = await import(pathToFileURL(join(tempDir, "protection.js")).href);
+  const { createControlState } = await import(pathToFileURL(join(tempDir, "state.js")).href);
+  const nodes = new Map(), el = id => {
+    if (!nodes.has(id)) nodes.set(id, new Element());
+    return nodes.get(id);
+  };
+  globalThis.document = { createElement: () => new Element(), createElementNS: () => new Element() };
+  const context = { context_generation: 1, mode: "simulate", resource: null };
+  const running = { job_id: "S", status: "running", context, command: "trace-start" };
+  const terminal = { ...running, status: "completed", finished_at: "2026-01-01T00:00:01Z" };
+  let gets = 0;
+  function stream(snapshots) {
+    const bytes = new TextEncoder().encode(snapshots.map(s => "data: " + JSON.stringify(s) + "\n\n").join(""));
+    const chunks = [bytes.slice(0, 7), bytes.slice(7)];
+    return { ok: true, body: { getReader: () => ({
+      read: async () => chunks.length ? { done: false, value: chunks.shift() } : { done: true },
+      releaseLock() {},
+    }) } };
+  }
+  globalThis.fetch = async (path, options) => {
+    assert.equal(options.headers["X-WebUI-Session"], "test-session");
+    if (path.endsWith("/events")) return stream([running, running, terminal]);
+    gets++; return { ok: true, json: async () => terminal };
+  };
+  const received = [];
+  assert.equal((await followJobStream("S", value => received.push(value.status))).status, "completed");
+  assert.deepEqual(received, ["running", "completed"]);
+  assert.equal(gets, 0);
+  globalThis.fetch = async path => {
+    if (path.endsWith("/events")) return stream([running]);
+    gets++; return { ok: true, json: async () => terminal };
+  };
+  received.length = 0;
+  assert.equal((await followJobStream("S", value => received.push(value.status))).status, "completed");
+  assert.deepEqual(received, ["running", "completed"]);
+  assert.equal(gets, 1);
+
+  const state = { context, controls: createControlState(1), history: [], results: new Map() };
+  const submissions = [];
+  const submit = async (command, parameters, numeric) => {
+    submissions.push({ command, parameters, numeric });
+    return { status: "completed", result: { applied: parameters } };
+  };
+  const common = { state, el, t: key => key, submit, available: () => true, notify: () => {} };
+  let trace;
+  trace = createTraceControls({ ...common, syncControls: () => trace.sync({ id: "trace-capture" }) });
+  trace.contextChanged(); trace.sync({ id: "trace-capture" });
+  el("trace-points").value = "3"; el("trace-points").events.input();
+  assert.equal(el("trace-apply").disabled, true);
+  el("trace-points").value = "4"; el("trace-points").events.input();
+  await el("trace-apply").events.click();
+  assert.deepEqual(submissions.at(-1).parameters, { source: "TWO", points: 4, interval_s: "1" });
+  el("pc-output-dir").value = "capture";
+  el("trace-filename").value = "a.csv";
+  await el("trace-start").events.click();
+  assert.equal(submissions.at(-1).parameters.csv_output.pc_output_dir, "capture");
+  el("trace-csv").checked = false; el("trace-csv").events.change();
+  await el("trace-start").events.click();
+  assert.deepEqual(submissions.at(-1).parameters, {});
+  trace.recordJob({ ...terminal, result: { source: "TWO", points: 4, interval_s: "1", sample_count: 2,
+    read_timestamp_utc_plus_8: "2026-01-01T08:00:01+08:00",
+    samples: [{ sample_index: 1, voltage_v: 1, current_a: 0 }, { sample_index: 2, voltage_v: 2, current_a: 1 }] } });
+  trace.sync({ id: "trace-capture" });
+  assert.equal(el("trace-sample-rows").children.length, 2);
+  assert.equal(el("trace-chart").hasAttribute("hidden"), false);
+
+  const protection = createProtectionControls(common);
+  protection.contextChanged(); protection.sync({ id: "protection-setup" });
+  protection.recordJob({ ...terminal, command: "protection-status", result: {
+    settings: { software_current_limit: "60", hardware_power_limit: "260" },
+    condition: { raw: 0, flags: [] }, input_state: "OFF" } });
+  protection.sync({ id: "protection-setup" });
+  assert.equal(el("prot-software_current_limit").value, "");
+  el("protection-use-readback").events.click();
+  assert.equal(el("protection-apply").disabled, true);
+  el("prot-software_current_limit").value = "2.5";
+  el("prot-software_current_limit").events.input();
+  globalThis.confirm = () => true;
+  await el("protection-apply").events.click();
+  assert.deepEqual(submissions.at(-1).parameters, { software_current_limit: "2.5", confirm: true });
+  await el("protection-default-hardware").events.click();
+  assert.deepEqual(submissions.at(-1).parameters, { restore_defaults: "hardware-power", confirm: true });
+  await el("protection-events").events.click();
+  assert.deepEqual(submissions.at(-1).parameters, { events: true });
+  globalThis.confirm = () => false;
+  const count = submissions.length;
+  await el("protection-clear").events.click();
+  assert.equal(submissions.length, count);
+}
+
 mkdirSync(".tmp_tests", { recursive: true });
 const tempDir = mkdtempSync(join(process.cwd(), ".tmp_tests", "webui-js-"));
 try {
@@ -1789,6 +1883,7 @@ try {
   writeFileSync(join(tempDir, "package.json"), '{"type":"module"}');
   await verify(tempDir);
   await verifyDynamic(tempDir);
+  await verifyJobSseAndNewEditors(tempDir);
   console.log("PASS: bootstrap and refresh recovery, explicit Read, context isolation, selected detail, bounded history and Copy JSON (including independent active-job recovery and eviction), Fixed/Input, Monitor SSE, statistics and PC folder interactions.");
 } finally {
   rmSync(tempDir, { recursive: true, force: true });

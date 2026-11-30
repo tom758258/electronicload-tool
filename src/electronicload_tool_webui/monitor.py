@@ -85,7 +85,8 @@ class Monitor:
                                       "visa_open_failed", "visa_configure_failed", "cleanup_failed",
                                       "execution_failed", "trace_session_untrusted"}
                 or details.get("input_state") == "UNKNOWN" or bool(details.get("cleanup_errors"))
-                or details.get("communication_untrusted") is True)
+                or details.get("communication_untrusted") is True
+                or details.get("feed_stop_unconfirmed") is True)
 
     def _unsafe_error(self, error):
         if self.mode == "live" and self.unsafe_live_error(error):
@@ -98,6 +99,7 @@ class Monitor:
             return True
         return (error.get("code") in {"execution_failed", "cleanup_failed", "trace_session_untrusted"}
                 or details.get("input_state") == "UNKNOWN"
+                or details.get("feed_stop_unconfirmed") is True
                 or details.get("cleanup_failed") is True
                 or bool(details.get("cleanup_errors")))
 

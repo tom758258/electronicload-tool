@@ -24,7 +24,7 @@ export function liveTrustLost(job) {
   if (job.status !== "failed" || job.context.mode !== "live") return false;
   const details = job.error?.details;
   return !!(details?.communication_untrusted === true || details?.input_state === "UNKNOWN" ||
-    details?.cleanup_errors?.length ||
+    details?.cleanup_errors?.length || details?.feed_stop_unconfirmed === true ||
     ["query_failed", "write_failed", "invalid_response", "invalid_identity", "identity_mismatch",
       "visa_manager_failed", "visa_open_failed", "visa_configure_failed", "cleanup_failed",
       "execution_failed", "trace_session_untrusted", "monitor_untrusted"].includes(job.error?.code));
@@ -66,11 +66,11 @@ export function createState() {
 const HISTORY_LIMIT = 100;
 export function retainHistory(history) {
   let finished = 0;
-  return history.filter(job => !["completed", "failed"].includes(job.status) || ++finished <= HISTORY_LIMIT);
+  return history.filter(job => !["completed", "failed", "cancelled"].includes(job.status) || ++finished <= HISTORY_LIMIT);
 }
 export function resultKey(generation, command) { return `${generation}:${command}`; }
 export function recordResult(state, job) {
-  if (!["completed", "failed"].includes(job.status)) return;
+  if (!["completed", "failed", "cancelled"].includes(job.status)) return;
   const key = resultKey(job.context.context_generation, job.command);
   const entry = state.results.get(key) || {};
   if (job.status === "completed") { entry.success = job; entry.error = null; }

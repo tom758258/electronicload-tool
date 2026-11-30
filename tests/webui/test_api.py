@@ -52,7 +52,7 @@ def terminal(client, command, context, parameters=None):
     deadline = monotonic() + 5
     while monotonic() < deadline:
         job = client.get(response.json()["status_url"]).json()
-        if job["status"] in {"completed", "failed"}:
+        if job["status"] in {"completed", "failed", "cancelled"}:
             return job
         sleep(0.01)
     pytest.fail("Job did not finish.")
@@ -71,7 +71,7 @@ def test_metadata_offline_default_and_assets(client):
         "system-information", "input-state", "measure", "fixed-status", "readback", "error",
         "von-status", "short-status", "cr-led-status", "current-slow-rise-status",
         "input-timer-status", "measure-min-max", "measure-discharge", "average-status",
-        "transient-status", "list-status", "trigger-status"}
+        "transient-status", "list-status", "trigger-status", "trace-status", "protection-status"}
     fixed = next(item for item in workspaces if item["id"] == "fixed-mode")
     assert set(fixed["commands"]) == {"fixed-status", "fixed-slew-status", "set-cc", "set-cv",
                                       "set-cr", "set-cw"}
@@ -108,10 +108,11 @@ def test_no_unbound_live_or_contributor_access(client):
                     "set-cc", "set-cv", "set-cr", "set-cw", "input-on", "input-off",
                     "system-information", "readback", "error", "set-von", "short-on",
                     "set-cr-led", "current-slow-rise-enable", "set-input-timer", "set-average",
-                    "measure-min-max", "measure-discharge"):
+                    "measure-min-max", "measure-discharge", "trace-status", "trace-configure",
+                    "trace-start", "protection-status", "protection-set", "protection-clear"):
         assert client.post("/api/jobs", json=payload(live, command)).status_code == 400
     sim = select_mode(client, "simulate")
-    for command in ("input-on", "list-resources", "trace-start", "set-cc", "*IDN?"):
+    for command in ("input-on", "list-resources", "trace-configure", "protection-set", "protection-clear", "set-cc", "*IDN?"):
         assert client.post("/api/jobs", json=payload(sim, command)).status_code == 400
     for field in ("hardware_validation", "confirmed", "standalone_cli", "hardware_writes"):
         request = payload(sim, "measure")
@@ -387,7 +388,7 @@ def test_live_monitor_failure_blocks_waiting_control(client, monkeypatch, comman
     deadline = monotonic() + 5
     while monotonic() < deadline:
         job = client.get(submitted.json()["status_url"]).json()
-        if job["status"] in {"failed", "completed"}:
+        if job["status"] in {"failed", "completed", "cancelled"}:
             break
         sleep(0.01)
     assert job["status"] == "failed" and job["error"]["code"] == "monitor_untrusted"
@@ -753,7 +754,7 @@ def test_dynamic_validation_is_pure_and_preserves_exact_nested_numbers(client, f
     deadline = monotonic() + 5
     while monotonic() < deadline:
         job = client.get(response.json()["status_url"]).json()
-        if job["status"] in {"completed", "failed"}:
+        if job["status"] in {"completed", "failed", "cancelled"}:
             break
         sleep(0.01)
     assert job["status"] == "completed", job
@@ -858,3 +859,134 @@ def test_dynamic_live_uses_shared_product_core(client, monkeypatch, transport):
         assert seen and all(item == (resource, visa.SerialOptions().overrides(), True) for item in seen)
     else:
         assert seen == []
+
+def test_job_sse_terminal_snapshot_and_security(client):
+    sim = select_mode(client, "simulate")
+    admitted = client.post("/api/jobs", json=payload(sim, "measure")).json()
+    path = admitted["events_url"]
+    with client.stream("GET", path) as response:
+        assert response.status_code == 200
+        assert response.headers["content-type"].startswith("text/event-stream")
+        snapshots = [json.loads(line[6:]) for line in response.iter_lines() if line.startswith("data: ")]
+    assert snapshots[-1]["status"] == "completed"
+    assert snapshots[-1] == client.get(admitted["status_url"]).json()
+    # Late subscription still obtains the retained terminal; no new execution.
+    assert client.get(path).text == "data: " + json.dumps(snapshots[-1], allow_nan=False) + "\n\n"
+    assert client.get(path, headers={"X-WebUI-Session": "bad"}).status_code == 403
+    assert client.get("/api/jobs/missing/events").status_code == 404
+    assert len(client.get("/api/jobs").json()) == 1
+
+
+def test_trace_csv_and_protection_share_simulator(client, tmp_path):
+    sim = select_mode(client, "simulate")
+    config = {"source": "TWO", "points": 4, "interval_s": 0.001}
+    assert terminal(client, "trace-configure", sim, config)["status"] == "completed"
+    status = terminal(client, "trace-status", sim)["result"]
+    assert status["points"] == 4 and status["source"] == "TWO"
+    output = {"pc_output_dir": str(tmp_path / "captures"), "filename": "example.csv",
+              "format": "full", "time_columns": "elapsed,delta"}
+    first = terminal(client, "trace-start", sim, {"csv_output": output})
+    assert first["status"] == "completed", first
+    assert first["result"]["sample_count"] == len(first["result"]["samples"]) == 2
+    assert first["csv_artifact"] == {"filename": "example.csv", "status": "complete"}
+    path = tmp_path / "captures" / "example.csv"
+    original = path.read_bytes()
+    assert b"estimated_elapsed_s" in original and b"estimated_delta_t_s" in original
+    assert terminal(client, "trace-configure", sim, config)["status"] == "completed"
+    duplicate = terminal(client, "trace-start", sim, {"csv_output": output})
+    assert duplicate["error"]["code"] == "trace_csv_exists" and path.read_bytes() == original
+    assert terminal(client, "trace-start", sim)["status"] == "completed"
+    assert list(path.parent.iterdir()) == [path]
+
+    result = terminal(client, "protection-set", sim,
+                      {"software_current_limit": 2.5, "confirm": True})
+    assert result["result"]["applied"] == {"software_current_limit": "2.5"}
+    status = terminal(client, "protection-status", sim)["result"]
+    assert status["settings"]["software_current_limit"] == "2.5" and "events" not in status
+    assert "events" in terminal(client, "protection-status", sim, {"events": True})["result"]
+    restored = terminal(client, "protection-set", sim,
+                        {"restore_defaults": "hardware-power", "confirm": True})
+    assert restored["result"]["applied"]["hardware_power_limit"] == "260"
+    assert terminal(client, "protection-clear", sim, {"confirm": True})["result"]["input_state"] == "OFF"
+
+    dry = select_mode(client, "dry-run")
+    output["pc_output_dir"] = str(tmp_path / "no-files")
+    assert terminal(client, "trace-start", dry, {"csv_output": output})["status"] == "completed"
+    assert not (tmp_path / "no-files").exists()
+    assert terminal(client, "protection-set", dry,
+                    {"software_current_limit": 1, "confirm": True})["status"] == "completed"
+    sim = select_mode(client, "simulate")
+    assert terminal(client, "protection-status", sim)["result"]["settings"]["software_current_limit"] == "2.5"
+
+
+def test_trace_and_protection_invalid_admission(client, tmp_path):
+    sim = select_mode(client, "simulate")
+    invalid = [
+        ("trace-configure", {"source": "TWO", "points": 3, "interval_s": 1}),
+        ("trace-configure", {"source": "VOLT", "points": 26, "interval_s": 3600}),
+        ("trace-configure", {"source": "VOLT", "points": True, "interval_s": 1}),
+        ("trace-start", {"csv": str(tmp_path / "x.csv")}),
+        ("protection-set", {"software_current_limit": 3}),
+        ("protection-set", {"hardware_power_limit": 260, "confirm": True}),
+        ("protection-set", {"restore_defaults": "hardware-power", "hardware_power_limit": 1, "confirm": True}),
+        ("protection-set", {"software_current_limit": True, "confirm": True}),
+        ("protection-clear", {"confirm": False}),
+        ("protection-status", {"events": "true"}),
+    ]
+    for name in ("../x.csv", "C:\\x.csv", "/x.csv", "CON.csv", "x.csv:stream"):
+        invalid.append(("trace-start", {"csv_output": {"pc_output_dir": str(tmp_path / "never"),
+                        "filename": name, "format": "data", "time_columns": ""}}))
+    for command, parameters in invalid:
+        body = payload(sim, command)
+        body["parameters"] = parameters
+        assert client.post("/api/jobs", json=body).status_code == 400, body
+    assert client.get("/api/jobs").json() == []
+    assert not (tmp_path / "never").exists()
+
+
+@pytest.mark.parametrize("transport", ["usb", "asrl"])
+def test_trace_protection_live_adapter(client, monkeypatch, transport):
+    from contextlib import contextmanager
+    from electronicload_tool_core import protection, trace, visa
+    from test_trace import RecordingVISA, RESOURCE
+    from test_protection import Instrument
+
+    trace_fake = RecordingVISA()
+    protection_fake = Instrument()
+    current = trace_fake
+
+    @contextmanager
+    def open_session(resource, *, query_delay_s):
+        assert resource == RESOURCE
+        yield current, {"backend": "system"}
+
+    @contextmanager
+    def open_serial(resource, overrides, *, contributor):
+        assert resource == "ASRL999::INSTR"
+        assert overrides == visa.SerialOptions().overrides() and contributor
+        yield current, {"backend": "system"}
+
+    monkeypatch.setattr(trace, "open_session", open_session)
+    monkeypatch.setattr(protection, "open_session", open_session)
+    monkeypatch.setattr(visa, "open_asrl_session", open_serial)
+    resource = RESOURCE if transport == "usb" else "ASRL999::INSTR"
+    live = client.post("/api/context", json={"mode": "live", "context_generation": 0,
+                       "resource": resource}).json()
+    configured = terminal(client, "trace-configure", live,
+                          {"source": "TWO", "points": 4, "interval_s": 0.001})
+    assert configured["status"] == "completed", configured
+    batch = terminal(client, "trace-start", live)
+    assert batch["status"] == "completed", batch
+    assert len(batch["result"]["samples"]) == 2
+    assert all("INP ON" != call for call in trace_fake.calls)
+    current = protection_fake
+    observed = terminal(client, "protection-status", live)
+    assert observed["status"] == "completed", observed
+    assert "STAT:QUES:EVEN?" not in protection_fake.calls
+    observed = terminal(client, "protection-status", live, {"events": True})
+    assert observed["status"] == "completed" and "events" in observed["result"]
+    changed = terminal(client, "protection-set", live,
+                       {"software_current_limit": 2.5, "confirm": True})
+    assert changed["status"] == "completed", changed
+    assert changed["result"]["applied"] == {"software_current_limit": "2.5"}
+    assert "INP ON" not in protection_fake.writes

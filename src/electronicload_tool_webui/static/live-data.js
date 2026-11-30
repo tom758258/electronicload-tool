@@ -79,7 +79,7 @@ export function createLiveData({ state, el, t, notify, onSample, onTrustLoss }) 
   function closeStream() { if (stream) stream.abort(); stream = null; }
   function sync() {
     const locked = state.updatingContext || state.refreshing || syncing;
-    el("monitor-start").disabled = !current() || locked || pending || disconnected || !!snapshot?.active;
+    el("monitor-start").disabled = !current() || locked || pending || disconnected || !!snapshot?.active || !!state.context?.trace_safety;
     el("monitor-stop").disabled = !current() || locked || pending || !snapshot?.active || snapshot.status === "stopping";
   }
   function render() {

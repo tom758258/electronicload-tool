@@ -6,7 +6,8 @@ from copy import deepcopy
 from datetime import datetime, timezone
 from decimal import DecimalException
 import json
-from threading import Condition
+from pathlib import Path
+from threading import Condition, Event
 from time import monotonic
 from uuid import uuid4
 
@@ -50,6 +51,8 @@ class JobManager:
         self._system_query_simulator = Simulator()
         self._jobs = OrderedDict()
         self._active = None
+        self._cancel_event = None
+        self._trace_safety = {}
         self._closing = False
         self._monitor = Monitor(self._cv, self._simulator, lambda: self._active is not None,
                                 self._invalidate_identity)
@@ -64,9 +67,74 @@ class JobManager:
         if self._context["context_generation"] == generation:
             self._context.update(detected_model_id=None)
 
+    def _context_snapshot(self):
+        context = deepcopy(self._context)
+        safety = self._trace_safety.get(context["mode"])
+        if safety:
+            context["trace_safety"] = deepcopy(safety)
+        return context
+
     def context(self):
         with self._cv:
-            return deepcopy(self._context)
+            return self._context_snapshot()
+
+    def _check_trace_recovery(self, command, context):
+        safety = self._trace_safety.get(context["mode"])
+        if not safety:
+            return
+        if safety["state"] == "session_untrusted":
+            raise RequestError(409, "trace_session_untrusted",
+                               "TRACE communication is untrusted; manual safety action is required.")
+        if (safety["resource"] != context["resource"]
+                or command not in {"input-state", "input-off", "trace-configure"}
+                or command == "trace-configure" and safety["input_state"] != "OFF"):
+            raise RequestError(409, "trace_recovery_required",
+                               "TRACE recovery requires the original resource, confirmed Input OFF "
+                               "and successful TRACE configuration.")
+
+    def _record_trace_safety(self, job, status, result, error):
+        context = job["context"]
+        mode, command = context["mode"], job["command"]
+        if mode == "dry-run":
+            return
+        prior = self._trace_safety.get(mode)
+        details = (error or {}).get("details") or {}
+        code = (error or {}).get("code")
+        trace_mutation = command in {"trace-start", "trace-configure"}
+        uncertain = (code == "trace_session_untrusted"
+                     or bool(details.get("cleanup_errors"))
+                     or details.get("communication_untrusted") is True
+                     or details.get("input_state") == "UNKNOWN"
+                     or code in {"cleanup_failed", "execution_failed"})
+        if (trace_mutation or prior) and uncertain:
+            self._trace_safety[mode] = {"state": "session_untrusted", "code": code,
+                                        "resource": context["resource"], "feed": "UNKNOWN",
+                                        "input_state": "UNKNOWN"}
+        elif trace_mutation and details.get("feed_stop_unconfirmed"):
+            self._trace_safety[mode] = {"state": "restricted_recovery", "code": code,
+                                        "resource": context["resource"], "feed": details.get("feed", "UNKNOWN"),
+                                        "input_state": "UNKNOWN"}
+        elif prior:
+            if command in {"input-state", "input-off"}:
+                if status == "completed" and result.get("input_state") in {"ON", "OFF"}:
+                    prior["input_state"] = result["input_state"]
+                elif code in {"query_failed", "write_failed", "invalid_response", "invalid_identity",
+                              "identity_mismatch", "visa_open_failed", "visa_manager_failed",
+                              "visa_configure_failed"}:
+                    prior.update(state="session_untrusted", code=code, feed="UNKNOWN", input_state="UNKNOWN")
+                else:
+                    prior["input_state"] = "UNKNOWN"
+            elif command == "trace-configure":
+                if status == "completed":
+                    del self._trace_safety[mode]
+                elif code == "input_not_off":
+                    prior["input_state"] = "ON"
+        safety = self._trace_safety.get(mode)
+        if safety and self._context["mode"] == mode:
+            if mode == "live":
+                self._invalidate_identity(self._context["context_generation"])
+            self._monitor.foreground_changed({"code": safety["code"],
+                                               "details": {"feed_stop_unconfirmed": True}})
 
     def update_context(self, payload):
         exact_fields(payload, ("context_generation", "mode"), ("resource", "planning_model_id",
@@ -100,7 +168,7 @@ class JobManager:
                 self._context.update(mode=mode, resource=normalized_resource,
                                      detected_model_id=None, hardware_writes=("core_checked" if normalized_resource else "locked"),
                                      context_generation=self._context["context_generation"] + 1)
-            return deepcopy(self._context)
+            return self._context_snapshot()
 
     def _check_generation(self, generation):
         if type(generation) is not int:
@@ -165,32 +233,44 @@ class JobManager:
                 raise RequestError(503, "shutting_down", "Server is stopping.")
             if self._active is not None:
                 raise RequestError(409, "busy", "A foreground job is already active.")
+            self._check_trace_recovery(command, self._context)
             try:
-                commands.validate_parameters(command, parameters, MODEL_ID)
+                prepared = commands.validate_parameters(command, parameters, MODEL_ID)
             except (ValueError, LoadError, DecimalException, OverflowError) as exc:
                 raise invalid(str(exc)) from exc
             job_id = uuid4().hex
             job = {"job_id": job_id, "command": command, "context": deepcopy(self._context),
                    "status": "queued", "created_at": timestamp(), "started_at": None,
                    "finished_at": None, "result": None, "error": None}
+            trace_args = prepared if command == "trace-start" else None
+            if command == "protection-status" and parameters.get("events") is True:
+                job["events_requested"] = True
+            if command == "trace-start":
+                self._cancel_event = Event()
+                job["cancel_requested"] = False
+                path = trace_args["arguments"].get("csv")
+                if path and mode != "dry-run":
+                    job["csv_artifact"] = {"filename": Path(path).name, "status": "pending"}
             self._jobs[job_id] = job
             self._active = job_id
             try:
                 self._executor.submit(self._run, job_id, deepcopy(parameters),
-                                      self._monitor.failure_revision)
+                                      self._monitor.failure_revision, trace_args)
             except RuntimeError as exc:
                 self._jobs.pop(job_id)
                 self._active = None
+                self._cancel_event = None
                 raise RequestError(503, "unavailable", "Executor is unavailable.") from exc
             self._monitor.foreground_changed()
             self._cv.notify_all()
             return {"ok": True, "job_id": job_id, "status": job["status"],
-                    "status_url": f"/api/jobs/{job_id}"}
+                    "status_url": f"/api/jobs/{job_id}", "events_url": f"/api/jobs/{job_id}/events"}
 
-    def _run(self, job_id, parameters, monitor_revision):
+    def _run(self, job_id, parameters, monitor_revision, trace_args):
         with self._cv:
             self._cv.wait_for(lambda: not self._monitor.reading)
             job = self._jobs[job_id]
+            cancel = self._cancel_event
             job.update(status="running", started_at=timestamp())
             monitor_failed = (job["context"]["mode"] == "live"
                               and self._monitor.failure_revision != monitor_revision
@@ -203,7 +283,11 @@ class JobManager:
                                 "LIVE monitor lost communication before execution. "
                                 "Check the instrument and explicitly submit again.", 3)
             args = (job["command"], job["context"], self._simulator)
-            if job["command"] in commands.SYSTEM_QUERY_JOBS:
+            if cancel is not None and cancel.is_set():
+                raise LoadError("trace_cancelled", "TRACE capture cancelled.", 3)
+            if job["command"] == "trace-start":
+                result = commands.execute(*args, parameters, trace_args=trace_args, cancel=cancel)
+            elif job["command"] in commands.SYSTEM_QUERY_JOBS:
                 result = commands.execute(*args, parameters,
                                           system_query_simulator=self._system_query_simulator)
             else:
@@ -211,6 +295,11 @@ class JobManager:
             json.dumps(result, allow_nan=False)
             status = "completed"
         except LoadError as exc:
+            if (exc.code == "trace_cancelled" and not exc.details.get("cleanup_errors")
+                    and not exc.details.get("feed_stop_unconfirmed")
+                    and not exc.details.get("communication_untrusted")
+                    and exc.details.get("input_state") != "UNKNOWN"):
+                status = "cancelled"
             error = exc.as_dict()
             try:
                 json.dumps(error, allow_nan=False)
@@ -223,6 +312,9 @@ class JobManager:
         finally:
             with self._cv:
                 job.update(status=status, result=result, error=error, finished_at=timestamp())
+                if "csv_artifact" in job:
+                    job["csv_artifact"]["status"] = ("complete" if status == "completed" else
+                        "incomplete" if (error or {}).get("details", {}).get("csv_incomplete") else "not_confirmed")
                 generation = job["context"]["context_generation"]
                 if job["context"]["mode"] == "live" and generation == self._context["context_generation"]:
                     if job["command"] in ("identify", "system-information"):
@@ -233,10 +325,46 @@ class JobManager:
                     elif self._monitor.unsafe_live_error(error):
                         self._invalidate_identity(generation)
                 self._active = None
+                self._cancel_event = None
+                had_safety = job["context"]["mode"] in self._trace_safety
+                self._record_trace_safety(job, status, result, error)
+                if had_safety or job["command"].startswith("trace-"):
+                    job["trace_safety"] = deepcopy(self._trace_safety.get(job["context"]["mode"]))
                 self._monitor.foreground_changed(error)
                 while len(self._jobs) > HISTORY_LIMIT:
                     self._jobs.popitem(last=False)
                 self._cv.notify_all()
+
+    def cancel(self, job_id, payload):
+        exact_fields(payload, ("context_generation",))
+        with self._cv:
+            if job_id not in self._jobs:
+                raise RequestError(404, "job_not_found", "Job is not available.")
+            job = self._jobs[job_id]
+            generation = payload["context_generation"]
+            if type(generation) is not int:
+                raise invalid("Context generation must be an integer.")
+            if generation != job["context"]["context_generation"]:
+                raise RequestError(409, "stale_context", "Job context does not match.")
+            if job_id != self._active or self._cancel_event is None:
+                raise RequestError(409, "not_cancellable", "Only an active TRACE capture can be cancelled.")
+            job["cancel_requested"] = True
+            self._cancel_event.set()
+            self._cv.notify_all()
+            return {"ok": True, "job_id": job_id, "cancel_requested": True}
+
+    def subscribe_job(self, job_id):
+        # The bounded stream owns a reference until disconnect, even if another
+        # tab clears a finished job before the stream sends its terminal snapshot.
+        with self._cv:
+            if job_id not in self._jobs:
+                raise RequestError(404, "job_not_found", "Job is not available.")
+            return self._jobs[job_id]
+
+    def stream_snapshot(self, job, previous):
+        with self._cv:
+            marker = (job["status"], job.get("cancel_requested"))
+            return marker, deepcopy(job) if marker != previous else None
 
     def get(self, job_id):
         with self._cv:
@@ -264,6 +392,7 @@ class JobManager:
             if mode == "dry-run" or (mode == "live" and not self._context["resource"]):
                 raise RequestError(403, "monitor_not_authorized",
                                    "Monitor requires Simulate or an explicit LIVE resource.")
+            self._check_trace_recovery("monitor", self._context)
             if self._monitor.running:
                 raise RequestError(409, "busy", "Monitor is already running or stopping.")
             try:
@@ -292,6 +421,9 @@ class JobManager:
         with self._cv:
             self._closing = True
             self._monitor.stop()
+            if self._cancel_event is not None:
+                self._jobs[self._active]["cancel_requested"] = True
+                self._cancel_event.set()
             while self._active is not None or self._monitor.running:
                 remaining = deadline - monotonic()
                 if remaining <= 0:

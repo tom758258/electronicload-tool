@@ -1,12 +1,13 @@
 import { request } from "./api.js";
 
-export function initializePcOutput(el, notify) {
+export function initializePcOutput(el, notify, onChanged = () => {}) {
   const input = el("pc-output-dir");
   const select = el("select-folder"), open = el("open-folder");
   let pending = false;
   try { input.value = sessionStorage.getItem("eload-pc-output") || ""; } catch (_) {}
   function save() {
     try { sessionStorage.setItem("eload-pc-output", input.value); } catch (_) {}
+    onChanged();
   }
   input.addEventListener("input", save);
   async function action(selecting) {

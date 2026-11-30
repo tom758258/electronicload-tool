@@ -1,12 +1,14 @@
 import { request, jobPayload } from "./api.js";
 import { t, localized, setLocale } from "./i18n.js";
-import { active, pollJob } from "./jobs.js";
+import { active, followJobStream } from "./jobs.js";
 import { compareTimestamps, createState, recordResult, pruneResults, resultKey, retainHistory } from "./state.js";
 import { createBasicControls } from "./basic.js";
 import { createPhase3Controls } from "./phase3.js";
 import { createDynamicControls } from "./dynamic.js";
 import { createLiveData } from "./live-data.js";
 import { initializePcOutput } from "./pc-output.js";
+import { createTraceControls } from "./trace.js";
+import { createProtectionControls } from "./protection.js";
 
 const el = id => document.getElementById(id);
 const state = createState();
@@ -16,17 +18,20 @@ const phase3 = createPhase3Controls({ state, el, t, submit, available, notify })
 const dynamic = createDynamicControls({ state, el, t, submit, available, notify, goTrigger: () => {
   state.category = "trigger"; state.workspace = "trigger-setup"; renderCatalog();
 }});
+const trace = createTraceControls({ state, el, t, submit, available, notify, syncControls });
+const protection = createProtectionControls({ state, el, t, submit, available, notify });
 let identityRequest = 0, readingContext = false, deferredIdentityGeneration = null;
 const live = createLiveData({ state, el, t, notify,
   onSample: sample => { basic.recordMonitor(sample); dynamic.syncEvidence(); },
   onTrustLoss: time => {
     basic.recordTrustLoss(time); phase3.recordTrustLoss(time); dynamic.recordTrustLoss(time);
+    trace.recordTrustLoss(time); protection.recordTrustLoss(time);
     syncControls();
     // This is a server-context GET, not a VISA Identify or foreground job.
     void syncLiveIdentity();
   },
 });
-initializePcOutput(el, notify);
+initializePcOutput(el, notify, () => trace.sync(selected()));
 function make(tag, value) { const node = document.createElement(tag); node.textContent = value; return node; }
 function selected() { return state.groups.find(g => g.id === state.category)?.workspaces.find(w => w.id === state.workspace); }
 function notify(key, detail = "") {
@@ -40,6 +45,10 @@ function renderNotice() {
 function available(command) {
   const context = state.context;
   if (!context || !command || state.busy || state.updatingContext || state.submitting || state.polling || state.refreshing) return false;
+  const safety = context.trace_safety;
+  if (safety && (safety.state === "session_untrusted" || safety.resource !== context.resource ||
+      !["input-state", "input-off", "trace-configure"].includes(command) ||
+      (command === "trace-configure" && safety.input_state !== "OFF"))) return false;
   if (command === "list-resources") return context.mode === "live";
   const workspace = state.groups.flatMap(g => g.workspaces).find(w => w.commands?.includes(command) || w.command === command);
   if (!workspace?.implemented || !workspace.modes?.includes(context.mode)) return false;
@@ -58,10 +67,12 @@ function syncControls() {
   el("read").disabled = !available(selected()?.command);
   el("refresh").disabled = contextLocked || state.polling;
   el("clear").disabled = !context || contextLocked || state.polling;
-  basic.sync(selected()); phase3.sync(selected()); dynamic.sync(selected()); live.sync();
+  basic.sync(selected()); phase3.sync(selected()); dynamic.sync(selected());
+  trace.sync(selected()); protection.sync(selected()); live.sync();
 }
 function renderContext(resetResource = true) {
-  basic.contextChanged(); phase3.contextChanged(); dynamic.contextChanged(); live.setContext();
+  basic.contextChanged(); phase3.contextChanged(); dynamic.contextChanged();
+  trace.contextChanged(); protection.contextChanged(); live.setContext();
   if (!state.context) {
     el("mode").value = "";
     el("resource").value = "";
@@ -71,6 +82,7 @@ function renderContext(resetResource = true) {
     text("detected", "—");
     text("hardware-writes", t("locked"));
     text("device-status", t("contextUnavailable"));
+    text("trace-safety-warning", "");
     syncControls();
     return;
   }
@@ -84,6 +96,7 @@ function renderContext(resetResource = true) {
   text("detected", context.detected_model_id ?? "—");
   text("hardware-writes", t(context.resource && context.mode === "live" ? "coreChecked" : "locked"));
   text("device-status", t(context.mode === "live" ? (context.resource ? "liveReady" : "selectResource") : "offlineReady"));
+  text("trace-safety-warning", context.trace_safety ? t(context.trace_safety.state === "session_untrusted" ? "traceUntrusted" : "traceRecovery") : "");
   syncControls();
 }
 function navButton(item, selectedId, action) {
@@ -132,10 +145,11 @@ function renderWorkspace() {
   el("result-fields").replaceChildren();
   if (result) {
     for (const [key, value] of Object.entries(result)) {
+      if (workspace.id === "trace-capture" && key === "samples") continue;
       el("result-fields").append(make("dt", t(key)), make("dd", typeof value === "string" ? value : JSON.stringify(value, null, 2)));
     }
   }
-  text("workspace-error", entry.error ? `${t("failed")}: ${entry.error.error?.code ?? ""} — ${entry.error.error?.message ?? ""}` : "");
+  text("workspace-error", entry.error ? `${t(entry.error.status)}: ${entry.error.error?.code ?? ""} — ${entry.error.error?.message ?? ""}` : "");
   syncControls();
 }
 function renderHistory() {
@@ -144,7 +158,7 @@ function renderHistory() {
     const end = job.finished_at && job.started_at ? (Date.parse(job.finished_at) - Date.parse(job.started_at)) / 1000 : null;
     const contextLabel = [job.context.resource ?? job.context.planning_model_id,
       `${t("generation")} ${job.context.context_generation}`].filter(Boolean).join(" · ");
-    for (const value of [job.command, job.context.mode, contextLabel, t(job.status), new Date(job.created_at).toLocaleString(), end === null ? "—" : `${end.toFixed(3)} s`]) row.append(make("td", value));
+    for (const value of [job.command, job.context.mode, contextLabel, t(job.cancel_requested && active(job) ? "cancelRequested" : job.status), new Date(job.created_at).toLocaleString(), end === null ? "—" : `${end.toFixed(3)} s`]) row.append(make("td", value));
     const cell = make("td", "");
     const button = make("button", t("detail"));
     button.className = "secondary";
@@ -197,10 +211,17 @@ function updateJob(job) {
   // Enforce the local bound even if the following server history GET fails.
   state.history = retainHistory([summary, ...state.history.filter(item => item.job_id !== job.job_id)]);
   state.busy = active(job);
+  // A terminal safety snapshot protects controls even if the subsequent context GET fails.
+  if (!active(job) && Object.hasOwn(job, "trace_safety") && state.context?.mode === job.context.mode) {
+    state.context = { ...state.context, trace_safety: job.trace_safety };
+    if (job.trace_safety && state.context.mode === "live") state.context.detected_model_id = null;
+    renderContext(false);
+  }
   recordResult(state, job);
   basic.recordJob(job);
   phase3.recordJob(job);
   dynamic.recordJob(job);
+  trace.recordJob(job); protection.recordJob(job);
   if (job.status === "completed" && job.command === "list-resources" &&
       job.context.context_generation === state.context?.context_generation) {
     el("resource-options").replaceChildren(...(job.result?.resources ?? []).map(item => {
@@ -226,7 +247,7 @@ async function replaceContext(read) {
   readingContext = true;
   try {
     let context = await read();
-    while (context?.mode === "live" && deferredIdentityGeneration === context.context_generation) {
+    while (context && deferredIdentityGeneration === context.context_generation) {
       deferredIdentityGeneration = null;
       try { context = await request("/api/context"); }
       catch (_) { context = { ...context, detected_model_id: null }; }
@@ -237,8 +258,8 @@ async function replaceContext(read) {
     readingContext = false;
   }
 }
-async function syncLiveIdentity() {
-  if (state.context?.mode !== "live") return false;
+async function syncLiveIdentity(force = false) {
+  if (!state.context || (state.context.mode !== "live" && !force)) return false;
   const generation = state.context.context_generation;
   if (readingContext) {
     deferredIdentityGeneration = generation;
@@ -264,12 +285,13 @@ async function syncLiveIdentity() {
 async function followJob(jobId, recovery = null) {
   if (state.polling) return;
   state.polling = true; syncControls();
-  let terminal = false;
+  let terminal = false, finalJob;
   try {
-    await pollJob(jobId, updateJob);
+    const job = await followJobStream(jobId, updateJob);
+    finalJob = job;
     terminal = true;
     // Synchronize server-owned identification and write lock after explicit LIVE work.
-    if (await syncLiveIdentity()) await live.refresh();
+    if (await syncLiveIdentity(job.command.startsWith("trace-") || !!state.context?.trace_safety)) await live.refresh();
     // Status updates are independent of view recovery. Only reconcile the final
     // history snapshot after that recovery settles, to avoid competing snapshots.
     if (recovery) await recovery;
@@ -279,6 +301,7 @@ async function followJob(jobId, recovery = null) {
     notify(terminal ? "historySyncError" : "pollingError", err.message);
   }
   finally { state.polling = false; syncControls(); }
+  return finalJob;
 }
 async function reloadHistory(resume = true) {
   if (state.detailId) invalidateDetail();
@@ -325,6 +348,7 @@ async function recoverHistoryViews(history, resume) {
       basic.recordJob(result);
       phase3.recordJob(result);
       dynamic.recordJob(result);
+      trace.recordJob(result); protection.recordJob(result);
     }
     for (const entry of state.results.values()) {
       if (entry.success && entry.error && compareTimestamps(entry.success.finished_at, entry.error.finished_at) >= 0) delete entry.error;
@@ -340,7 +364,7 @@ async function submit(command, parameters = {}, numeric = []) {
   try {
     const job = await request("/api/jobs", "POST", jobPayload(context, command, parameters), numeric);
     state.submitting = false;
-    await followJob(job.job_id);
+    return await followJob(job.job_id);
   } catch (err) {
     state.busy = false;
     notify("requestError", err.message);

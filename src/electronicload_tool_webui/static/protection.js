@@ -1,0 +1,139 @@
+import { decimalToken } from "./api.js";
+import { compareTimestamps, liveTrustLost } from "./state.js";
+
+const fields = ["software_current_enabled", "software_current_limit", "software_current_delay",
+  "software_power_limit", "software_power_delay", "hardware_power_limit"];
+const newer = (time, previous) => !previous || compareTimestamps(time, previous.time) >= 0;
+export function createProtectionControls({ state, el, t, submit, available }) {
+  let generation = null, dirty = new Set(), readback = {}, current = {}, condition = null, events = null;
+  let selected = false, syncWorkspace = null;
+  function contextChanged() {
+    const next = state.context?.context_generation ?? null;
+    if (generation === next) return;
+    generation = next;
+    dirty.clear(); readback = {}; current = {}; condition = events = null;
+    for (const field of fields) el("prot-" + field).value = "";
+  }
+  function put(target, key, value, time) {
+    if (newer(time, target[key])) target[key] = { value, time };
+  }
+  function recordTrustLoss(time) {
+    if (generation === null) return;
+    for (const field of fields) put(current, field, null, time);
+    if (newer(time, condition)) condition = { value: null, time };
+  }
+  function recordJob(job) {
+    if (generation === null || generation !== job.context.context_generation ||
+        job.context.mode === "dry-run" || !job.finished_at) return;
+    const time = job.finished_at;
+    const lost = liveTrustLost(job);
+    if (lost) recordTrustLoss(time);
+    if (!job.command.startsWith("protection-")) return;
+    if (job.status === "completed") {
+      const result = job.result || {};
+      for (const [key, value] of Object.entries(result.settings || {})) {
+        if (fields.includes(key)) { put(readback, key, value, time); put(current, key, value, time); }
+      }
+      for (const [key, value] of Object.entries(result.applied || {})) {
+        if (fields.includes(key)) put(current, key, value, time);
+      }
+      if (result.condition && newer(time, condition)) condition = { value: result.condition, time };
+      if (result.events && newer(time, events)) events = { value: result.events, time };
+    } else {
+      const details = job.error?.details || {};
+      if (job.events_requested && newer(time, events)) events = { value: null, time };
+      if (!lost) {
+        for (const [key, value] of Object.entries(details.confirmed || {})) {
+          if (fields.includes(key)) put(current, key, value, time);
+        }
+        for (const key of details.unconfirmed || []) if (fields.includes(key)) put(current, key, null, time);
+        if (job.command === "protection-clear" && newer(time, condition)) condition = { value: details.condition ?? null, time };
+      }
+    }
+  }
+  function parameters() {
+    const result = {}, numeric = [];
+    for (const field of dirty) {
+      const value = el("prot-" + field).value.trim();
+      if (!value) continue;
+      if (field === "software_current_enabled") {
+        if (!["true", "false"].includes(value)) return null;
+        result[field] = value === "true";
+      } else {
+        let token;
+        try { token = decimalToken(value); } catch (_) { return null; }
+        const number = Number(token);
+        const max = field.endsWith("delay") || field === "software_current_limit" ? 60 :
+          field === "software_power_limit" ? 260 : 250;
+        if (!(number >= 0 && number <= max)) return null;
+        result[field] = token;
+        numeric.push(field);
+      }
+    }
+    return Object.keys(result).length ? { result, numeric } : null;
+  }
+  function sync(workspace) {
+    syncWorkspace = workspace;
+    selected = workspace?.id === "protection-setup";
+    el("protection-editor").hidden = el("protection-apply").hidden = !selected;
+    if (!selected) return;
+    el("protection-apply").disabled = !parameters() || !available("protection-set");
+    el("protection-use-readback").disabled = !Object.keys(readback).length || !state.context;
+    el("protection-events").disabled = !available("protection-status");
+    el("protection-clear").disabled = !available("protection-clear");
+    for (const id of ["protection-default-software", "protection-default-hardware"]) el(id).disabled = !available("protection-set");
+    const table = [];
+    for (const field of fields) {
+      const dt = document.createElement("dt"), dd = document.createElement("dd");
+      dt.textContent = t(field);
+      const value = current[field]?.value;
+      dd.textContent = value == null ? t("dynUnknown") : String(value) + " · " + current[field].time;
+      table.push(dt, dd);
+    }
+    el("protection-current").replaceChildren(...table);
+    el("protection-input").textContent = state.controls.input?.value ?? "UNKNOWN";
+    el("protection-condition").textContent = condition?.value ? JSON.stringify(condition.value) + " · " + condition.time : t("dynUnknown");
+    el("protection-event-value").textContent = events?.value ? JSON.stringify(events.value) + " · " + events.time : t("dynUnknown");
+  }
+  for (const field of fields) {
+    for (const event of ["input", "change"]) el("prot-" + field).addEventListener(event, () => {
+      dirty.add(field); sync(syncWorkspace);
+    });
+  }
+  el("protection-use-readback").addEventListener("click", () => {
+    if (!state.context) return;
+    for (const field of fields) {
+      el("prot-" + field).value = readback[field]?.value == null ? "" : String(readback[field].value);
+    }
+    dirty.clear(); sync(syncWorkspace);
+  });
+  el("protection-apply").addEventListener("click", async () => {
+    const value = parameters();
+    if (!value || !available("protection-set") || !globalThis.confirm(t("protectionConfirmApply"))) return;
+    const origin = generation;
+    const submitted = Object.fromEntries(Object.keys(value.result).map(field => [field, el("prot-" + field).value]));
+    const job = await submit("protection-set", { ...value.result, confirm: true }, value.numeric);
+    if (generation !== origin || job?.status !== "completed") return;
+    for (const field of Object.keys(job.result?.applied || {})) {
+      if (Object.hasOwn(submitted, field) && el("prot-" + field).value === submitted[field]) dirty.delete(field);
+    }
+    sync(syncWorkspace);
+  });
+  for (const [id, group, message] of [["protection-default-software", "software-power", "protectionConfirmSoftware"],
+    ["protection-default-hardware", "hardware-power", "protectionConfirmHardware"]]) {
+    el(id).addEventListener("click", () => {
+      if (available("protection-set") && globalThis.confirm(t(message))) {
+        return submit("protection-set", { restore_defaults: group, confirm: true });
+      }
+    });
+  }
+  el("protection-events").addEventListener("click", () => {
+    if (available("protection-status")) return submit("protection-status", { events: true });
+  });
+  el("protection-clear").addEventListener("click", () => {
+    if (available("protection-clear") && globalThis.confirm(t("protectionConfirmClear"))) {
+      return submit("protection-clear", { confirm: true });
+    }
+  });
+  return { contextChanged, recordJob, recordTrustLoss, sync };
+}

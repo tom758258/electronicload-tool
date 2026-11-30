@@ -4,7 +4,7 @@ This local browser interface is separate from the CLI JSONL and Common v3
 Worker contracts. Core continues to own instrument behavior. WebUI supports
 System Information, Configuration Readback, SCPI Error Queue, Fixed Mode,
 Input Control, auxiliary settings/controls, Measurement, Min/Max, Discharge
-Measurement, Average Setup, Transient Setup, LIST Editor and Trigger Setup in
+Measurement, Average Setup, Transient Setup, LIST Editor and Trigger Setup, TRACE Capture and Protection Setup in
 `simulate`, `dry-run` or `live` within the shared Core policy, and
 monitoring in `simulate` or `live`. LIVE uses the shared Core policy for
 implemented commands and an explicit USB/ASRL INSTR resource.
@@ -35,6 +35,8 @@ The session is not a hardware authorization and expires on server restart.
 | POST | `/api/jobs` | Atomically admit a foreground job |
 | GET | `/api/jobs` | Most recent finished jobs and any active job, summaries |
 | GET | `/api/jobs/{job_id}` | Full job status, snapshot, result/error |
+| GET | `/api/jobs/{job_id}/events` | Session-protected foreground job SSE snapshots |
+| POST | `/api/jobs/{job_id}/cancel` | Cooperatively request cancellation of an active TRACE capture |
 | DELETE | `/api/jobs/completed` | Remove only finished jobs |
 | GET | `/api/monitor` | Monitor state and retained samples |
 | POST | `/api/monitor/start` | Explicitly start Live or Simulate monitoring |
@@ -100,6 +102,12 @@ primary Read command and the `commands` available in each workspace.
 | `list-status`, `list-trigger`, `list-exit` | `{}` |
 | `trigger-configure` | `source` (`MANUAL`, `BUS`, `HOLD`, `TIMER`, `EXTERNAL`), `interval_s` only for TIMER |
 | `trigger-status` | `{}` |
+| `trace-status` | `{}` |
+| `trace-configure` | `source`, integer `points`, finite numeric `interval_s` |
+| `trace-start` | `{}` or `csv_output` (see below) |
+| `protection-status` | `{}` or `events` boolean |
+| `protection-set` | `confirm: true` and explicitly selected Core settings or one `restore_defaults` group |
+| `protection-clear` | `confirm: true` |
 
 Setpoints and slew rates are finite JSON numbers, not strings or booleans.
 Ranges are `auto`, `low` or `high`. Numeric validation uses Core dry-run before
@@ -151,7 +159,7 @@ LIVE LIST Apply/Trigger can return a configuration and function mode rather
 than the full status schema; LIST Exit does not establish a Fixed setpoint.
 LIVE Transient Apply may change the Trigger Source to HOLD (CC TIMER is
 preserved). Software trigger dispatch and simulated acceptance are not
-physical completion. No general cancel, Current Step or LIST progress is added.
+physical completion. Cancel is available only for TRACE; no Current Step or LIST progress is added.
 PC JSON load/save is a browser draft operation, separate from instrument slots.
 
 `POST /api/validate-settings` accepts exactly `command`, `parameters` and
@@ -168,9 +176,10 @@ mutation, VISA access or file. It may be used while a foreground job is active.
 The browser discards results from an obsolete context or draft revision;
 job admission and Core execution still independently validate every request.
 
-HTTP 202 returns `ok`, `job_id`, `status` and `status_url`, meaning only
-admission. Status progresses through `queued`, `running`, `completed` or
-`failed`. Poll the status URL for terminal status. The full job contains
+HTTP 202 returns `ok`, `job_id`, `status`, `status_url` and `events_url`, meaning only
+admission. Status progresses through `queued`, `running`, `completed`,
+`failed` or `cancelled` (TRACE only). Subscribe to the events URL for
+snapshots; the status URL remains available for recovery. The full job contains
 `command`, `context`, creation/start/finish timestamps, `result` and `error`.
 A Core `live_access` field describes Core policy, not WebUI permission.
 Failures preserve structured Core errors where serializable; unexpected
@@ -190,6 +199,67 @@ Rejected requests create no job. There is a single foreground slot with no
 backlog. Finished results are retained in memory up to 100 jobs. Clear does
 not remove an active job. Server shutdown stops admission and drains owned
 work; browser disconnect alone does not stop a job or change hardware state.
+
+## Foreground SSE and TRACE cancellation
+
+The foreground SSE route uses the same local Host/Origin/session boundary as
+status reads. It starts with the current retained snapshot, sends snapshots
+when status or cancellation request changes, and ends after terminal status;
+heartbeat comments may appear. A late subscription receives the retained
+terminal. Existing subscribers retain their bounded reference until disconnect,
+including if another client clears completed history. At most four Job and
+Monitor SSE responses may be concurrent; excess subscriptions return 503.
+A client reconciles an interrupted stream with the status GET and retries
+subscription with a bounded delay. Neither GET nor subscribing or disconnecting
+submits, cancels, or changes hardware. The server stores no event log.
+
+Cancel accepts exactly an integer `context_generation` of the original job,
+not a replacement device context. It returns HTTP 202 with `ok`, `job_id`
+and `cancel_requested: true` when the identified active trace-start has been
+signalled. Missing jobs return 404; terminal, other commands or mismatched
+generation return 409. Repeated requests while active are idempotent. The
+snapshot may report `cancel_requested` while queued or running. Cancellation
+uses Core's Event, does not perform VISA I/O in the handler, and does not
+release ownership until the in-flight Monitor pair, Core and cleanup finish.
+Completion or failure can win the race. A clean `trace_cancelled` becomes
+`cancelled`; a cleanup failure or unconfirmed stop remains failed. Neither
+cancellation nor closing VISA confirms Input OFF. Shutdown signals an active
+TRACE and drains it; no forced termination or implicit Input OFF.
+
+TRACE uses Core's validated settings and native full batch. CSV is omitted
+entirely when disabled. Optional `csv_output` is an object with exactly
+`pc_output_dir`, `filename`, `format` (data/full) and `time_columns`
+(empty, elapsed, delta or elapsed,delta). A blank root uses data; a blank
+filename generates a timestamped name. Only a single valid .csv filename
+is allowed. The server resolves the chosen root and target at admission,
+rejects path traversal and invalid/redirected targets, and passes only the
+fixed path to Core. Core exclusively creates the file; dry-run creates no
+files. The job's optional `csv_artifact` has filename and status pending,
+complete, incomplete or not_confirmed; incomplete evidence remains in
+Core error details. It does not include an absolute path or grant arbitrary
+file access.
+
+Unconfirmed Feed stop sets `trace_safety.state: restricted_recovery` in the
+applicable server context; only explicit input-state/input-off on the original
+resource and, after confirmed OFF, trace-configure may run until successful
+configuration. Loss of communication or uncertain cleanup sets
+`session_untrusted` and rejects domain commands and Monitor for that mode.
+These restrictions survive context switches and history clear in the current
+server; they are separate for LIVE and Simulate. A terminal snapshot may
+include `trace_safety` (null when cleared). No automatic reconnection,
+automatic Input OFF, or retry is performed. Restart is not physical recovery.
+Use independent manual/hardware safety action when communication is untrusted.
+
+Protection settings are the Core fields software_current_enabled (boolean),
+software_current_limit, software_current_delay, software_power_limit,
+software_power_delay and hardware_power_limit (finite JSON numbers).
+Set and Clear require explicit `confirm: true`; restore_defaults is either
+software-power or hardware-power and cannot be mixed with ordinary settings.
+Status only consumes Events with explicit `events: true`; the job indicates
+`events_requested` for that operation. Ordinary reads never consume them.
+Preserve the Core result, partial confirmations, unknown Input and cleanup
+details; a numeric Hardware Power write cannot exceed 250 W despite a MAX
+readback of 260 W.
 
 ## Monitor
 

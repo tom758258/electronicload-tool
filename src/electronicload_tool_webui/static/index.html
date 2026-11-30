@@ -32,7 +32,7 @@
         <button id="scan-device" class="secondary" disabled data-i18n="scan">Scan Device</button>
         <button class="secondary" disabled id="identify" data-i18n="identify">Identify</button>
         <button class="secondary" disabled id="supported" data-i18n="supported">Supported Devices</button>
-        <span id="device-status" class="muted"></span>
+        <span id="device-status" class="muted"></span><p id="trace-safety-warning" class="error" role="status"></p>
       </div>
     </div>
   </details>
@@ -73,7 +73,7 @@
       <nav id="categories" aria-label="Categories"></nav>
       <nav id="workspaces" aria-label="Workspaces"></nav>
       <section class="workspace">
-        <div class="workspace-head"><div><h2 id="workspace-title">System Information</h2><p id="workspace-reason" class="muted"></p></div><div class="actions"><button id="read" class="secondary" disabled data-i18n="read">Read</button><button id="workspace-apply" class="primary" hidden disabled data-i18n="apply">Apply</button><button id="phase-apply" class="primary" hidden disabled data-i18n="apply">Apply</button><button id="dynamic-apply" class="primary" hidden disabled data-i18n="apply">Apply</button><button id="phase-error-all" class="secondary" hidden disabled data-i18n="readAll">Read All</button></div></div>
+        <div class="workspace-head"><div><h2 id="workspace-title">System Information</h2><p id="workspace-reason" class="muted"></p></div><div class="actions"><button id="read" class="secondary" disabled data-i18n="read">Read</button><button id="workspace-apply" class="primary" hidden disabled data-i18n="apply">Apply</button><button id="phase-apply" class="primary" hidden disabled data-i18n="apply">Apply</button><button id="dynamic-apply" class="primary" hidden disabled data-i18n="apply">Apply</button><button id="trace-apply" class="primary" hidden disabled data-i18n="apply">Apply</button><button id="protection-apply" class="primary" hidden disabled data-i18n="apply">Apply</button><button id="phase-error-all" class="secondary" hidden disabled data-i18n="readAll">Read All</button></div></div>
         <div id="fixed-editor" class="workspace-editor" hidden>
           <div class="editor-fields">
         <label><span data-i18n="functionLabel">Function</span><select id="workspace-function"><option>CC</option><option>CV</option><option>CR</option><option>CW</option></select></label>
@@ -174,6 +174,60 @@
             <h3 data-i18n="dynReadback">Last Readback</h3><p id="dyn-readback-time" class="muted"></p><pre id="dyn-readback"></pre>
             <p id="dyn-readback-hint" class="muted" data-i18n="dynReadOnly">Readback may exceed programming limits; Use Readback copies without rounding and Apply requires validation.</p>
             <h3 data-i18n="appliedSettings">Applied Settings</h3><p id="dyn-applied-time" class="muted"></p><pre id="dyn-applied"></pre>
+          </div>
+        </div>
+        <div id="trace-editor" class="workspace-editor" hidden>
+          <div class="control-panel">
+            <h3 data-i18n="traceSettings">Capture Settings</h3>
+            <div class="actions">
+              <label><span data-i18n="source">Source</span><select id="trace-source"><option value="VOLT" data-i18n="voltage">Voltage</option><option value="CURR" data-i18n="current">Current</option><option value="TWO" data-i18n="traceBoth">Both</option></select></label>
+              <label><span data-i18n="points">Points</span><input id="trace-points" inputmode="numeric"></label>
+              <label><span data-i18n="traceInterval">Interval (s)</span><input id="trace-interval" inputmode="decimal"></label>
+            </div><p id="trace-preview" class="muted"></p>
+          </div>
+          <div class="control-panel"><div class="actions"><h3 data-i18n="currentState">Current State</h3><button id="trace-use-readback" class="secondary" disabled data-i18n="useReadback">Use Readback</button></div>
+            <p id="trace-current-time" class="muted">—</p><pre id="trace-current"></pre>
+          </div>
+          <div class="control-panel">
+            <label><input type="checkbox" id="trace-csv" checked><span data-i18n="traceCsv">CSV Output</span></label>
+            <p class="muted"><span data-i18n="traceOutputFolder">PC output folder</span>: <span id="trace-output-root"></span></p>
+            <div class="actions"><label><span data-i18n="traceFilename">Filename (.csv, optional)</span><input id="trace-filename"></label>
+              <label><span data-i18n="traceFormat">CSV Format</span><select id="trace-format"><option value="data">Data</option><option value="full">Full</option></select></label>
+              <label><span data-i18n="traceTimeColumns">Time Columns</span><select id="trace-time"><option value="" data-i18n="traceNone">None</option><option value="elapsed" data-i18n="traceElapsed">Elapsed</option><option value="delta" data-i18n="traceDelta">Delta</option><option value="elapsed,delta" data-i18n="traceBoth">Both</option></select></label></div>
+          </div>
+          <p class="muted" data-i18n="traceStartHint">Start uses instrument or simulated settings, not the draft. Cancel stops capture, not Input.</p>
+          <div class="actions"><button id="trace-start" class="primary" disabled data-i18n="traceStart">Start Capture</button><button id="trace-cancel" class="danger" disabled data-i18n="traceCancel">Cancel Capture</button><span id="trace-job-status" role="status"></span></div>
+          <div class="control-panel"><h3 data-i18n="traceResult">Capture Result</h3>
+            <p id="trace-capture-summary" class="muted"></p><p id="trace-artifact" class="muted"></p>
+            <p data-i18n="traceTimeHint" class="muted">Estimated elapsed time from sample index and configured interval; not measured sample timestamps.</p>
+            <div class="chart-wrap"><svg id="trace-chart" class="dynamic-preview" role="img" hidden></svg></div>
+            <details><summary data-i18n="traceSamples">Capture Samples</summary><div class="table-scroll"><table><thead><tr><th data-i18n="sample_index">Sample</th><th data-i18n="voltage_v">Voltage (V)</th><th data-i18n="current_a">Current (A)</th></tr></thead><tbody id="trace-sample-rows"></tbody></table></div></details>
+          </div>
+        </div>
+        <div id="protection-editor" class="workspace-editor" hidden>
+          <div class="control-panel">
+            <h3 data-i18n="protectionSoftwareCurrent">Software Current Protection</h3>
+            <div class="actions"><label><span data-i18n="software_current_enabled">Enabled</span><select id="prot-software_current_enabled"><option value="">—</option><option value="true">ON</option><option value="false">OFF</option></select></label>
+              <label><span data-i18n="software_current_limit">Current Limit (A)</span><input id="prot-software_current_limit" inputmode="decimal"></label>
+              <label><span data-i18n="software_current_delay">Delay (s)</span><input id="prot-software_current_delay" inputmode="decimal"></label></div>
+          </div>
+          <div class="control-panel">
+            <div class="actions"><h3 data-i18n="protectionSoftwarePower">Software Power Protection</h3><button id="protection-default-software" class="secondary" disabled data-i18n="protectionDefaults">Restore Defaults</button></div>
+            <div class="actions"><label><span data-i18n="software_power_limit">Power Limit (W)</span><input id="prot-software_power_limit" inputmode="decimal"></label><label><span data-i18n="software_power_delay">Delay (s)</span><input id="prot-software_power_delay" inputmode="decimal"></label></div>
+          </div>
+          <div class="control-panel">
+            <div class="actions"><h3 data-i18n="protectionHardwarePower">Hardware Power Protection</h3><button id="protection-default-hardware" class="secondary" disabled data-i18n="protectionDefaults">Restore Defaults</button></div>
+            <label><span data-i18n="hardware_power_limit">Power Limit (W)</span><input id="prot-hardware_power_limit" inputmode="decimal"></label>
+            <p class="muted" data-i18n="protectionMaxHint">Ordinary writes are limited to 250 W. MAX readback may be 260 W.</p>
+          </div>
+          <p class="muted" data-i18n="protectionEditHint">Apply submits only edited, nonempty fields. Defaults and Clear are separate confirmed actions.</p>
+          <div class="control-panel"><div class="actions"><h3 data-i18n="currentState">Current State</h3><button id="protection-use-readback" class="secondary" disabled data-i18n="useReadback">Use Readback</button></div>
+            <dl id="protection-current"></dl>
+            <p><span data-i18n="input_state">Input State</span>: <strong id="protection-input">UNKNOWN</strong></p>
+            <p><span data-i18n="protectionCondition">Last Condition Register</span>: <span id="protection-condition">—</span></p>
+            <p><span data-i18n="protectionEventRegister">Last Consumed Events</span>: <span id="protection-event-value">—</span></p>
+            <p class="muted" data-i18n="protectionEventHint">Read Events consumes the register. No events does not mean no active fault.</p>
+            <div class="actions"><button id="protection-events" class="secondary" disabled data-i18n="protectionReadEvents">Read Events</button><button id="protection-clear" class="danger" disabled data-i18n="protectionClear">Clear Protection</button></div>
           </div>
         </div>
         <div class="workspace-result"><h3 data-i18n="workspaceResult">Workspace Result</h3><p id="workspace-message" class="muted"></p><dl id="result-fields"></dl><p id="workspace-error" class="error" role="status"></p></div>
