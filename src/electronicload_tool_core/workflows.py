@@ -14,7 +14,7 @@ from .hardware_validation import sequence_fixed_setup, sequence_input_on
 from .identity import MODEL_ID, parse_identity
 from .readonly import BASIC_MEASUREMENTS, QUERIES, read_measurement
 from .simulator import ControlSimulator
-from .visa import (open_request_session, open_session, require_trusted_session,
+from .visa import (open_request_session, open_session, product_serial_options, require_trusted_session,
                    validate_request_connection)
 
 CONTRIBUTOR_SCOPE = "workflow"
@@ -109,7 +109,7 @@ def _validate_contributor_cc(command, settings, mode):
         expected.update(cutoff_voltage=CONTRIBUTOR_VOLTAGE, cutoff_capacity_ah=CONTRIBUTOR_CAPACITY,
                         interval_s=CONTRIBUTOR_INTERVAL, timeout_s=CONTRIBUTOR_DISCHARGE_SECONDS)
     if "csv" in settings or any(settings.get(key) != value for key, value in expected.items()):
-        raise LoadError("unsupported_live_scope", "Use the bounded Contributor CC trial settings.")
+        raise LoadError("unsupported_live_scope", "Use the physically validated bounded CC settings.")
     if mode == "live" and not settings.get("confirm_input_on"):
         raise LoadError("confirmation_required", "Confirm the 5 V, 0.8 A limited source and independent 10 s cutoff.")
 
@@ -510,18 +510,19 @@ def execute(command, *, mode="live", arguments, model_id=MODEL_ID, backend="syst
     contributor = hardware_validation == CONTRIBUTOR_SCOPE
     if hardware_validation is not None and (not contributor or mode == "simulate" or simulator is not None):
         raise LoadError("argument_error", "Workflow contributor validation accepts only live or dry-run.")
-    if asrl is not None and not contributor:
-        raise LoadError("argument_error", "ASRL Workflow options require the contributor scope.")
-    if mode == "live" and not contributor:
-        raise LoadError("unsupported_live_scope", "Product LIVE is not open for Workflows.")
-    validate_request_connection(resource, backend, mode=mode, asrl=asrl, allowed=contributor)
-    contributor_cc = contributor and command in CC_COMMANDS
-    if contributor_cc:
+    if hardware_validation is None and asrl is not None:
+        raise LoadError("argument_error", "Explicit serial overrides require the contributor scope.")
+    if not contributor:
+        asrl = product_serial_options(resource, mode)
+    validate_request_connection(resource, backend, mode=mode, asrl=asrl, allowed=True)
+    physical_cc = (contributor or mode == "live") and command in CC_COMMANDS
+    if physical_cc:
         _validate_contributor_cc(command, settings, mode)
+    contributor_cc = contributor and command in CC_COMMANDS
     quantities = tuple(BASIC_MEASUREMENTS)
     if command == "measure-until":
         quantities = (settings["metric"],)
-    if contributor_cc and command == "cc-timed-load":
+    if physical_cc and command == "cc-timed-load":
         quantities = ("current",)
     marker = {"validation_only": True, "validation_scope": hardware_validation} if contributor else {}
     if mode == "dry-run":
@@ -551,7 +552,7 @@ def execute(command, *, mode="live", arguments, model_id=MODEL_ID, backend="syst
                       cleanup={"required": False, "attempted": False, "off_confirmed": False})
     if command == "cc-timed-load":
         result["duration_s"] = float(settings["duration_s"])
-        if contributor_cc:
+        if physical_cc:
             result.update(load_duration_confirmed=False, current_samples=[],
                           load_evidence_source="instrument_current_samples")
     else:
@@ -560,7 +561,7 @@ def execute(command, *, mode="live", arguments, model_id=MODEL_ID, backend="syst
         result["capacity_ah"] = 0.0
 
     def run(record_row):
-        if not contributor:
+        if mode == "simulate":
             session = simulator if simulator is not None else ControlSimulator()
             _run(session, command, settings, stop, result, quantities, record_row)
             return

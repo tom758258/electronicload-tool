@@ -13,7 +13,7 @@ from .hardware_validation import (
 from .identity import MODEL_ID, parse_identity
 from .readonly import read_measurement
 from .simulator import ControlSimulator
-from .visa import (open_request_session, open_session, require_trusted_session,
+from .visa import (open_request_session, open_session, product_serial_options, require_trusted_session,
                    validate_request_connection)
 
 COMMAND = "sequence"
@@ -260,10 +260,13 @@ def execute(document, *, mode="live", model_id=MODEL_ID, backend="system", resou
         raise LoadError("unsupported_model", "The requested model profile is not registered.")
     if hardware_validation is not None and (hardware_validation != COMMAND or mode == "simulate"):
         raise LoadError("argument_error", "Sequence hardware validation requires live or dry-run.")
-    if mode == "live" and hardware_validation is None:
-        raise LoadError("unsupported_live_scope", "Product LIVE is not open for Sequence.")
+    if mode == "live" and hardware_validation is None and any(
+            SLEW_FIELDS & settings.keys() for _, settings in steps):
+        raise LoadError("unsupported_live_scope", "Sequence LIVE does not yet support combined slew setup.")
+    if hardware_validation is None and asrl is None:
+        asrl = product_serial_options(resource, mode)
     validate_request_connection(resource, backend, mode=mode, asrl=asrl,
-                                allowed=hardware_validation == COMMAND)
+                                allowed=hardware_validation in (None, COMMAND))
     marker = {"validation_only": True, "validation_scope": COMMAND} if hardware_validation else {}
     if hardware_validation:
         validate_sequence_trial(loops, steps)

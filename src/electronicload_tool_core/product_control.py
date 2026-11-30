@@ -1,0 +1,282 @@
+"""IT8812C Product control: native operations, not Contributor trials."""
+
+from decimal import Decimal
+
+from . import control as c, hardware_validation as native, readback
+from .contributor_settings import _guard, _list_settings, _slew, _slew_writes, _von, _von_writes
+from .errors import LoadError
+from .identity import parse_identity
+from .trigger import SOURCE_TOKENS, software_trigger, validate_setup
+from .visa import open_request_session, require_trusted_session
+
+
+def _fixed_setup(session, command, settings, stop):
+    c._fixed_setup_guard(session, stop)
+    scope = command.removeprefix("set-")
+    snapshot = native._perform(session, command, scope, settings,
+                               native._sequence(scope, settings), stop, identified=True)
+    return {**snapshot, **readback._fixed(session, scope.upper())}
+
+
+def _timer_off(session):
+    if c._flag(session, "INP:TIM?") != "OFF":
+        raise LoadError("input_timer_enabled", "Disable Input Timer before this operation.")
+
+
+def _dynamic(session, selection):
+    function = selection["function"]
+    trigger = native._trigger_snapshot(session)
+    source = trigger["source"]
+    # Contributor evidence: HOLD across all four Transient functions; TIMER
+    # for CC; BUS/EXTERNAL with finite CC LIST. Do not infer other combinations.
+    if selection["active_mode"] == "list":
+        if function != "CC" or source not in {"BUS", "EXTERNAL"}:
+            raise LoadError("unsupported_live_scope", "Selected LIST Trigger combination is not supported.")
+        configuration = native._finite_list(_list_settings(session))
+        native._list_snapshot(session, configuration)
+        return configuration, trigger
+    if source != "HOLD" and not (function == "CC" and source == "TIMER"):
+        raise LoadError("unsupported_live_scope", "Selected powered Transient Trigger combination is not supported.")
+    scope = "transient-" + function.lower()
+    snapshot = native._snapshot(session, scope, require_hold=False)
+    return native._configuration(scope, snapshot["configuration"]), trigger
+
+
+def _input_on(session, confirmed, stop):
+    if confirmed is not True:
+        raise LoadError("confirmation_required", "Input ON needs explicit confirmation.")
+    c._input_off(session)
+    selection = readback._selection(session)
+    if selection["active_mode"] != "fixed":
+        _timer_off(session)
+        settings, trigger = _dynamic(session, selection)
+        if selection["active_mode"] == "list":
+            return native._validation_list(session, "input-on", settings, trigger, [], stop)
+        scope = "transient-" + selection["function"].lower()
+        return native._perform(session, "input-on", scope, settings, [], stop, trigger=trigger,
+                               trigger_scope=True, identified=True)
+    function = selection["function"]
+    if function == "CC":
+        # Keep the original Fixed CC checks and ON/OFF confirmation.
+        def check_cc():
+            settings = c._check_input_on_conditions(session, stop, allow_cv=False,
+                                                    allow_cr=False, allow_cw=False)
+            if c._flag(session, "INP:TIM?") == "ON":
+                timer = native._input_timer_snapshot(session)
+                if not timer["enabled"] or timer["input_state"] != "OFF":
+                    raise LoadError("unsafe_input_state", "Timer Input OFF is not confirmed.")
+            return settings
+        return c._turn_input_on(session, check_cc)
+    _timer_off(session)
+    if c._flag(session, c.SLOW_RISE_QUERY) != "OFF":
+        raise LoadError("current_slow_rise_enabled", "Disable Current Slow Rise first.")
+    scope = function.lower()
+    snapshot = native._snapshot(session, scope)
+    settings = native._configuration(scope, snapshot["configuration"])
+    return native._perform(session, "input-on", scope, settings, [], stop, identified=True)
+
+
+def _auxiliary(session, command, voltage, latch, stop):
+    # The physical Short evidence is isolated with Input OFF only. Never
+    # promote the simulator's powered Short behavior into LIVE permission.
+    if command in {"short-on", "short-off"}:
+        enable = command == "short-on"
+        def guard():
+            _guard(session, short_trial=True)
+            c._mutation_off(session, stop)
+        guard()
+        c._write(session, "SYST:REM")
+        guard()
+        c._write(session, f"INP:SHOR {int(enable)}")
+        c._input_off(session)
+        observed = c._flag(session, readback.SHORT_QUERY)
+        if observed != ("ON" if enable else "OFF"):
+            raise LoadError("short_state_not_confirmed", "Short state was not confirmed.", 3,
+                            short_state="UNKNOWN")
+        return {"short_state": observed, "input_state": "OFF"}
+    expected = (c.validate_von(voltage, latch), latch)
+    def guard():
+        _guard(session)
+        c._mutation_off(session, stop)
+    guard()
+    c._write(session, "SYST:REM")
+    for write in _von_writes(expected):
+        guard()
+        c._write(session, write)
+    if _von(session) != expected:
+        raise LoadError("readback_mismatch", "VON did not match the requested settings.", 3)
+    c._input_off(session)
+    return {"threshold_v": str(expected[0]), "latch": latch, "input_state": "OFF"}
+
+
+def _set_slew(session, range_name, rise_slew, fall_slew, stop):
+    slew = c.validate_fixed_cc_slew(range_name, rise_slew, fall_slew)
+    expected = tuple(Decimal(slew[key]) for key in ("rise_slew_a_per_us", "fall_slew_a_per_us"))
+    _guard(session)
+    c._mutation_off(session, stop)
+    c._write(session, "SYST:REM")
+    for write in _slew_writes(expected):
+        _guard(session)
+        if readback._range(session, "CC")[0] != range_name:
+            raise LoadError("unsafe_mode", "CC range changed before Slew write.")
+        c._mutation_off(session, stop)
+        c._write(session, write)
+    if _slew(session, range_name) != expected:
+        raise LoadError("readback_mismatch", "Fixed CC Slew did not match readback.", 3)
+    c._input_off(session)
+    return slew
+
+
+def _list_slot(session, command, slot, stop):
+    # Save/Recall is an explicit persistent-slot operation, not a scratch
+    # validation trial. Verify Save by reading the recalled configuration.
+    c.validate_list_slot(slot)
+    expected = None
+    def guard(modes):
+        _guard(session, modes=modes)
+        c._mutation_off(session, stop)
+    mode, function = c._load_mode(session)
+    if function not in {"CURR", "CURRENT"} or mode not in {"FIX", "FIXED", "LIST"}:
+        raise LoadError("unsafe_mode", "LIST Save/Recall requires Fixed CC or CC LIST.")
+    guard({"FIX", "FIXED", "LIST"})
+    if c._check_mode_change(session):
+        raise LoadError("unsafe_mode", "Disable CR-LED before LIST operations.")
+    if command == "list-save":
+        expected = _list_settings(session)
+    c._write(session, "SYST:REM")
+    guard({"FIX", "FIXED", "LIST"})
+    if command == "list-save":
+        if mode != "LIST":
+            c._write(session, "FUNC:MODE LIST")
+        guard({"LIST"})
+        if _list_settings(session) != expected:
+            raise LoadError("readback_mismatch", "LIST buffer changed before Save.", 3)
+        c._write(session, f"LIST:SAV {slot}")
+        guard({"LIST"})
+        c._write(session, "FUNC:MODE FIX")
+    elif mode == "LIST":
+        c._write(session, "FUNC:MODE FIX")
+    guard({"FIX", "FIXED"})
+    # Recall and buffer edits are effective only in FIX.
+    c._write(session, f"LIST:RCL {slot}")
+    guard({"FIX", "FIXED"})
+    observed = native._finite_list(_list_settings(session))
+    if expected is not None and observed != expected:
+        raise LoadError("readback_mismatch", "Saved LIST did not match Recall.", 3)
+    if command == "list-recall":
+        c._write(session, "CURR 0")
+    guard({"FIX", "FIXED"})
+    c._write(session, "FUNC:MODE LIST")
+    guard({"LIST"})
+    if _list_settings(session) != observed:
+        raise LoadError("readback_mismatch", "Selected LIST did not match Recall.", 3)
+    return {**readback.snapshot(session, "list-status"), "slot": slot,
+            "input_state": "OFF", "save_confirmed": command == "list-save",
+            "recall_confirmed": True}
+
+
+def execute(command, *, resource, model_id, asrl, stop, current, voltage, resistance, power,
+            range_name, confirmed, transient, validation_settings, list_configuration, slot,
+            rise_slew, fall_slew, latch, seconds, count, vdrop, trigger_source, trigger_interval):
+    if validation_settings is not None:
+        raise LoadError("argument_error", "Product LIVE does not accept Contributor expected settings.")
+    if command != "input-on" and confirmed:
+        raise LoadError("argument_error", "Unexpected Input ON confirmation.")
+    if command == "input-on" and confirmed is not True:
+        raise LoadError("confirmation_required", "Input ON needs explicit confirmation.")
+    if command in c.INPUT_TIMER_COMMANDS:
+        return native.execute_input_timer(command, mode="live", resource=resource, seconds=seconds,
+                                          current=None, range_name=None, expected=None, confirmed=False,
+                                          stop=stop, model_id=model_id, asrl=asrl, product=True)
+    if command in c.FIXED_RANGE_COMMANDS:
+        value = {"set-cc": current, "set-cv": voltage, "set-cr": resistance,
+                 "set-cr-led": resistance}[command]
+        range_name = c.resolve_fixed_range(command, value, range_name)
+    with open_request_session(resource, asrl, c.open_session, model_id=model_id) as (session, runtime):
+        require_trusted_session(session)
+        if command in c.AVERAGE_COMMANDS:
+            result = c._average(session, command, count, stop)
+        else:
+            parse_identity(c._query(session, "*IDN?"))
+            result = _dispatch(session, command, stop=stop, current=current, voltage=voltage,
+                               resistance=resistance, power=power, range_name=range_name,
+                               confirmed=confirmed, transient=transient, list_configuration=list_configuration,
+                               slot=slot, rise_slew=rise_slew, fall_slew=fall_slew, latch=latch,
+                               vdrop=vdrop, trigger_source=trigger_source, trigger_interval=trigger_interval)
+        return {**result, "visa": runtime, **({"transport": "asrl"} if asrl is not None else {})}
+
+
+def _dispatch(session, command, *, stop, current, voltage, resistance, power, range_name,
+              confirmed, transient, list_configuration, slot, rise_slew, fall_slew, latch,
+              vdrop, trigger_source, trigger_interval):
+    if command in readback.CONTROL_STATUS_COMMANDS:
+        return {**readback.snapshot(session, command), "state_source": "instrument_readback"}
+    if command == "input-off":
+        return c._turn_input_off(session)
+    if command == "input-on":
+        return _input_on(session, confirmed, stop)
+    if command in c.SLOW_RISE_COMMANDS:
+        return c._slow_rise(session, command, stop)
+    if command == "cr-led-status":
+        return c._cr_status(session)
+    if command in c.CR_COMMANDS:
+        return c._cr_setup(session, c.validate_resistance(resistance, range_name), range_name,
+                           c.validate_vdrop(vdrop) if command == "set-cr-led" else None, stop)
+    if command == "set-cc":
+        scope = None
+        c._input_off(session)
+        _, origin = c._load_mode(session)
+        if origin in c.RESISTANCE_FUNCTIONS and c._flag(session, c.LED_QUERY) == "ON":
+            scope = "cr-led"
+        result = c._set_fixed_cc(session, current, range_name, stop, scope)
+        if rise_slew is not None:
+            result.update(_set_slew(session, range_name, rise_slew, fall_slew, stop))
+        return result
+    if command in {"set-cv", "set-cw"}:
+        settings = ({"voltage": c.validate_voltage(voltage, range_name), "range": range_name}
+                    if command == "set-cv" else {"power": c.validate_power(power)})
+        return _fixed_setup(session, command, settings, stop)
+    if command in c.AUXILIARY_COMMANDS:
+        return _auxiliary(session, command, voltage, latch, stop)
+    if command == "trigger-status":
+        return {**native._serial(native._trigger_snapshot(session)),
+                "input_state": c._flag(session, "INP:STAT?"), "state_source": "instrument_readback"}
+    if command == "trigger-configure":
+        settings = validate_setup(trigger_source, trigger_interval)
+        writes = ([f"TRIG:TIM {settings['interval_s']:f}"] if "interval_s" in settings else [])
+        writes.append(f"TRIG:SOUR {SOURCE_TOKENS[trigger_source]}")
+        return native._configure_trigger(session, settings, writes, stop)
+    if command in c.TRANSIENT_SETUP_COMMANDS:
+        _timer_off(session)
+        c._fixed_setup_guard(session, stop)
+        scope = command.removeprefix("set-")
+        settings = c.validate_transient(command, transient)
+        return native._perform(session, command, scope, settings,
+                               native._sequence(scope, settings), stop, identified=True)
+    if command == "transient-disable":
+        return native._perform(session, command, "transient-cc", None, [], stop, identified=True)
+    if command in {"transient-enable", "transient-trigger"}:
+        _timer_off(session)
+        selection = readback._selection(session)
+        if selection["active_mode"] == "list":
+            raise LoadError("list_selected", "Exit LIST explicitly before Transient control.")
+        settings, trigger = _dynamic(session, selection)
+        if command == "transient-trigger":
+            software_trigger(trigger["source"])
+        return native._perform(session, command, "transient-" + selection["function"].lower(),
+                               settings, [], stop, trigger=trigger, trigger_scope=True, identified=True)
+    if command == "set-list-cc":
+        settings = native._finite_list(list_configuration)
+        return native._validation_list(session, command, settings, None, native._list_writes(settings), stop)
+    if command == "list-exit":
+        return native._validation_list(session, command, None, None, [], stop)
+    if command in {"list-save", "list-recall"}:
+        return _list_slot(session, command, slot, stop)
+    if command == "list-trigger":
+        selection = readback._selection(session)
+        if selection["active_mode"] != "list":
+            raise LoadError("list_not_selected", "Select CC LIST first.")
+        settings, trigger = _dynamic(session, selection)
+        software_trigger(trigger["source"])
+        return native._validation_list(session, command, settings, trigger, [], stop)
+    raise LoadError("unsupported_live_scope", "Product LIVE command is not implemented.")

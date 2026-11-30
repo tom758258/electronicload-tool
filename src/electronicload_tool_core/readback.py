@@ -6,7 +6,8 @@ from . import control as c
 from .errors import LoadError
 from .identity import MODEL_ID, parse_identity
 from .simulator import ControlSimulator, transient_settings
-from .visa import open_request_session, require_trusted_session, validate_request_connection
+from .visa import (open_request_session, product_serial_options, require_trusted_session,
+                   validate_request_connection)
 
 SCOPE = "readback"
 COMMANDS = ("readback", "fixed-status", "fixed-slew-status")
@@ -298,12 +299,12 @@ def execute(command, *, mode, resource, backend="system", model_id=MODEL_ID,
         raise LoadError("argument_error", "Unknown readback command or execution mode.")
     if model_id != MODEL_ID:
         raise LoadError("unsupported_model", "The requested model profile is not registered.")
+    if hardware_validation is None and asrl is None:
+        asrl = product_serial_options(resource, mode)
     validate_request_connection(resource, backend, mode=mode, asrl=asrl,
-                                allowed=hardware_validation == SCOPE)
+                                allowed=hardware_validation in (None, SCOPE))
     if hardware_validation not in (None, SCOPE) or (hardware_validation and mode == "simulate"):
         raise LoadError("argument_error", "Readback contributor validation requires live or dry-run.")
-    if mode == "live" and hardware_validation != SCOPE:
-        raise LoadError("unsupported_live_scope", "Product LIVE is not open for this readback.")
     marker = ({"validation_only": True, "validation_scope": SCOPE} if hardware_validation else {})
     if mode == "dry-run":
         queries = CONTROL_STATUS_QUERIES.get(command)

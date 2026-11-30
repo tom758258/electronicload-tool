@@ -9,7 +9,7 @@ from . import control as c
 from .errors import LoadError
 from .identity import MODEL_ID, parse_identity
 from .simulator import ControlSimulator
-from .visa import (open_request_session, open_session, require_trusted_session,
+from .visa import (open_request_session, open_session, product_serial_options, require_trusted_session,
                    validate_request_connection)
 
 COMMANDS = ("protection-status", "protection-set", "protection-clear")
@@ -341,10 +341,10 @@ def execute(command: str, *, mode: str = "live", resource=None, backend: str = "
         settings = {}
     else:
         settings = validate_arguments(command, args)
-    if mode == "live" and not hardware_validation:
-        raise LoadError("unsupported_live_scope", "Protection is offline only.")
+    if not hardware_validation and asrl is None:
+        asrl = product_serial_options(resource, mode)
     validate_request_connection(resource, backend, mode=mode, asrl=asrl,
-                                allowed=hardware_validation)
+                                allowed=command in COMMANDS or hardware_validation)
     marker = {"validation_only": True, "validation_scope": "protection"} if hardware_validation else {}
     if mode == "dry-run":
         writes = [f"{REGISTERS[field]} {_write_token(value)}" for field, value in settings.items()]
