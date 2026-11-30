@@ -4,7 +4,8 @@ This local browser interface is separate from the CLI JSONL and Common v3
 Worker contracts. Core continues to own instrument behavior. WebUI supports
 System Information, Configuration Readback, SCPI Error Queue, Fixed Mode,
 Input Control, auxiliary settings/controls, Measurement, Min/Max, Discharge
-Measurement and Average Setup in `simulate`, `dry-run` or `live`, and
+Measurement, Average Setup, Transient Setup, LIST Editor and Trigger Setup in
+`simulate`, `dry-run` or `live` within the shared Core policy, and
 monitoring in `simulate` or `live`. LIVE uses the shared Core policy for
 implemented commands and an explicit USB/ASRL INSTR resource.
 Discovery is passive, operator-initiated enumeration only.
@@ -30,6 +31,7 @@ The session is not a hardware authorization and expires on server restart.
 | GET | `/api/supported-devices` | WebUI support metadata, not hardware discovery |
 | GET | `/api/context` | Current device context |
 | POST | `/api/context` | Validate and update context |
+| POST | `/api/validate-settings` | Pure dynamic settings validation, no job or I/O |
 | POST | `/api/jobs` | Atomically admit a foreground job |
 | GET | `/api/jobs` | Most recent finished jobs and any active job, summaries |
 | GET | `/api/jobs/{job_id}` | Full job status, snapshot, result/error |
@@ -89,6 +91,15 @@ primary Read command and the `commands` available in each workspace.
 | `input-timer-status`, `input-timer-enable`, `input-timer-disable`, `average-status` | `{}` |
 | `measure-min-max` | Optional `metric`: `voltage-min`, `voltage-max`, `current-min`, `current-max` |
 | `measure-discharge` | Optional `metric`: `capacity`, `time` |
+| `set-transient-cc` | `transient_mode`, `range`, `level_a`, `level_b`, `rise_slew`, `fall_slew`, applicable widths |
+| `set-transient-cv`, `set-transient-cr` | `transient_mode`, `range`, `level_a`, `level_b`, applicable widths |
+| `set-transient-cw` | `transient_mode`, `level_a`, `level_b`, applicable widths; no range |
+| `transient-status`, `transient-enable`, `transient-disable`, `transient-trigger` | `{}` |
+| `set-list-cc` | `range`, `repeat_count` (integer), `steps` (array of objects with `current_a`, `slew_a_per_us`, `width_s`) |
+| `list-save`, `list-recall` | `slot` (integer 1–7) |
+| `list-status`, `list-trigger`, `list-exit` | `{}` |
+| `trigger-configure` | `source` (`MANUAL`, `BUS`, `HOLD`, `TIMER`, `EXTERNAL`), `interval_s` only for TIMER |
+| `trigger-status` | `{}` |
 
 Setpoints and slew rates are finite JSON numbers, not strings or booleans.
 Ranges are `auto`, `low` or `high`. Numeric validation uses Core dry-run before
@@ -123,6 +134,39 @@ are finite JSON numbers; timer seconds and Average count are JSON integers.
 Omitting a measurement metric requests All. Neither native measurement read
 starts or resets a discharge nor modifies PC statistics. Apply does not enable
 Input or the Input Timer. No software timer countdown is added.
+
+Transient modes are `continuous` (requires `width_a`, `width_b`), `pulse`
+(requires `pulse_width`) and `toggle` (no widths). All levels, widths, slew
+rates and Trigger intervals are finite JSON numbers. LIST repeat and slot are
+integers; all steps share one range. Core validates full configurations, range
+selection and interlocks. LIVE follows the exact supported powered combinations
+in Core (HOLD Transient, TIMER CC Transient, finite CC LIST BUS/EXTERNAL).
+LIVE LIST Apply/Recall reject infinite repeats. No input enable, LIST exit,
+Transient disable, trigger or restore is added by the adapter.
+
+`transient-status` and `list-status` use independent Core readback. Result
+fields vary by command and mode; physical slot identity and unobserved last
+trigger remain null. LIVE Transient Disable may return null configuration.
+LIVE LIST Apply/Trigger can return a configuration and function mode rather
+than the full status schema; LIST Exit does not establish a Fixed setpoint.
+LIVE Transient Apply may change the Trigger Source to HOLD (CC TIMER is
+preserved). Software trigger dispatch and simulated acceptance are not
+physical completion. No general cancel, Current Step or LIST progress is added.
+PC JSON load/save is a browser draft operation, separate from instrument slots.
+
+`POST /api/validate-settings` accepts exactly `command`, `parameters` and
+integer `context_generation`. Commands are the four `set-transient-*`
+commands, `set-list-cc` and `trigger-configure`, using the same parameter
+schema as jobs. It validates through the existing Core dry-run path and
+returns HTTP 200 with `{"ok": true, "context_generation": N}` for a valid
+draft. It validates offline settings only, not current physical state or
+LIVE feature eligibility. It rejects invalid schema/domain (400), stale
+context (409), local security refusal (403) or shutdown (503).
+It uses the same strict JSON parser (64 KiB body bound) and session/Origin
+checks, acquires no hardware I/O ownership, and creates no job, simulator
+mutation, VISA access or file. It may be used while a foreground job is active.
+The browser discards results from an obsolete context or draft revision;
+job admission and Core execution still independently validate every request.
 
 HTTP 202 returns `ok`, `job_id`, `status` and `status_url`, meaning only
 admission. Status progresses through `queued`, `running`, `completed` or

@@ -1145,6 +1145,242 @@ async function verify(tempDir) {
 
 }
 
+
+async function verifyDynamic(tempDir) {
+  const settings = await import(pathToFileURL(join(tempDir, "dynamic-settings.js")).href);
+  const { createDynamicControls, createDynamicEvidence, recordDynamicEvidence, softwareSourceAvailable } =
+    await import(pathToFileURL(join(tempDir, "dynamic.js")).href);
+  const { createControlState } = await import(pathToFileURL(join(tempDir, "state.js")).href);
+
+  for (const fn of ["CC", "CV", "CR", "CW"]) {
+    for (const mode of ["continuous", "pulse", "toggle"]) {
+      const d = { ...settings.initialTransient(), function: fn, transient_mode: mode,
+        level_a: "1", level_b: "2", rise_slew: "0.1", fall_slew: "0.2",
+        width_a: "0.001", width_b: "0.002", pulse_width: "0.003" };
+      const req = settings.transientRequest(d);
+      assert.equal(req.command, "set-transient-" + fn.toLowerCase());
+      assert.equal("range" in req.parameters, fn !== "CW");
+      assert.equal("rise_slew" in req.parameters, fn === "CC");
+      assert.equal("fall_slew" in req.parameters, fn === "CC");
+      assert.equal("width_a" in req.parameters, mode === "continuous");
+      assert.equal("width_b" in req.parameters, mode === "continuous");
+      assert.equal("pulse_width" in req.parameters, mode === "pulse");
+      const preview = settings.previewSeries(req);
+      assert.ok(preview.points.length > 1);
+      assert.equal(preview.unit, settings.units[fn]);
+    }
+  }
+
+  const raw = '{"range":"auto","repeat_count":1,"steps":[{"current_a":0.1,"slew_a_per_us":0.1234567890123456789,"width_s":5.00000000000000001e-1},{"current_a":0.2,"slew_a_per_us":0.1,"width_s":1.0}]}';
+  const draft = settings.parseListJson(raw);
+  assert.equal(settings.saveListJson(draft).trim(), raw);
+  for (const bad of [
+    raw.replace('"range":"auto"', '"range":"auto","range":"low"'),
+    raw.replace('"range":"auto"', '"range":"auto","r\\u0061nge":"low"'),
+    raw.replace('"repeat_count":1', '"repeat_count":1.0'),
+    raw.replace('"repeat_count":1', '"repeat_count":true'),
+    raw.replace('"current_a":0.1', '"current_a":"0.1"'),
+    raw.replace('"current_a":0.1', '"current_a":NaN'),
+    raw.replace('"current_a":0.1', '"current_a":0.1,"current_a":0.2'),
+    raw.replace('"width_s":1.0', '"width_s":1.0,"extra":0'),
+    raw + "x",
+  ]) {
+    let rejected = false;
+    try { settings.parseListJson(bad); } catch (_) { rejected = true; }
+    assert.ok(rejected, bad);
+  }
+  const finite = settings.previewSeries(settings.listRequest(draft));
+  assert.equal(finite.cycle, 1.5);
+  assert.equal(finite.total, 1.5);
+  const infinite = settings.previewSeries(settings.listRequest({ ...draft, repeat_count: "65536" }));
+  assert.equal(infinite.infinite, true);
+  assert.equal(infinite.total, null);
+  for (const source of ["MANUAL", "BUS", "HOLD", "TIMER", "EXTERNAL"]) {
+    const req = settings.triggerRequest({ source, interval_s: "0.01000000000000001" });
+    assert.equal("interval_s" in req.parameters, source === "TIMER");
+    assert.equal(softwareSourceAvailable("transient", source, "live"), source === "HOLD");
+    assert.equal(softwareSourceAvailable("list", source, "live"), source === "BUS");
+    assert.equal(softwareSourceAvailable("list", source, "simulate"), ["HOLD", "BUS"].includes(source));
+  }
+
+  // Evidence is ordered by actual host timestamps, not delivery order.
+  const gen = 51;
+  const ctx = { mode: "live", context_generation: gen };
+  const event = (command, time, result, error) => ({ command, context: ctx,
+    finished_at: "2026-01-02T00:00:00." + time + "Z", status: error ? "failed" : "completed", result, error });
+  const listRead = event("list-status", "000001", { selected: true, slot: null,
+    configuration: { range: "low", repeat_count: 1, steps: draft.steps }, last_trigger: null });
+  const slotSave = event("list-save", "000002", { selected: true, slot: 2, save_dispatched: true,
+    configuration: listRead.result.configuration });
+  const exit = event("list-exit", "000003", { input_state: "OFF" });
+  const triggerRead = event("trigger-status", "000004", { source: "TIMER", interval_s: "0.5" });
+  const setup = event("set-transient-cc", "000005", { enabled: false, function: "CC",
+    configuration: { transient_mode: "toggle", range: "low", level_a_a: 0.1, level_b_a: 0.2,
+      rise_slew_a_per_us: "0.1", fall_slew_a_per_us: "0.1" } });
+  const failed = event("transient-enable", "000006", null, { code: "cleanup_failed", details: { communication_untrusted: true } });
+  const recovered = event("trigger-status", "000007", { source: "HOLD", interval_s: "0.5" });
+  const events = [listRead, slotSave, exit, triggerRead, setup, failed, recovered];
+  for (const order of [events, [...events].reverse()]) {
+    const evidence = createDynamicEvidence();
+    order.forEach(job => recordDynamicEvidence(evidence, job));
+    assert.equal(evidence.active.value, null);
+    assert.equal(evidence.transient.current.value, null);
+    assert.equal(evidence.list.current.value, null);
+    assert.equal(evidence.list.readback.value.slot, null);
+    assert.equal(evidence.list.slotAction.value.slot, 2);
+    assert.equal(evidence.trigger.current.value.source, "HOLD");
+    assert.equal(evidence.transient.applied.value.configuration.level_a_a, 0.1);
+    const dry = { ...recovered, context: { ...ctx, mode: "dry-run" }, result: { source: "BUS" },
+      finished_at: "2026-01-03T00:00:00Z" };
+    recordDynamicEvidence(evidence, dry);
+    assert.equal(evidence.trigger.current.value.source, "HOLD");
+  }
+
+  // Actual editor handlers, with deferred pure validation and no instrument I/O.
+  const nodes = new Map();
+  const el = id => {
+    if (!nodes.has(id)) nodes.set(id, new Element());
+    return nodes.get(id);
+  };
+  let downloads = [];
+  globalThis.document = {
+    documentElement: new Element(), getElementById: el,
+    createElement: tag => {
+      const node = new Element();
+      if (tag === "a") node.click = () => downloads.push(node.download);
+      return node;
+    },
+    createElementNS: () => new Element(),
+    querySelector: () => ({ content: "test-session" }), querySelectorAll: () => [],
+  };
+  const state = { context: { ...ctx, mode: "simulate" }, controls: createControlState(gen), updatingContext: false };
+  const submitted = [], validations = [], notices = [];
+  let release, defer = false, busy = false, navigations = 0;
+  globalThis.fetch = async (path, options) => {
+    assert.equal(path, "/api/validate-settings");
+    assert.equal(options.headers["X-WebUI-Session"], "test-session");
+    const body = JSON.parse(options.body);
+    validations.push({ ...body, raw: options.body });
+    if (defer) { defer = false; await new Promise(resolve => { release = resolve; }); }
+    const invalid = body.parameters.steps?.some(step => step.current_a > 60);
+    return { ok: !invalid, status: invalid ? 400 : 200, json: async () => invalid
+      ? { error: { code: "invalid_request", message: "Invalid test draft" } }
+      : { ok: true, context_generation: body.context_generation } };
+  };
+  const editor = createDynamicControls({ state, el, t: key => key,
+    submit: (command, parameters = {}, numeric = []) => { submitted.push({ command, parameters, numeric }); },
+    available: command => !!command && !busy, notify: (...args) => notices.push(args),
+    goTrigger: () => { navigations++; editor.sync({ id: "trigger-setup" }); } });
+  const select = id => editor.sync({ id });
+  const change = (id, value, type = "input") => { el(id).value = value; el(id).events[type](); };
+  const waitValidation = async () => {
+    await new Promise(resolve => setTimeout(resolve, 180));
+    await until(() => el("dyn-validation").textContent !== "dynValidating");
+  };
+  editor.contextChanged();
+  select("transient-setup");
+  assert.equal(el("dyn-transient-preview").hidden, true);
+  for (const [key, value] of Object.entries({ level_a: "0.1", level_b: "0.2", rise_slew: "0.1",
+    fall_slew: "0.2", width_a: "0.001", width_b: "0.002" })) change("dyn-transient-" + key, value);
+  await waitValidation();
+  assert.equal(el("dyn-transient-preview").hidden, false);
+  assert.equal(submitted.length, 0);
+  el("dynamic-apply").events.click();
+  assert.equal(submitted.at(-1).command, "set-transient-cc");
+  assert.equal(submitted.at(-1).parameters.level_a, "0.1");
+  editor.recordJob({ ...setup, context: state.context, command: "transient-status" });
+  select("transient-setup");
+  assert.equal(el("dyn-transient-transient_mode").value, "continuous");
+  el("dyn-use-readback").events.click();
+  await waitValidation();
+  assert.equal(el("dyn-transient-transient_mode").value, "toggle");
+  assert.equal(el("dyn-transient-width_a-field").hidden, true);
+  el("dyn-transient-goto").events.click();
+  assert.equal(navigations, 1);
+  assert.equal(el("dyn-trigger-interval_s-field").hidden, true);
+  change("dyn-trigger-source", "TIMER", "change");
+  change("dyn-trigger-interval_s", "0.125");
+  await waitValidation();
+  el("dynamic-apply").events.click();
+  assert.equal(submitted.at(-1).parameters.interval_s, "0.125");
+  change("dyn-trigger-source", "BUS", "change");
+  await waitValidation();
+  el("dynamic-apply").events.click();
+  assert.deepEqual(submitted.at(-1).parameters, { source: "BUS" });
+
+  select("list-editor");
+  assert.equal(el("dyn-list-rows").children.length, 2);
+  const initialSubmits = submitted.length;
+  const file = text => ({ size: text.length, arrayBuffer: async () => new TextEncoder().encode(text).buffer });
+  el("dyn-list-file").files = [file(raw)];
+  await el("dyn-list-file").events.change();
+  assert.equal(el("dyn-list-preview").hidden, false);
+  assert.match(validations.at(-1).raw, /0\.1234567890123456789/);
+  assert.equal(submitted.length, initialSubmits);
+  const rows = () => el("dyn-list-rows").children;
+  const field = (i, column) => rows()[i].children[column].children[0];
+  assert.equal(field(0, 2).value, "0.1234567890123456789");
+  el("dyn-list-file").files = [file(raw.replace('"current_a":0.1', '"current_a":61'))];
+  await el("dyn-list-file").events.change();
+  assert.equal(field(0, 1).value, "0.1");
+  assert.equal(notices.at(-1)[0], "dynFileError");
+  el("dyn-list-file").files = [];
+  await el("dyn-list-file").events.change();
+  assert.equal(field(0, 1).value, "0.1");
+  await el("dyn-list-save-json").events.click();
+  assert.equal(downloads.at(-1), "list.json");
+  const action = (i, n) => rows()[i].children[4].children[0].children[n];
+  action(0, 2).events.click(); // Duplicate.
+  assert.equal(rows().length, 3);
+  action(2, 0).events.click(); // Move up.
+  assert.equal(field(1, 1).value, "0.2");
+  action(0, 3).events.click(); // Delete.
+  assert.equal(rows().length, 2);
+  assert.equal(action(0, 3).disabled, true);
+  assert.equal(submitted.length, initialSubmits);
+  await waitValidation();
+
+  let warnings = [];
+  globalThis.confirm = message => { warnings.push(message); return false; };
+  el("dyn-list-slot").value = "7";
+  el("dyn-list-save").events.click();
+  assert.equal(submitted.length, initialSubmits);
+  assert.match(warnings.at(-1), /7/);
+  globalThis.confirm = message => { warnings.push(message); return true; };
+  el("dyn-list-save").events.click();
+  el("dyn-list-recall").events.click();
+  assert.deepEqual(submitted.slice(-2).map(job => [job.command, job.parameters]),
+    [["list-save", { slot: 7 }], ["list-recall", { slot: 7 }]]);
+  delete globalThis.confirm;
+  editor.recordJob({ ...recovered, context: state.context });
+  select("list-editor");
+  el("dyn-list-trigger").events.click();
+  assert.equal(submitted.at(-1).command, "list-trigger");
+  busy = true; select("list-editor");
+  assert.equal(el("dyn-list-trigger").disabled, true);
+  assert.equal(el("dynamic-apply").disabled, true);
+  busy = false;
+
+  // Late validation cannot turn a different context's blank draft into a plan.
+  defer = true;
+  change("dyn-list-repeat_count", "2");
+  await new Promise(resolve => setTimeout(resolve, 180));
+  await until(() => !!release);
+  state.context = { ...state.context, mode: "live", context_generation: gen + 1 };
+  state.controls = createControlState(gen + 1);
+  editor.contextChanged(); select("list-editor");
+  release(); await tick();
+  assert.equal(el("dyn-list-preview").hidden, true);
+  assert.equal(el("dynamic-apply").disabled, true);
+  assert.equal(el("dyn-list-repeat_count").value, "1");
+  editor.recordJob({ ...listRead, context: ctx });
+  select("list-editor");
+  assert.equal(el("dyn-use-readback").disabled, true);
+  const beforeNavigation = validations.length;
+  select("trigger-setup"); select("list-editor");
+  assert.equal(validations.length, beforeNavigation);
+}
+
 mkdirSync(".tmp_tests", { recursive: true });
 const tempDir = mkdtempSync(join(process.cwd(), ".tmp_tests", "webui-js-"));
 try {
@@ -1156,6 +1392,7 @@ try {
   }
   writeFileSync(join(tempDir, "package.json"), '{"type":"module"}');
   await verify(tempDir);
+  await verifyDynamic(tempDir);
   console.log("PASS: bootstrap and refresh recovery, explicit Read, context isolation, selected detail, bounded history and Copy JSON (including independent active-job recovery and eviction), Fixed/Input, Monitor SSE, statistics and PC folder interactions.");
 } finally {
   rmSync(tempDir, { recursive: true, force: true });

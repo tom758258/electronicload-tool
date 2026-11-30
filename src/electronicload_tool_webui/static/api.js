@@ -10,12 +10,25 @@ export function decimalToken(value) {
   return (sign === "-" ? "-" : "") + integer + (decimals ? "." + decimals : "") + (exponent || "");
 }
 
+// Explicit decimal paths relative to parameters. Wildcards match array indices
+// only; ordinary string fields are always JSON-quoted.
+export function encodeParameters(parameters, numericFields) {
+  function encode(value, path) {
+    if (numericFields.includes(path)) return decimalToken(value);
+    if (Array.isArray(value)) return "[" + value.map(item => encode(item, path + ".*")).join(",") + "]";
+    if (value !== null && typeof value === "object") {
+      return "{" + Object.entries(value).map(([key, item]) =>
+        JSON.stringify(key) + ":" + encode(item, path ? path + "." + key : key)).join(",") + "}";
+    }
+    return JSON.stringify(value);
+  }
+  return encode(parameters, "");
+}
+
 function encodeJob(data, numericFields) {
-  const parameters = Object.entries(data.parameters).map(([key, value]) =>
-    JSON.stringify(key) + ":" + (numericFields.includes(key) ? decimalToken(value) : JSON.stringify(value))
-  );
-  return '{"command":' + JSON.stringify(data.command) + ',"runtime":' +
-    JSON.stringify(data.runtime) + ',"parameters":{' + parameters.join(",") + '}}';
+  return "{" + Object.entries(data).map(([key, value]) =>
+    JSON.stringify(key) + ":" + (key === "parameters" ? encodeParameters(value, numericFields) : JSON.stringify(value))
+  ).join(",") + "}";
 }
 
 export async function request(path, method = "GET", data, numericFields = []) {

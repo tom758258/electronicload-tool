@@ -67,7 +67,8 @@ Core 目前實作一個型號 ITECH IT8812C。選定第二個實體型號時才�
 單一 Python 發行套件及其依賴定義於 [pyproject.toml](pyproject.toml) 與 [uv.lock](uv.lock)。
 WebUI 支援 System Information、Configuration Readback、SCPI Error Queue、Fixed Mode、
 Input Control、VON、Short、CR-LED、Current Slow Rise、Input Timer、Measurement、
-Min/Max、Discharge Measurement、Average 及即時監控，使用共用 Core LIVE 政策及適用離線模式。
+Min/Max、Discharge Measurement、Average、Transient Setup、LIST Editor、Trigger Setup
+及即時監控，使用共用 Core LIVE 政策及適用離線模式。
 Resource 探索須明確啟動且僅被動列舉。尚未實作 Desktop 元件。
 
 <a id="visa-connections-and-live-support"></a>

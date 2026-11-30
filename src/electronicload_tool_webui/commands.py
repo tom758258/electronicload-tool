@@ -33,10 +33,10 @@ GROUPS = (
         ("trace-capture", "TRACE Capture", "TRACE 擷取", None),
     )),
     ("transient", "Transient", "動態模式", (
-        ("transient-setup", "Transient Setup", "動態模式設定", None),
+        ("transient-setup", "Transient Setup", "動態模式設定", "transient-status"),
     )),
-    ("list", "LIST", "LIST", (("list-editor", "LIST Editor", "LIST 編輯器", None),)),
-    ("trigger", "Trigger", "觸發", (("trigger-setup", "Trigger Setup", "觸發設定", None),)),
+    ("list", "LIST", "LIST", (("list-editor", "LIST Editor", "LIST 編輯器", "list-status"),)),
+    ("trigger", "Trigger", "觸發", (("trigger-setup", "Trigger Setup", "觸發設定", "trigger-status"),)),
     ("protection", "Protection", "保護", (
         ("protection-setup", "Protection Setup", "保護設定", None),
     )),
@@ -64,7 +64,14 @@ AUXILIARY_COMMANDS = frozenset({
     *control.AVERAGE_COMMANDS, *control.SLOW_RISE_COMMANDS,
     "set-cr-led", "cr-led-status",
 })
+DYNAMIC_SETUP_COMMANDS = frozenset({*control.TRANSIENT_SETUP_COMMANDS, "set-list-cc", "trigger-configure"})
+DYNAMIC_COMMANDS = frozenset({*control.TRANSIENT_COMMANDS, *control.LIST_COMMANDS,
+                              *control.TRIGGER_COMMANDS})
 WORKSPACE_COMMANDS = {
+    "transient-setup": ("transient-status", *control.TRANSIENT_SETUP_COMMANDS,
+                        "transient-enable", "transient-disable", "transient-trigger"),
+    "list-editor": ("list-status", "set-list-cc", "list-save", "list-recall", "list-trigger", "list-exit"),
+    "trigger-setup": ("trigger-status", "trigger-configure"),
     "system-information": ("system-information", *SYSTEM_INFORMATION_COMMANDS),
     "von-setup": ("von-status", "set-von"),
     "short-control": ("short-status", "short-on", "short-off"),
@@ -126,10 +133,54 @@ def models() -> list[dict]:
     return [{"model_id": MODEL_ID, "canonical_model": MODEL_TOKEN}]
 
 
+def finite_number(value):
+    if type(value) not in (int, Decimal) or (isinstance(value, Decimal) and not value.is_finite()):
+        raise ValueError("Expected a finite JSON number.")
+
+
+def dynamic_arguments(command, parameters):
+    """Strict JSON types; Core owns complete settings and domain validation."""
+    if command in control.TRANSIENT_SETUP_COMMANDS:
+        for key, value in parameters.items():
+            if key in {"range", "transient_mode"}:
+                if not isinstance(value, str):
+                    raise ValueError("Expected a setting token.")
+            else:
+                finite_number(value)
+        return {"transient": parameters}
+    if command == "set-list-cc":
+        if (parameters.keys() != control.LIST_FIELDS or not isinstance(parameters["range"], str)
+                or type(parameters["repeat_count"]) is not int or not isinstance(parameters["steps"], list)):
+            raise ValueError("LIST requires range, integer repeat_count and steps.")
+        for step in parameters["steps"]:
+            if not isinstance(step, dict) or step.keys() != {"current_a", "slew_a_per_us", "width_s"}:
+                raise ValueError("Each LIST step requires current, slew and width.")
+            for value in step.values():
+                finite_number(value)
+        return {"list_configuration": parameters}
+    if command in {"list-save", "list-recall"}:
+        if parameters.keys() != {"slot"} or type(parameters["slot"]) is not int:
+            raise ValueError("Expected an integer slot.")
+        return {"slot": parameters["slot"]}
+    if command == "trigger-configure":
+        source = parameters.get("source")
+        if not isinstance(source, str) or parameters.keys() != (
+                {"source", "interval_s"} if source == "TIMER" else {"source"}):
+            raise ValueError("Expected Source and applicable TIMER interval.")
+        if "interval_s" in parameters:
+            finite_number(parameters["interval_s"])
+        return {"trigger_source": source, "trigger_interval": parameters.get("interval_s")}
+    if parameters:
+        raise ValueError("This command requires an empty parameters object.")
+    return {}
+
+
 def control_arguments(command, parameters):
     """Validate the adapter schema; Core alone validates numeric domain limits."""
     if not isinstance(parameters, dict):
         raise ValueError("Parameters must be an object.")
+    if command in DYNAMIC_COMMANDS:
+        return dynamic_arguments(command, parameters)
     if command in FIXED_COMMANDS:
         field = FIXED_COMMANDS[command]
         required = {field} if command == "set-cw" else {field, "range"}
@@ -200,7 +251,8 @@ def control_arguments(command, parameters):
 
 def validate_parameters(command, parameters, model_id):
     args = control_arguments(command, parameters)
-    if command in FIXED_COMMANDS or command in AUXILIARY_SETUP_FIELDS:
+    if (command in FIXED_COMMANDS or command in AUXILIARY_SETUP_FIELDS
+            or command in DYNAMIC_SETUP_COMMANDS or command in {"list-save", "list-recall"}):
         # A Core dry-run validates exact values without reading/mutating the simulator.
         control.execute(command, mode="dry-run", model_id=model_id, **args)
 
@@ -248,7 +300,10 @@ def execute(command: str, context: dict, simulator, parameters=None, *,
               "simulator": simulator if mode == "simulate" else None}
     if command == "system-information":
         return _system_information(common, system_query_simulator)
-    if command in FIXED_COMMANDS or command in AUXILIARY_COMMANDS or command in ("input-on", "input-off"):
+    if command in {"transient-status", "list-status"}:
+        return readback.execute(command, **common)
+    if (command in FIXED_COMMANDS or command in AUXILIARY_COMMANDS or command in DYNAMIC_COMMANDS
+            or command in ("input-on", "input-off")):
         return control.execute(command, **common, **args)
     if command in readonly.SYSTEM_QUERIES and mode == "simulate":
         common["simulator"] = system_query_simulator

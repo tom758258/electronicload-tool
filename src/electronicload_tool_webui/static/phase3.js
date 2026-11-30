@@ -1,4 +1,4 @@
-import { compareTimestamps, uncertainFixedMutation } from "./state.js";
+import { compareTimestamps, uncertainFixedMutation, uncertainDynamicMutation, dynamicModeMutations, dynamicModeEvidence } from "./state.js";
 import { decimalToken } from "./api.js";
 
 // Presentation only. Core owns validation, safety, and instrument state.
@@ -100,6 +100,14 @@ export function createPhase3Controls({ state, el, t, submit, available, notify }
         // Configuration readback proves only that Fixed CR is not selected.
         record("cr-led-setup", "current", { fixed_cr: false }, time);
       }
+    }
+    if (dynamicModeEvidence(job)) {
+      if (["set-list-cc", "list-recall", "transient-enable"].includes(job.command) ||
+          value?.selected === true || value?.enabled === true || ["LIST", "TRAN"].includes(value?.function_mode)) {
+        record("cr-led-setup", "current", { fixed_cr: false }, time);
+      } else record("cr-led-setup", "failure", {}, time);
+    } else if (dynamicModeMutations.has(job.command) && uncertainDynamicMutation(job)) {
+      record("cr-led-setup", "failure", {}, time);
     }
     if (job.command === "fixed-status") {
       if (!ok && job.error?.code === "mode_not_fixed" &&

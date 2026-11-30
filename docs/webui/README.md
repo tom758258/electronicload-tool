@@ -4,10 +4,10 @@ The WebUI is a local browser interface for Electronic Load Tool. It uses the
 same Core as the CLI and does not launch CLI subprocesses. System Information,
 Configuration Readback, SCPI Error Queue, Fixed Mode, Input Control, VON,
 Short, CR-LED, Current Slow Rise, Input Timer, Measurement, Min/Max, Discharge
-Measurement and Average support Live, Simulate and Dry-run. Live Data monitoring
+Measurement, Average, Transient Setup, LIST Editor and Trigger Setup support
+Live, Simulate and Dry-run within the shared Core policy. Live Data monitoring
 supports Live and Simulate. Discovery is explicit passive enumeration.
-Transient, LIST, Trigger, TRACE, Protection, Sequence and Workflows workspaces
-are not implemented. Simulator values are not physical measurements.
+TRACE, Protection, Sequence and Workflows workspaces are not implemented. Simulator values are not physical measurements.
 
 ## Documentation Set
 
@@ -67,6 +67,43 @@ by Core; no separate LED OFF action is provided. Min/Max and Discharge
 Measurement read native instrument metrics, not PC monitoring statistics.
 Average is an instrument setting, not software averaging. Apply never starts
 the timer or Input automatically; the simulator does not implement timer expiry.
+
+### Transient, LIST and Trigger
+
+Transient Setup supports CC/CV/CR/CW and Continuous/Pulse/Toggle. Apply the
+complete settings with Input OFF and Transient disabled; Enable, Input ON,
+software Trigger, Input OFF and Disable are separate actions. Exit LIST
+explicitly before selecting Transient. CC requires paired rise/fall slew,
+CC/CV/CR use one range, and CW has no range. Only the applicable widths are
+submitted. Conceptual previews are based on validated drafts; they do not
+measure physical timing, trigger activity or waveform completion.
+
+LIST Editor supports native CC with 2–84 steps, per-step current, slew and
+width, and repeat count 1–65536 (65536 denotes infinite). Add, delete, move
+or duplicate steps in the PC draft. LIVE Apply and Recall require finite
+repeats. Nominal cycle/total duration is not a completion guarantee.
+Load/Save JSON use the browser file chooser/download and preserve decimal
+numbers in the existing LIST schema; they neither Apply nor access the CSV
+output folder or instrument slots. Instrument Save Slot/Recall Slot (1–7)
+are separate explicit confirmed actions. Save uses the working buffer,
+not the draft; Recall may replace that buffer and select LIST. A successful
+LIVE save dispatch does not independently verify the slot's contents.
+Use Readback copies the last complete readback without rounding; a readable
+value need not be programmable. Input OFF and Exit LIST are separate;
+Exit does not restore a previous Fixed setpoint. Simulated slots last only
+for the server lifetime.
+
+Trigger Setup is shared by Transient and LIST. Read or Apply MANUAL, BUS,
+HOLD, TIMER or EXTERNAL; interval applies only to TIMER. Apply requires
+Input OFF. Trigger Timer is separate from Input Timer. Product LIVE
+powered Transient supports HOLD for CC/CV/CR/CW and TIMER for CC; native
+finite CC LIST supports BUS or EXTERNAL. Software Trigger is available
+only for the applicable HOLD or BUS combination; TIMER and EXTERNAL are
+instrument/external events. LIVE Transient Apply establishes HOLD except
+when CC already uses TIMER; read Trigger Setup to confirm the source.
+Readback, applied settings and draft remain distinct. A software trigger
+dispatch or completed HTTP job does not establish a physical waveform
+or LIST completion, and no Current Step or completion progress is inferred.
 
 Dry-run returns a command plan, not a reading. Simulate uses a shared simulator
 for the lifetime of the server; its Input starts OFF. Live mode is the initial

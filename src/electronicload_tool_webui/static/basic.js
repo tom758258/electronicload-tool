@@ -1,4 +1,4 @@
-import { compareTimestamps, createControlState, uncertainFixedMutation } from "./state.js";
+import { compareTimestamps, createControlState, uncertainFixedMutation, uncertainDynamicMutation, dynamicModeMutations, dynamicModeEvidence } from "./state.js";
 import { decimalToken } from "./api.js";
 
 const modes = { CC: ["current", "current_a", "A"], CV: ["voltage", "voltage_v", "V"],
@@ -83,12 +83,18 @@ export function createBasicControls({ state, el, t, submit, available, notify })
       }
     }
     const details = job.error?.details;
+    if (dynamicModeEvidence(job) || (dynamicModeMutations.has(job.command) && uncertainDynamicMutation(job))) {
+      update("fixed", null, time);
+    }
     if (uncertainFixedMutation(job) || (job.status === "failed" && job.command === "fixed-status" &&
         job.error?.code === "mode_not_fixed" && ["list", "transient"].includes(details?.active_mode))) {
       update("fixed", null, time);
     }
     if (job.status === "failed" && (job.error?.details?.input_state === "UNKNOWN" ||
-        (job.error?.code === "execution_failed" && ["input-on", "input-off"].includes(job.command)))) {
+        (job.error?.code === "execution_failed" && ["input-on", "input-off"].includes(job.command)) ||
+        (uncertainDynamicMutation(job) && (details?.communication_untrusted === true ||
+          details?.cleanup_errors?.length || ["query_failed", "write_failed", "cleanup_failed",
+            "execution_failed", "invalid_response", "invalid_identity", "identity_mismatch"].includes(job.error?.code))))) {
       const data = confirmed();
       if (later(time, data.input?.time)) data.input = {
         value: "UNKNOWN", time, confirmedTime: data.input?.confirmedTime,

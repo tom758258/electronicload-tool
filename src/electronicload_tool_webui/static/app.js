@@ -4,6 +4,7 @@ import { active, pollJob } from "./jobs.js";
 import { compareTimestamps, createState, recordResult, pruneResults, resultKey, retainHistory } from "./state.js";
 import { createBasicControls } from "./basic.js";
 import { createPhase3Controls } from "./phase3.js";
+import { createDynamicControls } from "./dynamic.js";
 import { createLiveData } from "./live-data.js";
 import { initializePcOutput } from "./pc-output.js";
 
@@ -12,7 +13,10 @@ const state = createState();
 const text = (id, value) => { el(id).textContent = value; };
 const basic = createBasicControls({ state, el, t, submit, available, notify });
 const phase3 = createPhase3Controls({ state, el, t, submit, available, notify });
-const live = createLiveData({ state, el, t, notify, onSample: basic.recordMonitor });
+const dynamic = createDynamicControls({ state, el, t, submit, available, notify, goTrigger: () => {
+  state.category = "trigger"; state.workspace = "trigger-setup"; renderCatalog();
+}});
+const live = createLiveData({ state, el, t, notify, onSample: sample => { basic.recordMonitor(sample); dynamic.syncEvidence(); } });
 initializePcOutput(el, notify);
 function make(tag, value) { const node = document.createElement(tag); node.textContent = value; return node; }
 function selected() { return state.groups.find(g => g.id === state.category)?.workspaces.find(w => w.id === state.workspace); }
@@ -45,10 +49,10 @@ function syncControls() {
   el("read").disabled = !available(selected()?.command);
   el("refresh").disabled = contextLocked || state.polling;
   el("clear").disabled = !context || contextLocked || state.polling;
-  basic.sync(selected()); phase3.sync(selected()); live.sync();
+  basic.sync(selected()); phase3.sync(selected()); dynamic.sync(selected()); live.sync();
 }
 function renderContext(resetResource = true) {
-  basic.contextChanged(); phase3.contextChanged(); live.setContext();
+  basic.contextChanged(); phase3.contextChanged(); dynamic.contextChanged(); live.setContext();
   if (!state.context) {
     el("mode").value = "";
     el("resource").value = "";
@@ -187,6 +191,7 @@ function updateJob(job) {
   recordResult(state, job);
   basic.recordJob(job);
   phase3.recordJob(job);
+  dynamic.recordJob(job);
   if (job.status === "completed" && job.command === "list-resources" &&
       job.context.context_generation === state.context?.context_generation) {
     el("resource-options").replaceChildren(...(job.result?.resources ?? []).map(item => {
@@ -281,6 +286,7 @@ async function recoverHistoryViews(history, resume) {
       state.results.set(resultKey(generation, summary.command), entry);
       basic.recordJob(result);
       phase3.recordJob(result);
+      dynamic.recordJob(result);
     }
     for (const entry of state.results.values()) {
       if (entry.success && entry.error && compareTimestamps(entry.success.finished_at, entry.error.finished_at) >= 0) delete entry.error;
