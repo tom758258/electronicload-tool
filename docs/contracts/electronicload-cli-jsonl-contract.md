@@ -212,7 +212,8 @@ and [CLI readback reference](../cli/README.md#configuration-readback).
 
 ### Transient results
 
-All eight Transient commands return the same simulated domain status shape:
+All eight Transient commands use the following domain status fields. In
+simulation, a configured example is:
 
 ```json
 {
@@ -244,8 +245,23 @@ same `_s` suffixes. There are no CV/CR/CW slew fields. `function` is CC/CV/CR/CW
 `mode` remains the waveform mode. Range resolves to `low`/`high`, or null for
 CW (also in `configuration`). Before setup, `configured` and `enabled` are false,
 and `function`, `mode`, `range`, `configuration`, `last_trigger` are null.
-Before a trigger, `last_trigger` is null; its sequence starts at 1 after setup.
-Status queries and later triggers do not mutate earlier result snapshots.
+Before a trigger in simulation, `last_trigger` is null; its sequence starts at 1
+after setup. Status queries and later triggers do not mutate earlier result
+snapshots.
+
+Product LIVE setup, enable, trigger and status return the same canonical
+function, mode, range and unit-qualified configuration fields using the native
+verified settings. LIVE Transient Input ON also returns these fields. LIVE
+results include `input_state` and `state_source: "instrument_readback"`.
+`last_trigger` is null: the instrument does not supply simulator trigger
+history. A successful LIVE trigger returns `trigger_dispatched_at_utc` and
+`waveform_completion_known: false`, not a synthetic sequence number or a
+completion claim. Disable verifies `enabled: false` and `input_state: "OFF"`
+without reading configuration: `configured`, `function`, `mode`, `range`,
+`configuration` and `last_trigger` are null. Null here means unknown, not
+configuration erased. Submit an explicit status query when configuration
+readback is needed. Dry-run previews and Contributor trial results retain
+their separate contracts.
 
 The [Worker Transient contract](electronicload-worker-contract.md#offline-transient-cc--cv--cr--cw)
 owns all preconditions, state transitions and trigger limitations. A trigger
