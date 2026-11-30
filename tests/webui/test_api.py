@@ -426,7 +426,9 @@ def test_live_monitor_loss_evidence_survives_restart_and_context_isolation(clien
     fail.set()
     stopped = wait_monitor(client, lambda s: not s["active"])
     loss = stopped["last_trust_loss"]
-    assert datetime.fromisoformat(loss) >= datetime.fromisoformat(stopped["last_success"])
+    # Python 3.10 requires a numeric UTC offset instead of the Z suffix.
+    loss_time = datetime.fromisoformat(loss.replace("Z", "+00:00"))
+    assert loss_time >= datetime.fromisoformat(stopped["last_success"].replace("Z", "+00:00"))
     assert stopped["samples"] and stopped["stale"] and stopped["error"] == "query_failed"
     events = client.get(f'/api/monitor/{started["monitor_id"]}/events')
     snapshot = json.loads(next(line[6:] for line in events.text.splitlines() if line.startswith("data: ")))
@@ -438,7 +440,7 @@ def test_live_monitor_loss_evidence_survives_restart_and_context_isolation(clien
     assert restarted["monitor_id"] != started["monitor_id"]
     assert restarted["last_trust_loss"] == loss
     recovered = wait_monitor(client, lambda s: s["samples"])
-    assert datetime.fromisoformat(recovered["last_success"]) > datetime.fromisoformat(loss)
+    assert datetime.fromisoformat(recovered["last_success"].replace("Z", "+00:00")) > loss_time
     assert recovered["last_trust_loss"] == loss
     assert client.post("/api/monitor/stop", json={
         **generation, "monitor_id": restarted["monitor_id"]}).status_code == 200
