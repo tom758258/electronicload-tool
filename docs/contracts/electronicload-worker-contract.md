@@ -1,10 +1,8 @@
 # Electronic Load Worker Contract
 
 > **LIVE support:** The current [Supported Models](../core/supported-models.md#product-live-support)
-> policy applies identically to CLI and Worker. References below to earlier
-> offline-only/Contributor-only Product support describe the pre-promotion
-> baseline, not a separate Worker admission rule. Current safety restrictions,
-> command arguments, admission and terminal contracts still apply.
+> policy applies identically to CLI and Worker. Each LIVE job retains the
+> existing argument, admission, identity, safety and terminal contracts.
 
 This document defines IT8812C-specific behavior under the existing
 [Common Worker Protocol](common-worker-protocol.md) and
@@ -145,8 +143,8 @@ steps, loop and expanded step counts, `hardware_access: false` and
 strings. Current simulator state is neither read nor modified in a dry run.
 
 Accepted requests receive HTTP 202 and run as one serial job. Simulated steps
-share the Worker's existing simulator. A valid LIVE request on a live Worker
-fails with `unsupported_live_scope` before VISA. TRACE recovery restrictions
+share the Worker's existing simulator. LIVE uses the shared Core policy and a single identified session.
+Combined slew setup and ordinary CR-to-CC handoff are refused. TRACE recovery restrictions
 apply to Sequence, and only `trace-start` supports Cancel.
 
 Execution checks Input OFF before step one and at the end of each loop. If
@@ -189,9 +187,8 @@ and boolean `confirm_input_on`. `duration_s` and `timeout_s` must be positive
 and have no fixed maximum. `interval_s` accepts 0.001 to 3600 seconds.
 Malformed arguments, duplicate JSON fields, and unknown
 fields fail before admission with HTTP 400. The simulated CC commands require
-`confirm_input_on: true`; omission or false returns HTTP 409. Valid LIVE
-requests on a live Worker are admitted and finish with
-`unsupported_live_scope` before VISA access. Valid `dry_run` requests
+`confirm_input_on: true`; omission or false returns HTTP 409. LIVE requests use the shared Core policy. Powered CC workflows additionally
+require both Input ON gates and the bounded Product settings described in the CLI guide. Valid `dry_run` requests
 return `hardware_access: false`, `input_on_requires_confirmation`,
 `csv_requested`, and the resolved `arguments` with decimal numbers as
 strings. Dry-run omits the confirmation flag and local CSV path from the plan
@@ -258,8 +255,8 @@ apply to these commands. Cancel is available only for `trace-start`.
 `async_job` commands with empty arguments. They read the current simulated
 Worker session state and return `state_source: "simulate"`. Use
 `context.mode: "dry_run"` for a preview with `hardware_access: false` and
-an empty `planned_writes` array. The new commands decline LIVE requests
-with `unsupported_live_scope` before opening VISA.
+an empty `planned_writes` array. LIVE reads actual configuration after exact
+identity verification without control writes.
 
 See [Configuration readback results](electronicload-cli-jsonl-contract.md#configuration-readback-results) for the exact result fields and mode-specific shapes.
 
@@ -286,10 +283,9 @@ with the remaining queue state unknown. Nonzero instrument codes are successful
 query data. Dry-run returns the query plan with no queue consumption.
 
 Malformed arguments receive HTTP 400. Valid LIVE requests on a live Worker
-receive HTTP 202 and finish with `unsupported_live_scope` before opening VISA.
-The standalone CLI separately permits these three basic diagnostics for normal
-IT8812C USB/System VISA requests. Its contributor System Query scope remains
-CLI-only, including ASRL. Neither CLI path grants Worker LIVE permission.
+receive HTTP 202 and use the same USB/ASRL System VISA Core query path as CLI.
+Contributor System Query scopes remain CLI-only. Error queue reads consume
+entries only when requested.
 [CLI queries and contributor procedure](../cli/README.md#system-queries)
 
 ## Offline Protection
@@ -311,8 +307,8 @@ respectively. Set and Clear require Input OFF and fail without changing state
 if Input is ON. Clear returns `input_state` and the resulting `condition`.
 
 Malformed arguments return HTTP 400. Missing confirmation follows the existing
-HTTP 409 confirmation rejection. Legal LIVE requests on a live Worker receive
-HTTP 202 and finish with `unsupported_live_scope` before opening VISA.
+HTTP 409 confirmation rejection. Legal LIVE requests on a live Worker receive HTTP 202 and use the shared
+Core policy, including physical confirmation and readback guards.
 Stop, Cancel and `GET /status` retain their Common v3 behavior.
 
 ## Offline CR-LED and Current Slow Rise
@@ -324,7 +320,7 @@ decimal string. CR setup and status return `led_enabled`, `fixed_cr`,
 `function_mode`, `function`, `resistance_ohm`, `range` and `range_readback_ohm`.
 CR setup and Slow Rise mutations additionally return confirmed
 `input_state: "OFF"`. Invalid arguments fail at admission (HTTP 400).
-Valid LIVE jobs end with `unsupported_live_scope` before opening VISA.
+Valid LIVE jobs use the shared Core policy, including Input OFF for CR-LED and Slow Rise mutations.
 The CLI contributor validation scope is unavailable through the Worker.
 
 A simulated Worker retains configuration across jobs. Plain CR explicitly
@@ -332,13 +328,9 @@ turns LED OFF and verifies readback. Selecting another load mode from
 CR-LED requires confirmed LED OFF before the switch. Enabled Current Slow
 Rise blocks non-Fixed-CC selection. Fixed CC setup and Input OFF preserve
 Slow Rise. Dry-run validates the request without touching simulator state.
-Worker Stop remains I/O-free. Product LIVE Fixed CC refuses every reported
-resistance function, including ordinary Fixed CR with LED OFF. Verifying
-the LED state requires a separately authorized scope.
-The Worker cannot confirm the instrument's Slow Rise state on LIVE Input ON.
-Before returning an instrument from Slow Rise contributor validation to normal
-Worker operation, explicitly disable Slow Rise with Input OFF and confirm the
-disabled state through the contributor CLI.
+Worker Stop remains I/O-free. Ordinary CR-to-CC handoff remains refused;
+standalone Fixed setup may leave CR-LED only after confirming LED OFF.
+Sequence and powered Workflow cannot bypass the CR-to-CC restriction.
 [CLI operation and validation](../cli/README.md#cr-led-and-current-slow-rise)
 
 ## Offline Measurement Extensions
@@ -347,9 +339,9 @@ The four measurement extension commands are ordinary async jobs in Manifest
 schema 2 / Worker protocol 3. They use the shared Core for SCPI selection,
 numeric parsing, validation and permissions. The Worker read path uses the
 same Core execution entry as the CLI, including its Product LIVE allowlist.
-Valid LIVE requests retain HTTP 202 admission, then fail with
-`unsupported_live_scope` before opening VISA. Worker Input ON authorization,
-the legacy CLI override and CLI hardware-validation scopes do not open them.
+Valid LIVE requests retain HTTP 202 admission and use the Core native
+measurement path. Average setup requires Input OFF; read-only operations
+never authorize Input ON. Contributor scopes remain CLI-only.
 
 `measure-min-max` with `{}` issues `MEAS:VOLT:MIN?`, `MEAS:VOLT:MAX?`,
 `MEAS:CURR:MIN?`, `MEAS:CURR:MAX?` in order, returning `voltage_min_v`,
@@ -388,8 +380,9 @@ integer `points` and a finite JSON number `interval_s`. Start accepts an empty
 object or a non-empty `csv` path with optional `csv_format` and
 `csv_time_columns` strings. The latter accepts an empty string, either column
 token, or both comma-separated. Invalid arguments fail before job creation
-(HTTP 400). State failures and valid LIVE refusals retain HTTP 202 admission
-and a failed terminal. LIVE requests fail before opening VISA. Dry-run
+(HTTP 400). State and support-policy failures retain HTTP 202 admission
+and a failed terminal. Supported LIVE jobs use native TRACE and its existing
+trust, deadline and cleanup guards. Dry-run
 validates arguments without reading state or creating directories or files.
 
 Configure requires confirmed Input OFF. It stops Feed, applies Source/Points/
@@ -480,8 +473,8 @@ to these three command entries beside the unchanged `kind: "async_job"`.
 Consumers may use this additive capability field for selection; it is not a
 LIVE support declaration. Common Worker protocol 3, HTTP admission/state error
 timing, result fields, JSONL envelopes, lifecycle and exits remain unchanged.
-CV/CR/CW, Transient and LIST remain Product LIVE blocked. Auto uses the existing
-Fixed CC commands, readbacks and Input OFF/ON gates.
+Auto uses Core's mode-specific bounds, readbacks and Input OFF/ON gates in
+all supported execution modes.
 
 ## Offline Fixed CC Slew, VON and Short
 
@@ -530,10 +523,9 @@ Timer explicitly before selecting those modes. VON can coexist. Setting seconds
 preserves enabled state; Input OFF and Stop do not disable Timer. Stop blocks
 Timer mutations, while status remains readable; Stop performs no device I/O.
 
-All four commands, including Status, remain Product/Worker LIVE blocked before
-VISA access. Valid LIVE jobs are admitted and then fail with
-`unsupported_live_scope`. Neither legacy override nor Input ON authorization
-opens Timer LIVE. The separate CLI-only `input-timer` hardware-validation scope
+All four commands, including Status, use the shared Core LIVE policy.
+LIVE Timer setup/enable is limited to Fixed CC with Input OFF and Short/Transient OFF;
+status is read-only. The separate CLI-only `input-timer` hardware-validation scope
 and expected settings cannot be selected through Worker arguments/context.
 See [Timer CLI and validation procedure](../cli/README.md#input-timer).
 
@@ -611,10 +603,10 @@ standalone CLI simulation is fresh for each invocation.
 Common `context.mode: "dry_run"` maps to Core `dry-run`: results contain
 `command` and `hardware_access: false`, plus the validated configuration fields
 at the top level for setup, including `function`. A plan neither inspects nor mutates simulator state.
-A valid LIVE request keeps existing HTTP 202 admission, then terminates with
-`unsupported_live_scope` before VISA access. The CLI contributor override cannot
-enable physical Transient support. Existing physical Fixed CC/Input behavior
-and Common v3 envelopes, lifecycle and single-job admission remain unchanged.
+A valid LIVE request keeps existing HTTP 202 admission and uses the shared
+Core policy. Powered Transient supports HOLD for CC/CV/CR/CW and TIMER for CC;
+other powered combinations are refused. Common v3 envelopes, lifecycle and
+single-job admission remain unchanged.
 
 At normal workflow completion, the Orchestrator must explicitly attempt
 `input-off` and confirm a successful OFF result before requesting Worker Stop.
@@ -634,9 +626,9 @@ CLI forwarding and HTTP parsing without binary-float rounding.
 
 LIST uses ordinary async jobs, Manifest schema 2 and Worker protocol 3.
 State-precondition failures yield failed `job_finished` events after HTTP 202
-admission. A valid LIVE LIST request is also admitted, then fails with
-`unsupported_live_scope` before opening VISA. Neither CLI contributor override
-nor Worker Input ON authorization grants physical LIST support.
+admission. LIVE uses finite CC LIST; powered operation requires BUS or EXTERNAL.
+Save reports dispatch and working-buffer readback, not independent verification
+of slot contents; Recall reports observed configuration. Input ON gates remain required.
 
 Input ON/OFF remain the shared commands. Setup/Recall/Save/Exit require
 confirmed OFF and disabled Transient. Setup/Recall select CC + LIST; they
@@ -673,11 +665,10 @@ EXTERNAL, or TIMER are admitted and fail with `unsafe_trigger_source` when
 other trigger guards are satisfied. Input OFF and Stop preserve Trigger Setup.
 
 These commands use the existing Common v3 async jobs and Manifest schema 2.
-Valid LIVE requests are admitted and fail with `unsupported_live_scope`
-before VISA access. The CLI-only Trigger validation option is unavailable
-through Worker arguments and context. Contributor MANUAL powered Input ON is
-not physically validated and is refused before opening VISA; read-only Source
-status and Input-OFF-safe MANUAL restoration remain available in that scope. See [Trigger Setup](../cli/README.md#trigger-setup).
+Valid LIVE requests use the shared Core Trigger policy. The CLI-only Trigger
+validation option is unavailable through Worker arguments and context.
+Powered MANUAL remains refused; Input-OFF-safe MANUAL setup and status are supported.
+See [Trigger Setup](../cli/README.md#trigger-setup).
 
 ## Safety
 
@@ -686,12 +677,11 @@ Core checks the IT8812C current range for LIVE `set-cc` and `input-on`;
 Safety Config or extra DUT current ceiling. Model range/current checks do not
 guarantee DUT safety or enforce the full voltage/power operating envelope.
 
-Fixed CV can be planned and simulated, with published IT8812C Low
+Fixed CV supports LIVE, simulation and dry-run, with IT8812C Low
 0.1–18 V (1 mV) / High 0.1–120 V (10 mV) validation and required
-Auto/Low/High selection. Physical CV range SCPI and readback semantics remain unverified.
-LIVE `set-cv` and LIVE CV `input-on` are blocked, including when an
-operator uses the contributor-validation CLI override; the simulated CV
-readback does not certify hardware support.
+Auto/Low/High selection. Core verifies range and setpoint readback; Input ON
+requires confirmation and the physical safety checks. Simulated CV readback
+is not hardware evidence.
 
 Fixed CR supports `simulate` and `dry_run` with Auto, Low **0.05–10 Ω**
 or High **10–7,500 Ω**. Both ranges include 10 Ω; Auto prefers Low. `resistance` must be
@@ -706,13 +696,11 @@ not physical RES/range evidence. Dry-run returns a plan with
 `hardware_access: false` and does not mutate simulated state. The Worker maps
 Common `dry_run` to Core `dry-run` using the same control-command path.
 
-In one simulated Worker, `set-cr` can be followed by `input-on` with
+In one Worker, `set-cr` can be followed by `input-on` with
 `confirm_input_on: true`, then an explicit `input-off`. Setup while Input is ON
-is refused. No circuit/DUT model or resistance-derived V/I/P accuracy is claimed.
-LIVE `set-cr` fails in Core before opening VISA, and physical CR Input ON is
-refused before any write, even with the CLI contributor-validation override.
-A valid LIVE `set-cr` request retains the existing async admission behavior:
-HTTP 202 means accepted; its terminal reports `unsupported_live_scope`.
+is refused. LIVE requires verified LED OFF before plain CR Input ON and the
+shared Core safety checks. No circuit/DUT model or resistance-derived V/I/P
+accuracy is claimed. HTTP 202 means accepted, not successful execution.
 Invalid CR arguments are rejected with HTTP 400 before creating a job.
 
 Fixed CW supports `simulate` and `dry_run` with **0–250 W inclusive** in
@@ -730,12 +718,11 @@ contract. Dry-run returns `command: "set-cw"`, `hardware_access: false` and
 No Fixed CW result contains a range. These offline settings do not establish a
 circuit/DUT model or power-derived V/I/P measurement accuracy.
 
-Within the same simulated Worker, CW uses the existing confirmed `input-on`
-and explicit `input-off` commands. Setup while Input is ON is refused. A valid
-LIVE `set-cw` retains HTTP 202 async admission, then fails with
-`unsupported_live_scope` before opening VISA. Physical CW Input ON is refused
-before any control write or power query, even with the CLI contributor override.
-CW support does not change Worker Stop, cleanup or existing Product LIVE scope.
+Within the same Worker, CW uses the existing confirmed `input-on`
+and explicit `input-off` commands. Setup while Input is ON is refused. LIVE
+uses the shared Core power bounds, exact readback and safety checks.
+HTTP 202 means admitted, not successful execution. Worker Stop and cleanup
+contracts remain unchanged.
 
 LIVE requests that can enable Input require two gates: the Worker starts with
 `--allow-input-on`, and the request carries `confirm_input_on: true`. This

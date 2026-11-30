@@ -21,7 +21,8 @@ do not duplicate those checks in a second permanent test suite.
 
 Run `python -m pytest -q tests/webui` from the repository root using the locked
 all-extras environment. Verify admission, context, result retention, local
-session/Origin/Host restrictions, LIVE refusal before Core or VISA access and
+session/Origin/Host restrictions, supported LIVE Fake VISA dispatch, unsupported
+scope refusal, explicit confirmation, monitor loss-of-trust handoff and
 owned-server shutdown. Use the existing no-hardware fixture. Check modified
 JavaScript modules with `node --input-type=module --check` on standard input.
 Run the workbench interaction checks with
@@ -170,8 +171,8 @@ CV/CR/CW without slew, exact width preservation without an invented step,
 no rounding, atomic refusal, state guards,
 repeated software triggers, status snapshots and side-effect-free dry-run.
 Verify one simulated Worker's HTTP/JSONL flow, Manifest entries, decimal-token
-preservation, failed-job terminals, unchanged `GET /status`, function/waveform separation, CW null range, and LIVE refusal
-before VISA even with the CLI override. Trigger terminal success never proves
+preservation, failed-job terminals, unchanged `GET /status`, function/waveform separation, CW null range, and supported LIVE native dispatch with
+Fake VISA plus unsupported-scope refusal. Trigger terminal success never proves
 waveform completion; Stop never changes Input state.
 
 Select existing Input/Fixed CC regression cases only when those shared paths
@@ -194,7 +195,7 @@ Input ON must fail before writes, including with the contributor override.
 Run existing CC/CV/Input cases only where their shared paths are affected.
 
 The offline preflight includes CR Low/High simulation and dry-run, explicit
-range/out-of-range refusal, LIVE refusal using a fictional resource, and Manifest
+range/out-of-range refusal, unsupported resource refusal and Manifest
 checks. CV/CR physical trials require the dedicated validation-only opt-in
 and separately approved hardware setup. Offline CR work alone does not warrant
 the full test suite, release acceptance, packaging checks or hardware validation.
@@ -215,8 +216,8 @@ When changing CW CLI preflight coverage, run `scripts/preflight-cli.ps1` with
 the repository's installed CLI. It checks 0/250 W and a fractional CW setpoint
 in simulation/dry-run, Fixed CW/Input OFF readback, no hardware access in
 dry-run, required power, unsupported Range, invalid/bounds/resolution refusal
-without rounding, LIVE refusal with/without the contributor override using a
-fictional resource, and Manifest exposure. Script/documentation-only changes
+without rounding, unsupported resource refusal with/without the contributor
+override, and Manifest exposure. Script/documentation-only changes
 do not require rerunning unrelated pytest or packaging checks locally. The
 existing Windows CI job runs this same preflight script.
 
@@ -226,8 +227,7 @@ Preparing an executable hardware procedure does not authorize running it.
 Use recording Fake VISA tests for the dedicated `--hardware-validation` path:
 exact identity/transport, complete expected settings, readback mismatch,
 OFF-before-setup, guards before/after remote transition, explicit confirmation,
-uncertain writes without retry, separate OFF/disable, and unchanged normal
-CLI/Worker LIVE refusal. Physical range/trigger semantics remain subject to
+uncertain writes without retry, separate OFF/disable, and ordinary Product dispatch without Contributor authority. Physical range/trigger semantics remain subject to
 real-instrument acceptance; Fake VISA is not physical evidence.
 
 ```powershell
@@ -314,7 +314,7 @@ Do not infer a LIST width decimal step from Transient T1/T2. Preserve exact
 width/slew decimal tokens through inline/file input, CLI forwarding and HTTP.
 Verify one real simulated Worker's HTTP/JSONL flow, failed-job terminals,
 unchanged `GET /status`, Manifest 2 / protocol 3, side-effect-free dry-run and
-LIVE refusal before VISA, including contributor override refusal. Trigger job
+supported LIVE Fake VISA dispatch and unsupported-scope refusal. Trigger job
 success never means LIST completion or Input OFF; Stop never changes Input.
 
 Run existing Input/Fixed, Transient, CLI parser/help/version and Worker
@@ -335,7 +335,7 @@ countdown, and state-free dry-run. Core owns validation and safety rules.
 
 Verify the four async Manifest entries, unchanged protocol/schema and runtime
 status, HTTP argument rejection before jobs, accepted-job failures, CLI forwarding
-and LIVE refusal before VISA even with the legacy override. Record physical
+and supported LIVE Timer Fake VISA dispatch plus unsupported-scope refusal. Record physical
 Timer SCPI with Fake VISA only; verify readback, remote-transition safety
 rechecks, Stop, uncertain ON, and no implicit retry/OFF.
 
@@ -386,8 +386,8 @@ changed contributor boundaries:
 ```
 
 Use a recording Fake VISA for the explicit-scope Core dispatcher, actual native
-Configure/Start sequencing, original Product LIVE refusal, untrusted Session
-rejection, exact identity and USB/System connection requirements. For the
+Configure/Start sequencing, Product LIVE dispatch without Contributor scope, untrusted Session
+rejection, exact identity and USB/ASRL System connection requirements. For the
 PowerShell Script, check PlanOnly, noninteractive refusal and report contracts.
 Check Input OFF and failure handling primarily at the owning Core/CLI Fake VISA
 layer rather than simulating operator keystrokes in a pseudo-terminal.
@@ -407,9 +407,9 @@ safe DUT/source, and independent manual Input OFF contingency.
 Select CR-LED, Slow Rise and directly affected Fixed/Transient/LIST cases in
 `test_control_core.py`, `test_hardware_validation.py`, `test_transient_core.py`
 and `test_list_core.py`. Use Fake VISA to check write order, LED OFF before
-leaving CR, failed readback without further writes, and protection of Product
-LIVE `set-cc` from LED and Slow Rise SCPI. Check CLI parser/help and Manifest,
-and select related Worker validation, state and LIVE-refusal cases.
+leaving CR, failed readback without further writes, and Product LIVE `set-cc` origin/LED/Slow Rise interlocks, including refusal of
+ordinary CR-to-CC handoff in Sequence and powered Workflow. Check CLI parser/help and Manifest,
+and select related Worker validation, state and supported/unsupported LIVE cases.
 
 Use `scripts/preflight-cli.ps1 -CrLedSlowRiseOnly` and the corresponding
 script tests for PlanOnly and noninteractive refusal with a fictional USB
@@ -487,7 +487,7 @@ Run the affected Core, CLI and Worker cases from the repository root.
 Use recording Fake VISA for mode selection, the bounded LIST step count, and
 status replies. Check the compact Transient summary, known Range conflicts,
 and the model-specific LIST width limits. Verify query-only operation, session
-closure on errors, and LIVE refusal before VISA. Use simulated status
+closure on errors, supported LIVE readback and unsupported-scope refusal. Use simulated status
 mismatches for LIST and Transient write verification.
 Select existing help/version tests when changing CLI arguments. Exercise
 `-Modes readback -PlanOnly` and noninteractive refusal, and the directly
@@ -538,7 +538,7 @@ preflight, fresh Fixed setup before each ON, loop end OFF, shared simulator stat
 interruptible Wait, one-job admission, partial JSON results, and TRACE recovery
 restrictions. Use recording Fake VISA for the CLI-only validation scope,
 single-session Fixed setup and readback, Stop cleanup, uncertain replies, and
-refusal before VISA in ordinary CLI/Worker LIVE.
+ordinary Product LIVE dispatch and refusal of unsupported combinations before writes.
 
 Use `scripts/preflight-cli.ps1 -SequenceOnly` and the complete plan in the
 unattended refusal report for `live-cli-check.ps1 -Modes sequence` using a
@@ -559,9 +559,9 @@ readbacks for count and duration cadence, timeout, the initial voltage cutoff,
 trapezoidal Ah accumulation at the cutoff boundary, and OFF cleanup before
 CSV row export. Check the Common v3 HTTP/JSONL boundary with the simulated
 Worker, including retention of cleanup failure evidence across subsequent jobs.
-Verify LIVE refusal before VISA with the recording fake.
-The basic workflows run offline and require no release or physical-device
-acceptance.
+Verify Product LIVE with the recording fake, including bounded CC settings,
+confirmed cleanup, communication loss and CR-to-CC refusal. Default tests
+remain offline; any physical validation requires separate approval.
 
 ## USB and ASRL validation matrix focused checks
 
@@ -573,11 +573,11 @@ exercise mixed mode selection, report redaction and unattended refusal in
 `tests/test_live_validation_script.py`. Use fictional resources and block
 both PyVISA library and resource-manager access in offline plans.
 Use `preflight-cli.ps1 -SystemQueryOnly` for ordinary USB diagnostic previews,
-explicit ASRL System Query scope and ASRL refusal without that scope. For the
+ordinary ASRL Product query previews and explicit Contributor scope isolation. For the
 standalone diagnostic allowlist, select the existing System Query tests in
 `test_readonly_core.py`, `test_readonly_cli.py`, `test_worker.py`, `test_asrl.py`
 and `test_live_validation_script.py`: verify exact identity/query traffic,
-bounded consuming queue reads, reply/cleanup errors, Worker LIVE refusal and
+bounded consuming queue reads, reply/cleanup errors, Worker LIVE dispatch and
 unchanged Contributor plans. Admission does not constitute physical evidence.
 Run Ruff on changed Python files.
 
