@@ -715,6 +715,8 @@ Core、CLI、Simulator 與 Common v3 Worker 支援四種功能的 Continuous、P
 每次設定取代完整、未啟用的 Transient 設定。
 使用 `set-transient-cc`、`set-transient-cv`、`set-transient-cr` 或 `set-transient-cw`，接著使用共用控制。
 LIVE 有載 Transient 支援四種功能的 HOLD 及 CC 的 TIMER；其他有載組合仍拒絕。
+LIVE 結果欄位遵循 [Transient 結果契約](../contracts/electronicload-cli-jsonl-contract.md#transient-results)：
+已驗證的設定使用統一單位欄位，Trigger 送出不代表波形完成，Disable 不讀回設定。
 
 <a id="setup-arguments"></a>
 
