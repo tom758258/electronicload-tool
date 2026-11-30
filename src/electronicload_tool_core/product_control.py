@@ -138,54 +138,47 @@ def _set_slew(session, range_name, rise_slew, fall_slew, stop):
 
 
 def _list_slot(session, command, slot, stop):
-    # Save/Recall is an explicit persistent-slot operation, not a scratch
-    # validation trial. An unchanged working buffer cannot prove slot persistence.
     c.validate_list_slot(slot)
-    expected = None
+
     def guard(modes):
         _guard(session, modes=modes)
+        if c._check_mode_change(session):
+            raise LoadError("unsafe_mode", "Disable CR-LED before LIST operations.")
         c._mutation_off(session, stop)
-    mode, function = c._load_mode(session)
-    if function not in {"CURR", "CURRENT"} or mode not in {"FIX", "FIXED", "LIST"}:
-        raise LoadError("unsafe_mode", "LIST Save/Recall requires Fixed CC or CC LIST.")
-    guard({"FIX", "FIXED", "LIST"})
-    if c._check_mode_change(session):
-        raise LoadError("unsafe_mode", "Disable CR-LED before LIST operations.")
+
+    mode, _ = c._load_mode(session)
     if command == "list-save":
-        if mode != "LIST":
-            raise LoadError("list_not_selected", "Select CC LIST before Save.")
+        guard({"LIST"})
         expected = _list_settings(session)
-    c._mutation_off(session, stop)
-    c._write(session, "SYST:REM")
-    guard({"FIX", "FIXED", "LIST"})
-    if command == "list-save":
-        if mode != "LIST":
-            c._write(session, "FUNC:MODE LIST")
+        c._write(session, "SYST:REM")
         guard({"LIST"})
         if _list_settings(session) != expected:
             raise LoadError("readback_mismatch", "LIST buffer changed before Save.", 3)
+        c._mutation_off(session, stop)
         c._write(session, f"LIST:SAV {slot}")
         guard({"LIST"})
-        c._write(session, "FUNC:MODE FIX")
-    elif mode == "LIST":
+        if _list_settings(session) != expected:
+            raise LoadError("readback_mismatch", "LIST buffer changed during Save.", 3)
+        return {**readback.snapshot(session, "list-status"), "slot": slot,
+                "input_state": "OFF", "save_dispatched": True}
+
+    guard({"FIX", "FIXED", "LIST"})
+    c._write(session, "SYST:REM")
+    guard({"FIX", "FIXED", "LIST"})
+    if mode == "LIST":
         c._write(session, "FUNC:MODE FIX")
     guard({"FIX", "FIXED"})
-    # Recall and buffer edits are effective only in FIX.
     c._write(session, f"LIST:RCL {slot}")
     guard({"FIX", "FIXED"})
     observed = native._finite_list(_list_settings(session))
-    if expected is not None and observed != expected:
-        raise LoadError("readback_mismatch", "Saved LIST did not match Recall.", 3)
-    if command == "list-recall":
-        c._write(session, "CURR 0")
+    c._write(session, "CURR 0")
     guard({"FIX", "FIXED"})
     c._write(session, "FUNC:MODE LIST")
     guard({"LIST"})
-    if _list_settings(session) != observed:
-        raise LoadError("readback_mismatch", "Selected LIST did not match Recall.", 3)
+    native._list_snapshot(session, observed)
+    c._input_off(session)
     return {**readback.snapshot(session, "list-status"), "slot": slot,
-            "input_state": "OFF", "save_dispatched": command == "list-save",
-            "recall_dispatched": True, "configuration_readback": True}
+            "input_state": "OFF", "recall_dispatched": True, "configuration_readback": True}
 
 
 def execute(command, *, resource, model_id, asrl, stop, current, voltage, resistance, power,

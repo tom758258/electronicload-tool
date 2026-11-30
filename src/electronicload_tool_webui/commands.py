@@ -63,7 +63,6 @@ LIVE_COMMANDS = COMMANDS & (
     readonly.PRODUCT_LIVE_COMMANDS | control.PRODUCT_LIVE_COMMANDS
     | set(readback.COMMANDS) | {"list-resources"}
 )
-WRITE_COMMANDS = frozenset({*FIXED_COMMANDS, "input-on"})
 
 
 def validate_resource(resource):

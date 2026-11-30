@@ -37,7 +37,8 @@ def payload(context, command):
         "mode": context["mode"], "backend": "system",
         "context_generation": context["context_generation"],
         **({"planning_model_id": context["planning_model_id"]}
-           if context["mode"] != "live" else {}),
+           if context["mode"] != "live" else {"expected_model_id": context["expected_model_id"],
+                                              "resource": context["resource"]}),
     }}
 
 
@@ -70,8 +71,8 @@ def test_metadata_offline_default_and_assets(client):
     fixed = next(item for item in workspaces if item["id"] == "fixed-mode")
     assert set(fixed["commands"]) == {"fixed-status", "fixed-slew-status", "set-cc", "set-cv",
                                       "set-cr", "set-cw"}
-    assert all("live" not in item["modes"] for item in workspaces)
-    assert client.get("/api/supported-devices").json()[0]["webui_live"] is False
+    assert all(("live" in item["modes"]) is item["implemented"] for item in workspaces)
+    assert client.get("/api/supported-devices").json()[0]["webui_live"] is True
     asset = client.get("/static/app.js")
     assert asset.status_code == 200 and asset.headers["cache-control"] == "no-store"
     assert client.get("/api/jobs").json() == []
@@ -97,11 +98,11 @@ def test_offline_commands_and_context(client):
     assert len(client.get("/api/jobs").json()) == 6
 
 
-def test_no_live_or_contributor_access(client):
+def test_no_unbound_live_or_contributor_access(client):
     live = client.get("/api/context").json()
     for command in ("identify", "input-state", "measure", "fixed-status", "fixed-slew-status",
                     "set-cc", "set-cv", "set-cr", "set-cw", "input-on", "input-off"):
-        assert client.post("/api/jobs", json=payload(live, command)).status_code == 403
+        assert client.post("/api/jobs", json=payload(live, command)).status_code == 400
     sim = select_mode(client, "simulate")
     for command in ("input-on", "list-resources", "error", "set-cc", "*IDN?"):
         assert client.post("/api/jobs", json=payload(sim, command)).status_code == 400
@@ -133,14 +134,12 @@ def test_strict_json(client, raw):
 
 
 def test_unicode_resource_context(client):
-    resource = "fictional-中文-😀"
     response = client.post("/api/context", json={
-        "mode": "live", "context_generation": 0, "resource": resource})
-    assert response.status_code == 200
-    assert response.json()["resource"] == resource
-    assert client.get("/api/context").json() == response.json()
-    assert client.post("/api/jobs", json=payload(response.json(), "measure")).status_code == 403
+        "mode": "live", "context_generation": 0, "resource": "fictional-中文-😀"})
+    assert response.status_code == 400
+    assert client.get("/api/context").json()["resource"] is None
     assert client.get("/api/jobs").json() == []
+
 
 
 def test_session_and_origin_protection(client):
@@ -318,3 +317,17 @@ def test_pc_output_folder_explicit_requests(client, monkeypatch, tmp_path):
     assert opened[-1] == Path("data")
     assert client.post("/api/pc-output/open-folder", json={"pc_output_dir": "data"},
                        headers={"X-WebUI-Session": "bad"}).status_code == 403
+
+
+def test_live_identify_measure_and_context_use_shared_core(client, fake_visa):
+    resource = "USB0::0xFFFF::0x0001::SYNTHETIC::INSTR"
+    live = client.post("/api/context", json={"mode": "live", "context_generation": 0,
+                                            "resource": resource}).json()
+    assert live["hardware_writes"] == "core_checked"
+    result = terminal(client, "measure", live)
+    assert result["status"] == "completed" and result["result"]["power_w"] == 6.0
+    assert "validation_only" not in result["result"]
+    assert terminal(client, "identify", live)["status"] == "completed"
+    assert client.get("/api/context").json()["detected_model_id"] == "itech-it8812c"
+    assert client.post("/api/jobs", json=payload(live, "input-on")).status_code == 400
+    assert "INP ON" not in fake_visa.calls

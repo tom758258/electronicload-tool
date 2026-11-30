@@ -67,7 +67,7 @@ function renderContext(resetResource = true) {
   text("model-label", t(label));
   el("model").value = context.mode === "live" ? context.expected_model_id : context.planning_model_id;
   text("detected", context.detected_model_id ?? "—");
-  text("hardware-writes", t(context.hardware_writes === "unlocked" ? "unlocked" : "locked"));
+  text("hardware-writes", t(context.resource && context.mode === "live" ? "coreChecked" : "locked"));
   text("device-status", t(context.mode === "live" ? (context.resource ? "liveReady" : "selectResource") : "offlineReady"));
   syncControls();
 }
@@ -218,7 +218,7 @@ async function followJob(jobId, recovery = null) {
         }
       } catch (_) {
         if (state.context?.context_generation === generation) {
-          state.context = { ...state.context, detected_model_id: null, hardware_writes: "locked" };
+          state.context = { ...state.context, detected_model_id: null };
           renderContext(false);
         }
       }

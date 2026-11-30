@@ -66,11 +66,11 @@ async function verify(tempDir) {
     if (path === "/api/supported-devices") return response([{ model_id: model, canonical_model: "IT8812C" }]);
     if (path === "/api/commands") return response([{ id: "measurement", label: "Measurement",
       label_zh: "量測", workspaces: [{ id: "measurement", label: "Measurement",
-        label_zh: "量測", command: "measure", implemented: true },
+        label_zh: "量測", command: "measure", modes: ["live", "simulate", "dry-run"], implemented: true },
         { id: "input-control", label: "Input Control", label_zh: "輸入控制",
-          command: "input-state", commands: ["input-state", "input-on", "input-off"], implemented: true }] }, { id: "input-fixed", label: "Input / Fixed",
+          command: "input-state", commands: ["input-state", "input-on", "input-off"], modes: ["live", "simulate", "dry-run"], implemented: true }] }, { id: "input-fixed", label: "Input / Fixed",
           label_zh: "輸入 / 固定", workspaces: [{ id: "fixed-mode", label: "Fixed Mode", label_zh: "固定模式",
-          command: "fixed-status", commands: ["fixed-status", "set-cc", "set-cv", "set-cr", "set-cw"], implemented: true }] }]);
+          command: "fixed-status", commands: ["fixed-status", "set-cc", "set-cv", "set-cr", "set-cw"], modes: ["live", "simulate", "dry-run"], implemented: true }] }]);
     if (path === "/api/context" && options.method === "POST") {
       mutations++;
       const request = JSON.parse(options.body);
@@ -441,7 +441,7 @@ async function verify(tempDir) {
   failContextGet = false;
   await el("refresh").events.click();
   assert.equal(el("mode").value, "live");
-  assert.equal(el("device-status").textContent, "WebUI LIVE access is not authorized.");
+  assert.equal(el("device-status").textContent, "Select an explicit USB or ASRL INSTR resource.");
   assert.equal(el("read").disabled, true);
   assert.equal(submissions, 0);
   // The recovered workbench still admits an ordinary explicit offline Read.

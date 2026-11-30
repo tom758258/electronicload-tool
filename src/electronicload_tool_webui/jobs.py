@@ -61,7 +61,7 @@ class JobManager:
 
     def _invalidate_identity(self, generation):
         if self._context["context_generation"] == generation:
-            self._context.update(detected_model_id=None, hardware_writes="locked")
+            self._context.update(detected_model_id=None)
 
     def context(self):
         with self._cv:
@@ -97,7 +97,7 @@ class JobManager:
             if mode != self._context["mode"] or normalized_resource != self._context["resource"]:
                 self._monitor.invalidate()
                 self._context.update(mode=mode, resource=normalized_resource,
-                                     detected_model_id=None, hardware_writes="locked",
+                                     detected_model_id=None, hardware_writes=("core_checked" if normalized_resource else "locked"),
                                      context_generation=self._context["context_generation"] + 1)
             return deepcopy(self._context)
 
@@ -193,7 +193,7 @@ class JobManager:
                 if job["context"]["mode"] == "live" and generation == self._context["context_generation"]:
                     if job["command"] == "identify":
                         if status == "completed":
-                            self._context.update(detected_model_id=MODEL_ID, hardware_writes="unlocked")
+                            self._context.update(detected_model_id=MODEL_ID)
                         else:
                             self._invalidate_identity(generation)
                     elif self._monitor.unsafe_live_error(error):
