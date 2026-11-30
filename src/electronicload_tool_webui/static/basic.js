@@ -1,4 +1,4 @@
-import { compareTimestamps, createControlState } from "./state.js";
+import { compareTimestamps, createControlState, uncertainFixedMutation } from "./state.js";
 import { decimalToken } from "./api.js";
 
 const modes = { CC: ["current", "current_a", "A"], CV: ["voltage", "voltage_v", "V"],
@@ -82,9 +82,9 @@ export function createBasicControls({ state, el, t, submit, available, notify })
         }
       }
     }
-    if (job.status === "failed" && job.command === "set-cr-led" &&
-        (job.error?.details?.completed_steps?.length || job.error?.details?.led_enabled === null ||
-          ["write_failed", "query_failed", "cleanup_failed", "execution_failed"].includes(job.error?.code))) {
+    const details = job.error?.details;
+    if (uncertainFixedMutation(job) || (job.status === "failed" && job.command === "fixed-status" &&
+        job.error?.code === "mode_not_fixed" && ["list", "transient"].includes(details?.active_mode))) {
       update("fixed", null, time);
     }
     if (job.status === "failed" && (job.error?.details?.input_state === "UNKNOWN" ||

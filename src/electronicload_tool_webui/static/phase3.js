@@ -1,4 +1,4 @@
-import { compareTimestamps } from "./state.js";
+import { compareTimestamps, uncertainFixedMutation } from "./state.js";
 import { decimalToken } from "./api.js";
 
 // Presentation only. Core owns validation, safety, and instrument state.
@@ -101,10 +101,22 @@ export function createPhase3Controls({ state, el, t, submit, available, notify }
         record("cr-led-setup", "current", { fixed_cr: false }, time);
       }
     }
+    if (job.command === "fixed-status") {
+      if (!ok && job.error?.code === "mode_not_fixed" &&
+          ["list", "transient"].includes(job.error?.details?.active_mode)) {
+        record("cr-led-setup", "current", { fixed_cr: false }, time);
+      } else if (value?.active_mode === "fixed") {
+        // Fixed readback confirms selection and setpoint, not LED or Vdrop.
+        // Replace the snapshot rather than mixing observations from different times.
+        record("cr-led-setup", "current", value.function === "CR"
+          ? { fixed_cr: true, resistance_ohm: value.resistance_ohm, range: value.range }
+          : { fixed_cr: false }, time);
+      }
+    }
     if (["set-cc", "set-cv", "set-cr", "set-cw"].includes(job.command)) {
       if (ok && value && job.command === "set-cr" && value.led_enabled != null) {
         record("cr-led-setup", "current", value, time);
-      } else if (ok || job.error?.details?.completed_steps?.length || job.error?.details?.led_enabled === null) {
+      } else if (ok || uncertainFixedMutation(job)) {
         record("cr-led-setup", "failure", {}, time);
       }
     }
@@ -188,8 +200,10 @@ export function createPhase3Controls({ state, el, t, submit, available, notify }
     el("phase-use-readback").hidden = !spec.apply;
     el("phase-use-readback").disabled = !canUseReadback(spec, entry) || !state.context;
     el("phase-applied-panel").hidden = !spec.apply;
-    text("phase-current-heading", t(measurement ? "measurementValues" : selectedId === "system-information" ? "systemInfo" : "currentState"));
-    text("phase-current-time", [t("lastConfirmed") + ": " + timeText(entry?.current?.time),
+    const configurationReadback = selectedId === "configuration-readback";
+    text("phase-current-heading", t(measurement ? "measurementValues" : selectedId === "system-information" ? "systemInfo"
+      : configurationReadback ? "lastConfigurationReadback" : "currentState"));
+    text("phase-current-time", [t(configurationReadback ? "lastReadback" : "lastConfirmed") + ": " + timeText(entry?.current?.time),
       spec.apply ? t("lastReadback") + ": " + timeText(entry?.readback?.time) : ""].filter(Boolean).join(" · "));
     el("phase-stale").hidden = !stale && !partial;
     text("phase-stale", t(partial ? "partialResult" : "staleState"));

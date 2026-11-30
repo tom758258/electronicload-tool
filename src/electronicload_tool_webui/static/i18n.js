@@ -17,6 +17,7 @@ const words = {
   inputWarning: ["Input ON enables the load. Verify the source, DUT and settings before proceeding.","Input ON 將啟用負載。操作前請先確認電源、待測物與設定。"],
   pcFolderHint: ["Blank uses data. Live Data does not create files.","留白使用 data。即時資料不建立檔案。"],
   lastReadback: ["Last Readback","最近讀回"],
+  lastConfigurationReadback: ["Last Configuration Readback","最近設定讀回"],
   lastConfirmed: ["Last Confirmed","最近確認"],
   lastUpdate: ["Last Successful Update","最近成功更新"],
   currentState: ["Current State","目前狀態"],

@@ -8,6 +8,16 @@ export function compareTimestamps(a, b) {
   const left = canonical(a), right = canonical(b);
   return left === right ? 0 : left > right ? 1 : -1;
 }
+// A failed Fixed mutation may have written settings before readback or cleanup failed.
+export function uncertainFixedMutation(job) {
+  if (job.status !== "failed" || !["set-cc", "set-cv", "set-cr", "set-cw", "set-cr-led"].includes(job.command)) return false;
+  const details = job.error?.details;
+  return !!(details?.completed_steps?.length || details?.led_enabled === null ||
+    details?.cleanup_errors?.length || details?.communication_untrusted === true ||
+    ["write_failed", "query_failed", "cleanup_failed", "execution_failed",
+      "invalid_response", "invalid_range_readback", "readback_mismatch"].includes(job.error?.code));
+}
+
 export function createDraft() {
   return { function: "CC", setpoint: "", range: "auto", rise: "", fall: "" };
 }

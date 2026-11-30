@@ -1046,6 +1046,103 @@ async function verify(tempDir) {
   assertInput("UNKNOWN", null);
   assert.equal(el("phase-use-readback").disabled, true);
   assert.equal(submitted.length, beforeTimerRecovery);
+  // Fixed readback and mutation evidence must also reach CR-LED, including
+  // partial replies and a refusal which positively identifies a non-Fixed mode.
+  const ccRead = { ...ccEvidence, function: "CC", active_mode: "fixed" };
+  const crFixedRead = { function: "CR", function_mode: "FIX", active_mode: "fixed",
+    resistance_ohm: 5, range: "high", input_state: "OFF" };
+  const recover = async (items, mode = "live") => {
+    context = { ...context, mode, resource: mode === "live" ? "ASRL999::INSTR" : null,
+      context_generation: context.context_generation + 1 };
+    boundedHistory = items.map((item, index) => ({ ...oldFixed, job_id: "cross-state-" + index,
+      context: { ...context }, status: "completed", error: null, ...item }));
+    await el("refresh").events.click();
+  };
+  const crApplied = { command: "set-cr-led", finished_at: oldFixed.finished_at, result: crEvidence };
+  const panelFields = () => Object.fromEntries(el("phase-current-fields").children
+    .filter((_, i) => i % 2 === 0).map((node, i) => [node.textContent, currentFields()[i]]));
+  for (const [item, fixed, resistance] of [
+    [{ command: "fixed-status", result: ccRead }, "OFF", "—"],
+    [{ command: "fixed-status", result: crFixedRead }, "ON", "5"],
+    [{ command: "fixed-status", status: "failed", result: null,
+      error: { code: "query_failed", details: { partial: ccRead } } }, "OFF", "—"],
+    [{ command: "fixed-status", status: "failed", result: null,
+      error: { code: "mode_not_fixed", details: { active_mode: "list", function_mode: "LIST", function: "CC" } } }, "OFF", "—"],
+  ]) {
+    const latest = { ...item, finished_at: newerTime };
+    await recover([crApplied]); select(1, 3);
+    el("phase-resistance").value = "9";
+    // Incremental recovery and newest-first recovery must agree.
+    boundedHistory = [{ ...boundedHistory[0], ...latest, job_id: "new-fixed-evidence" }, ...boundedHistory];
+    const before = submitted.length;
+    await el("refresh").events.click();
+    const check = () => {
+      assert.equal(panelFields()["Fixed CR"], fixed);
+      assert.equal(panelFields()["Resistance (Ω)"], resistance);
+      assert.equal(panelFields()["LED State"], "Unknown");
+      assert.equal(panelFields()["Vdrop (V)"], "—");
+      assert.equal(el("phase-stale").hidden, true);
+      assert.ok(el("fixed-applied-fields").children.some(node => node.textContent === "CR"));
+      if (item.error?.code === "mode_not_fixed") assert.equal(el("fixed-current-fields").children.length, 0);
+      assert.equal(submitted.length, before);
+    };
+    check();
+    assert.equal(el("phase-resistance").value, "9");
+    await recover([latest, crApplied]); select(1, 3);
+    check();
+  }
+  // All ordinary Fixed mutations have the same uncertain cleanup boundary;
+  // no completed_steps are guaranteed if the session fails while closing.
+  for (const command of ["set-cc", "set-cv", "set-cr", "set-cw"]) {
+    const failure = { command, status: "failed", result: null, finished_at: newerTime,
+      error: { code: "cleanup_failed", details: { cleanup_errors: [{ code: "cleanup_failed" }] } } };
+    await recover([failure, crApplied]); select(1, 3);
+    assert.equal(el("phase-stale").hidden, false);
+    assert.equal(el("fixed-current-fields").children.length, 0);
+    assert.ok(el("fixed-applied-fields").children.some(node => node.textContent === "CR"));
+    // Newer explicit read restores the current evidence, not the old Apply.
+    const restored = { command: "cr-led-status", result: crEvidence, finished_at: "2026-01-06T00:00:00Z" };
+    await recover([restored, failure, crApplied]); select(1, 3);
+    assert.equal(el("phase-stale").hidden, true);
+    assert.equal(panelFields()["Fixed CR"], "ON");
+  }
+  // Configuration is an atomic historical readback, not a second live state.
+  const configuration = { command: "readback", finished_at: oldFixed.finished_at,
+    result: { ...ccRead, short_state: "OFF", transient_enabled: false,
+      configuration: { current_a: 0.1, range: "low" } } };
+  const beforeSnapshots = submitted.length;
+  for (const event of [
+    { command: "input-on", result: { input_state: "ON" } },
+    { command: "short-on", result: { short_state: "ON", input_state: "OFF" } },
+    { command: "set-cc", result: { ...ccRead, current_a: 0.8 } },
+    { command: "set-cr-led", result: crEvidence },
+  ]) {
+    await recover([{ ...event, finished_at: newerTime }, configuration]); select(2, 1);
+    assert.equal(el("phase-current-heading").textContent, "Last Configuration Readback");
+    assert.match(el("phase-current-time").textContent, /Last Readback/);
+    assert.ok(el("phase-current-time").textContent.includes(new Date(configuration.finished_at).toLocaleString()));
+    assert.equal(panelFields()["Input State"], "OFF");
+    assert.equal(panelFields()["Short State"], "OFF");
+    assert.equal(panelFields()["Function"], "CC");
+    assert.equal(panelFields()["Current (A)"], "0.1");
+  }
+  const powered = { ...configuration, result: { ...configuration.result, input_state: "ON" } };
+  await recover([powered]); select(2, 1);
+  await el("monitor-start").events.click();
+  await until(() => !!streamRead);
+  const offSample = { ...sample, timestamp: "2026-01-06T00:00:01Z", input_state: "OFF" };
+  monitor = { ...monitor, revision: 2, last_success: offSample.timestamp, samples: [offSample] };
+  release = streamRead; streamRead = null;
+  release({ done: false, value: new TextEncoder().encode("data: " + JSON.stringify(monitor) + "\n\n") });
+  await until(() => el("basic-input-value").textContent === "OFF" && !!streamRead);
+  assert.equal(el("phase-current-heading").textContent, "Last Configuration Readback");
+  assert.equal(panelFields()["Input State"], "ON");
+  el("locale").value = "zh-TW"; el("locale").events.change();
+  assert.equal(el("phase-current-heading").textContent, "最近設定讀回");
+  el("locale").value = "en"; el("locale").events.change();
+  await el("monitor-stop").events.click();
+  assert.equal(submitted.length, beforeSnapshots);
+
 }
 
 mkdirSync(".tmp_tests", { recursive: true });
