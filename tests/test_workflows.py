@@ -528,7 +528,7 @@ def test_contributor_cc_owns_bounded_on_and_cleanup(clock, monkeypatch, capsys, 
     opened = []
 
     @contextmanager
-    def open_fake(resource):
+    def open_fake(resource, *, query_delay_s):
         opened.append(resource)
         yield fake, {}
 

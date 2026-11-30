@@ -242,7 +242,7 @@ def execute(
         if mode == "simulate":
             require_trusted_session(simulator)
             return _read(simulator or Simulator(), command, metric, all_errors)
-        with open_request_session(resource, asrl, open_session) as (session, runtime):
+        with open_request_session(resource, asrl, open_session, model_id=model_id) as (session, runtime):
             require_trusted_session(session)
             result = {**_read(session, command, metric, all_errors), "visa": runtime, **validation_result}
         return result

@@ -130,7 +130,7 @@ def test_input_timer_blocks_transient_and_list_selection_until_explicit_disable(
 @pytest.mark.parametrize('command', control.INPUT_TIMER_COMMANDS)
 @pytest.mark.parametrize('override', [{}, {'validation': True}, {'hardware_validation': 'cv'}])
 def test_input_timer_product_live_refused_before_visa(command, override, monkeypatch):
-    monkeypatch.setattr(control, 'open_session', lambda *_: pytest.fail('VISA opened'))
+    monkeypatch.setattr(control, 'open_session', lambda *_, **__: pytest.fail('VISA opened'))
     with pytest.raises(LoadError) as error:
         control.execute(command, resource=RESOURCE,
                         **({'seconds': 5} if command == 'set-input-timer' else {}), **override)
@@ -327,7 +327,7 @@ def test_input_timer_validation_requires_matching_write_readback(monkeypatch, co
 
 
 def test_input_timer_validation_requires_expected_setup_confirmation_and_valid_scope(monkeypatch):
-    monkeypatch.setattr(control, 'open_session', lambda *_: pytest.fail('VISA opened'))
+    monkeypatch.setattr(control, 'open_session', lambda *_, **__: pytest.fail('VISA opened'))
     for command, arguments in [('input-on', {}), ('input-on', {'confirmed': True}),
                                ('set-input-timer', {'seconds': True}),
                                ('input-timer-status', {'confirmed': True}),

@@ -217,7 +217,7 @@ def test_transient_dry_run_does_not_inspect_or_change_state(command):
 @pytest.mark.parametrize('command', control.TRANSIENT_COMMANDS)
 @pytest.mark.parametrize('validation', [False, True])
 def test_transient_live_refused_before_visa(command, validation, monkeypatch):
-    monkeypatch.setattr(control, 'open_session', lambda *_: pytest.fail('VISA opened'))
+    monkeypatch.setattr(control, 'open_session', lambda *_, **__: pytest.fail('VISA opened'))
     kwargs = {'transient': config(function=control.TRANSIENT_SETUP_COMMANDS[command])} if command in control.TRANSIENT_SETUP_COMMANDS else {}
     with pytest.raises(LoadError) as error:
         control.execute(command, resource='USB0::0xFFFF::0x0001::SYNTHETIC::INSTR',

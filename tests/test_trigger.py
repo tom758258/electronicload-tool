@@ -923,7 +923,7 @@ def test_automatic_list_observation_requires_input_and_run_completion(
     monkeypatch.setattr(hardware_validation, "monotonic_ns", lambda: now)
     session(fake, monkeypatch)
     if scenario == "open_failure":
-        def refuse_open(_resource):
+        def refuse_open(_resource, *, query_delay_s):
             raise LoadError("visa_open_failed", "Synthetic open failure.", 3)
 
         monkeypatch.setattr(control, "open_session", refuse_open)
@@ -1229,7 +1229,7 @@ def test_native_list_setup_reports_selected_mode_after_settings_mismatch(monkeyp
 
 
 def test_trigger_cli_and_native_refusals_do_not_open_visa(monkeypatch, capsys):
-    monkeypatch.setattr(control, "open_session", lambda *_: pytest.fail("VISA opened"))
+    monkeypatch.setattr(control, "open_session", lambda *_, **__: pytest.fail("VISA opened"))
     for command, args in [("trigger-status", []), ("trigger-configure", ["--source", "BUS"])]:
         assert cli.main([command, *args, "--json", "--resource", RESOURCE,
                          "--validation-allow-pending-live-support"]) == 2

@@ -282,7 +282,7 @@ def execute(document, *, mode="live", model_id=MODEL_ID, backend="system", resou
     _check_stop(execution.stop)
     result = None
     try:
-        with open_request_session(resource, asrl, open_session) as (session, runtime):
+        with open_request_session(resource, asrl, open_session, model_id=model_id) as (session, runtime):
             result = execution.run(session, steps)
     except LoadError as exc:
         if result is not None:

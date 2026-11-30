@@ -564,7 +564,7 @@ def execute(command, *, mode="live", arguments, model_id=MODEL_ID, backend="syst
             session = simulator if simulator is not None else ControlSimulator()
             _run(session, command, settings, stop, result, quantities, record_row)
             return
-        with open_request_session(resource, asrl, open_session) as (session, runtime):
+        with open_request_session(resource, asrl, open_session, model_id=model_id) as (session, runtime):
             _run(session, command, settings, stop, result, quantities, record_row, require_input_off=True,
                  on_write_started=on_write_started)
         result["visa"] = runtime

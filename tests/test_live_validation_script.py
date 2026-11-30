@@ -986,7 +986,7 @@ class TimerFake(ValidationFake):
         return super().query(command)
 
 @contextmanager
-def fake_session(_resource):
+def fake_session(_resource, *, query_delay_s):
     fake = TimerFake()
     fake.current = 1
     fake.values.update({'INP:TIM:DEL': '5', 'INP:TIM': '1'})
@@ -1147,7 +1147,7 @@ from test_hardware_validation import ValidationFake
 from electronicload_tool_core import control
 
 @contextmanager
-def fake_session(_resource):
+def fake_session(_resource, *, query_delay_s):
     class TimerObserver(ValidationFake):
         def query(self, command):
             if command == 'INP:STAT?':
@@ -1215,7 +1215,7 @@ from electronicload_tool_core import workflows
 from time import sleep
 
 @contextmanager
-def fake_session(_resource):
+def fake_session(_resource, *, query_delay_s):
     class DelayedLoad(ValidationFake):
         def write(self, command):
             super().write(command)
@@ -1333,7 +1333,7 @@ from electronicload_tool_core import control
 from test_trigger import TriggerFake
 
 @contextmanager
-def fake_session(_resource):
+def fake_session(_resource, *, query_delay_s):
     class SettingsFake(TriggerFake):
         def write(self, command):
             assert 'slew' not in sys.argv, 'Out-of-bounds baseline must be refused before writes.'

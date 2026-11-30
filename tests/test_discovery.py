@@ -6,8 +6,10 @@ from types import SimpleNamespace
 import pytest
 import pyvisa
 
+from electronicload_tool_core import model_profiles
 from electronicload_tool_core.discovery import discover_resources
 from electronicload_tool_core.errors import LoadError
+from electronicload_tool_core.identity import MODEL_ID
 
 USB_GOOD = "USB0::0xFFFF::0x0001::KNOWN::INSTR"
 USB_OTHER = "USB0::0xFFFF::0x0002::OTHER::INSTR"
@@ -56,7 +58,8 @@ def probe(monkeypatch, manager):
     issues = {}
 
     @contextmanager
-    def open_session(resource):
+    def open_session(resource, *, query_delay_s):
+        assert query_delay_s == 0.020
         calls.append(("open", resource))
         if resource in issues:
             raise issues[resource]
@@ -95,7 +98,8 @@ def test_empty_discovery(manager, probe):
     assert probe.calls == []
 
 
-def test_live_only_selects_usb_and_any_valid_idn(manager, probe):
+def test_live_only_selects_usb_and_any_valid_idn(manager, probe, monkeypatch):
+    monkeypatch.setitem(model_profiles.MODEL_USB_QUERY_DELAYS_S, MODEL_ID, 0.100)
     result = discover_resources(live_only=True)
     assert result["count"] == 2
     assert result["resources"][0]["model_id"] == "itech-it8812c"
@@ -118,7 +122,7 @@ def test_probe_failures_do_not_block_other_resources(manager, probe):
 
 def test_closed_session_must_not_be_presented_as_live(manager, probe, monkeypatch):
     @contextmanager
-    def unsafe_session(resource):
+    def unsafe_session(resource, *, query_delay_s):
         yield SimpleNamespace(query=lambda _: "ITECH Ltd,IT8812C,S,1"), None
         raise LoadError("cleanup_failed", "synthetic", 3)
 

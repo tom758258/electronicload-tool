@@ -360,7 +360,7 @@ def execute(command: str, *, mode: str = "live", resource=None, backend: str = "
         result = _simulate(command, settings, args.get("events", False),
                            simulator if simulator is not None else ControlSimulator(), stop)
         return {**result, "state_source": "simulate"}
-    with open_request_session(resource, asrl, open_session) as (session, runtime):
+    with open_request_session(resource, asrl, open_session, model_id=model_id) as (session, runtime):
         parse_identity(c._query(session, "*IDN?"))
         if command == "protection-status":
             # Finish the read-only trial checks before consuming an event.

@@ -248,6 +248,7 @@ jobs:
               - 'src/electronicload_tool_core/discovery.py'
               - 'src/electronicload_tool_core/errors.py'
               - 'src/electronicload_tool_core/identity.py'
+              - 'src/electronicload_tool_core/model_profiles.py'
               - 'src/electronicload_tool_core/protection.py'
               - 'src/electronicload_tool_core/readback.py'
               - 'src/electronicload_tool_core/readonly.py'

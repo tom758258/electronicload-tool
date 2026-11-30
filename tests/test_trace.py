@@ -387,7 +387,7 @@ def test_trace_hardware_validation_cli_only_uses_native_capture(
     opened = []
 
     @contextmanager
-    def fake_open(resource):
+    def fake_open(resource, *, query_delay_s):
         opened.append(resource)
         yield session, {"library": "FAKE", "manufacturer": "FAKE"}
 
@@ -413,7 +413,7 @@ def test_trace_hardware_validation_refuses_ordinary_live_before_open(
     monkeypatch, capsys,
 ):
     @contextmanager
-    def forbidden(_resource):
+    def forbidden(_resource, *, query_delay_s):
         pytest.fail("Unapproved TRACE LIVE may not open VISA.")
         yield
 
@@ -448,7 +448,7 @@ def test_trace_hardware_validation_live_failed_session_cannot_reuse_same_object(
     opened = []
 
     @contextmanager
-    def fake_open(resource):
+    def fake_open(resource, *, query_delay_s):
         opened.append(resource)
         yield session, {"library": "FAKE", "manufacturer": "FAKE"}
 
