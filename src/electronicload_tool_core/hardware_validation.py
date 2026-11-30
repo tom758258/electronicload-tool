@@ -781,9 +781,9 @@ TRIGGER_OBSERVATION_COMMAND = "trigger-observe"
 # 60 s default trial limits. The actual sample window still uses seconds.
 TIMER_GUARD_ALLOWANCE_S = 5
 # USB LIST observation cadence is independent of VISA's write-to-read delay.
-# Eight current slots per default 2 s dwell; RUN is sampled near each slot's end.
+# Eight current slots per default 2 s dwell; reserve a nominal 50 ms RUN tail.
 LIST_OBSERVATION_CYCLE_NS = 250_000_000
-LIST_RUN_OFFSET_NS = 200_000_000
+LIST_RUN_TAIL_NS = 50_000_000
 
 
 def execute_trigger_observation(*, mode, resource, backend, model_id, expected, seconds,
@@ -988,6 +988,13 @@ def execute_trigger_observation(*, mode, resource, backend, model_id, expected, 
             reserve_ns = 300_000_000 + (int(VALIDATION_QUERY_BUDGET_S * 10**9) if is_list else 0)
             saw_list_running = False
             paced_list = is_list and asrl is None
+            if paced_list:
+                # Fit whole slots into the configured finite LIST duration so
+                # non-default widths do not shift the RUN completion phase.
+                duration_ns = int(event_seconds * 10**9)
+                slots = (duration_ns + LIST_OBSERVATION_CYCLE_NS - 1) // LIST_OBSERVATION_CYCLE_NS
+                cycle_ns = duration_ns // slots
+                cycle_start_ns = monotonic_ns()
 
             def wait_list_slot(target_ns):
                 now_ns = monotonic_ns()
@@ -998,7 +1005,10 @@ def execute_trigger_observation(*, mode, resource, backend, model_id, expected, 
                 return monotonic_ns() + reserve_ns < deadline_ns
 
             while monotonic_ns() + reserve_ns < deadline_ns and len(samples) < 10000:
-                cycle_start_ns = monotonic_ns() if paced_list else 0
+                if paced_list and monotonic_ns() >= cycle_start_ns + cycle_ns:
+                    # A missed entire slot re-anchors the schedule, never
+                    # replaying expired queries in a catch-up burst.
+                    cycle_start_ns = monotonic_ns()
                 sample()
                 list_ended = False
                 if is_list:
@@ -1007,7 +1017,7 @@ def execute_trigger_observation(*, mode, resource, backend, model_id, expected, 
                         # Slow exchanges use the remaining slot without extra wait.
                         elapsed_ns = monotonic_ns() - cycle_start_ns
                         run_due_ns = cycle_start_ns + min(
-                            LIST_RUN_OFFSET_NS, LIST_OBSERVATION_CYCLE_NS - elapsed_ns)
+                            cycle_ns - LIST_RUN_TAIL_NS, cycle_ns - elapsed_ns)
                         if not wait_list_slot(run_due_ns):
                             break
                     state = list_condition()
@@ -1029,9 +1039,10 @@ def execute_trigger_observation(*, mode, resource, backend, model_id, expected, 
                     # wait for another cycle to replace a failed waveform.
                     break
                 if paced_list:
-                    # Start-to-start pacing, not a fixed sleep after each query.
-                    # An overrun never causes a burst of catch-up queries.
-                    if not wait_list_slot(cycle_start_ns + LIST_OBSERVATION_CYCLE_NS):
+                    # Preserve the scheduled phase after ordinary sleep
+                    # overshoot; only a query overrun re-anchors the next slot.
+                    cycle_start_ns = max(cycle_start_ns + cycle_ns, monotonic_ns())
+                    if not wait_list_slot(cycle_start_ns):
                         break
                 elif not is_list:
                     sleep(min(0.05, max(0, (deadline_ns - monotonic_ns()) / 1e9)))
