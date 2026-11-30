@@ -14,7 +14,8 @@ const specs = {
     inputs: [["phase-resistance", "resistance", "resistance_ohm", "decimal", ""], ["phase-cr-range", "range", "range", "enum", "auto"], ["phase-vdrop", "vdrop", "vdrop_v", "decimal", ""]] },
   "current-slow-rise": { read: "current-slow-rise-status", fields: ["enabled"],
     actions: [["phase-slow-enable", "current-slow-rise-enable"], ["phase-slow-disable", "current-slow-rise-disable"]] },
-  "input-timer": { read: "input-timer-status", apply: "set-input-timer", fields: ["seconds", "enabled", "input_state"],
+  // Input State is shared by Basic/Input/Live Data, not a second Timer snapshot.
+  "input-timer": { read: "input-timer-status", apply: "set-input-timer", fields: ["seconds", "enabled"],
     inputs: [["phase-seconds", "seconds", "seconds", "integer", ""]],
     actions: [["phase-timer-enable", "input-timer-enable"], ["phase-timer-disable", "input-timer-disable"]] },
   "min-max": { read: "measure-min-max", metric: "phase-min-max-metric",

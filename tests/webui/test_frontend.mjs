@@ -980,6 +980,72 @@ async function verify(tempDir) {
   assert.ok(el("fixed-current-fields").children.some(node => node.textContent === "CC"));
   assert.ok(el("fixed-current-fields").children.some(node => node.textContent === "0.1 A"));
   assert.equal(el("use-readback").disabled, false);
+
+  // LIVE Timer replies also carry Input State. Keep the original job evidence
+  // but display Input only through the shared current state, never a second
+  // independently cached Timer value.
+  context = { ...context, mode: "live", resource: "ASRL999::INSTR",
+    context_generation: context.context_generation + 1 };
+  const timerRead = { ...oldFixed, context: { ...context }, job_id: "timer-read",
+    command: "input-timer-status", result: { seconds: 5, enabled: true, input_state: "OFF" } };
+  const timerOn = { ...timerRead, job_id: "timer-input-on", command: "input-on",
+    finished_at: newerTime, result: { input_state: "ON" } };
+  const assertTimer = () => {
+    assert.deepEqual(currentFields(), ["5", "Enabled"]);
+    assert.equal(el("phase-stale").hidden, true);
+  };
+  boundedHistory = [timerRead];
+  await el("refresh").events.click();
+  select(1, 5);
+  assertTimer();
+  assertInput("OFF", timerRead.finished_at);
+  el("phase-seconds").value = "9";
+  const beforeTimerRecovery = submitted.length;
+  boundedHistory = [timerOn, timerRead];
+  await el("refresh").events.click();
+  assertTimer();
+  assertInput("ON", timerOn.finished_at);
+  assert.equal(el("phase-seconds").value, "9");
+
+  // Recover the same history newest-first in a fresh context.
+  context = { ...context, context_generation: context.context_generation + 1 };
+  boundedHistory = boundedHistory.map(entry => ({ ...entry, context: { ...context } }));
+  await el("refresh").events.click();
+  assertTimer();
+  assertInput("ON", timerOn.finished_at);
+
+  // Deliver an actual frontend stream frame with a newer OFF observation
+  // while the Timer workspace is selected. Do not start a software countdown.
+  await el("monitor-start").events.click();
+  await until(() => !!streamRead);
+  const expiry = { ...sample, timestamp: "2026-01-05T00:00:02Z", input_state: "OFF" };
+  monitor = { ...monitor, revision: 2, last_success: expiry.timestamp, samples: [expiry] };
+  release = streamRead; streamRead = null;
+  release({ done: false, value: new TextEncoder().encode("data: " + JSON.stringify(monitor) + "\n\n") });
+  await until(() => el("basic-input-value").textContent === "OFF" && !!streamRead);
+  assertTimer();
+  assertInput("OFF", expiry.timestamp);
+  await el("monitor-stop").events.click();
+
+  const failedOff = { ...timerOn, context: { ...context }, job_id: "timer-input-off-failed",
+    command: "input-off", status: "failed", finished_at: "2026-01-05T00:00:03Z",
+    result: null, error: { code: "input_off_not_confirmed", details: { input_state: "UNKNOWN" } } };
+  boundedHistory = [failedOff, ...boundedHistory];
+  await el("refresh").events.click();
+  assertTimer();
+  assertInput("UNKNOWN", expiry.timestamp);
+  assert.equal(submitted.length, beforeTimerRecovery);
+  // Raw snapshot remains available via the ordinary Job Detail/Copy JSON path.
+  await el("history-rows").children.at(-1).children.at(-1).children[0].events.click();
+  await el("copy").events.click();
+  assert.equal(JSON.parse(copied).result.input_state, "OFF");
+  assert.equal(JSON.parse(copied).result.seconds, 5);
+  el("mode").value = "dry-run";
+  await el("mode").events.change();
+  assert.deepEqual(currentFields(), ["—", "Unknown"]);
+  assertInput("UNKNOWN", null);
+  assert.equal(el("phase-use-readback").disabled, true);
+  assert.equal(submitted.length, beforeTimerRecovery);
 }
 
 mkdirSync(".tmp_tests", { recursive: true });
