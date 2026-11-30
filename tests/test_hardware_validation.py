@@ -385,6 +385,9 @@ def test_validation_cr_led_exit_stops_on_unconfirmed_off(monkeypatch, failure, c
         def corrupt_readback(device, command):
             if command == 'RES:LED:STAT 0':
                 del device.values['RES:LED:STAT']
+                # The base Fake has an OFF default; explicitly fail the readback
+                # rather than accidentally falling through to that default.
+                device.response_errors['RES:LED:STAT?'] = TimeoutError('PRIVATE-RESOURCE')
 
         fake.after_write = corrupt_readback
     else:

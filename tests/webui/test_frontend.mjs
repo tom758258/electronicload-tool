@@ -70,7 +70,10 @@ async function verify(tempDir) {
         { id: "input-control", label: "Input Control", label_zh: "輸入控制",
           command: "input-state", commands: ["input-state", "input-on", "input-off"], modes: ["live", "simulate", "dry-run"], implemented: true }] }, { id: "input-fixed", label: "Input / Fixed",
           label_zh: "輸入 / 固定", workspaces: [{ id: "fixed-mode", label: "Fixed Mode", label_zh: "固定模式",
-          command: "fixed-status", commands: ["fixed-status", "set-cc", "set-cv", "set-cr", "set-cw"], modes: ["live", "simulate", "dry-run"], implemented: true }] }]);
+          command: "fixed-status", commands: ["fixed-status", "fixed-slew-status", "set-cc", "set-cv", "set-cr", "set-cw"], modes: ["live", "simulate", "dry-run"], implemented: true }] },
+        { id: "system", label: "System", label_zh: "系統", workspaces: [
+          { id: "system-information", label: "System Information", label_zh: "系統資訊",
+            command: "identify", modes: ["live", "simulate", "dry-run"], implemented: true }] }]);
     if (path === "/api/context" && options.method === "POST") {
       mutations++;
       const request = JSON.parse(options.body);
@@ -299,10 +302,16 @@ async function verify(tempDir) {
   assert.equal(JSON.parse(el("raw-result").textContent).context.context_generation, 1);
   el("mode").value = "live";
   await el("mode").events.change();
-  el("resource").value = "fictional-resource";
-  await el("resource").events.change();
-  assert.equal(context.resource, "fictional-resource");
   assert.equal(el("read").disabled, true);
+  assert.equal(el("identify").disabled, true);
+  assert.equal(el("scan-device").disabled, false);
+  const resource = "USB0::0xFFFF::0x0001::SYNTHETIC::INSTR";
+  el("resource").value = resource;
+  await el("resource").events.change();
+  assert.equal(context.resource, resource);
+  assert.equal(el("read").disabled, false);
+  assert.equal(el("identify").disabled, false);
+  assert.equal(submissions, 0); // Selecting a resource never starts a LIVE job.
   // A missing detail clears selection; reselecting a retained job still works.
   missingDetail = true;
   await el("history-rows").children[0].children.at(-1).children[0].events.click();
