@@ -32,8 +32,9 @@ export function uncertainDynamicMutation(job) {
 export function dynamicModeEvidence(job) {
   if (job.status !== "completed") return false;
   return dynamicModeMutations.has(job.command) ||
-    (job.command === "transient-status" && job.result?.enabled === true) ||
-    (job.command === "list-status" && job.result?.selected === true) ||
+    (["transient-status", "transient-trigger"].includes(job.command) && job.result?.enabled === true) ||
+    (["list-status", "list-save"].includes(job.command) && job.result?.selected === true) ||
+    (job.command === "list-trigger" && (job.result?.selected === true || job.result?.function_mode === "LIST")) ||
     (job.command === "input-on" && (job.result?.enabled === true ||
       ["LIST", "TRAN"].includes(job.result?.function_mode)));
 }

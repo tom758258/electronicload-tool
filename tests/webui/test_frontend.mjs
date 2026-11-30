@@ -1151,6 +1151,8 @@ async function verifyDynamic(tempDir) {
   const { createDynamicControls, createDynamicEvidence, recordDynamicEvidence, softwareSourceAvailable } =
     await import(pathToFileURL(join(tempDir, "dynamic.js")).href);
   const { createControlState } = await import(pathToFileURL(join(tempDir, "state.js")).href);
+  const { createBasicControls } = await import(pathToFileURL(join(tempDir, "basic.js")).href);
+  const { createPhase3Controls } = await import(pathToFileURL(join(tempDir, "phase3.js")).href);
 
   for (const fn of ["CC", "CV", "CR", "CW"]) {
     for (const mode of ["continuous", "pulse", "toggle"]) {
@@ -1253,6 +1255,77 @@ async function verifyDynamic(tempDir) {
     createElementNS: () => new Element(),
     querySelector: () => ({ content: "test-session" }), querySelectorAll: () => [],
   };
+  // Newer positive mode evidence must invalidate older Fixed/CR-LED current
+  // evidence, regardless of live/simulated result shape or history order.
+  for (const mode of ["live", "simulate"]) {
+    const oldFixed = event("fixed-status", "000010", {
+      active_mode: "fixed", function: "CR", resistance_ohm: 1, range: "low", input_state: "OFF",
+    });
+    const newFixed = { ...oldFixed, finished_at: "2026-01-02T00:00:00.000014Z" };
+    const listTrigger = event("list-trigger", "000011", {
+      function_mode: "LIST", configuration: listRead.result.configuration, input_state: "ON",
+      ...(mode === "simulate" ? { selected: true } : { waveform_completion_known: false }),
+    });
+    const transientTrigger = event("transient-trigger", "000011", {
+      ...setup.result, enabled: true, input_state: "ON",
+      ...(mode === "live" ? { function_mode: "FIX", waveform_completion_known: false } : {}),
+    });
+    const transientRead = { ...transientTrigger, command: "transient-status" };
+    const inactiveSave = event("list-save", "000011", {
+      selected: false, function_mode: "FIX", slot: 2, configuration: listRead.result.configuration,
+    });
+    const cases = [listTrigger, { ...slotSave, finished_at: listTrigger.finished_at },
+      transientTrigger, { ...listRead, finished_at: listTrigger.finished_at },
+      { ...transientTrigger, command: "transient-enable" }, transientRead];
+    if (mode === "simulate") cases.push(inactiveSave);
+    for (const positive of cases) {
+      for (const reverse of [false, true]) {
+        for (const recover of [false, true]) {
+          const shared = { context: { ...ctx, mode }, controls: createControlState(gen) };
+          const options = { state: shared, el, t: key => key, submit: () => assert.fail("Evidence must not submit a job"),
+            available: () => true, notify: () => {} };
+          const basic = createBasicControls(options), phase3 = createPhase3Controls(options);
+          basic.contextChanged(); phase3.contextChanged();
+          const dynamic = createDynamicEvidence();
+          const history = [oldFixed, positive, ...(recover ? [newFixed] : [])];
+          if (reverse) history.reverse();
+          for (const entry of history) {
+            const job = { ...entry, context: shared.context };
+            basic.recordJob(job); phase3.recordJob(job); recordDynamicEvidence(dynamic, job);
+          }
+          phase3.sync({ id: "cr-led-setup" });
+          const fields = el("phase-current-fields").children.map(node => node.textContent);
+          const fixedExpected = recover || positive === inactiveSave;
+          assert.equal(shared.controls.fixed.value?.function ?? null, fixedExpected ? "CR" : null);
+          assert.equal(fields[fields.indexOf("fixed_cr") + 1], fixedExpected ? "on" : "off");
+          assert.equal(shared.controls.readback.value.function, "CR");
+          if (recover) {
+            assert.equal(dynamic.active.value, "fixed");
+            assert.equal(dynamic.list.current.value.selected, false);
+            assert.equal(dynamic.transient.current.value.enabled, false);
+          }
+        }
+      }
+    }
+    // A newer enabled Transient read or trigger supersedes selected LIST,
+    // while a disabled status alone cannot prove a Fixed selection.
+    for (const positive of [transientRead, transientTrigger]) {
+      for (const reverse of [false, true]) {
+        const history = [listRead, positive];
+        if (reverse) history.reverse();
+        const dynamic = createDynamicEvidence();
+        history.forEach(job => recordDynamicEvidence(dynamic, { ...job, context: { ...ctx, mode } }));
+        assert.equal(dynamic.active.value, "transient");
+        assert.equal(dynamic.list.current.value.selected, false);
+        assert.equal(dynamic.transient.current.value.enabled, true);
+        assert.equal(dynamic.list.readback.value.selected, true);
+        recordDynamicEvidence(dynamic, { ...transientRead, result: { ...transientRead.result, enabled: false },
+          context: { ...ctx, mode }, finished_at: "2026-01-02T00:00:00.000013Z" });
+        assert.equal(dynamic.active.value, null);
+      }
+    }
+  }
+
   const state = { context: { ...ctx, mode: "simulate" }, controls: createControlState(gen), updatingContext: false };
   const submitted = [], validations = [], notices = [];
   let release, defer = false, busy = false, navigations = 0;
@@ -1269,7 +1342,7 @@ async function verifyDynamic(tempDir) {
   };
   const editor = createDynamicControls({ state, el, t: key => key,
     submit: (command, parameters = {}, numeric = []) => { submitted.push({ command, parameters, numeric }); },
-    available: command => !!command && !busy, notify: (...args) => notices.push(args),
+    available: command => !!command && !busy && !state.updatingContext, notify: (...args) => notices.push(args),
     goTrigger: () => { navigations++; editor.sync({ id: "trigger-setup" }); } });
   const select = id => editor.sync({ id });
   const change = (id, value, type = "input") => { el(id).value = value; el(id).events[type](); };
@@ -1298,6 +1371,15 @@ async function verifyDynamic(tempDir) {
   el("dyn-transient-goto").events.click();
   assert.equal(navigations, 1);
   assert.equal(el("dyn-trigger-interval_s-field").hidden, true);
+  const beforeHold = submitted.length;
+  assert.equal(el("dyn-trigger-source").value, "HOLD");
+  await waitValidation();
+  assert.equal(el("dynamic-apply").disabled, false);
+  assert.equal(submitted.length, beforeHold);
+  assert.deepEqual(validations.at(-1).parameters, { source: "HOLD" });
+  el("dynamic-apply").events.click();
+  assert.deepEqual(submitted.at(-1).parameters, { source: "HOLD" });
+  assert.equal(submitted.at(-1).command, "trigger-configure");
   change("dyn-trigger-source", "TIMER", "change");
   change("dyn-trigger-interval_s", "0.125");
   await waitValidation();
@@ -1361,8 +1443,35 @@ async function verifyDynamic(tempDir) {
   assert.equal(el("dynamic-apply").disabled, true);
   busy = false;
 
+  // A failed context update keeps the original generation. Pure validation
+  // must settle, whether the timer or the response occurs during the update.
+  for (const id of ["trigger-setup", "list-editor", "transient-setup"]) {
+    select(id);
+    const field = { "trigger-setup": "dyn-trigger-source", "list-editor": "dyn-list-repeat_count",
+      "transient-setup": "dyn-transient-level_a" }[id];
+    const values = id === "trigger-setup" ? ["HOLD", "BUS"] : ["3", "4"];
+    for (const [index, value] of values.entries()) {
+      release = null; defer = true;
+      const before = submitted.length;
+      change(field, value, id === "trigger-setup" ? "change" : "input");
+      if (index === 1) { // The debounce timer also fires while switching.
+        state.updatingContext = true; select(id);
+      }
+      await new Promise(resolve => setTimeout(resolve, 180));
+      await until(() => !!release);
+      state.updatingContext = true; select(id);
+      release(); await tick();
+      assert.equal(el("dynamic-apply").disabled, true);
+      assert.equal(submitted.length, before);
+      state.updatingContext = false;
+      editor.contextChanged(); select(id);
+      assert.equal(el("dyn-validation").textContent, "dynValid");
+      assert.equal(el("dynamic-apply").disabled, false);
+    }
+  }
+  select("list-editor");
   // Late validation cannot turn a different context's blank draft into a plan.
-  defer = true;
+  release = null; defer = true;
   change("dyn-list-repeat_count", "2");
   await new Promise(resolve => setTimeout(resolve, 180));
   await until(() => !!release);
@@ -1376,9 +1485,15 @@ async function verifyDynamic(tempDir) {
   editor.recordJob({ ...listRead, context: ctx });
   select("list-editor");
   assert.equal(el("dyn-use-readback").disabled, true);
-  const beforeNavigation = validations.length;
-  select("trigger-setup"); select("list-editor");
+  select("trigger-setup");
+  await waitValidation(); // Validate the new generation's complete HOLD draft.
+  assert.deepEqual(validations.at(-1).parameters, { source: "HOLD" });
+  assert.equal(validations.at(-1).context_generation, gen + 1);
+  const beforeNavigation = validations.length, beforeJobs = submitted.length;
+  select("list-editor"); select("trigger-setup"); select("list-editor");
+  await new Promise(resolve => setTimeout(resolve, 180));
   assert.equal(validations.length, beforeNavigation);
+  assert.equal(submitted.length, beforeJobs);
 }
 
 mkdirSync(".tmp_tests", { recursive: true });

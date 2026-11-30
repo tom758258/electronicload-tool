@@ -82,12 +82,12 @@ export function recordDynamicEvidence(evidence, job) {
       if (mode === "live") invalidate("trigger"); // Native setup may establish HOLD.
       setCurrent("list", { selected: false }, time);
       activeEvidence(evidence, "fixed", time); // Setup has confirmed disabled Transient.
-    } else if (command === "transient-enable") {
+    } else if (command === "transient-enable" ||
+        (["transient-status", "transient-trigger"].includes(command) && result.enabled === true)) {
       activeEvidence(evidence, "transient", time);
       setCurrent("list", { selected: false }, time);
     } else if (command === "transient-status") {
-      // This status reads enable/settings, not a complete mode selection.
-      // A fresh Configuration Readback can establish the active mode.
+      // Disabled Transient does not establish the selected Fixed/LIST mode.
       activeEvidence(evidence, null, time);
     } else if (command === "transient-disable") {
       // LIVE disable does not read the selection or all settings.
@@ -142,7 +142,6 @@ export function recordDynamicEvidence(evidence, job) {
         setCurrent("transient", { enabled: false }, time);
       }
     }
-    if (command === "transient-trigger" && result.enabled === true) activeEvidence(evidence, "transient", time);
   } else if (!ok) {
     if (command === "fixed-status" && result?.active_mode === "fixed") {
       activeEvidence(evidence, "fixed", time);
@@ -181,8 +180,8 @@ export function createDynamicControls({ state, el, t, submit, available, notify,
   let lastRows = null, lastRowsLocale = null, fileReadId = 0;
   const text = (id, value) => { el(id).textContent = String(value); };
   const context = () => state.context && state.context.context_generation === generation ? state.context : null;
-  const fresh = (id, revision, gen) => context()?.context_generation === gen && validation[id] === revision &&
-    !state.updatingContext;
+  const sameDraft = (id, revision, gen) => context()?.context_generation === gen && validation[id] === revision;
+  const fresh = (id, revision, gen) => sameDraft(id, revision, gen) && !state.updatingContext;
   function reset() {
     if (timers) for (const timer of Object.values(timers)) clearTimeout(timer);
     drafts = { transient: initialTransient(), list: initialList(), trigger: { source: "HOLD", interval_s: "" } };
@@ -217,13 +216,16 @@ export function createDynamicControls({ state, el, t, submit, available, notify,
     refresh();
     if (!context()) return;
     timers[id] = setTimeout(async () => {
-      if (!fresh(id, revision, gen)) return;
+      // Pure validation may settle while a context update is pending. Apply
+      // remains gated by admission; a confirmed new generation resets drafts.
+      // If the update fails, the same draft can still use its validation.
+      if (!sameDraft(id, revision, gen)) return;
       try {
         await validateRequest(req, gen);
-        if (!fresh(id, revision, gen)) return;
+        if (!sameDraft(id, revision, gen)) return;
         Object.assign(revision, { status: "valid", req });
       } catch (error) {
-        if (!fresh(id, revision, gen)) return;
+        if (!sameDraft(id, revision, gen)) return;
         Object.assign(revision, { status: "invalid", message: error.message });
       }
       refresh();
@@ -399,7 +401,10 @@ export function createDynamicControls({ state, el, t, submit, available, notify,
     el("dynamic-editor").hidden = !selected;
     el("dynamic-apply").hidden = !selected;
     for (const id of Object.values(ids)) el("dyn-" + id + "-panel").hidden = id !== selected;
-    if (selected) refresh();
+    // HOLD is already a complete initial draft. Validate once per context,
+    // without a foreground Job or instrument read/write on navigation.
+    if (selected === "trigger" && context() && !state.updatingContext && !validation.trigger.status) edited("trigger");
+    else if (selected) refresh();
   }
   function recordJob(job) {
     if (!context() || generation !== job.context.context_generation) return;
