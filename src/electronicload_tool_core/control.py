@@ -14,7 +14,7 @@ from time import monotonic, sleep
 from .errors import LoadError, communication_error
 from .identity import MODEL_ID, parse_identity
 from .visa import (open_request_session, open_session, require_trusted_session,
-                   validate_request_connection)
+                   product_serial_options, validate_request_connection)
 from .simulator import ControlSimulator, list_settings, transient_settings
 from .trigger import TRIGGER_COMMANDS, software_trigger, validate_setup as validate_trigger_setup
 
@@ -1219,6 +1219,8 @@ def execute(command: str, *, mode: str = "live", resource: str | None = None,
         raise LoadError("argument_error", "Unknown control command or mode.")
     if model_id != MODEL_ID:
         raise LoadError("unsupported_model", "The requested profile is not registered.")
+    if hardware_validation is None and asrl is None and command in PRODUCT_LIVE_COMMANDS:
+        asrl = product_serial_options(resource, mode)
     validate_request_connection(resource, backend, mode=mode, asrl=asrl,
                                 allowed=hardware_validation is not None or command in PRODUCT_LIVE_COMMANDS)
     if asrl is not None and mode == "live" and command == "input-on" and not confirmed:

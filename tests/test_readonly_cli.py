@@ -111,7 +111,7 @@ def test_native_measurement_cli_selection(capsys, command, metric, fields, mode)
         assert all(isinstance(value, float) for value in payload["result"].values())
     else:
         assert len(payload["result"]["queries"]) == len(fields) + 1
-        assert payload["result"]["live_access"] == "blocked"
+        assert payload["result"]["live_access"] == "product"
 
 
 @pytest.mark.parametrize("command", ["measure-min-max", "measure-discharge"])
@@ -122,7 +122,7 @@ def test_native_measurement_cli_invalid_metric(fake_visa, capsys, command, args)
     assert fake_visa.calls == []
 
 
-@pytest.mark.parametrize("command", ["measure-min-max", "measure-discharge", "set-average", "average-status"])
+@pytest.mark.parametrize("command", ["set-average", "average-status"])
 @pytest.mark.parametrize("override", [[], ["--validation-allow-pending-live-support"]])
 def test_measurement_cli_live_blocked_before_visa(fake_visa, capsys, command, override):
     args = ["--count", "8"] if command == "set-average" else []
@@ -220,15 +220,14 @@ def test_asrl_cli_preview_is_validation_only_and_keeps_omitted_options(capsys):
 
 
 @pytest.mark.parametrize("args,code", [
-    (["identify", "--resource", "ASRL999::INSTR"], "invalid_resource"),
-    (["error", "--resource", "ASRL999::INSTR"], "invalid_resource"),
+    (["identify", "--resource", "ASRL999::RAW"], "invalid_resource"),
     (["error", "--resource", "ASRL999::INSTR", "--validation-connection", "asrl"],
      "unsupported_live_scope"),
     (["identify", "--resource", "ASRL999::RAW", "--hardware-validation", "asrl-readonly"], "invalid_resource"),
     (["measure", "--resource", "TCPIP0::example.invalid::INSTR", "--hardware-validation", "asrl-readonly"],
      "invalid_resource"),
     (["measure", "--resource", RESOURCE, "--serial-baud-rate", "19200"], "argument_error"),
-    (["input-on", "--resource", "ASRL999::INSTR", "--confirm"], "invalid_resource"),
+    (["input-on", "--resource", "ASRL999::INSTR"], "confirmation_required"),
     (["input-on", "--resource", "ASRL999::INSTR", "--hardware-validation", "asrl-readonly", "--confirm"],
      "argument_error"),
 ])
@@ -239,10 +238,14 @@ def test_asrl_cli_refusals_before_visa(capsys, args, code):
     assert captured.err == ""
 
 
-def test_asrl_worker_live_resource_is_refused_before_startup(capsys):
-    assert main(["worker", "--mode", "live", "--resource", "ASRL999::INSTR", "--allow-input-on"]) == 2
-    captured = capsys.readouterr()
-    assert captured.out == "" and "invalid_resource" in captured.err
+def test_asrl_worker_resource_is_forwarded_to_worker(monkeypatch):
+    from electronicload_tool_cli import cli
+
+    calls = []
+    monkeypatch.setattr(cli, "run_worker", lambda **kwargs: calls.append(kwargs) or 0)
+    assert main(["worker", "--mode", "live", "--resource", "ASRL999::INSTR", "--allow-input-on"]) == 0
+    assert calls == [{"mode": "live", "resource": "ASRL999::INSTR", "backend": "system",
+                      "allow_input_on": True, "port": 0}]
 
 
 def test_runtime_error_json(fake_visa, capsys):

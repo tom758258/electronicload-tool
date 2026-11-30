@@ -31,7 +31,8 @@ from electronicload_tool_core.trace import (CONFIG_FIELDS, CSV_FIELDS, TRACE_COM
                                            execute as trace_execute,
                                            validate_configuration, validate_csv)
 from electronicload_tool_core.trigger import validate_setup as validate_trigger_setup
-from electronicload_tool_core.visa import TraceSessionLost, mark_session_untrusted, validate_connection
+from electronicload_tool_core.visa import (TraceSessionLost, mark_session_untrusted, product_serial_options,
+                                           validate_connection)
 from electronicload_tool_core.workflows import (CC_COMMANDS, COMMANDS as WORKFLOW_COMMANDS,
                                                 execute as workflow_execute,
                                                 validate_arguments as validate_workflow_arguments)
@@ -538,7 +539,8 @@ def run_worker(*, mode="simulate", resource=None, backend="system",
                allow_input_on=False, port=0):
     if mode not in {"simulate", "live"}:
         raise LoadError("invalid_mode", "Worker requires live or simulate mode.")
-    validate_connection(resource, backend, required=mode == "live")
+    validate_connection(resource, backend, required=mode == "live",
+                        asrl=product_serial_options(resource, mode) is not None)
     runtime = Runtime(mode=mode, resource=resource, backend=backend,
                       allow_input_on=allow_input_on, port=port)
     try:

@@ -34,7 +34,7 @@ from electronicload_tool_core.control import (CONTROL_COMMANDS, execute as contr
 from electronicload_tool_core.trace import (CONFIG_FIELDS, CSV_FIELDS, SAMPLE_FIELDS,
                                            TRACE_COMMANDS, execute as trace_execute)
 from electronicload_tool_core.trigger import TRIGGER_SOURCES
-from electronicload_tool_core.visa import SERIAL_CHOICES, SerialOptions
+from electronicload_tool_core.visa import SERIAL_CHOICES, SerialOptions, product_serial_options
 from electronicload_tool_core.workflows import (ARGUMENTS as WORKFLOW_ARGUMENTS,
                                                 COMMANDS as WORKFLOW_COMMANDS, CONTRIBUTOR_SCOPE,
                                                 MAX_INTERVAL, MAX_SAMPLES,
@@ -144,7 +144,7 @@ def main(argv: list[str] | None = None, *, timer_on_write_started: Callable[[int
         modes = sub.add_mutually_exclusive_group()
         modes.add_argument("--dry-run", action="store_true")
         modes.add_argument("--simulate", action="store_true")
-        sub.add_argument("--resource", help="Explicit USB INSTR, or ASRL INSTR for contributor validation.")
+        sub.add_argument("--resource", help="Explicit USB INSTR or ASRL INSTR (RS-232).")
         sub.add_argument("--backend", default="system")
         sub.add_argument("--model", default=MODEL_ID)
         sub.add_argument("--json", action="store_true")
@@ -507,6 +507,8 @@ def main(argv: list[str] | None = None, *, timer_on_write_started: Callable[[int
                            command, mode, json_output)
     if asrl is not None:
         result = {**result, "transport": "asrl", "validation_only": True}
+    elif scope is None and product_serial_options(getattr(args, "resource", None), mode) is not None:
+        result = {**result, "transport": "asrl"}
     if args.json:
         payload = {"ok": True, "command": args.command, "mode": mode, "result": result}
         if args.command != "list-resources":
