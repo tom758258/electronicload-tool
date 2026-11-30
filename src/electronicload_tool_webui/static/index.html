@@ -73,7 +73,7 @@
       <nav id="categories" aria-label="Categories"></nav>
       <nav id="workspaces" aria-label="Workspaces"></nav>
       <section class="workspace">
-        <div class="workspace-head"><div><h2 id="workspace-title">System Information</h2><p id="workspace-reason" class="muted"></p></div><div class="actions"><button id="read" class="secondary" disabled data-i18n="read">Read</button><button id="workspace-apply" class="primary" hidden disabled data-i18n="apply">Apply</button></div></div>
+        <div class="workspace-head"><div><h2 id="workspace-title">System Information</h2><p id="workspace-reason" class="muted"></p></div><div class="actions"><button id="read" class="secondary" disabled data-i18n="read">Read</button><button id="workspace-apply" class="primary" hidden disabled data-i18n="apply">Apply</button><button id="phase-apply" class="primary" hidden disabled data-i18n="apply">Apply</button><button id="phase-error-all" class="secondary" hidden disabled data-i18n="readAll">Read All</button></div></div>
         <div id="fixed-editor" class="workspace-editor" hidden>
           <div class="editor-fields">
         <label><span data-i18n="functionLabel">Function</span><select id="workspace-function"><option>CC</option><option>CV</option><option>CR</option><option>CW</option></select></label>
@@ -91,6 +91,27 @@
       <p class="error" data-i18n="inputWarning">Input ON enables the load. Verify the source, DUT and settings before proceeding.</p>
       <div class="actions"><button id="workspace-on" class="primary" disabled data-i18n="inputOn">Input ON</button><button id="workspace-off" class="danger" disabled data-i18n="inputOff">Input OFF</button></div></div>
         <div id="measurement-editor" class="workspace-editor" hidden><div class="metrics"><div class="metric"><span data-i18n="voltage">Voltage</span><strong id="measure-voltage">— V</strong></div><div class="metric"><span data-i18n="current">Current</span><strong id="measure-current">— A</strong></div><div class="metric"><span data-i18n="power">Power</span><strong id="measure-power">— W</strong></div></div><p id="measure-time" class="muted"></p></div>
+
+        <div id="phase-editor" class="workspace-editor" hidden>
+          <div id="phase-system-information" hidden></div>
+          <div id="phase-configuration-readback" hidden></div>
+          <div id="phase-scpi-error-queue" hidden><p class="error" data-i18n="queueWarning">Reading consumes entries in the error queue.</p><p id="phase-queue-state" class="muted"></p><div class="table-scroll"><table><thead><tr><th data-i18n="error_code">Error Code</th><th data-i18n="message">Message</th></tr></thead><tbody id="phase-queue-rows"></tbody></table></div></div>
+          <div id="phase-von-setup" hidden><div class="editor-fields"><label><span data-i18n="threshold_v">Threshold (V)</span><input id="phase-voltage" inputmode="decimal" autocomplete="off"></label><label><span data-i18n="latch">Latch</span><select id="phase-latch"><option value="on" data-i18n="on">ON</option><option value="off" data-i18n="off">OFF</option></select></label></div><p id="phase-von-hint" class="muted"></p></div>
+          <div id="phase-short-control" hidden><p id="phase-short-hint" class="error"></p><div class="actions"><button id="phase-short-on" class="danger" disabled data-i18n="shortOn">Short ON</button><button id="phase-short-off" class="secondary" disabled data-i18n="shortOff">Short OFF</button></div></div>
+          <div id="phase-cr-led-setup" hidden><div class="editor-fields"><label><span data-i18n="resistance_ohm">Resistance (Ω)</span><input id="phase-resistance" inputmode="decimal" autocomplete="off"></label><label><span data-i18n="range">Range</span><select id="phase-cr-range"><option value="auto" data-i18n="auto">Auto</option><option value="low" data-i18n="low">Low</option><option value="high" data-i18n="high">High</option></select></label><label><span data-i18n="vdrop_v">Vdrop (V)</span><input id="phase-vdrop" inputmode="decimal" autocomplete="off"></label></div><p class="muted" data-i18n="crLedHint">Input must be OFF. Vdrop is checked by Core.</p></div>
+          <div id="phase-current-slow-rise" hidden><p class="muted" data-i18n="slowRiseHint">Enable requires Fixed CC and Input OFF. Disable requires Input OFF.</p><div class="actions"><button id="phase-slow-enable" class="primary" disabled data-i18n="enable">Enable</button><button id="phase-slow-disable" class="secondary" disabled data-i18n="disable">Disable</button></div></div>
+          <div id="phase-input-timer" hidden><div class="editor-fields"><label><span data-i18n="timerDuration">Duration (s)</span><input id="phase-seconds" inputmode="numeric" autocomplete="off"></label></div><p id="phase-timer-hint" class="muted"></p><div class="actions"><button id="phase-timer-enable" class="primary" disabled data-i18n="enable">Enable</button><button id="phase-timer-disable" class="secondary" disabled data-i18n="disable">Disable</button></div></div>
+          <div id="phase-min-max" hidden><div class="editor-fields"><label><span data-i18n="quantity">Metric</span><select id="phase-min-max-metric"><option value="" data-i18n="all">All</option><option value="voltage-min" data-i18n="voltage_min_v">Voltage Min (V)</option><option value="voltage-max" data-i18n="voltage_max_v">Voltage Max (V)</option><option value="current-min" data-i18n="current_min_a">Current Min (A)</option><option value="current-max" data-i18n="current_max_a">Current Max (A)</option></select></label></div></div>
+          <div id="phase-discharge-measurement" hidden><div class="editor-fields"><label><span data-i18n="quantity">Metric</span><select id="phase-discharge-metric"><option value="" data-i18n="all">All</option><option value="capacity" data-i18n="capacity_ah">Capacity (Ah)</option><option value="time" data-i18n="discharge_time_s">Discharge Time (s)</option></select></label></div></div>
+          <div id="phase-average-setup" hidden><div class="editor-fields"><label><span data-i18n="average_count">Average Count</span><input id="phase-count" inputmode="numeric" autocomplete="off"></label></div><p class="muted" data-i18n="averageHint">Instrument-native Average, not PC statistics. Input must be OFF to apply.</p></div>
+          <div id="phase-current-panel" class="control-panel">
+            <div class="actions"><h3 id="phase-current-heading" data-i18n="currentState">Current State</h3><button id="phase-use-readback" class="secondary" disabled data-i18n="useReadback">Use Readback</button></div>
+            <p class="muted" id="phase-current-time"></p><p class="error" id="phase-stale" hidden></p>
+            <dl id="phase-current-fields"></dl>
+            <div id="phase-metrics" class="metrics" hidden></div>
+            <div id="phase-applied-panel" hidden><h3 data-i18n="appliedSettings">Applied Settings</h3><p class="muted" id="phase-applied-time"></p><dl id="phase-applied-fields"></dl></div>
+          </div>
+        </div>
         <div class="workspace-result"><h3 data-i18n="workspaceResult">Workspace Result</h3><p id="workspace-message" class="muted"></p><dl id="result-fields"></dl><p id="workspace-error" class="error" role="status"></p></div>
       </section>
     </div>

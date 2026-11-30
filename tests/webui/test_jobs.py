@@ -287,3 +287,29 @@ def test_monitor_bounded_sample_retention(manager, monkeypatch):
     assert stopped["samples"][0]["sequence"] == 2
     assert stopped["samples"][-1]["sequence"] == 5001
     assert manager.history() == []
+
+
+def test_system_query_simulator_is_persistent_and_separate(monkeypatch):
+    from electronicload_tool_core.simulator import Simulator
+    from electronicload_tool_webui import jobs
+
+    system = Simulator()
+    system.error_queue.extend([(-120, "First"), (-121, "Second")])
+    monkeypatch.setattr(jobs, "Simulator", lambda: system)
+    manager = JobManager()
+    try:
+        sim = context(manager, "simulate")
+        for command in ("system-information", "measure", "input-state"):
+            assert finish(manager, submit(manager, sim, command)["job_id"])["status"] == "completed"
+        assert len(system.error_queue) == 2
+        dry = context(manager, "dry-run")
+        job = finish(manager, submit(manager, dry, "error")["job_id"])
+        assert job["status"] == "completed" and len(system.error_queue) == 2
+        sim = context(manager, "simulate")
+        first = finish(manager, submit(manager, sim, "error")["job_id"])
+        second = finish(manager, submit(manager, sim, "error")["job_id"])
+        assert first["result"] == {"error_code": -120, "message": "First"}
+        assert second["result"] == {"error_code": -121, "message": "Second"}
+        assert not system.error_queue
+    finally:
+        assert manager.shutdown()

@@ -3,9 +3,12 @@
 # Electronic Load Tool WebUI
 
 WebUI 是 Electronic Load Tool 的本機瀏覽器介面，與 CLI 共用 Core，
-不透過 CLI 子程序執行。Identify、Fixed Mode、Input Control 及 Measurement 支援 Live、
-Simulate 與 Dry-run；即時監控支援 Live 與 Simulate。Resource 探索須明確啟動且僅被動列舉。
-其他工作區尚未實作。模擬資料不是實機量測結果。
+不透過 CLI 子程序執行。System Information、Configuration Readback、SCPI Error Queue、
+Fixed Mode、Input Control、VON、Short、CR-LED、Current Slow Rise、Input Timer、
+Measurement、Min/Max、Discharge Measurement 及 Average 支援 Live、Simulate 與 Dry-run；
+即時監控支援 Live 與 Simulate。Resource 探索須明確啟動且僅被動列舉。
+Transient、LIST、Trigger、TRACE、Protection、Sequence 與 Workflows 工作區尚未實作。
+模擬資料不是實機量測結果。
 
 <a id="documentation-set"></a>
 
@@ -52,6 +55,18 @@ Fixed Mode、Input Control 或 Measurement。Basic Controls 與 Fixed Mode 工�
 僅 Fixed Mode 工作區可套用選填的成對 CC Slew 設定。Read 不覆寫草稿；
 Use Readback 可明確複製最近讀回值。Apply 不會開啟 Input，Input ON 與 OFF
 為獨立的明確操作。
+
+System Information 在同一前景工作中讀取身分、SCPI Version 與 Display Mode。
+Configuration Readback 顯示實際選擇的 Fixed、Transient 或 LIST 設定摘要。
+Error Queue 的 Read Next／Read All 僅在明確操作時消耗項目，Read All 最多讀取 20 次。
+達到上限或回覆失敗不代表已確認佇列為空。
+
+VON、CR-LED、Input Timer 及 Average 提供 Read／Apply，草稿與讀回分離；
+Short 與 Slow Rise 提供獨立控制。Input Timer 的 Duration 與 Enable／Disable 分開。
+LIVE VON 與 Short 設定需 Fixed CC、Input OFF 及適用 Core 互鎖；Short ON 不啟用 Input。
+模擬 Short ON 需 Input ON。CR-LED Vdrop 由 Core 查核，不提供獨立 LED OFF 操作。
+Min/Max 與 Discharge Measurement 讀取儀器原生量測項目，不是 PC 監控統計。
+Average 是儀器設定而非軟體平均。Apply 不會自動啟用 Timer 或 Input，模擬器不實作計時到期。
 
 Dry-run 回傳命令計畫而非讀值；Simulate 於同一 Server 生命週期內使用共用模擬器，
 模擬 Input 初始為 OFF。初始模式為 Live，尚未選擇 Resource，Hardware Writes 維持鎖定。

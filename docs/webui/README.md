@@ -1,10 +1,13 @@
 # Electronic Load Tool WebUI
 
 The WebUI is a local browser interface for Electronic Load Tool. It uses the
-same Core as the CLI and does not launch CLI subprocesses. Identify, Fixed Mode,
-Input Control and Measurement support Live, Simulate and Dry-run; Live Data
-monitoring supports Live and Simulate. Discovery is explicit passive enumeration.
-Other workspaces are not implemented. Simulator values are not physical measurements.
+same Core as the CLI and does not launch CLI subprocesses. System Information,
+Configuration Readback, SCPI Error Queue, Fixed Mode, Input Control, VON,
+Short, CR-LED, Current Slow Rise, Input Timer, Measurement, Min/Max, Discharge
+Measurement and Average support Live, Simulate and Dry-run. Live Data monitoring
+supports Live and Simulate. Discovery is explicit passive enumeration.
+Transient, LIST, Trigger, TRACE, Protection, Sequence and Workflows workspaces
+are not implemented. Simulator values are not physical measurements.
 
 ## Documentation Set
 
@@ -48,6 +51,22 @@ and CW are supported; CW has no range field. Only the Fixed Mode workspace
 can apply the optional paired CC slew settings. Read does not overwrite the
 draft; Use Readback explicitly copies the last readback. Apply never turns
 Input ON. Input ON and OFF are independent explicit actions.
+
+System Information reads identity, SCPI Version and Display Mode in one
+foreground job. Configuration Readback shows the actual selected Fixed,
+Transient or LIST configuration summary. Error Queue Read Next/Read All
+consume entries only on explicit action; Read All is bounded to 20 reads.
+A limit or failed reply does not establish an empty queue.
+
+VON, CR-LED, Input Timer and Average have Read/Apply with separate drafts and
+readback. Short and Slow Rise have independent controls. Input Timer Duration
+is applied separately from Enable/Disable. For LIVE, VON and Short setup require
+Fixed CC and Input OFF with the applicable Core guards; Short ON does not
+enable Input. Simulated Short ON requires Input ON. CR-LED Vdrop is verified
+by Core; no separate LED OFF action is provided. Min/Max and Discharge
+Measurement read native instrument metrics, not PC monitoring statistics.
+Average is an instrument setting, not software averaging. Apply never starts
+the timer or Input automatically; the simulator does not implement timer expiry.
 
 Dry-run returns a command plan, not a reading. Simulate uses a shared simulator
 for the lifetime of the server; its Input starts OFF. Live mode is the initial

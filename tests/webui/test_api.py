@@ -68,7 +68,9 @@ def test_metadata_offline_default_and_assets(client):
     workspaces = [item for group in groups for item in group["workspaces"]]
     assert len(workspaces) == len({item["id"] for item in workspaces}) == 24
     assert {item["command"] for item in workspaces if item["implemented"]} == {
-        "identify", "input-state", "measure", "fixed-status"}
+        "system-information", "input-state", "measure", "fixed-status", "readback", "error",
+        "von-status", "short-status", "cr-led-status", "current-slow-rise-status",
+        "input-timer-status", "measure-min-max", "measure-discharge", "average-status"}
     fixed = next(item for item in workspaces if item["id"] == "fixed-mode")
     assert set(fixed["commands"]) == {"fixed-status", "fixed-slew-status", "set-cc", "set-cv",
                                       "set-cr", "set-cw"}
@@ -102,10 +104,13 @@ def test_offline_commands_and_context(client):
 def test_no_unbound_live_or_contributor_access(client):
     live = client.get("/api/context").json()
     for command in ("identify", "input-state", "measure", "fixed-status", "fixed-slew-status",
-                    "set-cc", "set-cv", "set-cr", "set-cw", "input-on", "input-off"):
+                    "set-cc", "set-cv", "set-cr", "set-cw", "input-on", "input-off",
+                    "system-information", "readback", "error", "set-von", "short-on",
+                    "set-cr-led", "current-slow-rise-enable", "set-input-timer", "set-average",
+                    "measure-min-max", "measure-discharge"):
         assert client.post("/api/jobs", json=payload(live, command)).status_code == 400
     sim = select_mode(client, "simulate")
-    for command in ("input-on", "list-resources", "error", "set-cc", "*IDN?"):
+    for command in ("input-on", "list-resources", "trace-start", "set-cc", "*IDN?"):
         assert client.post("/api/jobs", json=payload(sim, command)).status_code == 400
     for field in ("hardware_validation", "confirmed", "standalone_cli", "hardware_writes"):
         request = payload(sim, "measure")
@@ -340,6 +345,7 @@ def test_live_identify_measure_and_context_use_shared_core(client, fake_visa):
     ("set-cv", {"voltage": 3, "range": "low"}, False),
     ("set-cr", {"resistance": 1000, "range": "high"}, False),
     ("set-cw", {"power": 1}, False),
+    ("set-average", {"count": 8}, False),
     ("input-on", {"confirmed": True}, True),
 ])
 def test_live_monitor_failure_blocks_waiting_control(client, monkeypatch, command, parameters, stop_monitor):
@@ -406,3 +412,175 @@ def test_live_passive_discovery_preserves_context(client, monkeypatch):
     assert result["count"] == 2
     assert [row["resource"] for row in result["resources"]] == resources[:2]
     assert client.get("/api/context").json() == live
+
+
+def test_system_auxiliary_measurement_share_simulated_state(client):
+    sim = select_mode(client, "simulate")
+
+    def run(command, parameters=None):
+        job = terminal(client, command, sim, parameters)
+        assert job["status"] == "completed", job
+        return job["result"]
+
+    system = run("system-information")
+    assert system["canonical_model"] == "IT8812C"
+    assert system["scpi_version"] == "1999.0" and system["display_mode"] == "NORMAL"
+    assert "serial" not in system and "visa" not in system
+    assert run("input-state")["input_state"] == "OFF"
+    assert run("error")["error_code"] == 0
+    assert run("error", {"all": True})["empty_confirmed"] is True
+    run("set-cc", {"current": 0.1, "range": "low"})
+    assert run("set-von", {"voltage": 2.125, "latch": "off"})["threshold_v"] == "2.125"
+    assert run("von-status")["latch"] == "off"
+    run("input-on", {"confirmed": True})
+    assert run("short-on")["short_state"] == "ON"
+    assert run("readback")["short_state"] == "ON"
+    assert run("short-off")["short_state"] == "OFF"
+    assert run("input-state")["input_state"] == "ON"
+    run("input-off")
+    assert run("current-slow-rise-enable")["enabled"] is True
+    assert run("current-slow-rise-status")["enabled"] is True
+    assert run("current-slow-rise-disable")["enabled"] is False
+    assert run("set-input-timer", {"seconds": 5}) == {"seconds": 5, "enabled": False}
+    assert run("input-timer-enable")["enabled"] is True
+    assert run("input-timer-status")["seconds"] == 5
+    assert run("input-timer-disable")["enabled"] is False
+    assert run("set-average", {"count": 8})["average_count"] == 8
+    assert run("average-status")["average_count"] == 8
+    assert run("set-cr-led", {"resistance": 10, "range": "low", "vdrop": 0.25})["led_enabled"] is True
+    assert run("cr-led-status")["vdrop_v"] == "0.25"
+    readback = run("readback")
+    assert readback["function"] == "CR" and readback["configuration"]["led_enabled"] is True
+    assert readback["input_state"] == "OFF"
+    assert set(run("measure-min-max")) == {"voltage_min_v", "voltage_max_v", "current_min_a", "current_max_a"}
+    assert set(run("measure-min-max", {"metric": "current-max"})) == {"current_max_a"}
+    assert set(run("measure-discharge")) == {"capacity_ah", "discharge_time_s"}
+    assert set(run("measure-discharge", {"metric": "capacity"})) == {"capacity_ah"}
+
+    dry = select_mode(client, "dry-run")
+    for command, parameters in (
+        ("system-information", {}), ("readback", {}), ("error", {"all": True}),
+        ("set-von", {"voltage": 1, "latch": "on"}), ("short-on", {}), ("short-off", {}),
+        ("set-cr-led", {"resistance": 1, "range": "low", "vdrop": 0}),
+        ("current-slow-rise-enable", {}), ("current-slow-rise-disable", {}),
+        ("set-input-timer", {"seconds": 1}), ("input-timer-enable", {}), ("input-timer-disable", {}),
+        ("measure-min-max", {"metric": "voltage-min"}), ("measure-discharge", {"metric": "time"}),
+        ("set-average", {"count": 2}),
+    ):
+        job = terminal(client, command, dry, parameters)
+        assert job["status"] == "completed", job
+        if command == "system-information":
+            assert set(job["result"]["plans"]) == {"identify", "scpi-version", "display-mode"}
+            assert "manufacturer" not in job["result"]
+        if command == "error":
+            assert job["result"]["max_reads"] == 20 and "errors" not in job["result"]
+    sim = select_mode(client, "simulate")
+    assert run("average-status")["average_count"] == 8
+    assert run("von-status")["threshold_v"] == "2.125"
+    assert run("input-timer-status") == {"seconds": 5, "enabled": False}
+    assert run("cr-led-status")["led_enabled"] is True
+
+
+@pytest.mark.parametrize("command,parameters", [
+    ("set-von", {"voltage": 121, "latch": "on"}),
+    ("set-von", {"voltage": True, "latch": "off"}),
+    ("set-von", {"voltage": 1, "latch": "ON"}),
+    ("set-cr-led", {"resistance": 1, "range": "low", "vdrop": -1}),
+    ("set-cr-led", {"resistance": 1, "range": "low"}),
+    ("set-input-timer", {"seconds": 1.5}),
+    ("set-input-timer", {"seconds": 0}),
+    ("set-input-timer", {"seconds": True}),
+    ("set-average", {"count": 17}),
+    ("set-average", {"count": 2.0}),
+    ("set-average", {"count": "2"}),
+    ("measure-min-max", {"metric": "capacity"}),
+    ("measure-discharge", {"metric": "voltage-min"}),
+    ("measure-discharge", {"metric": None}),
+    ("error", {"all": 1}),
+    ("error", {"all": True, "max_reads": 21}),
+    ("short-on", {"confirmed": True}),
+    ("readback", {"hardware_validation": "readback"}),
+    ("system-information", {"standalone_cli": True}),
+])
+def test_phase3_schema_refusal_creates_no_job(client, command, parameters):
+    sim = select_mode(client, "simulate")
+    body = payload(sim, command)
+    body["parameters"] = parameters
+    assert client.post("/api/jobs", json=body).status_code == 400
+    assert client.get("/api/jobs").json() == []
+
+
+def test_live_system_and_measurement_extensions_use_core(client, fake_visa):
+    fake_visa.responses.update({"SYST:VERS?": "1999.0", "DISP:MODE?": "NORM",
+                                "SYST:ERR?": '-120,"Synthetic error"',
+                                "MEAS:VOLT:MIN?": "4.5", "MEAS:CAP?": "0.125",
+                                "INP:STAT?": "0", "SENS:AVER:COUN?": "2"})
+
+    def write(command):
+        fake_visa.calls.append(command)
+        if command == "SENS:AVER:COUN 8":
+            fake_visa.responses["SENS:AVER:COUN?"] = "8"
+
+    fake_visa.session.write = write
+    live = client.post("/api/context", json={"mode": "live", "context_generation": 0,
+                       "resource": "USB0::0xFFFF::0x0001::SYNTHETIC::INSTR"}).json()
+    info = terminal(client, "system-information", live)
+    assert info["status"] == "completed", info
+    assert info["result"]["firmware"] == "1.2"
+    assert info["result"]["display_mode"] == "NORMAL"
+    assert client.get("/api/context").json()["detected_model_id"] == "itech-it8812c"
+    assert "SYST:ERR?" not in fake_visa.calls
+    assert fake_visa.calls.count("session_close") == 3
+    assert terminal(client, "measure-min-max", live, {"metric": "voltage-min"})["result"]["voltage_min_v"] == 4.5
+    assert terminal(client, "measure-discharge", live, {"metric": "capacity"})["result"]["capacity_ah"] == 0.125
+    assert terminal(client, "set-average", live, {"count": 8})["result"]["average_count"] == 8
+    assert "INP ON" not in fake_visa.calls
+    assert terminal(client, "error", live)["result"]["error_code"] == -120
+    errors = terminal(client, "error", live, {"all": True})["result"]
+    assert errors["read_count"] == 20 and errors["limit_reached"] and not errors["empty_confirmed"]
+    assert fake_visa.calls.count("SYST:ERR?") == 21
+    fake_visa.responses["SYST:ERR?"] = '0,"No error"'
+    assert terminal(client, "error", live, {"all": True})["result"]["empty_confirmed"]
+    query = fake_visa.session.query
+    replies = iter(['-121,"Parsed"', "INVALID"])
+
+    def partial_queue(command):
+        if command == "SYST:ERR?":
+            fake_visa.calls.append(command)
+            return next(replies)
+        return query(command)
+
+    fake_visa.session.query = partial_queue
+    failure = terminal(client, "error", live, {"all": True})
+    assert failure["status"] == "failed"
+    assert failure["error"]["details"]["errors"] == [{"error_code": -121, "message": "Parsed"}]
+    assert failure["error"]["details"]["read_count"] == 1
+    fake_visa.session.query = query
+    fake_visa.responses["DISP:MODE?"] = "INVALID"
+    failed = terminal(client, "system-information", live)
+    assert failed["status"] == "failed"
+    assert failed["error"]["details"]["failed_command"] == "display-mode"
+    assert failed["error"]["details"]["partial"]["scpi_version"] == "1999.0"
+    assert "display_mode" not in failed["error"]["details"]["partial"]
+    assert client.get("/api/context").json()["detected_model_id"] is None
+
+
+def test_phase3_asrl_dispatch_uses_product_serial_path(client, monkeypatch):
+    from contextlib import contextmanager
+    from electronicload_tool_core import visa
+    from electronicload_tool_core.simulator import ControlSimulator
+
+    seen = []
+
+    @contextmanager
+    def open_serial(resource, overrides, *, contributor):
+        seen.append((resource, overrides, contributor))
+        yield ControlSimulator(), {"backend": "system"}
+
+    monkeypatch.setattr(visa, "open_asrl_session", open_serial)
+    live = client.post("/api/context", json={"mode": "live", "context_generation": 0,
+                       "resource": "ASRL999::INSTR"}).json()
+    job = terminal(client, "measure-min-max", live, {"metric": "current-min"})
+    assert job["status"] == "completed", job
+    assert "current_min_a" in job["result"] and job["result"]["transport"] == "asrl"
+    assert seen == [("ASRL999::INSTR", visa.SerialOptions().overrides(), True)]

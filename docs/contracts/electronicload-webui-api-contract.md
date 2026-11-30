@@ -2,9 +2,11 @@
 
 This local browser interface is separate from the CLI JSONL and Common v3
 Worker contracts. Core continues to own instrument behavior. WebUI supports
-Identify, Fixed Mode, Input Control and Measurement in `simulate`, `dry-run`
-or `live`, and monitoring in `simulate` or `live`. LIVE uses the shared Core
-policy for implemented commands and an explicit USB/ASRL INSTR resource.
+System Information, Configuration Readback, SCPI Error Queue, Fixed Mode,
+Input Control, auxiliary settings/controls, Measurement, Min/Max, Discharge
+Measurement and Average Setup in `simulate`, `dry-run` or `live`, and
+monitoring in `simulate` or `live`. LIVE uses the shared Core policy for
+implemented commands and an explicit USB/ASRL INSTR resource.
 Discovery is passive, operator-initiated enumeration only.
 
 ## Local access
@@ -76,6 +78,17 @@ primary Read command and the `commands` available in each workspace.
 | `set-cr` | `resistance`, `range` |
 | `set-cw` | `power` |
 | `input-on` | `{"confirmed": true}` |
+| `system-information`, `scpi-version`, `display-mode`, `readback` | `{}` |
+| `error` | Optional `all` (boolean, default false) |
+| `set-von` | `voltage`, `latch` (`on` or `off`) |
+| `set-cr-led` | `resistance`, `range`, `vdrop` |
+| `set-input-timer` | `seconds` (integer) |
+| `set-average` | `count` (integer) |
+| `von-status`, `short-status`, `short-on`, `short-off`, `cr-led-status` | `{}` |
+| `current-slow-rise-status`, `current-slow-rise-enable`, `current-slow-rise-disable` | `{}` |
+| `input-timer-status`, `input-timer-enable`, `input-timer-disable`, `average-status` | `{}` |
+| `measure-min-max` | Optional `metric`: `voltage-min`, `voltage-max`, `current-min`, `current-max` |
+| `measure-discharge` | Optional `metric`: `capacity`, `time` |
 
 Setpoints and slew rates are finite JSON numbers, not strings or booleans.
 Ranges are `auto`, `low` or `high`. Numeric validation uses Core dry-run before
@@ -85,6 +98,31 @@ with the successful base readback. Dry-run reports the conditional read rather
 than querying the simulator. Unknown fields, duplicate keys, nonfinite numbers,
 invalid types, unsupported modes and unimplemented commands are rejected.
 There are no Contributor or authorization override fields.
+
+`system-information` is one WebUI foreground job that calls the existing
+Core Identify, SCPI Version and Display Mode reads in order. The successful
+result contains the identity fields and applicable VISA metadata from Identify
+plus `scpi_version` and `display_mode`. If a child read fails, the job fails,
+retains already completed fields in `error.details.partial` and identifies
+`error.details.failed_command`; no further child reads are attempted. Dry-run
+returns `hardware_access: false` and `plans` keyed by child command, not
+instrument values. The separate Identify request and its result remain unchanged.
+
+Error Queue reads are explicit consuming requests. Read Next returns
+`error_code` and `message`; Read All returns Core `errors`, `read_count`,
+`max_reads`, `empty_confirmed` and `limit_reached` (at most 20 reads).
+Partial failures retain Core error details; a nonzero single entry or reaching
+the limit does not confirm the queue is empty. Refresh and monitoring do not
+submit queue reads. Simulation keeps a separate Core system-query simulator
+for the server lifetime; control and native measurement/readback share the
+control simulator.
+
+Auxiliary commands return Core results and preserve the existing LIVE
+interlocks and mode-specific simulator behavior. VON, resistance and Vdrop
+are finite JSON numbers; timer seconds and Average count are JSON integers.
+Omitting a measurement metric requests All. Neither native measurement read
+starts or resets a discharge nor modifies PC statistics. Apply does not enable
+Input or the Input Timer. No software timer countdown is added.
 
 HTTP 202 returns `ok`, `job_id`, `status` and `status_url`, meaning only
 admission. Status progresses through `queued`, `running`, `completed` or

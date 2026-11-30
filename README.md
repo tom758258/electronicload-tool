@@ -5,7 +5,7 @@
 Electronic Load Tool is an instrument-control and automation tool for electronic
 loads. It provides identification, diagnostics, measurements, load configuration
 and workflows through a shared Core, standalone CLI and bundled Common v3
-Worker, and a local WebUI for offline operation. The initial supported model is ITECH IT8812C (`itech-it8812c`).
+Worker, and a local WebUI for implemented Live and offline operations. The initial supported model is ITECH IT8812C (`itech-it8812c`).
 
 Product LIVE is limited to the IT8812C scope listed in
 [Product LIVE Support](docs/core/supported-models.md#product-live-support).
@@ -63,9 +63,11 @@ applies when a second physical model is selected. See the
 
 The single Python distribution and its dependencies are defined in
 [pyproject.toml](pyproject.toml) and [uv.lock](uv.lock).
-The WebUI supports Identify, Fixed Mode, Input Control, Measurement and Live
-Data monitoring using the shared Core LIVE policy or the existing offline
-modes. Discovery is explicit and passive. No Desktop component is implemented.
+The WebUI supports System Information, Configuration Readback, SCPI Error Queue,
+Fixed Mode, Input Control, VON, Short, CR-LED, Current Slow Rise, Input Timer,
+Measurement, Min/Max, Discharge Measurement, Average and Live Data monitoring
+using the shared Core LIVE policy and applicable offline modes. Discovery is
+explicit and passive. No Desktop component is implemented.
 
 ### VISA Connections and LIVE Support
 
@@ -130,7 +132,7 @@ Start the local WebUI launcher after installing the WebUI dependencies:
 .\.venv\Scripts\electronicload-tool-webui-launcher.exe
 ```
 
-See the [WebUI README](docs/webui/README.md) for offline operation and startup options.
+See the [WebUI README](docs/webui/README.md) for operation and startup options.
 
 ## Build
 
