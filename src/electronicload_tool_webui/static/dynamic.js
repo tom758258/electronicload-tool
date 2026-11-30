@@ -1,5 +1,5 @@
-import { request } from "./api.js";
-import { compareTimestamps, uncertainDynamicMutation, uncertainFixedMutation, dynamicModeMutations } from "./state.js";
+import { request, jobBodyFits } from "./api.js";
+import { compareTimestamps, uncertainDynamicMutation, uncertainFixedMutation, dynamicModeMutations, liveTrustLost } from "./state.js";
 import { initialTransient, initialList, blankStep, integerToken, transientFields, transientRequest,
   listRequest, triggerRequest, transientDraft, listDraft, triggerDraft, parseListJson, saveListJson,
   previewSeries, stepFields, units } from "./dynamic-settings.js";
@@ -20,13 +20,27 @@ function owner(command) {
   return null;
 }
 export function createDynamicEvidence() {
-  return { transient: {}, list: {}, trigger: {}, active: null };
+  return { transient: {}, list: {}, trigger: {}, active: null, nonListAt: null };
 }
 function setEvidence(entry, field, value, time) {
   if (latest(time, entry[field])) entry[field] = { value, time };
 }
 function activeEvidence(evidence, mode, time) {
-  if (latest(time, evidence.active)) evidence.active = { value: mode, time };
+  if (latest(time, evidence.active)) {
+    // A newer non-LIST observation may invalidate this older LIST selection
+    // without establishing whether Transient is enabled.
+    const contradicted = mode === "list" && evidence.nonListAt &&
+      compareTimestamps(evidence.nonListAt, time) > 0;
+    evidence.active = { value: contradicted ? null : mode, time };
+  }
+}
+function nonListEvidence(evidence, time) {
+  if (!evidence.nonListAt || compareTimestamps(time, evidence.nonListAt) > 0) evidence.nonListAt = time;
+  if (evidence.active?.value === "list" && compareTimestamps(time, evidence.active.time) > 0) {
+    // Keep the prior observation time so newest-first recovery can still
+    // restore an intervening, compatible Transient/Fixed confirmation.
+    evidence.active = { value: null, time: evidence.active.time };
+  }
 }
 function normalize(kind, command, result, mode) {
   const value = { ...result };
@@ -96,8 +110,14 @@ export function recordDynamicEvidence(evidence, job) {
       activeEvidence(evidence, "list", time);
       setCurrent("transient", { enabled: false }, time);
     } else if (["list-status", "list-save"].includes(command)) {
-      activeEvidence(evidence, result.selected === true ? "list" : null, time);
-      if (result.selected === true) invalidate("transient");
+      if (result.selected === true) {
+        activeEvidence(evidence, "list", time);
+        invalidate("transient");
+      } else if (mode === "simulate" && result.selected === false && result.function_mode === "TRAN") {
+        // The simulator retains TRAN even when disabled. This read excludes
+        // LIST but cannot independently prove Transient enabled or Fixed.
+        nonListEvidence(evidence, time);
+      } else activeEvidence(evidence, null, time);
     } else if (command === "list-exit") {
       activeEvidence(evidence, "fixed", time);
       invalidate("transient");
@@ -159,10 +179,7 @@ export function recordDynamicEvidence(evidence, job) {
       invalidate("transient"); invalidate("list");
     }
     if (mode === "live" && command.startsWith("set-transient-")) invalidate("trigger");
-    const error = job.error || {}, details = error.details || {};
-    if (mode === "live" && (details.communication_untrusted === true || details.cleanup_errors?.length ||
-        ["query_failed", "write_failed", "cleanup_failed", "execution_failed", "invalid_identity",
-          "identity_mismatch", "invalid_response", "monitor_untrusted"].includes(error.code))) {
+    if (liveTrustLost(job)) {
       activeEvidence(evidence, null, time);
       invalidate("transient"); invalidate("list"); invalidate("trigger");
     }
@@ -199,6 +216,11 @@ export function createDynamicControls({ state, el, t, submit, available, notify,
     reset();
   }
   async function validateRequest(req, gen) {
+    // A small validation envelope alone does not prove the actual Apply body
+    // fits. Reject before marking/importing the draft; never trim Decimal tokens.
+    if (!jobBodyFits(context(), req.command, req.parameters, req.numeric)) {
+      throw Error(t("dynRequestTooLarge"));
+    }
     const response = await request("/api/validate-settings", "POST", {
       command: req.command, parameters: req.parameters, context_generation: gen,
     }, req.numeric);
@@ -318,7 +340,9 @@ export function createDynamicControls({ state, el, t, submit, available, notify,
     const v = validation[id];
     const series = context() && v.status === "valid" ? previewSeries(v.req) : null;
     chart.replaceChildren();
-    chart.hidden = !series;
+    // SVGElement does not reflect the HTML hidden IDL property.
+    if (series) chart.removeAttribute("hidden");
+    else chart.setAttribute("hidden", "");
     text("dyn-" + id + "-preview-empty", series ? "" : t("dynPreviewWaiting"));
     if (id === "list") text("dyn-list-duration", series
       ? t("dynCycle") + ": ≈ " + approx(series.cycle) + " s · " + t("dynTotal") + ": " +

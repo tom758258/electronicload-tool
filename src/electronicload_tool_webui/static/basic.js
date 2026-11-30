@@ -1,4 +1,4 @@
-import { compareTimestamps, createControlState, uncertainFixedMutation, uncertainDynamicMutation, dynamicModeMutations, dynamicModeEvidence } from "./state.js";
+import { compareTimestamps, createControlState, uncertainFixedMutation, uncertainDynamicMutation, dynamicModeMutations, dynamicModeEvidence, liveTrustLost } from "./state.js";
 import { decimalToken } from "./api.js";
 
 const modes = { CC: ["current", "current_a", "A"], CV: ["voltage", "voltage_v", "V"],
@@ -61,8 +61,16 @@ export function createBasicControls({ state, el, t, submit, available, notify })
         !["live", "simulate"].includes(job.context.mode) || !job.finished_at) return;
     const time = job.finished_at;
     const result = job.status === "completed" ? job.result : job.error?.details?.partial;
+    const details = job.error?.details;
+    const inputUnknown = liveTrustLost(job) || (job.status === "failed" &&
+      (details?.input_state === "UNKNOWN" ||
+        (job.error?.code === "execution_failed" && ["input-on", "input-off"].includes(job.command)) ||
+        (uncertainDynamicMutation(job) && (details?.communication_untrusted === true ||
+          details?.cleanup_errors?.length || ["query_failed", "write_failed", "cleanup_failed",
+            "execution_failed", "invalid_response", "invalid_identity", "identity_mismatch"].includes(job.error?.code)))));
     if (result) {
-      inputEvidence(result, time);
+      // A partial reply must not override a loss of trust at the same timestamp.
+      if (!inputUnknown) inputEvidence(result, time);
       if (job.command === "measure") measurementEvidence(result, time);
       const fixedApply = ["set-cc", "set-cv", "set-cr", "set-cw", "set-cr-led"].includes(job.command);
       if (job.command === "readback") {
@@ -82,7 +90,6 @@ export function createBasicControls({ state, el, t, submit, available, notify })
         }
       }
     }
-    const details = job.error?.details;
     if (dynamicModeEvidence(job) || (dynamicModeMutations.has(job.command) && uncertainDynamicMutation(job))) {
       update("fixed", null, time);
     }
@@ -90,11 +97,7 @@ export function createBasicControls({ state, el, t, submit, available, notify })
         job.error?.code === "mode_not_fixed" && ["list", "transient"].includes(details?.active_mode))) {
       update("fixed", null, time);
     }
-    if (job.status === "failed" && (job.error?.details?.input_state === "UNKNOWN" ||
-        (job.error?.code === "execution_failed" && ["input-on", "input-off"].includes(job.command)) ||
-        (uncertainDynamicMutation(job) && (details?.communication_untrusted === true ||
-          details?.cleanup_errors?.length || ["query_failed", "write_failed", "cleanup_failed",
-            "execution_failed", "invalid_response", "invalid_identity", "identity_mismatch"].includes(job.error?.code))))) {
+    if (inputUnknown) {
       const data = confirmed();
       if (later(time, data.input?.time)) data.input = {
         value: "UNKNOWN", time, confirmedTime: data.input?.confirmedTime,

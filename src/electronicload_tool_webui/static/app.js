@@ -1,4 +1,4 @@
-import { request } from "./api.js";
+import { request, jobPayload } from "./api.js";
 import { t, localized, setLocale } from "./i18n.js";
 import { active, pollJob } from "./jobs.js";
 import { compareTimestamps, createState, recordResult, pruneResults, resultKey, retainHistory } from "./state.js";
@@ -300,12 +300,7 @@ async function submit(command, parameters = {}, numeric = []) {
   state.submitting = true; state.busy = true; syncControls(); notify(null);
   const context = state.context;
   try {
-    const job = await request("/api/jobs", "POST", { command, parameters, runtime: {
-      mode: context.mode, backend: context.backend,
-      ...(context.mode === "live" ? { resource: context.resource, expected_model_id: context.expected_model_id }
-        : { planning_model_id: context.planning_model_id }),
-      context_generation: context.context_generation,
-    }}, numeric);
+    const job = await request("/api/jobs", "POST", jobPayload(context, command, parameters), numeric);
     state.submitting = false;
     await followJob(job.job_id);
   } catch (err) {

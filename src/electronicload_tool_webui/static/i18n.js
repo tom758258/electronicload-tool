@@ -14,6 +14,7 @@ const words = {
   dynValidating: ["Validating draft…","正在驗證草稿…"],
   dynValid: ["Draft validated for offline settings; instrument state is not checked.","離線設定草稿已驗證；尚未檢查儀器狀態。"],
   dynInvalid: ["Invalid or unvalidated draft","無效或未驗證的草稿"],
+  dynRequestTooLarge: ["Settings plus the current Job context exceed the 64 KiB request limit. Reduce the settings size without changing the intended values.","設定連同目前 Job 情境超過 64 KiB 請求上限，請在不改變預期數值的情況下縮減設定大小。"],
   dynTransientHint: ["Apply with Input OFF and Transient disabled. Enable, Input ON, Trigger, Input OFF and Disable are separate actions. Exit LIST explicitly first.","Input OFF 且 Transient 停用時套用；Enable、Input ON、Trigger、Input OFF、Disable 為獨立操作。須先明確退出 LIST。"],
   dynLiveTransientHint: ["LIVE setup establishes HOLD except for CC with TIMER already selected. Read Trigger Setup to confirm the actual source. Only HOLD software triggering is supported for powered Transient; CC also supports instrument TIMER.","LIVE 設定會建立 HOLD，但 CC 已選 TIMER 時保留 TIMER。請讀取 Trigger Setup 確認來源；有載動態模式的軟體觸發僅 HOLD，CC 另支援儀器 TIMER。"],
   dynTriggerSource: ["Trigger Source","觸發來源"],

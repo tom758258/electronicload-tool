@@ -18,6 +18,18 @@ export function uncertainFixedMutation(job) {
       "invalid_response", "invalid_range_readback", "readback_mismatch"].includes(job.error?.code));
 }
 
+// Match the server's LIVE loss-of-trust classification, including a job
+// refused after the Monitor lost trust before dispatch.
+export function liveTrustLost(job) {
+  if (job.status !== "failed" || job.context.mode !== "live") return false;
+  const details = job.error?.details;
+  return !!(details?.communication_untrusted === true || details?.input_state === "UNKNOWN" ||
+    details?.cleanup_errors?.length ||
+    ["query_failed", "write_failed", "invalid_response", "invalid_identity", "identity_mismatch",
+      "visa_manager_failed", "visa_open_failed", "visa_configure_failed", "cleanup_failed",
+      "execution_failed", "trace_session_untrusted", "monitor_untrusted"].includes(job.error?.code));
+}
+
 export const dynamicMutations = new Set(["set-transient-cc", "set-transient-cv", "set-transient-cr",
   "set-transient-cw", "transient-enable", "transient-disable", "transient-trigger",
   "set-list-cc", "list-save", "list-recall", "list-trigger", "list-exit", "trigger-configure"]);

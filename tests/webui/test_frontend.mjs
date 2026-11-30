@@ -11,6 +11,8 @@ class Element {
   }
   addEventListener(name, callback) { this.events[name] = callback; }
   setAttribute(name, value) { (this.attributes ??= {})[name] = value; }
+  removeAttribute(name) { if (this.attributes) delete this.attributes[name]; }
+  hasAttribute(name) { return Object.hasOwn(this.attributes ?? {}, name); }
   replaceChildren(...nodes) { this.children = nodes; }
   append(...nodes) { this.children.push(...nodes); }
 }
@@ -1153,6 +1155,7 @@ async function verifyDynamic(tempDir) {
   const { createControlState } = await import(pathToFileURL(join(tempDir, "state.js")).href);
   const { createBasicControls } = await import(pathToFileURL(join(tempDir, "basic.js")).href);
   const { createPhase3Controls } = await import(pathToFileURL(join(tempDir, "phase3.js")).href);
+  const { jobBodyFits, jobPayload, encodeParameters } = await import(pathToFileURL(join(tempDir, "api.js")).href);
 
   for (const fn of ["CC", "CV", "CR", "CW"]) {
     for (const mode of ["continuous", "pulse", "toggle"]) {
@@ -1326,7 +1329,60 @@ async function verifyDynamic(tempDir) {
     }
   }
 
-  const state = { context: { ...ctx, mode: "simulate" }, controls: createControlState(gen), updatingContext: false };
+  // LIVE loss of trust is shared across read, mutation, and Monitor refusal.
+  // Non-communication refusal and offline evidence must not erase confirmed OFF.
+  const known = event("input-state", "000020", { input_state: "OFF" });
+  const on = event("input-state", "000022", { input_state: "ON" });
+  for (const command of ["transient-status", "list-status", "trigger-status", "measure", "fixed-status", "readback", "transient-enable"]) {
+    for (const code of ["query_failed", "cleanup_failed", "monitor_untrusted", "unsafe_mode"]) {
+      const loss = event(command, "000021", null, { code });
+      for (const reverse of [false, true]) {
+        const shared = { context: ctx, controls: createControlState(gen) };
+        const basic = createBasicControls({ state: shared, el, t: key => key,
+          submit: () => assert.fail("Evidence must not submit"), available: () => true, notify: () => {} });
+        basic.contextChanged();
+        const history = [known, loss]; if (reverse) history.reverse();
+        history.forEach(job => basic.recordJob(job));
+        assert.equal(shared.controls.input.value, code === "unsafe_mode" ? "OFF" : "UNKNOWN");
+        assert.equal(shared.controls.input.confirmedTime, known.finished_at);
+        basic.recordJob(on);
+        assert.equal(shared.controls.input.value, "ON");
+        assert.equal(shared.controls.input.confirmedTime, on.finished_at);
+        basic.recordJob(loss);
+        assert.equal(shared.controls.input.value, "ON");
+      }
+    }
+  }
+  const partialShared = { context: ctx, controls: createControlState(gen) };
+  const partialBasic = createBasicControls({ state: partialShared, el, t: key => key,
+    submit: () => assert.fail("No implicit job"), available: () => true, notify: () => {} });
+  partialBasic.contextChanged();
+  partialBasic.recordJob(known);
+  partialBasic.recordJob(event("trigger-status", "000021", null, { code: "query_failed",
+    details: { partial: { input_state: "OFF" } } }));
+  assert.equal(partialShared.controls.input.value, "UNKNOWN");
+  assert.equal(partialShared.controls.input.confirmedTime, known.finished_at);
+  // Raw simulated TRAN selection is not proof of Enable. Preserve compatible
+  // prior confirmed active mode, but prevent older LIST from being revived.
+  const selectedList = event("list-status", "000030", { selected: true, function_mode: "LIST" });
+  const enabledTransient = event("transient-status", "000031", { ...setup.result, enabled: true });
+  const disabledTransient = event("transient-disable", "000031", { ...setup.result, enabled: false });
+  const tranListRead = event("list-status", "000032", { selected: false, function_mode: "TRAN",
+    configuration: listRead.result.configuration });
+  for (const [middle, expected] of [[enabledTransient, "transient"], [disabledTransient, "fixed"], [null, null]]) {
+    for (const reverse of [false, true]) {
+      const history = [selectedList, ...(middle ? [middle] : []), tranListRead];
+      if (reverse) history.reverse();
+      const dynamic = createDynamicEvidence();
+      history.forEach(job => recordDynamicEvidence(dynamic, { ...job, context: { ...ctx, mode: "simulate" } }));
+      assert.equal(dynamic.active?.value ?? null, expected);
+      if (middle) assert.equal(dynamic.active.time, middle.finished_at);
+      assert.equal(dynamic.list.current.value.selected, false);
+      assert.equal(dynamic.list.readback.value.function_mode, "TRAN");
+    }
+  }
+  const state = { context: { ...ctx, mode: "simulate", backend: "system", planning_model_id: "itech-it8812c" },
+    controls: createControlState(gen), updatingContext: false };
   const submitted = [], validations = [], notices = [];
   let release, defer = false, busy = false, navigations = 0;
   globalThis.fetch = async (path, options) => {
@@ -1351,12 +1407,22 @@ async function verifyDynamic(tempDir) {
     await until(() => el("dyn-validation").textContent !== "dynValidating");
   };
   editor.contextChanged();
+  // These nodes are SVG, not HTMLElement; hidden is an attribute, not a
+  // reflected property. Seed the markup's real initial state.
+  for (const id of ["dyn-transient-preview", "dyn-list-preview"]) el(id).setAttribute("hidden", "");
   select("transient-setup");
-  assert.equal(el("dyn-transient-preview").hidden, true);
+  assert.equal(el("dyn-transient-preview").hasAttribute("hidden"), true);
   for (const [key, value] of Object.entries({ level_a: "0.1", level_b: "0.2", rise_slew: "0.1",
     fall_slew: "0.2", width_a: "0.001", width_b: "0.002" })) change("dyn-transient-" + key, value);
   await waitValidation();
-  assert.equal(el("dyn-transient-preview").hidden, false);
+  assert.equal(el("dyn-transient-preview").hasAttribute("hidden"), false);
+  assert.ok(el("dyn-transient-preview").children.some(node => node.attributes?.class === "wave"));
+  change("dyn-transient-level_a", "");
+  assert.equal(el("dyn-transient-preview").hasAttribute("hidden"), true);
+  assert.equal(el("dynamic-apply").disabled, true);
+  change("dyn-transient-level_a", "0.1");
+  await waitValidation();
+  assert.equal(el("dyn-transient-preview").hasAttribute("hidden"), false);
   assert.equal(submitted.length, 0);
   el("dynamic-apply").events.click();
   assert.equal(submitted.at(-1).command, "set-transient-cc");
@@ -1396,12 +1462,48 @@ async function verifyDynamic(tempDir) {
   const file = text => ({ size: text.length, arrayBuffer: async () => new TextEncoder().encode(text).buffer });
   el("dyn-list-file").files = [file(raw)];
   await el("dyn-list-file").events.change();
-  assert.equal(el("dyn-list-preview").hidden, false);
+  assert.equal(el("dyn-list-preview").hasAttribute("hidden"), false);
+  assert.ok(el("dyn-list-preview").children.some(node => node.attributes?.class === "wave"));
   assert.match(validations.at(-1).raw, /0\.1234567890123456789/);
   assert.equal(submitted.length, initialSubmits);
   const rows = () => el("dyn-list-rows").children;
   const field = (i, column) => rows()[i].children[column].children[0];
   assert.equal(field(0, 2).value, "0.1234567890123456789");
+  // The actual Apply envelope (including UTF-8 resource/model/runtime) is
+  // larger than the pure validation request. Exact-size boundary, no rounding.
+  for (const context of [state.context, { ...ctx, mode: "live", backend: "system",
+    expected_model_id: "itech-it8812c", resource: "ASRL999::INSTR" }]) {
+    const req = settings.listRequest(draft);
+    const body = jobPayload(context, req.command, req.parameters);
+    const size = new TextEncoder().encode(JSON.stringify(body).replace(
+      JSON.stringify(req.parameters), encodeParameters(req.parameters, req.numeric))).byteLength;
+    const exact = settings.parseListJson(raw.replace('"current_a":0.1', '"current_a":0.1' + "0".repeat(65536 - size)));
+    const exactReq = settings.listRequest(exact);
+    assert.equal(jobBodyFits(context, exactReq.command, exactReq.parameters, exactReq.numeric), true);
+    exact.steps[0].current_a += "0";
+    const over = settings.listRequest(exact);
+    assert.equal(jobBodyFits(context, over.command, over.parameters, over.numeric), false);
+  }
+  const hugeRaw = raw.replace('"current_a":0.1', '"current_a":0.1' + "0".repeat(65468 - raw.length));
+  const hugeReq = settings.listRequest(settings.parseListJson(hugeRaw));
+  assert.equal(jobBodyFits(state.context, hugeReq.command, hugeReq.parameters, hugeReq.numeric), false);
+  const beforeHuge = validations.length;
+  el("dyn-list-file").files = [file(hugeRaw)];
+  await el("dyn-list-file").events.change();
+  assert.equal(validations.length, beforeHuge);
+  assert.equal(field(0, 1).value, "0.1");
+  assert.deepEqual(notices.at(-1), ["dynFileError", "dynRequestTooLarge"]);
+  assert.equal(submitted.length, initialSubmits);
+  field(0, 1).value = settings.parseListJson(hugeRaw).steps[0].current_a;
+  field(0, 1).events.input();
+  await waitValidation();
+  assert.equal(el("dynamic-apply").disabled, true);
+  assert.equal(el("dyn-list-preview").hasAttribute("hidden"), true);
+  assert.match(el("dyn-validation").textContent, /dynRequestTooLarge/);
+  field(0, 1).value = "0.1"; field(0, 1).events.input();
+  await waitValidation();
+  assert.equal(el("dynamic-apply").disabled, false);
+  assert.equal(el("dyn-list-preview").hasAttribute("hidden"), false);
   el("dyn-list-file").files = [file(raw.replace('"current_a":0.1', '"current_a":61'))];
   await el("dyn-list-file").events.change();
   assert.equal(field(0, 1).value, "0.1");
@@ -1479,7 +1581,7 @@ async function verifyDynamic(tempDir) {
   state.controls = createControlState(gen + 1);
   editor.contextChanged(); select("list-editor");
   release(); await tick();
-  assert.equal(el("dyn-list-preview").hidden, true);
+  assert.equal(el("dyn-list-preview").hasAttribute("hidden"), true);
   assert.equal(el("dynamic-apply").disabled, true);
   assert.equal(el("dyn-list-repeat_count").value, "1");
   editor.recordJob({ ...listRead, context: ctx });

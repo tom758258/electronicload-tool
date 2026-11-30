@@ -31,12 +31,31 @@ function encodeJob(data, numericFields) {
   ).join(",") + "}";
 }
 
+// Use the identical runtime envelope and numeric encoding for draft sizing
+// and actual Job submission. The HTTP limit is measured in UTF-8 bytes.
+export function jobPayload(context, command, parameters) {
+  return { command, parameters, runtime: {
+    mode: context.mode, backend: context.backend,
+    ...(context.mode === "live" ? { resource: context.resource, expected_model_id: context.expected_model_id }
+      : { planning_model_id: context.planning_model_id }),
+    context_generation: context.context_generation,
+  }};
+}
+
+function encodeRequest(data, numericFields) {
+  return numericFields.length ? encodeJob(data, numericFields) : JSON.stringify(data);
+}
+
+export function jobBodyFits(context, command, parameters, numericFields = []) {
+  return new TextEncoder().encode(encodeRequest(jobPayload(context, command, parameters), numericFields)).byteLength <= 65536;
+}
+
 export async function request(path, method = "GET", data, numericFields = []) {
   const headers = { "X-WebUI-Session": token };
   const options = { method, headers, cache: "no-store", credentials: "same-origin", redirect: "error" };
   if (data !== undefined) {
     headers["Content-Type"] = "application/json";
-    options.body = numericFields.length ? encodeJob(data, numericFields) : JSON.stringify(data);
+    options.body = encodeRequest(data, numericFields);
   }
   const response = await fetch(path, options);
   const payload = await response.json();
