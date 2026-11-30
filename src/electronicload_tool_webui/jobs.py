@@ -136,9 +136,9 @@ class JobManager:
             if mode != self._context["mode"] or (mode == "live" and
                     runtime["resource"] != self._context["resource"]):
                 raise RequestError(409, "stale_context", "Device context changed; refresh first.")
-            if (mode == "live" and command in commands.WRITE_COMMANDS
-                    and self._context["hardware_writes"] != "unlocked"):
-                raise RequestError(403, "live_not_authorized", "Identify the selected instrument before writes.")
+            # Core identifies the actual instrument in every LIVE command.
+            # A prior Identify job is useful UI information, not a second
+            # feature authorization or physical-validation requirement.
             if self._closing:
                 raise RequestError(503, "shutting_down", "Server is stopping.")
             if self._active is not None:
@@ -227,10 +227,9 @@ class JobManager:
             if self._closing:
                 raise RequestError(503, "shutting_down", "Server is stopping.")
             mode = self._context["mode"]
-            if mode == "dry-run" or (mode == "live" and (
-                    not self._context["resource"] or self._context["detected_model_id"] != MODEL_ID)):
+            if mode == "dry-run" or (mode == "live" and not self._context["resource"]):
                 raise RequestError(403, "monitor_not_authorized",
-                                   "Monitor requires Simulate or an identified LIVE resource.")
+                                   "Monitor requires Simulate or an explicit LIVE resource.")
             if self._monitor.running:
                 raise RequestError(409, "busy", "Monitor is already running or stopping.")
             try:

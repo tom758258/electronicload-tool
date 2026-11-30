@@ -341,6 +341,8 @@ def execute(command: str, *, mode: str = "live", resource=None, backend: str = "
         settings = {}
     else:
         settings = validate_arguments(command, args)
+    if not hardware_validation and asrl is not None:
+        raise LoadError("unsupported_live_scope", "Explicit Contributor serial options require a Contributor scope.")
     if not hardware_validation and asrl is None:
         asrl = product_serial_options(resource, mode)
     validate_request_connection(resource, backend, mode=mode, asrl=asrl,

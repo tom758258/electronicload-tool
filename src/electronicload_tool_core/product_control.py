@@ -45,7 +45,10 @@ def _dynamic(session, selection):
 def _input_on(session, confirmed, stop):
     if confirmed is not True:
         raise LoadError("confirmation_required", "Input ON needs explicit confirmation.")
-    c._input_off(session)
+    if stop is not None and stop.is_set():
+        raise LoadError("stopping", "Input ON was blocked because Worker is stopping.")
+    if c._flag(session, "INP:STAT?") != "OFF":
+        raise LoadError("already_on", "Input is already ON.")
     selection = readback._selection(session)
     if selection["active_mode"] != "fixed":
         _timer_off(session)
@@ -67,13 +70,20 @@ def _input_on(session, confirmed, stop):
                     raise LoadError("unsafe_input_state", "Timer Input OFF is not confirmed.")
             return settings
         return c._turn_input_on(session, check_cc)
-    _timer_off(session)
-    if c._flag(session, c.SLOW_RISE_QUERY) != "OFF":
-        raise LoadError("current_slow_rise_enabled", "Disable Current Slow Rise first.")
     scope = function.lower()
     snapshot = native._snapshot(session, scope)
     settings = native._configuration(scope, snapshot["configuration"])
-    return native._perform(session, "input-on", scope, settings, [], stop, identified=True)
+
+    def check():
+        _timer_off(session)
+        if c._flag(session, c.SLOW_RISE_QUERY) != "OFF":
+            raise LoadError("current_slow_rise_enabled", "Disable Current Slow Rise first.")
+        observed = native._snapshot(session, scope)
+        native._match(observed, settings)
+        c._mutation_off(session, stop)
+        return observed
+
+    return c._turn_input_on(session, check)
 
 
 def _auxiliary(session, command, voltage, latch, stop):
@@ -129,7 +139,7 @@ def _set_slew(session, range_name, rise_slew, fall_slew, stop):
 
 def _list_slot(session, command, slot, stop):
     # Save/Recall is an explicit persistent-slot operation, not a scratch
-    # validation trial. Verify Save by reading the recalled configuration.
+    # validation trial. An unchanged working buffer cannot prove slot persistence.
     c.validate_list_slot(slot)
     expected = None
     def guard(modes):
@@ -142,7 +152,10 @@ def _list_slot(session, command, slot, stop):
     if c._check_mode_change(session):
         raise LoadError("unsafe_mode", "Disable CR-LED before LIST operations.")
     if command == "list-save":
+        if mode != "LIST":
+            raise LoadError("list_not_selected", "Select CC LIST before Save.")
         expected = _list_settings(session)
+    c._mutation_off(session, stop)
     c._write(session, "SYST:REM")
     guard({"FIX", "FIXED", "LIST"})
     if command == "list-save":
@@ -171,8 +184,8 @@ def _list_slot(session, command, slot, stop):
     if _list_settings(session) != observed:
         raise LoadError("readback_mismatch", "Selected LIST did not match Recall.", 3)
     return {**readback.snapshot(session, "list-status"), "slot": slot,
-            "input_state": "OFF", "save_confirmed": command == "list-save",
-            "recall_confirmed": True}
+            "input_state": "OFF", "save_dispatched": command == "list-save",
+            "recall_dispatched": True, "configuration_readback": True}
 
 
 def execute(command, *, resource, model_id, asrl, stop, current, voltage, resistance, power,
@@ -225,9 +238,15 @@ def _dispatch(session, command, *, stop, current, voltage, resistance, power, ra
     if command == "set-cc":
         scope = None
         c._input_off(session)
-        _, origin = c._load_mode(session)
-        if origin in c.RESISTANCE_FUNCTIONS and c._flag(session, c.LED_QUERY) == "ON":
+        origin = c._query(session, "FUNC?").upper()
+        if origin in c.RESISTANCE_FUNCTIONS:
+            # The Full reports skipped direct CR-to-CC handoff. The separately
+            # verified CR-LED exit may clear an explicitly active LED.
+            if c._flag(session, c.LED_QUERY) != "ON":
+                raise LoadError("unsupported_live_scope", "CR-to-CC handoff is not physically validated.")
             scope = "cr-led"
+        if stop is not None and stop.is_set():
+            raise LoadError("stopping", "Configuration was blocked because Worker is stopping.")
         result = c._set_fixed_cc(session, current, range_name, stop, scope)
         if rise_slew is not None:
             result.update(_set_slew(session, range_name, rise_slew, fall_slew, stop))
@@ -251,8 +270,13 @@ def _dispatch(session, command, *, stop, current, voltage, resistance, power, ra
         c._fixed_setup_guard(session, stop)
         scope = command.removeprefix("set-")
         settings = c.validate_transient(command, transient)
+        trigger = native._trigger_snapshot(session)
+        # Preserve explicit TIMER selection for the validated CC combination;
+        # the original native Transient setup establishes HOLD otherwise.
+        use_timer = scope == "transient-cc" and trigger["source"] == "TIMER"
         return native._perform(session, command, scope, settings,
-                               native._sequence(scope, settings), stop, identified=True)
+                               native._sequence(scope, settings, set_hold=not use_timer), stop,
+                               trigger_scope=use_timer, identified=True)
     if command == "transient-disable":
         return native._perform(session, command, "transient-cc", None, [], stop, identified=True)
     if command in {"transient-enable", "transient-trigger"}:

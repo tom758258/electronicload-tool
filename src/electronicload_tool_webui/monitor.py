@@ -81,7 +81,8 @@ class Monitor:
                                       "invalid_identity", "identity_mismatch", "visa_manager_failed",
                                       "visa_open_failed", "visa_configure_failed", "cleanup_failed",
                                       "execution_failed", "trace_session_untrusted"}
-                or details.get("input_state") == "UNKNOWN" or bool(details.get("cleanup_errors")))
+                or details.get("input_state") == "UNKNOWN" or bool(details.get("cleanup_errors"))
+                or details.get("communication_untrusted") is True)
 
     def _unsafe_error(self, error):
         if self.mode == "live" and self.unsafe_live_error(error):

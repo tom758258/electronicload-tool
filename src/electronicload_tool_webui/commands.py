@@ -59,10 +59,10 @@ COMMANDS = frozenset(
     command for _, _, _, rows in GROUPS for wid, _, _, primary in rows
     for command in WORKSPACE_COMMANDS.get(wid, (primary,)) if command
 ) | {"list-resources"}
-LIVE_COMMANDS = frozenset({
-    "list-resources", "identify", "input-state", "input-on", "input-off",
-    "fixed-status", "fixed-slew-status", "set-cc", "set-cv", "set-cr", "set-cw", "measure",
-})
+LIVE_COMMANDS = COMMANDS & (
+    readonly.PRODUCT_LIVE_COMMANDS | control.PRODUCT_LIVE_COMMANDS
+    | set(readback.COMMANDS) | {"list-resources"}
+)
 WRITE_COMMANDS = frozenset({*FIXED_COMMANDS, "input-on"})
 
 

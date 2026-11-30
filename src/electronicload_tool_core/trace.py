@@ -421,6 +421,8 @@ def execute(command, *, mode="live", resource=None, backend="system", model_id=M
         raise LoadError("argument_error", "Unknown TRACE command or execution mode.")
     if model_id != MODEL_ID:
         raise LoadError("unsupported_model", "The requested model profile is not registered.")
+    if hardware_validation is None and asrl is not None:
+        raise LoadError("unsupported_live_scope", "Explicit Contributor serial options require a Contributor scope.")
     if hardware_validation is None and asrl is None:
         asrl = product_serial_options(resource, mode)
     validate_request_connection(resource, backend, mode=mode, asrl=asrl,

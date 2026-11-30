@@ -13,41 +13,29 @@ documented in the [Core README](README.md).
 
 ## Product LIVE Support
 
-| Model ID | Connection | Execution scope | Commands |
-| --- | --- | --- | --- |
-| `itech-it8812c` | USB INSTR + System VISA (`@ivi`) | Standalone CLI and Worker | `identify`, `input-state`, `measure`, `set-cc`, `input-on`, `input-off` |
-| `itech-it8812c` | USB INSTR + System VISA (`@ivi`) | Standalone CLI only | `scpi-version`, `display-mode`, `error` |
+The IT8812C Full LIVE reports dated 2026-11-30 record 363 PASS, 0 FAIL,
+11 SKIP and 0 NOT RUN per interface (USB and ASRL). All 21 modes are eligible
+for the shared Core Product LIVE policy. CLI and Worker use that same policy;
+WebUI exposes only the commands implemented in its current workspaces.
 
-The operator supplies the USB resource and Core verifies the exact identity.
-Fixed CC controls apply to `set-cc` and `input-on`. Input ON requires explicit
-confirmation. The three standalone basic diagnostics need no Contributor scope;
-`error` explicitly consumes queue entries (one by default, at most 20 with
-`--all`). They do not change the load configuration or Input state. This is an
-explicit diagnostic authorization, not a claim of physical validation or an
-extension of Worker LIVE. ASRL remains available only for controlled
-Contributor validation. See the [CLI connection reference](../cli/README.md#visa-connection-behavior).
+| Model ID | Connection | Execution scope |
+| --- | --- | --- |
+| `itech-it8812c` | Explicit USB INSTR / System VISA (`@ivi`) | Shared Core, CLI, Worker, implemented WebUI commands |
+| `itech-it8812c` | Explicit ASRL INSTR (RS-232), existing VISA serial settings / System VISA (`@ivi`) | Same |
+| Other model, transport or backend | Not available | None |
 
-## VISA Connection Support
+Core verifies exact identity in each session. The supported feature families
+are Fixed CC/CV/CR/CW, Transient CC/CV/CR/CW, TRACE, CR-LED, Current Slow Rise,
+Trigger, Input Timer, Protection, System Queries, Readback, Software Sequence,
+Workflows, Measurement Extensions, Auxiliary Controls and LIST CC. Read-only
+queries never grant permission to enable Input. Worker Input ON (including
+Sequence and powered Workflows) retains startup `--allow-input-on` plus
+per-request `confirm_input_on: true`. CLI and WebUI retain explicit operator
+confirmation. No automatic fallback to simulation or other VISA backends.
 
-| Transport and backend | Product CLI | Worker | Contributor |
-| --- | --- | --- | --- |
-| USB INSTR + System VISA (`@ivi`) | Exact commands above | Exact shared commands above | Explicit, separately authorized scope |
-| ASRL INSTR / RS-232 + System VISA (`@ivi`) | Not available | Not available | Explicit, separately authorized standalone CLI scope |
-| Other transport or backend | Not available | Not available | Not available |
-
-The CLI's `--backend system` maps to System VISA. An external VISA runtime
-is required; no automatic backend fallback is provided. Resource discovery
-does not grant LIVE permission. For connection details and ASRL options, see
-the [CLI connection reference](../cli/README.md#visa-connection-behavior)
-and [ASRL contributor validation](../cli/README.md#asrl-contributor-validation).
-
-## Worker LIVE Support
-
-Worker LIVE uses only the shared USB INSTR/System VISA row of the Product
-matrix. Input ON additionally requires Worker startup `--allow-input-on`
-and per-request `confirm_input_on: true` together with Core's physical
-guards. Standalone System Queries and Contributor scopes are not Worker
-LIVE permissions. See the [Worker contract](../contracts/electronicload-worker-contract.md).
+ASRL Product requests use the explicit resource without Contributor options.
+Contributor serial overrides and validation-only observation/trial commands
+remain separate. Discovery is not an identity or LIVE authorization.
 
 ## Contributor Validation
 
@@ -55,8 +43,7 @@ The standalone CLI and existing validation script provide explicit, separately
 authorized IT8812C USB/ASRL System VISA validation. The 21 validation modes,
 required resources, confirmations, limits, isolation and cleanup procedures
 are documented in [CLI validation scripts](../cli/README.md#cli-validation-scripts).
-Contributor results, including successful physical cases, do not automatically
-open Product or Worker LIVE. PlanOnly, simulation and dry-run do not establish
+Contributor results do not automatically promote new scopes; the approved shared Core policy above governs Product LIVE. PlanOnly, simulation and dry-run do not establish
 physical evidence.
 
 ## Model Capabilities and Limits
@@ -68,9 +55,9 @@ Normal LIVE support remains limited to the exact Product matrix above.
 | Function | Low | High or single range |
 | --- | --- | --- |
 | Fixed CC | 0–6 A, 0.0001 A step | 0–60 A, 0.001 A step |
-| Fixed CV (offline) | 0.1–18 V, 0.001 V step | 0.1–120 V, 0.01 V step |
-| Fixed CR (offline) | 0.05–10 Ω | 10–7500 Ω |
-| Fixed CW (offline) | Not applicable | 0–250 W, 0.01 W step |
+| Fixed CV | 0.1–18 V, 0.001 V step | 0.1–120 V, 0.01 V step |
+| Fixed CR | 0.05–10 Ω | 10–7500 Ω |
+| Fixed CW | Not applicable | 0–250 W, 0.01 W step |
 | CC Slew programming | 0.0001–0.25 A/µs | 0.001–2.5 A/µs |
 | CC Slew readback | 0.0001–0.5 A/µs | 0.001–5 A/µs |
 
@@ -84,7 +71,7 @@ write it. See [Fixed modes](../cli/README.md#fixed-modes-and-input-control),
 | Additional function | Implemented limits / scope |
 | --- | --- |
 | Native measurement Average | Integer 2–16 |
-| VON | 0–120 V offline bound, Latch on/off |
+| VON | 0–120 V, Latch on/off |
 | Input Timer | Integer 1–60000 s |
 | Transient CC/CV/CR/CW | Continuous, Pulse, Toggle; widths 0.00002–3600 s, CC width step 0.000001 s |
 | Native LIST CC | 2–84 steps, width 0.00002–3600 s, repeat 1–65536 (65536 means infinite), Save/Recall slots 1–7 |
@@ -99,16 +86,16 @@ parameter combinations, resolution, interlocks and command behavior.
 
 ## Unsupported Scope
 
-Unknown or mismatched models, other transports/backends and unlisted LIVE
-commands or feature combinations are refused. Fixed CV/CR/CW, extended
-measurements, configuration readback, auxiliary controls, Timer, Transient,
-LIST, Trigger, Protection, TRACE, Software Sequence and basic workflows do
-not gain Product or Worker LIVE from offline or contributor support. Native
-CV/CR/CW LIST and native OCP/OPP/Battery tests are outside the implemented
-LIST interface. Powered MANUAL Contributor Trigger remains blocked.
-WebUI permits Identify, Fixed Mode, Input Control and Measurement in Simulate
-and Dry-run, and Live Data monitoring in Simulate only;
-all WebUI LIVE operations, including discovery, are refused. Desktop is not implemented.
+Unknown or mismatched models, other transports/backends, unvalidated feature
+combinations and Contributor-only trial/observation commands remain refused.
+Powered MANUAL Trigger, native CV/CR/CW LIST and native OCP/OPP/Battery tests
+are not opened. CR-LED and Short setup evidence applies with Input OFF.
+Finite CC LIST uses the validated Trigger combinations. Sequence slew
+combinations and unbounded powered Workflow settings are not opened by
+the Full results. The 11 skipped cases are not counted as physical evidence.
+WebUI exposes its existing System Information, Input Control, Fixed Mode,
+Measurement and Live Data features; other workspaces and Desktop remain
+unimplemented. There is no separate physical validation requirement by entry point.
 
 <a id="current-implementation"></a>
 <a id="multi-model-architecture"></a>

@@ -263,6 +263,8 @@ def execute(document, *, mode="live", model_id=MODEL_ID, backend="system", resou
     if mode == "live" and hardware_validation is None and any(
             SLEW_FIELDS & settings.keys() for _, settings in steps):
         raise LoadError("unsupported_live_scope", "Sequence LIVE does not yet support combined slew setup.")
+    if hardware_validation is None and asrl is not None:
+        raise LoadError("unsupported_live_scope", "Explicit Contributor serial options require a Contributor scope.")
     if hardware_validation is None and asrl is None:
         asrl = product_serial_options(resource, mode)
     validate_request_connection(resource, backend, mode=mode, asrl=asrl,

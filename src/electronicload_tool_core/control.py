@@ -1232,7 +1232,8 @@ def execute(command: str, *, mode: str = "live", resource: str | None = None,
     if product:
         asrl = product_serial_options(resource, mode)
     validate_request_connection(resource, backend, mode=mode, asrl=asrl,
-                                allowed=hardware_validation is not None or command in PRODUCT_LIVE_COMMANDS)
+                                allowed=hardware_validation is not None or product
+                                or command in {"set-cc", "input-on", "input-off"})
     if asrl is not None and mode == "live" and command == "input-on" and not confirmed:
         raise LoadError("confirmation_required", "Input ON needs explicit confirmation.")
     if mode == "simulate":

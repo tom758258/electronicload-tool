@@ -27,10 +27,9 @@ function available(command) {
   if (!context || !command || state.busy || state.updatingContext || state.submitting || state.polling || state.refreshing) return false;
   if (command === "list-resources") return context.mode === "live";
   const workspace = state.groups.flatMap(g => g.workspaces).find(w => w.commands?.includes(command) || w.command === command);
-  if (!workspace?.modes?.includes(context.mode)) return false;
+  if (!workspace?.implemented || !workspace.modes?.includes(context.mode)) return false;
   if (context.mode !== "live") return true;
-  if (!context.resource) return false;
-  return !(command === "input-on" || command.startsWith("set-")) || context.hardware_writes === "unlocked";
+  return !!context.resource; // Every LIVE request uses Core's identity and safety checks.
 }
 function syncControls() {
   const context = state.context;
