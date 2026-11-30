@@ -149,9 +149,9 @@ def test_cr_led_cli_requires_finite_nonnegative_vdrop(capsys, extra, code):
                                     'current-slow-rise-disable', 'current-slow-rise-status'])
 def test_cr_led_and_slow_rise_cli_override_cannot_open_live(capsys, fake_visa, command):
     arguments = ['--resistance', '50', '--range', 'auto', '--vdrop', '1'] if command == 'set-cr-led' else []
-    assert main([command, '--resource', 'USB0::0xFFFF::0x0001::SYNTHETIC::INSTR',
+    assert main([command, '--resource', 'TCPIP0::unsupported.invalid::INSTR',
                  '--validation-allow-pending-live-support', '--json', *arguments]) == 2
-    assert json.loads(capsys.readouterr().out)['error']['code'] == 'unsupported_live_scope'
+    assert json.loads(capsys.readouterr().out)['error']['code'] == 'invalid_resource'
     assert fake_visa.calls == []
 
 
@@ -205,9 +205,9 @@ def test_cv_cli_simulation_and_live_refusal(capsys):
     assert result['voltage_v'] == 50
 
     assert main(['set-cv', '--resource',
-                 'USB0::0xFFFF::0x0001::SYNTHETIC::INSTR',
+                 'TCPIP0::unsupported.invalid::INSTR',
                  '--voltage', '5', '--range', 'low', '--json']) == 2
-    assert json.loads(capsys.readouterr().out)['error']['code'] == 'unsupported_live_scope'
+    assert json.loads(capsys.readouterr().out)['error']['code'] == 'invalid_resource'
 
 
 @pytest.mark.parametrize('mode', ['simulate', 'dry-run'])
@@ -246,9 +246,9 @@ def test_cr_cli_invalid_arguments_are_json_errors(capsys, arguments, code):
 
 @pytest.mark.parametrize('override', [[], ['--validation-allow-pending-live-support']])
 def test_cr_cli_live_refusal(capsys, override):
-    assert main(['set-cr', '--resource', 'USB0::0xFFFF::0x0001::SYNTHETIC::INSTR',
+    assert main(['set-cr', '--resource', 'TCPIP0::unsupported.invalid::INSTR',
                  '--resistance', '5', '--range', 'low', *override, '--json']) == 2
-    assert json.loads(capsys.readouterr().out)['error']['code'] == 'unsupported_live_scope'
+    assert json.loads(capsys.readouterr().out)['error']['code'] == 'invalid_resource'
 
 
 def test_cr_cli_text_and_help(capsys):
@@ -297,9 +297,9 @@ def test_cw_cli_invalid_arguments_are_json_errors(capsys, arguments, code):
 
 @pytest.mark.parametrize('override', [[], ['--validation-allow-pending-live-support']])
 def test_cw_cli_live_refusal(capsys, override):
-    assert main(['set-cw', '--resource', 'USB0::0xFFFF::0x0001::SYNTHETIC::INSTR',
+    assert main(['set-cw', '--resource', 'TCPIP0::unsupported.invalid::INSTR',
                  '--power', '5', *override, '--json']) == 2
-    assert json.loads(capsys.readouterr().out)['error']['code'] == 'unsupported_live_scope'
+    assert json.loads(capsys.readouterr().out)['error']['code'] == 'invalid_resource'
 
 
 def test_cw_cli_text_and_help(capsys):
@@ -384,7 +384,7 @@ def test_sequence_file_live_refusal(tmp_path, capsys):
     )
     args = ["sequence", "--file", str(file)]
     assert main(args + ["--validation-allow-pending-live-support", "--confirm"]) == 2
-    assert json.loads(capsys.readouterr().out)["error"]["code"] == "unsupported_live_scope"
+    assert json.loads(capsys.readouterr().out)["error"]["code"] == "missing_resource"
 
 
 def test_sequence_file_preserves_original_decimal(tmp_path, capsys):

@@ -72,9 +72,9 @@ def test_transient_cli_stateless_controls_and_manifest(capsys):
 @pytest.mark.parametrize('override', [[], ['--validation-allow-pending-live-support']])
 @pytest.mark.parametrize('function', ['CC', 'CV', 'CR', 'CW'])
 def test_transient_cli_live_refusal(capsys, override, function):
-    assert cli.main([*base(function), '--resource', 'USB0::0xFFFF::0x0001::SYNTHETIC::INSTR',
+    assert cli.main([*base(function), '--resource', 'TCPIP0::unsupported.invalid::INSTR',
                      *override, '--json']) == 2
-    assert json.loads(capsys.readouterr().out)['error']['code'] == 'unsupported_live_scope'
+    assert json.loads(capsys.readouterr().out)['error']['code'] == 'invalid_resource'
 
 
 def test_transient_cli_help(capsys):

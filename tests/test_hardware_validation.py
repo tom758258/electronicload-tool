@@ -20,7 +20,8 @@ class ValidationFake(Fake):
                        'RES:LED:STAT': '0', 'RES:VDR': '0', 'CURR:SLEW:STAT': '0',
                        'CURR:TRAN:MODE': 'CONT', 'CURR:TRAN:ALEV': '.1',
                        'CURR:TRAN:BLEV': '.2', 'CURR:SLEW:POS': '.1', 'CURR:SLEW:NEG': '.1',
-                       'CURR:TRAN:AWID': '.001', 'CURR:TRAN:BWID': '.002', 'TRIG:SOUR': 'HOLD'}
+                       'CURR:TRAN:AWID': '.001', 'CURR:TRAN:BWID': '.002', 'TRIG:SOUR': 'HOLD',
+                       'TRIG:TIM': '.01', 'INP:TIM': '0'}
         for prefix in ('VOLT', 'RES', 'POW'):
             self.values.update({f'{prefix}:TRAN:MODE': 'CONT', f'{prefix}:TRAN:ALEV': '1',
                                 f'{prefix}:TRAN:BLEV': '2', f'{prefix}:TRAN:AWID': '.001',
@@ -753,15 +754,19 @@ def test_validation_scope_keeps_identity_transport_and_model_guards(monkeypatch)
 
 
 @pytest.mark.parametrize('scope,settings', TRIALS[:5])
-def test_normal_live_and_legacy_override_still_refuse(monkeypatch, scope, settings):
+def test_product_fixed_cycles_reuse_native_setup(monkeypatch, scope, settings):
     fake = ValidationFake()
     session(fake, monkeypatch)
-    setup(scope, settings)
-    fake.calls.clear()
-    with pytest.raises(LoadError) as error:
-        control.execute('input-on', resource=RESOURCE, confirmed=True, validation=True)
-    assert error.value.code == 'unsupported_live_scope'
-    assert all(c.endswith('?') for c in fake.calls)
+    command = "set-" + scope
+    args = {**settings}
+    if "range" in args:
+        args["range_name"] = args.pop("range")
+    result = control.execute(command, resource=RESOURCE, **args)
+    assert result["input_state"] == "OFF" and "validation_only" not in result
+    assert control.execute("input-on", resource=RESOURCE, confirmed=True)["input_state"] == "ON"
+    assert control.execute("input-off", resource=RESOURCE)["input_state"] == "OFF"
+    assert fake.calls.count("INP ON") == fake.calls.count("INP OFF") == 1
+    assert not fake.input
 
 
 def test_cli_validation_json_and_precise_voltage(capsys):

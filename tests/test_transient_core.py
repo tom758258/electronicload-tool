@@ -220,9 +220,9 @@ def test_transient_live_refused_before_visa(command, validation, monkeypatch):
     monkeypatch.setattr(control, 'open_session', lambda *_, **__: pytest.fail('VISA opened'))
     kwargs = {'transient': config(function=control.TRANSIENT_SETUP_COMMANDS[command])} if command in control.TRANSIENT_SETUP_COMMANDS else {}
     with pytest.raises(LoadError) as error:
-        control.execute(command, resource='USB0::0xFFFF::0x0001::SYNTHETIC::INSTR',
+        control.execute(command, resource='TCPIP0::unsupported.invalid::INSTR',
                         validation=validation, **kwargs)
-    assert error.value.code == 'unsupported_live_scope'
+    assert error.value.code == 'invalid_resource'
 
 
 @pytest.mark.parametrize('function,values,selected', [

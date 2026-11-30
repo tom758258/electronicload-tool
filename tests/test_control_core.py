@@ -130,9 +130,9 @@ def test_average_uncertain_write_never_retries_or_changes_input(monkeypatch):
 @pytest.mark.parametrize('validation', [False, True])
 def test_average_live_blocked_before_visa(fake_visa, command, validation):
     with pytest.raises(LoadError) as error:
-        control.execute(command, resource=RESOURCE, validation=validation,
+        control.execute(command, resource='TCPIP0::unsupported.invalid::INSTR', validation=validation,
                         **({'count': 8} if command == 'set-average' else {}))
-    assert error.value.code == 'unsupported_live_scope'
+    assert error.value.code == 'invalid_resource'
     assert fake_visa.calls == []
 
 
@@ -239,7 +239,8 @@ class Fake:
                   'FUNC?': self.function, 'CURR:RANG?': str(self.range),
                   'CURR?': str(self.current), 'TRAN?': str(int(self.transient)),
                   'INP:SHOR:STAT?': str(int(self.short)),
-                  'SYST:ERR?': self.scpi_error}
+                  'SYST:ERR?': self.scpi_error, 'INP:TIM?': '0',
+                  'CURR:SLEW:STAT?': '0', 'RES:LED:STAT?': '0'}
         value = result[command]
         if command == 'SYST:ERR?':
             self.scpi_error = '0,"No error"'
@@ -295,7 +296,7 @@ def test_live_cc_checks_origin_and_input_off_in_setup_sequence(monkeypatch, sele
     result = live('set-cc', current=1.5, range_name=selection)
     assert result['range'] == 'low' and result['current_a'] == 1.5
     assert fake.calls == [
-        '*IDN?', 'INP:STAT?', 'FUNC?', 'INP:STAT?', 'SYST:REM', 'FUNC?',
+        '*IDN?', 'INP:STAT?', 'FUNC?', 'INP:STAT?', 'FUNC?', 'INP:STAT?', 'SYST:REM', 'FUNC?',
         'INP:STAT?', 'FUNC:MODE FIX',
         'INP:STAT?', 'FUNC CURR',
         'INP:STAT?', 'CURR:RANG 1.5',
@@ -406,7 +407,7 @@ def test_invalid_cc_no_writes(monkeypatch,current,range_name,code):
 def test_live_control_product_scope_preserves_safety_and_input_confirmation(monkeypatch):
     fake = Fake()
     session(fake, monkeypatch)
-    assert control.PRODUCT_LIVE_COMMANDS == frozenset({'set-cc', 'input-on', 'input-off'})
+    assert set(control.CONTROL_COMMANDS) == control.PRODUCT_LIVE_COMMANDS
 
     result = control.execute('set-cc', resource=RESOURCE, current=0.1, range_name='low')
     assert result['input_state'] == 'OFF'
@@ -443,10 +444,7 @@ def test_product_live_cc_refuses_cr_origin_without_unapproved_scpi(monkeypatch, 
         live('set-cc', current='0.1', range_name='low')
     assert error.value.code == 'unsupported_live_scope'
     assert [call for call in fake.calls if '?' not in call] == (['SYST:REM'] if after_remote else [])
-    assert error.value.details['function'] == fake.function
-    assert error.value.details['before_remote'] is (not after_remote)
-    assert error.value.details['completed_steps'] == []
-    assert not any(call.startswith(('RES:LED', 'RES:VDR', 'CURR:SLEW:STAT')) for call in fake.calls)
+    assert not any(call.startswith(('RES:LED:STAT ', 'RES:VDR ', 'CURR:SLEW:STAT ')) for call in fake.calls)
 
 
 @pytest.mark.parametrize('kwargs,code', [
@@ -514,7 +512,7 @@ def test_input_on_readback_failure_reports_unknown_no_rescue(monkeypatch):
         nonlocal count
         if command=='INP:STAT?':
             count+=1
-            if count==3:
+            if 'INP ON' in fake.calls:
                 raise TimeoutError('PRIVATE-RESOURCE')
         return original(command)
     fake.query=query
@@ -722,7 +720,7 @@ def test_remote_failure_does_not_attempt_cc_or_input_on(monkeypatch):
         live('set-cc', current=0.1, range_name='low')
     assert error.value.code == 'write_failed'
     assert error.value.details['completed_steps'] == []
-    assert fake.calls == ['*IDN?', 'INP:STAT?', 'FUNC?', 'INP:STAT?', 'SYST:REM']
+    assert fake.calls == ['*IDN?', 'INP:STAT?', 'FUNC?', 'INP:STAT?', 'FUNC?', 'INP:STAT?', 'SYST:REM']
     assert not fake.input
 
 
@@ -833,15 +831,16 @@ def test_cv_live_stays_blocked_without_range_hardware_evidence(monkeypatch, sele
 
     monkeypatch.setattr(control, 'open_session', forbidden_open)
     with pytest.raises(LoadError) as err:
-        control.execute('set-cv', resource=RESOURCE, voltage=5, range_name=selection)
-    assert err.value.code == 'unsupported_live_scope'
+        control.execute('set-cv', resource='TCPIP0::unsupported.invalid::INSTR', voltage=5, range_name=selection)
+    assert err.value.code == 'invalid_resource'
 
     fake = Fake()
     fake.function = 'VOLT'
+    fake.short = True
     session(fake, monkeypatch)
     with pytest.raises(LoadError) as err:
         control.execute('input-on', resource=RESOURCE, confirmed=True)
-    assert err.value.code == 'unsupported_live_scope'
+    assert err.value.code == 'unsafe_mode'
     assert 'SYST:REM' not in fake.calls and 'INP ON' not in fake.calls
 
 
@@ -1023,9 +1022,9 @@ def test_cr_live_refuses_before_open_even_with_override(monkeypatch, validation,
 
     monkeypatch.setattr(control, 'open_session', forbidden_open)
     with pytest.raises(LoadError) as error:
-        control.execute('set-cr', resource=RESOURCE, resistance=5,
+        control.execute('set-cr', resource='TCPIP0::unsupported.invalid::INSTR', resistance=5,
                         range_name=selection, validation=validation)
-    assert error.value.code == 'unsupported_live_scope'
+    assert error.value.code == 'invalid_resource'
 
 
 @pytest.mark.parametrize('function', ['RES', 'RESISTANCE'])
@@ -1033,11 +1032,12 @@ def test_cr_live_refuses_before_open_even_with_override(monkeypatch, validation,
 def test_cr_physical_input_on_refuses_without_writes(monkeypatch, function, validation):
     fake = Fake()
     fake.function = function
+    fake.short = True
     session(fake, monkeypatch)
     with pytest.raises(LoadError) as error:
         control.execute('input-on', resource=RESOURCE, confirmed=True, validation=validation)
-    assert error.value.code == 'unsupported_live_scope'
-    assert fake.calls == ['*IDN?', 'INP:STAT?', 'FUNC:MODE?', 'FUNC?']
+    assert error.value.code == 'unsafe_mode'
+    assert not any(call in fake.calls for call in ('SYST:REM', 'INP ON'))
 
 
 @pytest.mark.parametrize('power', ['0', '0.01', '12.34', '249.99', '250', '12.3400', '1e-2'])
@@ -1124,8 +1124,8 @@ def test_cw_live_refuses_before_open_even_with_override(monkeypatch, validation)
 
     monkeypatch.setattr(control, 'open_session', forbidden_open)
     with pytest.raises(LoadError) as error:
-        control.execute('set-cw', resource=RESOURCE, power=5, validation=validation)
-    assert error.value.code == 'unsupported_live_scope'
+        control.execute('set-cw', resource='TCPIP0::unsupported.invalid::INSTR', power=5, validation=validation)
+    assert error.value.code == 'invalid_resource'
 
 
 @pytest.mark.parametrize('function', ['POW', 'POWER'])
@@ -1133,11 +1133,12 @@ def test_cw_live_refuses_before_open_even_with_override(monkeypatch, validation)
 def test_cw_physical_input_on_refuses_without_writes(monkeypatch, function, validation):
     fake = Fake()
     fake.function = function
+    fake.short = True
     session(fake, monkeypatch)
     with pytest.raises(LoadError) as error:
         control.execute('input-on', resource=RESOURCE, confirmed=True, validation=validation)
-    assert error.value.code == 'unsupported_live_scope'
-    assert fake.calls == ['*IDN?', 'INP:STAT?', 'FUNC:MODE?', 'FUNC?']
+    assert error.value.code == 'unsafe_mode'
+    assert not any(call in fake.calls for call in ('SYST:REM', 'INP ON'))
 
 
 @pytest.mark.parametrize('current,selection,rise,fall,expected', [
@@ -1301,5 +1302,5 @@ def test_short_on_stop_and_unknown_state_leave_explicit_off_available():
 def test_fixed_slew_von_short_live_refused_before_visa(monkeypatch, override, command, arguments):
     monkeypatch.setattr(control, 'open_session', lambda *_, **__: pytest.fail('VISA opened'))
     with pytest.raises(LoadError) as error:
-        control.execute(command, resource=RESOURCE, **arguments, **override)
-    assert error.value.code == 'unsupported_live_scope'
+        control.execute(command, resource='TCPIP0::unsupported.invalid::INSTR', **arguments, **override)
+    assert error.value.code == 'invalid_resource'

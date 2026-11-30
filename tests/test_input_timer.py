@@ -132,9 +132,9 @@ def test_input_timer_blocks_transient_and_list_selection_until_explicit_disable(
 def test_input_timer_product_live_refused_before_visa(command, override, monkeypatch):
     monkeypatch.setattr(control, 'open_session', lambda *_, **__: pytest.fail('VISA opened'))
     with pytest.raises(LoadError) as error:
-        control.execute(command, resource=RESOURCE,
+        control.execute(command, resource='TCPIP0::unsupported.invalid::INSTR',
                         **({'seconds': 5} if command == 'set-input-timer' else {}), **override)
-    assert error.value.code == 'unsupported_live_scope'
+    assert error.value.code == 'invalid_resource'
 
 
 @pytest.mark.parametrize('mode', ['--simulate', '--dry-run'])
@@ -167,9 +167,9 @@ def test_input_timer_cli_invalid_arguments(args, capsys):
 @pytest.mark.parametrize('command', control.INPUT_TIMER_COMMANDS)
 def test_input_timer_cli_live_refuses_even_with_override(command, capsys):
     args = ['--seconds', '5'] if command == 'set-input-timer' else []
-    assert main([command, '--json', '--resource', RESOURCE,
+    assert main([command, '--json', '--resource', 'TCPIP0::unsupported.invalid::INSTR',
                  '--validation-allow-pending-live-support', *args]) == 2
-    assert json.loads(capsys.readouterr().out)['error']['code'] == 'unsupported_live_scope'
+    assert json.loads(capsys.readouterr().out)['error']['code'] == 'invalid_resource'
 
 
 def timer_validation(command, **kwargs):

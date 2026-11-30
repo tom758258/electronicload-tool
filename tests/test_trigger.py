@@ -1231,9 +1231,9 @@ def test_native_list_setup_reports_selected_mode_after_settings_mismatch(monkeyp
 def test_trigger_cli_and_native_refusals_do_not_open_visa(monkeypatch, capsys):
     monkeypatch.setattr(control, "open_session", lambda *_, **__: pytest.fail("VISA opened"))
     for command, args in [("trigger-status", []), ("trigger-configure", ["--source", "BUS"])]:
-        assert cli.main([command, *args, "--json", "--resource", RESOURCE,
+        assert cli.main([command, *args, "--json", "--resource", "TCPIP0::unsupported.invalid::INSTR",
                          "--validation-allow-pending-live-support"]) == 2
-        assert json.loads(capsys.readouterr().out)["error"]["code"] == "unsupported_live_scope"
+        assert json.loads(capsys.readouterr().out)["error"]["code"] == "invalid_resource"
     assert cli.main(["trigger-configure", "--dry-run", "--source", "timer",
                      "--interval-s", "0.12500000000000001", "--json"]) == 0
     assert json.loads(capsys.readouterr().out)["result"]["interval_s"] == "0.12500000000000001"
