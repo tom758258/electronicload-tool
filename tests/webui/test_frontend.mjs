@@ -57,6 +57,7 @@ async function verify(tempDir) {
   let boundedHistory = null, releaseEvicted, deferEvicted = false;
   let extended = false, submitted = [], monitor = null, monitorStarts = 0, streamRead = null;
   let folderChoice = null, folderOpen = null;
+  let fixedReadback = null, fixedReadError = false;
   const response = data => ({ ok: true, status: 200, json: async () => JSON.parse(JSON.stringify(data)) });
   globalThis.fetch = async (path, options) => {
     if (path === bootstrapFailure) throw Error("Bootstrap temporarily unavailable");
@@ -114,9 +115,15 @@ async function verify(tempDir) {
     if (extended && path === "/api/jobs" && options.method === "POST") {
       const body = JSON.parse(options.body);
       submitted.push({ ...body, raw: options.body });
-      const fixed = { function: "CC", active_mode: "fixed", range: "low", current_a: 0.2, input_state: "OFF", configured: true, rise_slew_a_per_us: "0.001", fall_slew_a_per_us: "0.002" };
-      const result = body.command === "input-on" ? { input_state: "ON" } : body.command === "input-off" ? { input_state: "OFF" } : body.command === "fixed-status" ? fixed : body.command === "set-cw" ? { function: "POW", power_w: body.parameters.power, input_state: "OFF" } : { ...fixed, current_a: body.parameters.current };
-      job = { job_id: "A", command: body.command, context: { ...context }, status: "completed", created_at: "2026-01-02T00:00:00Z", started_at: "2026-01-02T00:00:00Z", finished_at: new Date(Date.UTC(2026,0,2,0,0,submitted.length)).toISOString(), result, error: null };
+      const fixed = fixedReadback ?? { function: "CC", active_mode: "fixed", range: "low", current_a: 0.2, input_state: "OFF", configured: true, rise_slew_a_per_us: "0.001", fall_slew_a_per_us: "0.002" };
+      const setCc = { function: "CURR", function_mode: "FIX", range: "low", current_a: body.parameters.current, input_state: "OFF",
+        ...(body.parameters.rise_slew === undefined ? {} : {
+          rise_slew_a_per_us: String(body.parameters.rise_slew), fall_slew_a_per_us: String(body.parameters.fall_slew),
+        }) };
+      const result = body.command === "input-on" ? { input_state: "ON" } : body.command === "input-off" ? { input_state: "OFF" } : body.command === "fixed-status" ? fixed : body.command === "set-cw" ? { function: "POW", power_w: body.parameters.power, input_state: "OFF" } : setCc;
+      const failed = body.command === "fixed-status" && fixedReadError;
+      job = { job_id: "A", command: body.command, context: { ...context }, status: failed ? "failed" : "completed", created_at: "2026-01-02T00:00:00Z", started_at: "2026-01-02T00:00:00Z", finished_at: new Date(Date.UTC(2026,0,2,0,0,submitted.length)).toISOString(),
+        result: failed ? null : result, error: failed ? { code: "read_failed", details: { partial: result } } : null };
       return response({ ok: true, job_id: "A", status: "queued", status_url: "/api/jobs/A" });
     }
     if (path === "/api/jobs" && options.method === "POST") {
@@ -540,19 +547,50 @@ async function verify(tempDir) {
   await el("basic-apply").events.click();
   assert.deepEqual(submitted.at(-1).parameters, { current: 0.1, range: "auto" });
   assert.match(submitted.at(-1).raw, /"current":0\.1000[,}]/);
+  const fixedFields = id => Object.fromEntries(el(id).children.filter((_, i) => i % 2 === 0)
+    .map((node, i) => [node.textContent, el(id).children[i * 2 + 1].textContent]));
+  const rise = "Rise Slew (A/µs)", fall = "Fall Slew (A/µs)";
+  for (const id of ["fixed-current-fields", "fixed-applied-fields"]) {
+    assert.equal(fixedFields(id)[rise], undefined);
+    assert.equal(fixedFields(id)[fall], undefined);
+  }
   await el("workspace-apply").events.click();
   assert.deepEqual(submitted.at(-1).parameters, { current: 0.1, range: "auto", rise_slew: 0.001, fall_slew: 0.002 });
+  for (const id of ["fixed-current-fields", "fixed-applied-fields"]) {
+    assert.equal(fixedFields(id)[rise], "0.001");
+    assert.equal(fixedFields(id)[fall], "0.002");
+  }
   el("basic-setpoint").value = "0.1234"; el("basic-setpoint").events.input();
   await el("read").events.click();
   assert.equal(el("workspace-setpoint").value, "0.1234");
   el("use-readback").events.click();
   assert.equal(el("basic-setpoint").value, "0.2");
+  fixedReadback = { function: "CC", active_mode: "fixed", range: "low", current_a: 0.3, input_state: "OFF" };
+  fixedReadError = true;
+  await el("read").events.click();
+  assert.equal(fixedFields("fixed-current-fields")[rise], undefined);
+  assert.equal(fixedFields("fixed-applied-fields")[rise], "0.001");
+  assert.equal(el("workspace-setpoint").value, "0.2");
+  assert.equal(el("rise-slew").value, "0.001");
+  fixedReadError = false;
+  fixedReadback = { ...fixedReadback, configured: false, rise_slew_a_per_us: null, fall_slew_a_per_us: null };
+  await el("read").events.click();
+  assert.equal(fixedFields("fixed-current-fields")["Advanced Options"], "Not configured");
+  el("use-readback").events.click();
+  assert.equal(el("rise-slew").value, "");
+  assert.equal(el("fall-slew").value, "");
+  assert.equal(el("basic-setpoint").value, "0.3");
+  fixedReadback = null;
   el("basic-function").value = "CW"; el("basic-function").events.change();
   assert.equal(el("workspace-range-field").hidden, true);
   assert.equal(el("fixed-advanced").hidden, true);
   el("workspace-setpoint").value = "1.25"; el("workspace-setpoint").events.input();
   await el("workspace-apply").events.click();
   assert.deepEqual(submitted.at(-1).parameters, { power: 1.25 });
+  for (const id of ["fixed-current-fields", "fixed-applied-fields"]) {
+    assert.equal(fixedFields(id)[rise], undefined);
+    assert.equal(fixedFields(id)[fall], undefined);
+  }
   assert.equal(el("basic-input-value").textContent, "OFF");
   await el("basic-on").events.click();
   assert.deepEqual(submitted.at(-1).parameters, { confirmed: true });
@@ -615,11 +653,43 @@ async function verify(tempDir) {
   el("pc-output-dir").value = "";
   await el("open-folder").events.click();
   assert.equal(folderOpen, "data");
+
+  // Recover UNKNOWN and the latest successful confirmation independently,
+  // including monitor evidence that arrives after history recovery.
+  context = { ...context, context_generation: context.context_generation + 1 };
+  const knownTime = "2026-01-04T00:00:01Z", unknownTime = "2026-01-04T00:00:03Z";
+  const historicalInput = { context: { ...context }, created_at: knownTime, started_at: knownTime };
+  boundedHistory = [
+    { ...historicalInput, job_id: "unknown-input", command: "input-on", status: "failed",
+      finished_at: unknownTime, result: null, error: { code: "input_on_not_confirmed", details: { input_state: "UNKNOWN" } } },
+    { ...historicalInput, job_id: "known-input", command: "input-state", status: "completed",
+      finished_at: knownTime, result: { input_state: "OFF" }, error: null },
+  ];
+  const assertInput = (value, time) => {
+    for (const prefix of ["basic", "workspace", "live"]) {
+      assert.equal(el(prefix + "-input-value").textContent, value);
+      assert.equal(el(prefix + "-input-time").textContent, time ? new Date(time).toLocaleString() : "—");
+    }
+  };
+  await el("refresh").events.click();
+  assertInput("UNKNOWN", knownTime);
+  const intermediateTime = "2026-01-04T00:00:02Z";
+  monitor = { monitor_id: "historical-monitor", context_generation: context.context_generation,
+    active: false, status: "stopped", revision: 1, last_success: intermediateTime,
+    samples: [{ ...sample, timestamp: intermediateTime }] };
+  await el("refresh").events.click();
+  assertInput("UNKNOWN", intermediateTime);
+  const newTime = "2026-01-04T00:00:04Z";
+  monitor = { ...monitor, revision: 2, last_success: newTime,
+    samples: [...monitor.samples, { ...sample, sequence: 2, timestamp: newTime, input_state: "ON" }] };
+  await el("refresh").events.click();
+  assertInput("ON", newTime);
   el("mode").value = "dry-run";
   await el("mode").events.change();
   assert.equal(el("monitor-start").disabled, true);
   assert.equal(el("sample-count").textContent, "0 / 5000");
   assert.equal(el("live-power").textContent, "— W");
+  assertInput("UNKNOWN", null);
 }
 
 mkdirSync(".tmp_tests", { recursive: true });

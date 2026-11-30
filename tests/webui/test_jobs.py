@@ -149,7 +149,59 @@ def test_monitor_yields_io_to_foreground_and_stops_cooperatively(manager, monkey
     assert len(manager.history()) == 1
 
 
-def test_monitor_waits_after_io_and_preserves_last_success_on_failure(manager, monkeypatch):
+@pytest.mark.parametrize(("code", "details", "stopped"), [
+    (None, {}, False),
+    ("test_error", {}, False),
+    ("cleanup_failed", {"cleanup_errors": [{"code": "cleanup_failed"}]}, True),
+    ("test_error", {"cleanup_errors": [{"code": "cleanup_failed"}]}, True),
+    ("test_error", {"input_state": "UNKNOWN"}, True),
+    ("execution_failed", {}, True),
+    ("trace_session_untrusted", {}, True),
+])
+def test_monitor_resumes_only_after_safe_foreground(manager, monkeypatch, code, details, stopped):
+    current = context(manager, "simulate")
+    reading, release = Event(), Event()
+    reads = []
+
+    def execute(command, snapshot, simulator):
+        if command == "measure":
+            reads.append(command)
+            if len(reads) == 1:
+                reading.set()
+                assert release.wait(3)
+            return {"voltage_v": 5, "current_a": 0, "power_w": 0}
+        if command == "identify":
+            if code:
+                raise LoadError(code, "Foreground failed", **details)
+            return {"model": "test"}
+        return {"input_state": "OFF"}
+
+    monkeypatch.setattr(commands, "execute", execute)
+    payload = {"context_generation": current["context_generation"]}
+    started = manager.start_monitor(payload)
+    try:
+        assert reading.wait(1)
+        job = submit(manager, current, "identify")
+        release.set()
+        result = finish(manager, job["job_id"])
+        assert result["status"] == ("failed" if code else "completed")
+        if stopped:
+            snapshot = wait_snapshot(manager, lambda s: not s["active"])
+            assert snapshot["stale"] and snapshot["error"] == "monitor_untrusted"
+            assert len(snapshot["samples"]) == len(reads) == 1
+            assert snapshot["last_success"] == snapshot["samples"][0]["timestamp"]
+        else:
+            snapshot = wait_snapshot(manager, lambda s: len(s["samples"]) >= 2)
+            assert snapshot["active"] and not snapshot["stale"]
+            manager.stop_monitor({**payload, "monitor_id": started["monitor_id"]})
+            wait_snapshot(manager, lambda s: not s["active"])
+    finally:
+        release.set()
+    assert len(manager.history()) == 1
+
+
+@pytest.mark.parametrize(("code", "stopped"), [("test_error", False), ("cleanup_failed", True)])
+def test_monitor_waits_after_io_and_preserves_last_success_on_failure(manager, monkeypatch, code, stopped):
     current = context(manager, "simulate")
     times, ends = [], []
 
@@ -157,7 +209,7 @@ def test_monitor_waits_after_io_and_preserves_last_success_on_failure(manager, m
         if command == "measure":
             times.append(monotonic())
             if len(times) == 2:
-                raise LoadError("test_error", "Read failed")
+                raise LoadError(code, "Read failed")
             return {"voltage_v": 5, "current_a": 0, "power_w": 0}
         ends.append(monotonic())
         return {"input_state": "OFF"}
@@ -165,10 +217,14 @@ def test_monitor_waits_after_io_and_preserves_last_success_on_failure(manager, m
     monkeypatch.setattr(commands, "execute", execute)
     monitor = manager.start_monitor({"context_generation": current["context_generation"]})
     first = wait_snapshot(manager, lambda s: bool(s["samples"]))
-    failed = wait_snapshot(manager, lambda s: s["error"] == "test_error")
+    failed = wait_snapshot(manager, lambda s: s["error"] == code)
     assert failed["stale"] and failed["samples"] == first["samples"]
     assert failed["last_success"] == first["last_success"]
     assert times[1] - ends[0] >= 1.0
+    if stopped:
+        wait_snapshot(manager, lambda s: not s["active"])
+    else:
+        assert failed["active"]
     manager.stop_monitor({"context_generation": current["context_generation"],
                           "monitor_id": monitor["monitor_id"]})
     wait_snapshot(manager, lambda s: not s["active"])

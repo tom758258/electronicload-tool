@@ -291,7 +291,19 @@ def test_pc_output_folder_explicit_requests(client, monkeypatch, tmp_path):
     for invalid_path in (42, "\x00", str(file), "bad|folder"):
         assert client.post("/api/pc-output/open-folder",
                            json={"pc_output_dir": invalid_path}).status_code == 400
+    # Reject device namespaces and invalid UNC anchors before any shell action.
     monkeypatch.setattr(desktop, "open_directory_in_shell", opened.append)
+    previous = opened.copy()
+    for invalid_path in (r"\\?\C:\data", r"\\.\C:\data", "//?/C:/data", "//./C:/data",
+                         r"\/?\C:\data", "//host/bad|share", "//bad|host/share",
+                         "//host", "//host/", "//host//"):
+        assert client.post("/api/pc-output/open-folder",
+                           json={"pc_output_dir": invalid_path}).status_code == 400
+    assert opened == previous
+    for valid_path in ("C:/data", "//host/share/data", "relative/output"):
+        assert client.post("/api/pc-output/open-folder",
+                           json={"pc_output_dir": valid_path}).status_code == 200
+        assert opened[-1] == Path(valid_path)
     assert client.post("/api/pc-output/open-folder", json={"pc_output_dir": "  "}).status_code == 200
     assert opened[-1] == Path("data")
     assert client.post("/api/pc-output/open-folder", json={"pc_output_dir": "data"},

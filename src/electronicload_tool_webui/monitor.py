@@ -69,6 +69,18 @@ class Monitor:
         self.data = None
         self.samples.clear()
 
+    def _unsafe_error(self, error):
+        error = error or {}
+        details = error.get("details") or {}
+        try:
+            require_trusted_session(self.simulator)
+        except LoadError:
+            return True
+        return (error.get("code") in {"execution_failed", "cleanup_failed", "trace_session_untrusted"}
+                or details.get("input_state") == "UNKNOWN"
+                or details.get("cleanup_failed") is True
+                or bool(details.get("cleanup_errors")))
+
     def foreground_changed(self, error=None):
         if not self.running or self.cancel or self.data is None:
             return
@@ -76,15 +88,7 @@ class Monitor:
             self._change(status="busy", stale=self.data["last_success"] is not None or self.data["stale"])
         else:
             # No auto-resume after loss of trust or an uncertain execution.
-            details = (error or {}).get("details") or {}
-            try:
-                require_trusted_session(self.simulator)
-                unsafe = ((error or {}).get("code") == "execution_failed"
-                          or details.get("input_state") == "UNKNOWN"
-                          or details.get("cleanup_failed") is True)
-            except LoadError:
-                unsafe = True
-            if unsafe:
+            if self._unsafe_error(error):
                 self.cancel = True
                 self._change(status="stopping", stale=True, error="monitor_untrusted")
             else:
@@ -136,10 +140,7 @@ class Monitor:
                               "timestamp": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")}
                 except LoadError as exc:
                     error = exc.code
-                    try:
-                        require_trusted_session(self.simulator)
-                    except LoadError:
-                        unsafe = True
+                    unsafe = self._unsafe_error(exc.as_dict())
                 except Exception:
                     error = "execution_failed"
                     unsafe = True

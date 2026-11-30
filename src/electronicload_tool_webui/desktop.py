@@ -76,13 +76,20 @@ def output_directory(value) -> Path:
         raise ValueError("PC output folder contains a null character.")
     normalized = value.strip() or "data"
     if _is_windows():
-        if normalized.startswith(("\\\\.\\", "\\\\?\\")):
+        windows_path = normalized.replace("/", "\\")
+        if windows_path.startswith(("\\\\.\\", "\\\\?\\")):
             raise ValueError("Windows device paths are not output folders.")
-        path = PureWindowsPath(normalized)
-        for part in path.parts[1:] if path.anchor else path.parts:
-            if (any(ch in part for ch in '<>:"|?*') or any(ord(ch) < 32 for ch in part)
-                    or PureWindowsPath(part).is_reserved()):
+        path = PureWindowsPath(windows_path)
+        parts = path.parts[1:] if path.anchor else path.parts
+        # A UNC anchor includes the server and share, not just separators.
+        anchor_parts = path.drive[2:].split("\\") if path.drive.startswith("\\\\") else ()
+        if windows_path.startswith("\\\\") and (len(anchor_parts) != 2 or not all(anchor_parts)):
+            raise ValueError("Invalid PC output folder path.")
+        for part in (*anchor_parts, *parts):
+            if any(ch in part for ch in '<>:"|?*') or any(ord(ch) < 32 for ch in part):
                 raise ValueError("Invalid PC output folder path.")
+        if any(PureWindowsPath(part).is_reserved() for part in parts):
+            raise ValueError("Invalid PC output folder path.")
     return Path(normalized)
 
 

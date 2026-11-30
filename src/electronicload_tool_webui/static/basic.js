@@ -45,9 +45,14 @@ export function createBasicControls({ state, el, t, submit, available, notify })
   function inputEvidence(result, time) {
     if (["ON", "OFF"].includes(result?.input_state)) {
       const data = confirmed();
-      if (data && later(time, data.input?.time)) data.input = {
-        value: result.input_state, time, confirmedTime: time,
-      };
+      if (!data) return;
+      if (later(time, data.input?.time)) {
+        data.input = { value: result.input_state, time, confirmedTime: time };
+      } else if (later(time, data.input.confirmedTime)) {
+        // An older observation can restore the last confirmation time without
+        // replacing a newer UNKNOWN state (history is recovered newest first).
+        data.input.confirmedTime = time;
+      }
     }
   }
   function measurementEvidence(result, time) {
@@ -117,7 +122,8 @@ export function createBasicControls({ state, el, t, submit, available, notify })
     const fn = result.function;
     const pairs = [["functionLabel", fn], ["setpoint", result[modes[fn][1]] + " " + modes[fn][2]]];
     if (fn !== "CW" && result.range != null) pairs.push(["range", result.range]);
-    if (fn === "CC" && result.configured === true) {
+    if (fn === "CC" && result.configured !== false &&
+        result.rise_slew_a_per_us != null && result.fall_slew_a_per_us != null) {
       pairs.push(["riseSlew", result.rise_slew_a_per_us], ["fallSlew", result.fall_slew_a_per_us]);
     } else if (fn === "CC" && result.configured === false) pairs.push(["advanced", t("unconfigured")]);
     if (result.active_mode) pairs.push(["active_mode", result.active_mode]);
