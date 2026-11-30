@@ -802,13 +802,22 @@ def test_contributor_trigger_observation_plan_and_refusal_before_visa(monkeypatc
     assert "capture deadline" in json.loads(capsys.readouterr().out)["error"]["message"]
 
 
-@pytest.mark.parametrize("source,scenario", [
-    ("BUS", "input_drop"), ("BUS", "completed"), ("BUS", "stuck"),
-    ("EXTERNAL", "completed"), ("EXTERNAL", "stuck"),
-    ("BUS", "identity"), ("BUS", "open_failure"), ("BUS", "range_mismatch"),
-    ("EXTERNAL", "step_mismatch"),
+@pytest.mark.parametrize("source,scenario,query_ms,phase_ms", [
+    ("BUS", "input_drop", 150, 0), ("BUS", "completed", 150, 0),
+    ("BUS", "stuck", 150, 0), ("EXTERNAL", "completed", 150, 0),
+    ("EXTERNAL", "stuck", 150, 0), ("BUS", "identity", 150, 0),
+    ("BUS", "open_failure", 150, 0), ("BUS", "range_mismatch", 150, 0),
+    ("EXTERNAL", "step_mismatch", 150, 0),
+    ("BUS", "completed", 20, 0),
+    ("EXTERNAL", "completed", 20, 0), ("EXTERNAL", "completed", 20, 1),
+    ("EXTERNAL", "completed", 20, 190), ("EXTERNAL", "completed", 20, 249),
+    ("BUS", "stuck", 20, 0), ("EXTERNAL", "missing", 20, 0),
+    ("BUS", "early_end", 20, 0), ("BUS", "late_run", 20, 0),
+    ("BUS", "wrong_width", 20, 0), ("BUS", "slow_gap", 20, 0),
+    ("EXTERNAL", "fault", 20, 0), ("BUS", "oversleep", 20, 0),
 ])
-def test_automatic_list_observation_requires_input_and_run_completion(monkeypatch, capsys, source, scenario):
+def test_automatic_list_observation_requires_input_and_run_completion(
+        monkeypatch, capsys, source, scenario, query_ms, phase_ms):
     fake = TriggerFake()
     fake.range = 6
     fake.mode = "LIST"
@@ -822,6 +831,8 @@ def test_automatic_list_observation_requires_input_and_run_completion(monkeypatc
                        for index, step in enumerate(steps, 1)
                        for stem, key in (("LEV", "current_a"), ("SLEW", "slew_a_per_us"), ("WID", "width_s"))}
     now = 1_000_000_000
+    deadline_ns = now + 14_000_000_000
+    waits = []
     triggered = None
     current_reads = 0
     query = fake.query
@@ -837,9 +848,9 @@ def test_automatic_list_observation_requires_input_and_run_completion(monkeypatc
             return "0.5"
         if command == "MEAS:CURR?":
             current_reads += 1
-            if source == "EXTERNAL" and current_reads == 2:
-                triggered = now
-            if scenario == "completed" and triggered is not None:
+            if source == "EXTERNAL" and current_reads == 2 and scenario != "missing":
+                triggered = now + phase_ms * 1_000_000
+            if scenario == "completed" and query_ms == 150 and triggered is not None:
                 # Model the two bounded transition readings with sequential
                 # 150 ms Current/RUN exchanges and a four-second LIST.
                 elapsed = now - triggered
@@ -848,15 +859,30 @@ def test_automatic_list_observation_requires_input_and_run_completion(monkeypatc
                                            "0.1" if elapsed < 2_100_000_000 else
                                            "0.15" if elapsed < 2_400_000_000 else "0.2")
             else:
-                fake.values["MEAS:CURR"] = ("0" if triggered is None else
-                                           "0.1" if now - triggered < 2_000_000_000 else "0.2")
+                width_a_ns = 1_250_000_000 if scenario == "wrong_width" else 2_000_000_000
+                fake.values["MEAS:CURR"] = ("0" if triggered is None or now < triggered else
+                                           "0.1" if now - triggered < width_a_ns else "0.2")
         if command == "STAT:QUES:COND?":
-            fake.values["STAT:QUES:COND"] = str(128 if triggered is not None and
-                (scenario == "stuck" or now - triggered < 4_000_000_000) else 0)
+            # Synthetic fast-query instrument: current and RUN readbacks
+            # update on separate clocks, with unequal start/end offsets.
+            run_start_ns = 180_000_000 if query_ms == 20 else 0
+            run_end_ns = 4_050_000_000 if query_ms == 20 else 4_000_000_000
+            if scenario == "late_run":
+                run_start_ns = 2_400_000_000
+            if scenario == "early_end":
+                run_end_ns = 3_000_000_000
+            running = (triggered is not None and now - triggered >= run_start_ns
+                       and (scenario == "stuck" or now - triggered < run_end_ns))
+            raw = 128 if running else 0
+            if scenario == "fault" and current_reads >= 3:
+                raw |= 2  # OC
+            fake.values["STAT:QUES:COND"] = str(raw)
         response = query(command)
         if scenario == "input_drop" and fake.remote and command == "LIST:WID? 2":
             fake.input = False
-        now += 150_000_000
+        now += (query_ms + (current_reads % 3 if query_ms == 20 else 0)) * 1_000_000
+        if scenario == "slow_gap" and command == "MEAS:CURR?" and current_reads == 5:
+            now += 600_000_000
         return response
 
     def observe_write(command):
@@ -865,6 +891,15 @@ def test_automatic_list_observation_requires_input_and_run_completion(monkeypatc
         if command == "*TRG":
             triggered = now
 
+    def advance_time(seconds):
+        nonlocal now
+        duration_ns = round(seconds * 1_000_000_000)
+        assert duration_ns > 0
+        assert now + duration_ns + 450_000_000 < deadline_ns
+        waits.append(duration_ns)
+        now = deadline_ns if scenario == "oversleep" else now + duration_ns
+
+    monkeypatch.setattr(hardware_validation, "sleep", advance_time)
     monkeypatch.setattr(fake, "query", observe_query)
     monkeypatch.setattr(fake, "write", observe_write)
     monkeypatch.setattr(hardware_validation, "monotonic_ns", lambda: now)
@@ -878,7 +913,7 @@ def test_automatic_list_observation_requires_input_and_run_completion(monkeypatc
                 "configuration": {"range": "low", "repeat_count": 1, "steps": steps}}
     args = ["trigger-observe", "--hardware-validation", "trigger",
             "--validation-settings-json", json.dumps(expected), "--observation-seconds", "15",
-            "--deadline-ns", str(now + 14_000_000_000), "--confirm",
+            "--deadline-ns", str(deadline_ns), "--confirm",
             "--resource", RESOURCE, "--json"]
     code = cli.main(args)
     result = json.loads(capsys.readouterr().out)
@@ -907,6 +942,15 @@ def test_automatic_list_observation_requires_input_and_run_completion(monkeypatc
         assert evidence["events_confirmed"] == 1
         assert evidence["list_run_bracket"]["uncertainty_s"] <= 0.5
         assert now >= triggered + 4_000_000_000
+        if query_ms == 20:
+            samples = result["result"]["samples"][1:]  # Baseline precedes dispatch.
+            assert waits
+            assert all(row["list_status_started_s"] - row["started_s"] == pytest.approx(0.2)
+                       for row in samples)
+            assert all(right["started_s"] - left["started_s"] == pytest.approx(0.25)
+                       for left, right in zip(samples, samples[1:]))
+        else:
+            assert not waits  # Slow exchanges must not incur extra pacing delay.
     else:
         assert code != 0
         assert result["error"]["code"] == ("input_not_on" if scenario == "input_drop"
@@ -917,6 +961,9 @@ def test_automatic_list_observation_requires_input_and_run_completion(monkeypatc
         assert details["software_trigger_write_attempted"] is (source == "BUS" and scenario != "input_drop")
         assert details["software_trigger_write_confirmed"] is details["software_trigger_write_attempted"]
         assert details["observation_phase"] in ("preflight", "baseline", "dispatch", "waveform")
+    if scenario == "oversleep":
+        assert waits and now >= deadline_ns
+        assert fake.calls.count("STAT:QUES:COND?") == 1  # No RUN query after the cutoff.
     assert "MEAS:CURR?" in fake.calls
     assert fake.calls.count("*TRG") == int(source == "BUS" and scenario != "input_drop")
     assert not any(call in {"INP ON", "INP OFF"} for call in fake.calls)

@@ -780,6 +780,10 @@ TRIGGER_OBSERVATION_COMMAND = "trigger-observe"
 # Separate TIMER guard/process allowance within the existing 30 s command and
 # 60 s default trial limits. The actual sample window still uses seconds.
 TIMER_GUARD_ALLOWANCE_S = 5
+# USB LIST observation cadence is independent of VISA's write-to-read delay.
+# Eight current slots per default 2 s dwell; RUN is sampled near each slot's end.
+LIST_OBSERVATION_CYCLE_NS = 250_000_000
+LIST_RUN_OFFSET_NS = 200_000_000
 
 
 def execute_trigger_observation(*, mode, resource, backend, model_id, expected, seconds,
@@ -983,10 +987,29 @@ def execute_trigger_observation(*, mode, resource, backend, model_id, expected, 
             phase = "waveform"
             reserve_ns = 300_000_000 + (int(VALIDATION_QUERY_BUDGET_S * 10**9) if is_list else 0)
             saw_list_running = False
+            paced_list = is_list and asrl is None
+
+            def wait_list_slot(target_ns):
+                now_ns = monotonic_ns()
+                if max(now_ns, target_ns) + reserve_ns >= deadline_ns:
+                    return False
+                if target_ns > now_ns:
+                    sleep((target_ns - now_ns) / 1e9)
+                return monotonic_ns() + reserve_ns < deadline_ns
+
             while monotonic_ns() + reserve_ns < deadline_ns and len(samples) < 10000:
+                cycle_start_ns = monotonic_ns() if paced_list else 0
                 sample()
                 list_ended = False
                 if is_list:
+                    if paced_list:
+                        # Reserve the elapsed current-query cost for RUN as well.
+                        # Slow exchanges use the remaining slot without extra wait.
+                        elapsed_ns = monotonic_ns() - cycle_start_ns
+                        run_due_ns = cycle_start_ns + min(
+                            LIST_RUN_OFFSET_NS, LIST_OBSERVATION_CYCLE_NS - elapsed_ns)
+                        if not wait_list_slot(run_due_ns):
+                            break
                     state = list_condition()
                     samples[-1].update(state)
                     list_ended = saw_list_running and not state["list_running"]
@@ -1005,7 +1028,12 @@ def execute_trigger_observation(*, mode, resource, backend, model_id, expected, 
                     # The first observed completion is final evidence. Do not
                     # wait for another cycle to replace a failed waveform.
                     break
-                if not is_list:
+                if paced_list:
+                    # Start-to-start pacing, not a fixed sleep after each query.
+                    # An overrun never causes a burst of catch-up queries.
+                    if not wait_list_slot(cycle_start_ns + LIST_OBSERVATION_CYCLE_NS):
+                        break
+                elif not is_list:
                     sleep(min(0.05, max(0, (deadline_ns - monotonic_ns()) / 1e9)))
             raise LoadError("trigger_observation_unconfirmed", "Current samples did not establish the expected waveform.",
                             3, sample_count=len(samples), trigger_source=source)
