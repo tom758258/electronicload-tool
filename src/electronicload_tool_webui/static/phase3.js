@@ -1,4 +1,4 @@
-import { compareTimestamps, uncertainFixedMutation, uncertainDynamicMutation, dynamicModeMutations, dynamicModeEvidence } from "./state.js";
+import { compareTimestamps, uncertainFixedMutation, uncertainDynamicMutation, dynamicModeMutations, dynamicModeEvidence, liveTrustLost } from "./state.js";
 import { decimalToken } from "./api.js";
 
 // Presentation only. Core owns validation, safety, and instrument state.
@@ -70,6 +70,11 @@ export function createPhase3Controls({ state, el, t, submit, available, notify }
     }
   }
 
+  function recordTrustLoss(time) {
+    if (state.context && generation === state.context.context_generation) {
+      record("cr-led-setup", "failure", {}, time);
+    }
+  }
   function recordJob(job) {
     if (!state.context || generation !== job.context.context_generation ||
         !["simulate", "live"].includes(job.context.mode) || !job.finished_at ||
@@ -120,6 +125,9 @@ export function createPhase3Controls({ state, el, t, submit, available, notify }
           ? { fixed_cr: true, resistance_ohm: value.resistance_ohm, range: value.range }
           : { fixed_cr: false }, time);
       }
+    }
+    if (liveTrustLost(job) && !(job.command === "fixed-status" && value?.active_mode === "fixed")) {
+      recordTrustLoss(time);
     }
     if (["set-cc", "set-cv", "set-cr", "set-cw"].includes(job.command)) {
       if (ok && value && job.command === "set-cr" && value.led_enabled != null) {
@@ -262,5 +270,5 @@ export function createPhase3Controls({ state, el, t, submit, available, notify }
     if (!canUseReadback(spec, entry)) return;
     for (const [id, , key] of spec.inputs) el(id).value = String(entry.readback.value[key]);
   });
-  return { contextChanged, recordJob, read, sync };
+  return { contextChanged, recordJob, recordTrustLoss, read, sync };
 }

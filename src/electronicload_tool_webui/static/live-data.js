@@ -1,4 +1,5 @@
 import { monitorStream, request } from "./api.js";
+import { compareTimestamps } from "./state.js";
 
 export const SAMPLE_LIMIT = 5000;
 const quantities = [["voltage_v", "voltage", "V"], ["current_a", "current", "A"], ["power_w", "power", "W"]];
@@ -70,9 +71,9 @@ function drawChart(chart, samples) {
   chart.append(svg("text", { x: 100, y: 320 }, new Date(start).toLocaleTimeString()),
     svg("text", { x: 760, y: 320, "text-anchor": "end" }, new Date(end).toLocaleTimeString()));
 }
-export function createLiveData({ state, el, t, notify, onSample }) {
+export function createLiveData({ state, el, t, notify, onSample, onTrustLoss }) {
   let generation = null, snapshot = null, samples = [], stream = null, pending = false, epoch = 0;
-  let disconnected = false, syncing = false;
+  let disconnected = false, syncing = false, lastTrustLoss = null;
   const current = () => !!state.context && state.context.context_generation === generation && (state.context.mode === "simulate" ||
     (state.context.mode === "live" && !!state.context.resource));
   function closeStream() { if (stream) stream.abort(); stream = null; }
@@ -117,7 +118,7 @@ export function createLiveData({ state, el, t, notify, onSample }) {
     const next = state.context?.context_generation ?? null;
     if (generation !== next || !current()) {
       ++epoch; closeStream(); generation = next; snapshot = null; samples = [];
-      pending = false; disconnected = false; syncing = false;
+      pending = false; disconnected = false; syncing = false; lastTrustLoss = null;
       el("sample-rows").replaceChildren();
       render();
     }
@@ -130,6 +131,11 @@ export function createLiveData({ state, el, t, notify, onSample }) {
     samples = retainSamples(samples, value.samples || []);
     disconnected = false;
     if (samples.length) onSample(samples.at(-1));
+    const loss = value.last_trust_loss;
+    if (state.context.mode === "live" && loss && (!lastTrustLoss || compareTimestamps(loss, lastTrustLoss) > 0)) {
+      lastTrustLoss = loss;
+      onTrustLoss(loss);
+    }
     if (!snapshot.active) closeStream();
     render();
   }

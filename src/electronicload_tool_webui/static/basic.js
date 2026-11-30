@@ -56,6 +56,18 @@ export function createBasicControls({ state, el, t, submit, available, notify })
       update("measured", Object.fromEntries(Object.keys(metrics).map(key => [key, result[key]])), time);
     }
   }
+  function unknownInput(time) {
+    const data = confirmed();
+    if (data && later(time, data.input?.time)) data.input = {
+      value: "UNKNOWN", time, confirmedTime: data.input?.confirmedTime,
+    };
+  }
+  function recordTrustLoss(time, preserveFixed = false) {
+    if (!confirmed()) return;
+    unknownInput(time);
+    if (!preserveFixed) update("fixed", null, time);
+    renderValues();
+  }
   function recordJob(job) {
     if (!confirmed() || job.context.context_generation !== state.controls.generation ||
         !["live", "simulate"].includes(job.context.mode) || !job.finished_at) return;
@@ -73,11 +85,12 @@ export function createBasicControls({ state, el, t, submit, available, notify })
       if (!inputUnknown) inputEvidence(result, time);
       if (job.command === "measure") measurementEvidence(result, time);
       const fixedApply = ["set-cc", "set-cv", "set-cr", "set-cw", "set-cr-led"].includes(job.command);
-      if (job.command === "readback") {
+      if (job.command === "readback" && !liveTrustLost(job)) {
         const fixed = result.active_mode === "fixed"
           ? fixedEvidence({ ...result, ...result.configuration }) : null;
         update("fixed", fixed, time);
-      } else if (job.command === "fixed-status" || fixedApply || job.command === "cr-led-status") {
+      } else if ((!liveTrustLost(job) || (job.command === "fixed-status" && result.active_mode === "fixed")) &&
+          (job.command === "fixed-status" || fixedApply || job.command === "cr-led-status")) {
         const fixed = job.command === "cr-led-status" && !result.fixed_cr ? null : fixedEvidence(result);
         if (fixed) {
           update("fixed", fixed, time);
@@ -97,13 +110,14 @@ export function createBasicControls({ state, el, t, submit, available, notify })
         job.error?.code === "mode_not_fixed" && ["list", "transient"].includes(details?.active_mode))) {
       update("fixed", null, time);
     }
-    if (inputUnknown) {
-      const data = confirmed();
-      if (later(time, data.input?.time)) data.input = {
-        value: "UNKNOWN", time, confirmedTime: data.input?.confirmedTime,
-      };
+    if (liveTrustLost(job)) {
+      // A completed base Fixed read can survive a failed supplementary slew
+      // query. Other untrusted replies do not confirm the current setpoint.
+      recordTrustLoss(time, job.command === "fixed-status" && result?.active_mode === "fixed" && !!fixedEvidence(result));
+    } else {
+      if (inputUnknown) unknownInput(time);
+      renderValues();
     }
-    renderValues();
   }
   function recordMonitor(sample) {
     if (!confirmed() || !sample) return;
@@ -233,5 +247,5 @@ export function createBasicControls({ state, el, t, submit, available, notify })
     renderDraft();
   });
   renderDraft();
-  return { recordJob, recordMonitor, contextChanged, renderValues, sync };
+  return { recordJob, recordMonitor, recordTrustLoss, contextChanged, renderValues, sync };
 }

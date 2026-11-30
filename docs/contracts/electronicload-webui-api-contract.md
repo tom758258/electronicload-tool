@@ -208,7 +208,12 @@ not suppress this protection. No job is automatically retried; a fresh explicit
 request follows Core checks. Neither monitor Stop nor this failure means Input OFF.
 
 Snapshots include `monitor_id`, `context_generation`, `active`, `status`,
-`stale`, `error`, `revision`, `last_success` and `samples`. An idle snapshot
+`stale`, `error`, `revision`, `last_success`, `last_trust_loss` and `samples`.
+`last_trust_loss` is the UTC host timestamp of the most recent unsafe LIVE
+monitor read in this context generation, or null. It survives explicit Monitor
+Stop/Start in the same generation, including loss during an in-flight Stop;
+newer confirmed evidence can supersede it. It is not a job, a sample, an OFF
+confirmation or a new authorization. An idle snapshot
 has a null monitor ID. Each sample contains `sequence`, UTC `timestamp`,
 `voltage_v`, `current_a`, `power_w` and `input_state`. Failed or invalid reads
 retain successful samples and mark the data stale. At most 5000 samples are

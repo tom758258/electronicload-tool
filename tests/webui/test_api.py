@@ -272,6 +272,7 @@ def test_monitor_endpoints_and_session_scope(client):
     assert stream.status_code == 200 and stream.headers["content-type"].startswith("text/event-stream")
     event = json.loads(next(line[6:] for line in stream.text.splitlines() if line.startswith("data: ")))
     assert event["samples"] == last["samples"] and not event["active"]
+    assert event["last_trust_loss"] is None
     select_mode(client, "dry-run")
     assert client.get("/api/monitor").json()["samples"] == []
     assert client.get(events).status_code == 404
@@ -391,11 +392,59 @@ def test_live_monitor_failure_blocks_waiting_control(client, monkeypatch, comman
         sleep(0.01)
     assert job["status"] == "failed" and job["error"]["code"] == "monitor_untrusted"
     assert calls == ["measure"]
-    wait_monitor(client, lambda snapshot: not snapshot["active"])
+    stopped = wait_monitor(client, lambda snapshot: not snapshot["active"])
+    assert stopped["last_trust_loss"] is not None
+    assert stopped["stale"] and stopped["error"] == "query_failed"
     assert client.get("/api/context").json()["detected_model_id"] is None
     # A new explicit request can undergo Core checks; never retry the old job.
     assert terminal(client, "input-off", live)["status"] == "completed"
     assert calls == ["measure", "input-off"]
+
+
+def test_live_monitor_loss_evidence_survives_restart_and_context_isolation(client, monkeypatch):
+    from datetime import datetime
+    from electronicload_tool_core.errors import LoadError
+    from electronicload_tool_webui import commands, monitor
+
+    live = client.post("/api/context", json={"mode": "live", "context_generation": 0,
+                       "resource": "ASRL999::INSTR"}).json()
+    generation = {"context_generation": live["context_generation"]}
+    fail = Event()
+    monkeypatch.setattr(monitor, "INTERVAL", 0.01)
+
+    def execute(name, context, simulator, parameters=None):
+        if name == "measure":
+            if fail.is_set():
+                raise LoadError("query_failed", "Synthetic communication failure.", 3)
+            return {"voltage_v": 5, "current_a": 0, "power_w": 0}
+        return {"input_state": "OFF"}
+
+    monkeypatch.setattr(commands, "execute", execute)
+    started = client.post("/api/monitor/start", json=generation).json()
+    sample = wait_monitor(client, lambda s: s["samples"])
+    assert sample["last_trust_loss"] is None
+    fail.set()
+    stopped = wait_monitor(client, lambda s: not s["active"])
+    loss = stopped["last_trust_loss"]
+    assert datetime.fromisoformat(loss) >= datetime.fromisoformat(stopped["last_success"])
+    assert stopped["samples"] and stopped["stale"] and stopped["error"] == "query_failed"
+    events = client.get(f'/api/monitor/{started["monitor_id"]}/events')
+    snapshot = json.loads(next(line[6:] for line in events.text.splitlines() if line.startswith("data: ")))
+    assert snapshot["last_trust_loss"] == loss
+    assert client.get("/api/jobs").json() == []
+
+    fail.clear()
+    restarted = client.post("/api/monitor/start", json=generation).json()
+    assert restarted["monitor_id"] != started["monitor_id"]
+    assert restarted["last_trust_loss"] == loss
+    recovered = wait_monitor(client, lambda s: s["samples"])
+    assert datetime.fromisoformat(recovered["last_success"]) > datetime.fromisoformat(loss)
+    assert recovered["last_trust_loss"] == loss
+    assert client.post("/api/monitor/stop", json={
+        **generation, "monitor_id": restarted["monitor_id"]}).status_code == 200
+    wait_monitor(client, lambda s: not s["active"])
+    select_mode(client, "simulate")
+    assert client.get("/api/monitor").json()["last_trust_loss"] is None
 
 
 def test_live_passive_discovery_preserves_context(client, monkeypatch):

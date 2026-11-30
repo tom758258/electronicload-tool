@@ -20,23 +20,24 @@ function owner(command) {
   return null;
 }
 export function createDynamicEvidence() {
-  return { transient: {}, list: {}, trigger: {}, active: null, nonListAt: null };
+  return { transient: {}, list: {}, trigger: {}, active: null, excludedAt: {} };
 }
 function setEvidence(entry, field, value, time) {
   if (latest(time, entry[field])) entry[field] = { value, time };
 }
 function activeEvidence(evidence, mode, time) {
   if (latest(time, evidence.active)) {
-    // A newer non-LIST observation may invalidate this older LIST selection
-    // without establishing whether Transient is enabled.
-    const contradicted = mode === "list" && evidence.nonListAt &&
-      compareTimestamps(evidence.nonListAt, time) > 0;
+    // A newer partial mode observation excludes only the mode it disproves.
+    const excluded = mode && evidence.excludedAt[mode];
+    const contradicted = excluded && compareTimestamps(excluded, time) > 0;
     evidence.active = { value: contradicted ? null : mode, time };
   }
 }
-function nonListEvidence(evidence, time) {
-  if (!evidence.nonListAt || compareTimestamps(time, evidence.nonListAt) > 0) evidence.nonListAt = time;
-  if (evidence.active?.value === "list" && compareTimestamps(time, evidence.active.time) > 0) {
+function excludeMode(evidence, mode, time) {
+  if (!evidence.excludedAt[mode] || compareTimestamps(time, evidence.excludedAt[mode]) > 0) {
+    evidence.excludedAt[mode] = time;
+  }
+  if (evidence.active?.value === mode && compareTimestamps(time, evidence.active.time) > 0) {
     // Keep the prior observation time so newest-first recovery can still
     // restore an intervening, compatible Transient/Fixed confirmation.
     evidence.active = { value: null, time: evidence.active.time };
@@ -54,6 +55,10 @@ function normalize(kind, command, result, mode) {
     if (mode === "live" && ["list-save", "list-recall"].includes(command)) value.slot = null;
   }
   return value;
+}
+export function recordDynamicTrustLoss(evidence, time) {
+  activeEvidence(evidence, null, time);
+  for (const kind of ["transient", "list", "trigger"]) setEvidence(evidence[kind], "current", null, time);
 }
 export function recordDynamicEvidence(evidence, job) {
   if (!job.finished_at || !["simulate", "live"].includes(job.context.mode)
@@ -100,9 +105,9 @@ export function recordDynamicEvidence(evidence, job) {
         (["transient-status", "transient-trigger"].includes(command) && result.enabled === true)) {
       activeEvidence(evidence, "transient", time);
       setCurrent("list", { selected: false }, time);
-    } else if (command === "transient-status") {
-      // Disabled Transient does not establish the selected Fixed/LIST mode.
-      activeEvidence(evidence, null, time);
+    } else if (command === "transient-status" && result.enabled === false) {
+      // Disabled Transient excludes only Transient, not Fixed or LIST.
+      excludeMode(evidence, "transient", time);
     } else if (command === "transient-disable") {
       // LIVE disable does not read the selection or all settings.
       activeEvidence(evidence, mode === "simulate" ? "fixed" : null, time);
@@ -113,10 +118,10 @@ export function recordDynamicEvidence(evidence, job) {
       if (result.selected === true) {
         activeEvidence(evidence, "list", time);
         invalidate("transient");
-      } else if (mode === "simulate" && result.selected === false && result.function_mode === "TRAN") {
-        // The simulator retains TRAN even when disabled. This read excludes
-        // LIST but cannot independently prove Transient enabled or Fixed.
-        nonListEvidence(evidence, time);
+      } else if (result.selected === false) {
+        // FIX is also used by LIVE enabled Transient; simulated TRAN can be
+        // disabled. The LIST result only proves that LIST is not selected.
+        excludeMode(evidence, "list", time);
       } else activeEvidence(evidence, null, time);
     } else if (command === "list-exit") {
       activeEvidence(evidence, "fixed", time);
@@ -179,10 +184,7 @@ export function recordDynamicEvidence(evidence, job) {
       invalidate("transient"); invalidate("list");
     }
     if (mode === "live" && command.startsWith("set-transient-")) invalidate("trigger");
-    if (liveTrustLost(job)) {
-      activeEvidence(evidence, null, time);
-      invalidate("transient"); invalidate("list"); invalidate("trigger");
-    }
+    if (liveTrustLost(job)) recordDynamicTrustLoss(evidence, time);
   }
 }
 
@@ -434,6 +436,9 @@ export function createDynamicControls({ state, el, t, submit, available, notify,
     if (!context() || generation !== job.context.context_generation) return;
     recordDynamicEvidence(evidence, job);
   }
+  function recordTrustLoss(time) {
+    if (context()) recordDynamicTrustLoss(evidence, time);
+  }
   function replaceDraft(kind, next, validatedRequest = null) {
     drafts[kind] = next;
     if (validatedRequest) {
@@ -528,5 +533,5 @@ export function createDynamicControls({ state, el, t, submit, available, notify,
       if (fresh("list", revision, gen)) notify("dynFileError", error.message);
     }
   });
-  return { sync, syncEvidence, contextChanged, recordJob };
+  return { sync, syncEvidence, contextChanged, recordJob, recordTrustLoss };
 }

@@ -35,6 +35,7 @@ class Monitor:
         self.reading = False
         self.failure_revision = 0
         self.failed_generation = None
+        self.last_trust_loss = None
         self.cancel = False
         self.data = None
         self.samples = deque(maxlen=SAMPLE_LIMIT)
@@ -115,11 +116,14 @@ class Monitor:
         self.cv.notify_all()
 
     def snapshot(self, generation, after=0):
+        # Keep the latest LIVE monitor loss for this generation even after a
+        # new Start replaces the old monitor ID and sample buffer.
+        loss = self.last_trust_loss if self.failed_generation == generation else None
         if self.data is None:
             return {"monitor_id": None, "context_generation": generation, "active": False,
                     "status": "idle", "stale": False, "error": None, "revision": 0,
-                    "last_success": None, "samples": []}
-        return {**deepcopy(self.data),
+                    "last_success": None, "last_trust_loss": loss, "samples": []}
+        return {**deepcopy(self.data), "last_trust_loss": loss,
                 "samples": [deepcopy(s) for s in self.samples if s["sequence"] > after]}
 
     def _run(self, context):
@@ -171,7 +175,13 @@ class Monitor:
                         if unsafe and self.mode == "live":
                             self.failure_revision += 1
                             self.failed_generation = context["context_generation"]
+                            self.last_trust_loss = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
                             self.invalidate_identity(self.failed_generation)
+                            # A concurrent explicit Stop still publishes the
+                            # loss (not a late sample) for this same monitor.
+                            if self.data is not None:
+                                self._change(stale=True, error=error)
+                                self.data["revision"] += 1
                         self.reading = False
                         next_read = monotonic() + INTERVAL
                         if not self.cancel:

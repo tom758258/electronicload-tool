@@ -16,7 +16,16 @@ const phase3 = createPhase3Controls({ state, el, t, submit, available, notify })
 const dynamic = createDynamicControls({ state, el, t, submit, available, notify, goTrigger: () => {
   state.category = "trigger"; state.workspace = "trigger-setup"; renderCatalog();
 }});
-const live = createLiveData({ state, el, t, notify, onSample: sample => { basic.recordMonitor(sample); dynamic.syncEvidence(); } });
+let identityRequest = 0;
+const live = createLiveData({ state, el, t, notify,
+  onSample: sample => { basic.recordMonitor(sample); dynamic.syncEvidence(); },
+  onTrustLoss: time => {
+    basic.recordTrustLoss(time); phase3.recordTrustLoss(time); dynamic.recordTrustLoss(time);
+    syncControls();
+    // This is a server-context GET, not a VISA Identify or foreground job.
+    void syncLiveIdentity();
+  },
+});
 initializePcOutput(el, notify);
 function make(tag, value) { const node = document.createElement(tag); node.textContent = value; return node; }
 function selected() { return state.groups.find(g => g.id === state.category)?.workspaces.find(w => w.id === state.workspace); }
@@ -209,6 +218,25 @@ function updateJob(job) {
   }
   renderHistory(); renderWorkspace();
 }
+async function syncLiveIdentity() {
+  if (state.context?.mode !== "live" || state.updatingContext) return false;
+  const generation = state.context.context_generation, version = ++identityRequest;
+  const current = () => identityRequest === version && state.context?.context_generation === generation &&
+    !state.updatingContext;
+  try {
+    const context = await request("/api/context");
+    if (current() && context.context_generation === generation) {
+      state.context = context; renderContext(false);
+      return true;
+    }
+  } catch (_) {
+    if (current()) {
+      state.context = { ...state.context, detected_model_id: null };
+      renderContext(false);
+    }
+  }
+  return false;
+}
 async function followJob(jobId, recovery = null) {
   if (state.polling) return;
   state.polling = true; syncControls();
@@ -217,21 +245,7 @@ async function followJob(jobId, recovery = null) {
     await pollJob(jobId, updateJob);
     terminal = true;
     // Synchronize server-owned identification and write lock after explicit LIVE work.
-    if (state.context?.mode === "live" && !state.updatingContext) {
-      const generation = state.context.context_generation;
-      try {
-        const context = await request("/api/context");
-        if (state.context?.context_generation === generation && context.context_generation === generation && !state.updatingContext) {
-          state.context = context; renderContext(false);
-          await live.refresh();
-        }
-      } catch (_) {
-        if (state.context?.context_generation === generation) {
-          state.context = { ...state.context, detected_model_id: null };
-          renderContext(false);
-        }
-      }
-    }
+    if (await syncLiveIdentity()) await live.refresh();
     // Status updates are independent of view recovery. Only reconcile the final
     // history snapshot after that recovery settles, to avoid competing snapshots.
     if (recovery) await recovery;

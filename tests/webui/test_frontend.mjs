@@ -87,7 +87,9 @@ async function verify(tempDir) {
         { id: "system", label: "System", label_zh: "系統", workspaces: [
           { id: "system-information", label: "System Information", label_zh: "系統資訊",
             command: "system-information", commands: ["system-information", "identify", "scpi-version", "display-mode"], modes: ["live", "simulate", "dry-run"], implemented: true },
-          workspace("configuration-readback", "readback"), workspace("scpi-error-queue", "error")] }]);
+          workspace("configuration-readback", "readback"), workspace("scpi-error-queue", "error")] },
+        { id: "transient", label: "Transient", label_zh: "Transient",
+          workspaces: [workspace("transient-setup", "transient-status")] }]);
     if (path === "/api/context" && options.method === "POST") {
       mutations++;
       const request = JSON.parse(options.body);
@@ -1145,6 +1147,52 @@ async function verify(tempDir) {
   await el("monitor-stop").events.click();
   assert.equal(submitted.length, beforeSnapshots);
 
+  // No foreground job is needed to deliver a LIVE monitor loss. The retained
+  // sample is historical; the loss timestamp must win even after Refresh.
+  await recover([{ ...crApplied, finished_at: "2026-01-06T00:00:00Z" }]); select(1, 3);
+  context = { ...context, detected_model_id: model };
+  await el("refresh").events.click();
+  assert.equal(el("detected").textContent, model);
+  select(3, 0);
+  assert.equal(el("dyn-active").textContent, "fixed");
+  assert.equal(el("dyn-input").textContent, "OFF");
+  await el("monitor-start").events.click();
+  await until(() => !!streamRead);
+  monitor = { ...monitor, revision: 2, last_success: offSample.timestamp, samples: [offSample] };
+  release = streamRead; streamRead = null;
+  release({ done: false, value: new TextEncoder().encode("data: " + JSON.stringify(monitor) + "\n\n") });
+  await until(() => !!streamRead);
+  const lossTime = "2026-01-06T00:00:02Z";
+  context = { ...context, detected_model_id: null };
+  monitor = { ...monitor, revision: 3, active: false, status: "stopped", stale: true,
+    error: "query_failed", last_trust_loss: lossTime };
+  release = streamRead; streamRead = null;
+  release({ done: false, value: new TextEncoder().encode("data: " + JSON.stringify(monitor) + "\n\n") });
+  await until(() => el("detected").textContent === "—");
+  assertInput("UNKNOWN", offSample.timestamp);
+  assert.equal(el("dyn-active").textContent, "UNKNOWN");
+  assert.equal(el("dyn-input").textContent, "UNKNOWN");
+  assert.equal(el("dyn-input-time").textContent, new Date(offSample.timestamp).toLocaleString());
+  select(1, 3);
+  assert.equal(el("fixed-current-fields").children.length, 0);
+  assert.equal(el("phase-stale").hidden, false);
+  assert.equal(el("sample-count").textContent, "1 / 5000");
+  await el("refresh").events.click();
+  assertInput("UNKNOWN", offSample.timestamp);
+  assert.equal(el("fixed-current-fields").children.length, 0);
+  // A later explicit confirmation wins over the older failure and sample.
+  const recoveredTime = "2026-01-06T00:00:03Z";
+  context = { ...context, detected_model_id: model };
+  boundedHistory = [{ ...boundedHistory[0], command: "fixed-status", job_id: "monitor-recovered",
+    finished_at: recoveredTime, result: { ...crFixedRead, input_state: "ON" } }, ...boundedHistory];
+  await el("refresh").events.click();
+  assertInput("ON", recoveredTime);
+  assert.equal(el("phase-stale").hidden, true);
+  assert.equal(el("detected").textContent, model);
+  select(3, 0);
+  assert.equal(el("dyn-active").textContent, "fixed");
+  assert.equal(el("dyn-input").textContent, "ON");
+  assert.equal(submitted.length, beforeSnapshots);
 }
 
 
@@ -1353,6 +1401,37 @@ async function verifyDynamic(tempDir) {
       }
     }
   }
+  // Extend the same loss matrix to the other Current views, including
+  // positive recovery and newest-first history, without a new Core test suite.
+  const oldCr = event("fixed-status", "000020", { active_mode: "fixed", function: "CR",
+    resistance_ohm: 1, range: "low", input_state: "OFF" });
+  const newCr = event("fixed-status", "000022", { ...oldCr.result, resistance_ohm: 2, input_state: "ON" });
+  for (const command of ["transient-status", "list-status", "trigger-status"]) {
+    for (const code of ["query_failed", "cleanup_failed", "monitor_untrusted", "unsafe_mode"]) {
+      for (const reverse of [false, true]) {
+        for (const recover of [false, true]) {
+          const shared = { context: ctx, controls: createControlState(gen) };
+          const args = { state: shared, el, t: key => key, submit: () => assert.fail("No implicit job"),
+            available: () => true, notify: () => {} };
+          const basic = createBasicControls(args), phase3 = createPhase3Controls(args);
+          basic.contextChanged(); phase3.contextChanged();
+          const dynamic = createDynamicEvidence();
+          const history = [oldCr, event(command, "000021", null, { code }), ...(recover ? [newCr] : [])];
+          if (reverse) history.reverse();
+          for (const job of history) {
+            basic.recordJob(job); phase3.recordJob(job); recordDynamicEvidence(dynamic, job);
+          }
+          phase3.sync({ id: "cr-led-setup" });
+          const lost = code !== "unsafe_mode" && !recover;
+          assert.equal(shared.controls.fixed.value?.resistance_ohm ?? null, lost ? null : recover ? 2 : 1);
+          assert.equal(el("phase-stale").hidden, !lost);
+          assert.equal(shared.controls.input.value, lost ? "UNKNOWN" : recover ? "ON" : "OFF");
+          assert.equal(shared.controls.readback.value.resistance_ohm, recover ? 2 : 1);
+          assert.equal(dynamic.active.value, lost ? null : "fixed");
+        }
+      }
+    }
+  }
   const partialShared = { context: ctx, controls: createControlState(gen) };
   const partialBasic = createBasicControls({ state: partialShared, el, t: key => key,
     submit: () => assert.fail("No implicit job"), available: () => true, notify: () => {} });
@@ -1379,6 +1458,26 @@ async function verifyDynamic(tempDir) {
       if (middle) assert.equal(dynamic.active.time, middle.finished_at);
       assert.equal(dynamic.list.current.value.selected, false);
       assert.equal(dynamic.list.readback.value.function_mode, "TRAN");
+    }
+  }
+  // FIX/TRAN raw selection is not proof of enabled Transient; disabled
+  // Transient also does not prove a Fixed selection. Check both directions.
+  for (const mode of ["live", "simulate"]) {
+    for (const [first, last, expected] of [
+      [selectedList, event("transient-status", "000032", { enabled: false }), "list"],
+      [disabledTransient, event("list-status", "000032", { selected: false, function_mode: "FIX" }), mode === "simulate" ? "fixed" : null],
+      [enabledTransient, event("list-status", "000032", { selected: false, function_mode: "FIX" }), "transient"],
+      [event("list-exit", "000031", { input_state: "OFF" }), event("list-status", "000032", { selected: false, function_mode: "FIX" }), "fixed"],
+      [enabledTransient, event("transient-status", "000032", { enabled: false }), null],
+      [selectedList, event("list-status", "000032", { selected: false, function_mode: "FIX" }), null],
+    ]) {
+      for (const reverse of [false, true]) {
+        const history = [first, last]; if (reverse) history.reverse();
+        const dynamic = createDynamicEvidence();
+        history.forEach(job => recordDynamicEvidence(dynamic, { ...job, context: { ...ctx, mode } }));
+        assert.equal(dynamic.active?.value ?? null, expected);
+        if (expected) assert.equal(dynamic.active.time, first.finished_at);
+      }
     }
   }
   const state = { context: { ...ctx, mode: "simulate", backend: "system", planning_model_id: "itech-it8812c" },
