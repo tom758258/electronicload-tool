@@ -231,18 +231,19 @@ def test_list_live_is_blocked_before_visa(command, validation, monkeypatch):
     arguments = ({"list_configuration": configuration()} if command == "set-list-cc"
                  else {"slot": 1} if command in {"list-save", "list-recall"} else {})
     with pytest.raises(LoadError) as error:
-        control.execute(command, resource="USB0::0xFFFF::0x0001::SYNTHETIC::INSTR",
+        control.execute(command, resource="TCPIP0::unsupported.invalid::INSTR",
                         validation=validation, **arguments)
-    assert error.value.code == "unsupported_live_scope"
+    assert error.value.code == "invalid_resource"
 
 
 def test_physical_list_input_on_is_refused_before_any_write(fake_visa):
     fake_visa.responses.update({"INP:STAT?": "0", "FUNC?": "CURR", "FUNC:MODE?": "LIST",
-                                "CURR:RANG?": "6", "CURR?": "1"})
+                                "CURR:RANG?": "6", "CURR?": "1", "TRAN?": "0", "INP:TIM?": "0",
+                                "TRIG:SOUR?": "MANU", "TRIG:TIM?": ".01"})
     with pytest.raises(LoadError) as error:
         control.execute("input-on", resource="USB0::0xFFFF::0x0001::SYNTHETIC::INSTR",
                         confirmed=True, validation=True)
-    assert error.value.code == "unsafe_mode"
+    assert error.value.code == "unsupported_live_scope"
     assert "SYST:REM" not in fake_visa.calls and "INP ON" not in fake_visa.calls
 
 

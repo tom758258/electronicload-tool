@@ -367,9 +367,9 @@ def test_trace_cli_entry_points_and_live_refusal(capsys, tmp_path):
     assert json.loads(capsys.readouterr().out)["result"]["hardware_access"] is False
     assert not path.parent.exists()
     for command, options in [("trace-configure", args), ("trace-start", ["--csv", str(path)])]:
-        assert main([command, *options, "--resource", RESOURCE,
+        assert main([command, *options, "--resource", "TCPIP0::unsupported.invalid::INSTR",
                      "--validation-allow-pending-live-support", "--json"]) == 2
-        assert json.loads(capsys.readouterr().out)["error"]["code"] == "unsupported_live_scope"
+        assert json.loads(capsys.readouterr().out)["error"]["code"] == "invalid_resource"
     assert not path.parent.exists()
     assert main(["trace-start", "--simulate", "--csv", str(path), "--json"]) == 0
     assert json.loads(capsys.readouterr().out)["result"]["sample_count"] == 2
@@ -379,8 +379,9 @@ def test_trace_cli_entry_points_and_live_refusal(capsys, tmp_path):
 @pytest.mark.parametrize(("source", "points", "count"), [
     ("VOLT", 10, 10), ("CURR", 10, 10), ("TWO", 40, 20),
 ])
+@pytest.mark.parametrize("scope", ["trace", None])
 def test_trace_hardware_validation_cli_only_uses_native_capture(
-    monkeypatch, clock, source, points, count,
+    monkeypatch, clock, source, points, count, scope,
 ):
     """A recording VISA object exercises the exact contributor-live dispatcher."""
     session = RecordingVISA()
@@ -394,14 +395,16 @@ def test_trace_hardware_validation_cli_only_uses_native_capture(
     monkeypatch.setattr(trace, "open_session", fake_open)
     configuration = {"source": source, "points": points, "interval_s": 1}
     result = trace.execute("trace-configure", mode="live", resource=RESOURCE,
-                           hardware_validation="trace", arguments=configuration)
-    assert result["validation_only"] and result["validation_scope"] == "trace"
+                           hardware_validation=scope, arguments=configuration)
+    assert result.get("validation_only", False) == (scope is not None)
+    assert result.get("validation_scope") == scope
     assert result["visa"]["library"] == "FAKE"
     acquired = trace.execute("trace-start", mode="live", resource=RESOURCE,
-                             hardware_validation="trace", arguments={})
+                             hardware_validation=scope, arguments={})
     assert len(acquired["samples"]) == count
     assert acquired["source"] == source and acquired["points"] == points
-    assert acquired["validation_only"] and acquired["visa"]["manufacturer"] == "FAKE"
+    assert acquired.get("validation_only", False) == (scope is not None)
+    assert acquired["visa"]["manufacturer"] == "FAKE"
     assert opened == [RESOURCE, RESOURCE]
     assert session.calls.count("TRAC:FEED:CONT NEXT") == 1
     assert session.calls.count("TRIG") == 1
@@ -423,11 +426,11 @@ def test_trace_hardware_validation_refuses_ordinary_live_before_open(
         ("trace-configure", {"source": "TWO", "points": 4, "interval_s": 1}),
     ]:
         with pytest.raises(LoadError) as caught:
-            trace.execute(command, mode="live", resource=RESOURCE, arguments=arguments)
-        assert caught.value.code == "unsupported_live_scope"
-    assert main(["trace-start", "--resource", RESOURCE,
+            trace.execute(command, mode="live", resource="TCPIP0::unsupported.invalid::INSTR", arguments=arguments)
+        assert caught.value.code == "invalid_resource"
+    assert main(["trace-start", "--resource", "TCPIP0::unsupported.invalid::INSTR",
                  "--validation-allow-pending-live-support", "--json"]) == 2
-    assert json.loads(capsys.readouterr().out)["error"]["code"] == "unsupported_live_scope"
+    assert json.loads(capsys.readouterr().out)["error"]["code"] == "invalid_resource"
     assert main(["trace-start", "--hardware-validation", "trace",
                  "--dry-run", "--json"]) == 0
     preview = json.loads(capsys.readouterr().out)["result"]

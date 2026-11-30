@@ -73,7 +73,8 @@ function drawChart(chart, samples) {
 export function createLiveData({ state, el, t, notify, onSample }) {
   let generation = null, snapshot = null, samples = [], stream = null, pending = false, epoch = 0;
   let disconnected = false, syncing = false;
-  const current = () => state.context?.mode === "simulate" && state.context.context_generation === generation;
+  const current = () => !!state.context && state.context.context_generation === generation && (state.context.mode === "simulate" ||
+    (state.context.mode === "live" && !!state.context.resource));
   function closeStream() { if (stream) stream.abort(); stream = null; }
   function sync() {
     const locked = state.updatingContext || state.refreshing || syncing;

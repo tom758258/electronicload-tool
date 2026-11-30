@@ -97,12 +97,20 @@ def validate_connection(resource: str | None, backend: str, *, required: bool,
         raise LoadError("invalid_resource", "An explicit USB INSTR VISA resource is required.")
 
 
+def product_serial_options(resource, mode):
+    """Choose the validated ASRL defaults only for an explicit ASRL INSTR resource."""
+    if mode != "simulate" and isinstance(resource, str) and re.fullmatch(
+            r"ASRL[0-9]+::INSTR", resource, re.IGNORECASE | re.ASCII):
+        return SerialOptions()
+    return None
+
+
 def validate_request_connection(resource, backend, *, mode, asrl, allowed):
-    """Validate an explicit contributor transport without widening Product LIVE."""
+    """Validate explicit transport; callers own command and execution authorization."""
     if asrl is not None:
         if not allowed or mode == "simulate":
             raise LoadError("unsupported_live_scope",
-                            "ASRL requires a contributor LIVE or dry-run command.")
+                            "ASRL requires an authorized LIVE or dry-run command.")
         asrl.overrides()
     validate_connection(resource, backend, required=mode == "live" or asrl is not None,
                         asrl=asrl is not None)

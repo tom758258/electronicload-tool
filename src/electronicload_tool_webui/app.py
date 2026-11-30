@@ -128,8 +128,9 @@ def create_app(port: int, *, instance_id: str | None = None, manager: JobManager
 
     @app.get("/api/supported-devices")
     def supported():
-        return [{**model, "backend": "system", "webui_live": False,
-                 "offline_modes": list(commands.OFFLINE_MODES)} for model in commands.models()]
+        return [{**model, "backend": "system", "webui_live": True,
+                 "transports": ["usb", "asrl"], "offline_modes": list(commands.OFFLINE_MODES)}
+                for model in commands.models()]
 
     @app.get("/api/context")
     def context():

@@ -76,9 +76,9 @@ def test_list_cli_dry_run_live_refusal(command, capsys):
                  ["--slot", "1"] if command in {"list-save", "list-recall"} else [])
     assert main([command, "--dry-run", *arguments, "--json"]) == 0
     assert json.loads(capsys.readouterr().out)["result"]["hardware_access"] is False
-    assert main([command, "--resource", "USB0::0xFFFF::0x0001::SYNTHETIC::INSTR",
+    assert main([command, "--resource", "TCPIP0::unsupported.invalid::INSTR",
                  "--validation-allow-pending-live-support", *arguments, "--json"]) == 2
-    assert json.loads(capsys.readouterr().out)["error"]["code"] == "unsupported_live_scope"
+    assert json.loads(capsys.readouterr().out)["error"]["code"] == "invalid_resource"
 
 
 def test_list_manifest_lists_all_commands(capsys):

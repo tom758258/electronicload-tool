@@ -347,7 +347,18 @@ def test_protection_cli_json_confirmation_and_live_refusal(capsys):
     assert call("protection-clear", "--dry-run")[1]["error"]["code"] == "confirmation_required"
     for command, args in (("protection-status", []), ("protection-clear", ["--confirm"]),
                           ("protection-set", ["--confirm", "--hardware-power-limit", "0.5"])):
-        code, result = call(command, "--resource", RESOURCE, "--validation-allow-pending-live-support", *args)
-        assert code == 2 and result["error"]["code"] == "unsupported_live_scope"
+        code, result = call(command, "--resource", "TCPIP0::unsupported.invalid::INSTR", "--validation-allow-pending-live-support", *args)
+        assert code == 2 and result["error"]["code"] == "invalid_resource"
     assert call("input-on", "--dry-run", "--confirm", "--protection-trial",
                 "hardware-power")[1]["error"]["code"] == "argument_error"
+
+
+def test_product_protection_status_and_set(instrument):
+    result = protection.execute("protection-status", resource=RESOURCE)
+    assert "validation_only" not in result and result["input_state"] == "OFF"
+    assert instrument.writes == []
+    result = protection.execute("protection-set", resource=RESOURCE,
+                                arguments={"confirm": True, "hardware_power_limit": "0.75"})
+    assert result["applied"] == {"hardware_power_limit": "0.75"}
+    assert "validation_only" not in result
+    assert instrument.writes == ["SYST:REM", "POW:CONF 0.75"]

@@ -1,10 +1,11 @@
-"""Presentation catalog and explicit offline Core dispatch."""
+"""Presentation catalog and explicit Core dispatch for implemented workspaces."""
 
 from decimal import Decimal
 
-from electronicload_tool_core import control, readback, readonly
+from electronicload_tool_core import control, discovery, readback, readonly
 from electronicload_tool_core.errors import LoadError
 from electronicload_tool_core.identity import MODEL_ID, MODEL_TOKEN
+from electronicload_tool_core.visa import product_serial_options, validate_connection
 
 MODES = ("live", "simulate", "dry-run")
 OFFLINE_MODES = ("simulate", "dry-run")
@@ -57,7 +58,31 @@ WORKSPACE_COMMANDS = {
 COMMANDS = frozenset(
     command for _, _, _, rows in GROUPS for wid, _, _, primary in rows
     for command in WORKSPACE_COMMANDS.get(wid, (primary,)) if command
+) | {"list-resources"}
+LIVE_COMMANDS = COMMANDS & (
+    readonly.PRODUCT_LIVE_COMMANDS | control.PRODUCT_LIVE_COMMANDS
+    | set(readback.COMMANDS) | {"list-resources"}
 )
+
+
+def validate_resource(resource):
+    if not isinstance(resource, str):
+        raise ValueError("An explicit VISA resource is required.")
+    validate_connection(resource, "system", required=True,
+                        asrl=product_serial_options(resource, "live") is not None)
+
+
+def available_resources():
+    # Passive enumeration only; never probe or select an ASRL device.
+    result = discovery.discover_resources(live_only=False)
+    resources = []
+    for row in result["resources"]:
+        try:
+            validate_resource(row["resource"])
+        except (ValueError, LoadError):
+            continue
+        resources.append(row)
+    return {**result, "count": len(resources), "resources": resources}
 
 
 def catalog() -> list[dict]:
@@ -65,7 +90,7 @@ def catalog() -> list[dict]:
         {"id": group_id, "label": en, "label_zh": zh, "workspaces": [
             {"id": wid, "label": title, "label_zh": localized, "command": command,
              "commands": list(WORKSPACE_COMMANDS.get(wid, (command,))) if command else [],
-             "modes": list(OFFLINE_MODES) if command else [],
+             "modes": list(MODES) if command in LIVE_COMMANDS else list(OFFLINE_MODES) if command else [],
              "implemented": command is not None}
             for wid, title, localized, command in rows
         ]}
@@ -119,22 +144,31 @@ def validate_parameters(command, parameters, model_id):
 
 
 def execute(command: str, context: dict, simulator, parameters=None) -> dict:
-    """Call Core directly; never admit hardware or contributor execution."""
-    if command not in COMMANDS or context["mode"] not in OFFLINE_MODES:
+    """Call Core directly with the immutable admitted context."""
+    mode = context["mode"]
+    if command not in COMMANDS or mode not in MODES or (
+            mode == "live" and command not in LIVE_COMMANDS
+            or mode != "live" and command == "list-resources"):
         raise ValueError("Command is not available in this WebUI execution mode.")
     args = control_arguments(command, {} if parameters is None else parameters)
-    common = {"mode": context["mode"], "model_id": context["planning_model_id"],
+    if command == "list-resources":
+        return available_resources()
+    if mode == "live":
+        validate_resource(context.get("resource"))
+    common = {"mode": mode, "model_id": (context["expected_model_id"] if mode == "live"
+                                         else context["planning_model_id"]),
+              "resource": context.get("resource") if mode == "live" else None,
               "backend": "system",
-              "simulator": simulator if context["mode"] == "simulate" else None}
+              "simulator": simulator if mode == "simulate" else None}
     if command in FIXED_COMMANDS or command in ("input-on", "input-off"):
         return control.execute(command, **common, **args)
     if command in ("fixed-status", "fixed-slew-status"):
-        result = readback.execute(command, resource=None, **common)
+        result = readback.execute(command, **common)
         if command == "fixed-status" and context["mode"] == "dry-run":
             return {**result, "conditional_read": "fixed-slew-status (Fixed CC only)"}
         if command == "fixed-status" and result.get("function") == "CC":
             try:
-                slew = readback.execute("fixed-slew-status", resource=None, **common)
+                slew = readback.execute("fixed-slew-status", **common)
             except LoadError as exc:
                 exc.details["partial"] = result
                 raise

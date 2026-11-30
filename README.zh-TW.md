@@ -5,7 +5,7 @@
 # Electronic Load Tool
 
 Electronic Load Tool 是電子負載的儀器控制及自動化工具。
-透過共用 Core、獨立 CLI、隨附的 Common v3 Worker 及供離線操作的本機 WebUI
+透過共用 Core、獨立 CLI、隨附的 Common v3 Worker 及本機 WebUI
 提供身分識別、診斷、量測、負載設定與工作流程。初始支援型號為 ITECH IT8812C（`itech-it8812c`）。
 
 Product LIVE 限於 [Product LIVE 支援](docs/core/supported-models.zh-TW.md#product-live-support)
@@ -17,19 +17,19 @@ Input ON 需要明確確認。模擬與 dry-run 絕不授予硬體操作權限�
 ## 功能特性
 
 - VISA Resource 探索、身分識別、Input 狀態及 V/I/P 量測。
-- Standalone USB 系統診斷：SCPI 版本、顯示模式及 Error Queue。
+- USB／ASRL 系統診斷：SCPI 版本、顯示模式及 Error Queue。
 - [RS-232 Contributor 驗證](docs/cli/README.zh-TW.md#asrl-contributor-validation)：透過明確 ASRL INSTR Resource 使用共用 IT8812C 驗證矩陣。
 - Fixed CC 與明確 Input ON/OFF，保留既有硬體安全 Gate。
-- 離線 Fixed CV/CR/CW 與 Fixed CC/CV/CR 的軟體 Auto Range。
-- 離線 Fixed CC 選用成對 Slew、獨立 VON 設定／狀態，以及 Fixed 模式 Short ON/OFF／狀態。
-- 離線 Fixed Input Timer 設定／啟用／停用／狀態，與 Short 及 Dynamic 模式互斥。
-- 離線 Transient CC/CV/CR/CW（Continuous、Pulse、Toggle）與原生 LIST CC。
-- 離線 Protection 狀態、設定及 Clear，以及另行核准的 Contributor 驗證。
+- Fixed CV/CR/CW 與 Fixed CC/CV/CR 的軟體 Auto Range。
+- Fixed CC 選用成對 Slew、獨立 VON 設定／狀態，以及 LIVE Input OFF 限制的 Short ON/OFF／狀態。
+- Fixed Input Timer 設定／啟用／停用／狀態，與 Short 及 Dynamic 模式互斥。
+- Transient CC/CV/CR/CW（Continuous、Pulse、Toggle）與原生 LIST CC。
+- Protection 狀態、設定及 Clear，以及另行核准的 Contributor 驗證。
 - 目前模式的[設定讀回](docs/cli/README.zh-TW.md#configuration-readback)及專用狀態指令。
 - 無硬體模擬與 dry-run；供自動化使用 JSON/JSONL 的 Common v3 Worker。
 - 型號、指令、傳輸與 Backend 權限 fail closed；不隱式 Input ON。
-- 離線 Software Sequence，具 JSON 預覽、模擬器及每次執行一個 Worker Job。參閱 [CLI 指南](docs/cli/README.zh-TW.md#software-sequence)。
-- [離線工作流程](docs/cli/README.zh-TW.md#basic-workflows)：透過 CLI 或 Worker 執行週期或條件式量測、定時 CC 負載與 CC 放電。
+- Software Sequence，具 JSON 預覽、模擬器及每次執行一個 Worker Job。參閱 [CLI 指南](docs/cli/README.zh-TW.md#software-sequence)。
+- [工作流程](docs/cli/README.zh-TW.md#basic-workflows)：透過 CLI 或 Worker 執行週期或條件式量測、定時 CC 負載與 CC 放電。
 
 <a id="project-structure"></a>
 
@@ -59,22 +59,22 @@ Core 目前實作一個型號 ITECH IT8812C。選定第二個實體型號時才�
 | --- | --- |
 | Python 3.10+ | 執行環境 |
 | [PyVISA](https://pyvisa.readthedocs.io/) | VISA 通訊 |
-| System VISA（PyVISA `@ivi`） | 授權 USB INSTR LIVE 指令及 ASRL INSTR Contributor 驗證所需的外部執行環境 |
+| System VISA（PyVISA `@ivi`） | USB INSTR 與 ASRL INSTR LIVE 指令所需的外部執行環境 |
 | [uv](https://docs.astral.sh/uv/) | 鎖定的本機開發環境 |
 | FastAPI / Uvicorn | 選用的本機 WebUI 執行環境（`webui` extra） |
 | pytest / Ruff / build | `pyproject.toml` 宣告的選用開發工具 |
 
 單一 Python 發行套件及其依賴定義於 [pyproject.toml](pyproject.toml) 與 [uv.lock](uv.lock)。
-WebUI 支援離線 Identify、Fixed Mode、Input Control、Measurement 及模擬即時監控。所有 WebUI LIVE 操作均遭拒絕，
-包含 Resource 探索。尚未實作 Desktop 元件。
+WebUI 支援 Identify、Fixed Mode、Input Control、Measurement 及即時監控，使用共用 Core LIVE 政策或既有離線模式。
+Resource 探索須明確啟動且僅被動列舉。尚未實作 Desktop 元件。
 
 <a id="visa-connections-and-live-support"></a>
 
 ### VISA 連線與 LIVE 支援
 
-一般 IT8812C LIVE 操作使用 USB INSTR 與 System VISA。
-Standalone CLI 亦允許無 Contributor 範圍的基本 System Query（`scpi-version`、`display-mode`、`error`）。
-Worker LIVE 與 ASRL Contributor 權限分開。
+IT8812C LIVE 使用明確 USB INSTR 或 ASRL INSTR（RS-232）與 System VISA。
+CLI、Worker 共用 Core 指令政策，WebUI 依相同政策提供已實作功能。
+Contributor 專用試驗仍獨立。
 參閱[支援型號](docs/core/supported-models.zh-TW.md#product-live-support)
 及 [CLI 連線參考](docs/cli/README.zh-TW.md#visa-connection-behavior)。
 

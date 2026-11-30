@@ -14,7 +14,7 @@ from time import monotonic, sleep
 from .errors import LoadError, communication_error
 from .identity import MODEL_ID, parse_identity
 from .visa import (open_request_session, open_session, require_trusted_session,
-                   validate_request_connection)
+                   product_serial_options, validate_request_connection)
 from .simulator import ControlSimulator, list_settings, transient_settings
 from .trigger import TRIGGER_COMMANDS, software_trigger, validate_setup as validate_trigger_setup
 
@@ -56,9 +56,18 @@ SLEW_READBACK_LIMITS = {"low": (Decimal("0.0001"), Decimal("0.5")),
                         "high": (Decimal("0.001"), Decimal("5"))}
 # IT8811/12/12B/12C User Manual V2.7, section 3.18.
 LIST_WIDTH_LIMITS = (Decimal("0.00002"), Decimal("3600"))
-# Exact IT8812C Product LIVE control commands; the model, USB/System VISA,
-# Explicit Input ON authorization remains enforced.
-PRODUCT_LIVE_COMMANDS = frozenset({"set-cc", "input-on", "input-off"})
+# Exact IT8812C Product LIVE commands on USB and ASRL System VISA.
+PRODUCT_LIVE_COMMANDS = frozenset({
+    "set-cc", "set-cv", "set-cr", "set-cw", "input-on", "input-off",
+    "set-transient-cc", "set-transient-cv", "set-transient-cr", "set-transient-cw",
+    "transient-enable", "transient-disable", "transient-trigger", "transient-status",
+    "set-list-cc", "list-save", "list-recall", "list-trigger", "list-status", "list-exit",
+    "set-von", "von-status", "short-on", "short-off", "short-status",
+    "set-input-timer", "input-timer-enable", "input-timer-disable", "input-timer-status",
+    "set-average", "average-status", "set-cr-led", "cr-led-status",
+    "current-slow-rise-enable", "current-slow-rise-disable", "current-slow-rise-status",
+    "trigger-configure", "trigger-status",
+})
 RANGE_LIMITS = {"low": 6.0, "high": 60.0}
 RANGE_RESOLUTION = {"low": Decimal("0.0001"), "high": Decimal("0.001")}
 CV_RANGE_LIMITS = {"low": Decimal("18"), "high": Decimal("120")}
@@ -1033,14 +1042,18 @@ def _set_fixed_cc(session, current, range_name, stop, cc_mode_scope=None, *,
     simulated = isinstance(session, ControlSimulator)
     guard_mode = cc_mode_scope is not None or simulated
     allow_led_cleanup = cc_mode_scope == "cr-led" or simulated
+    sequence_scope = cc_mode_scope in {"sequence", "product-sequence"}
     setup_stop = stop if guard_mode else None
     completed = []
 
     def check_origin(*, before_remote):
         if guard_mode:
-            _fixed_setup_guard(session, stop, fixed_only=cc_mode_scope == "sequence",
+            _fixed_setup_guard(session, stop, fixed_only=sequence_scope,
                                on_input_state=on_input_state)
-        if cc_mode_scope == "sequence":
+        if sequence_scope:
+            if (cc_mode_scope == "product-sequence"
+                    and _query(session, "FUNC?").upper() in RESISTANCE_FUNCTIONS):
+                raise LoadError("unsupported_live_scope", "CR-to-CC handoff is not physically validated.")
             if _check_mode_change(session, fixed_cc=True):
                 raise LoadError("cr_led_enabled", "Disable CR-LED before Sequence setup.")
             return False
@@ -1072,7 +1085,7 @@ def _set_fixed_cc(session, current, range_name, stop, cc_mode_scope=None, *,
             _set_led(session, False, stop)
             completed.append("led_off")
         for action, name in sequence:
-            if cc_mode_scope == "sequence":
+            if sequence_scope:
                 _fixed_setup_guard(session, stop, fixed_only=True, on_input_state=on_input_state)
             _mutation_off(session, setup_stop, on_input_state=on_input_state)
             _write(session, action)
@@ -1219,12 +1232,28 @@ def execute(command: str, *, mode: str = "live", resource: str | None = None,
         raise LoadError("argument_error", "Unknown control command or mode.")
     if model_id != MODEL_ID:
         raise LoadError("unsupported_model", "The requested profile is not registered.")
+    product = hardware_validation is None and asrl is None and command in PRODUCT_LIVE_COMMANDS
+    if product:
+        asrl = product_serial_options(resource, mode)
     validate_request_connection(resource, backend, mode=mode, asrl=asrl,
-                                allowed=hardware_validation is not None or command in PRODUCT_LIVE_COMMANDS)
+                                allowed=hardware_validation is not None or product
+                                or command in {"set-cc", "input-on", "input-off"})
     if asrl is not None and mode == "live" and command == "input-on" and not confirmed:
         raise LoadError("confirmation_required", "Input ON needs explicit confirmation.")
     if mode == "simulate":
         require_trusted_session(simulator)
+    if mode == "live" and product:
+        from .product_control import execute as execute_product
+
+        # Reuse existing argument validation without opening a session. No
+        # Contributor scope or validation-only settings are supplied.
+        args = dict(current=current, voltage=voltage, resistance=resistance, power=power,
+                    range_name=range_name, confirmed=confirmed, transient=transient,
+                    validation_settings=validation_settings, list_configuration=list_configuration,
+                    slot=slot, rise_slew=rise_slew, fall_slew=fall_slew, latch=latch, seconds=seconds,
+                    count=count, vdrop=vdrop, trigger_source=trigger_source, trigger_interval=trigger_interval)
+        execute(command, mode="dry-run", model_id=model_id, backend=backend, **args)
+        return execute_product(command, resource=resource, model_id=model_id, asrl=asrl, stop=stop, **args)
     if hardware_validation == "readback":
         from .readback import CONTROL_STATUS_COMMANDS, execute as execute_readback
 
@@ -1472,7 +1501,7 @@ def execute(command: str, *, mode: str = "live", resource: str | None = None,
     if mode == "live" and command == "set-cw":
         raise LoadError("unsupported_live_scope",
                         "CW LIVE programming requires hardware confirmation.")
-    if mode == "live" and command not in PRODUCT_LIVE_COMMANDS and not validation:
+    if mode == "live" and command not in {"set-cc", "input-on", "input-off"} and not validation:
         raise LoadError("unsupported_live_scope", "Control is pending LIVE validation.")
     if command in FIXED_RANGE_COMMANDS:
         value = {"set-cc": current, "set-cv": voltage,

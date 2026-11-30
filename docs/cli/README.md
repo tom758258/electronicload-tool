@@ -1,5 +1,9 @@
 # Electronic Load Tool CLI
 
+> **LIVE policy:** See [Supported Models](../core/supported-models.md#product-live-support).
+> CLI and Worker share Core's exact USB/ASRL policy. Contributor trials
+> remain separately authorized; they do not expand normal Product permission.
+
 ## Documentation Set
 
 - [Project README](../../README.md) — project overview, installation and build.
@@ -75,7 +79,7 @@ and version separately from `--json`.
 
 `--dry-run` and `--simulate` are mutually exclusive. There is no `--live` flag
 and no implicit simulation. For example, `measure` alone fails because the
-resource is missing. Product LIVE read-only requests require an explicit USB INSTR
+resource is missing. Product LIVE read-only requests require an explicit USB INSTR or ASRL INSTR
 resource and exact IT8812C identity. Set the operator-selected VISA resource
 once in PowerShell and pass it explicitly to every LIVE command:
 
@@ -169,17 +173,14 @@ the device handle before the manager. Open, configuration, query, and cleanup
 errors terminate the request; cleanup failures are reported alongside the
 original error. Neither connection path relies on PyVISA automatic clear or retry.
 
-Core gates LIVE access by canonical model ID, command, transport, VISA backend,
-execution scope, and required feature. IT8812C Product and Worker LIVE require
-USB INSTR and System VISA. The three basic System Queries are standalone-only,
-subject to the exact command permissions in
-[Supported Models](../core/supported-models.md#product-live-support).
-ASRL INSTR is available only for separately authorized Standalone CLI
-Contributor validation via `--validation-connection asrl`, with the relevant
-command-specific scope and confirmation. Optional serial overrides affect ASRL
-only. Passive discovery may list ASRL resources, but automatic identification
-queries USB resources only. See [ASRL contributor validation](#asrl-contributor-validation)
-for serial options and the controlled physical procedure.
+Core gates LIVE access by canonical model ID, command, transport, VISA backend
+and required feature. The shared IT8812C Product policy permits explicit USB
+INSTR and ASRL INSTR (RS-232) with System VISA for CLI and Worker. Use
+`--resource ASRL999::INSTR` with your actual resource, without a Contributor
+scope. Explicit serial overrides and validation-only trials retain their
+Contributor contract. Passive discovery may list ASRL resources; automatic
+identification queries USB resources only. See [Supported Models](../core/supported-models.md#product-live-support)
+and [ASRL contributor validation](#asrl-contributor-validation).
 
 ## Results and exits
 
@@ -272,12 +273,12 @@ contain the entries parsed before the failure and their count. Whether the
 failed read consumed another entry is unknown. The System Query commands send
 no configuration writes or queue-clear commands.
 
-All three support `--simulate`, `--dry-run` and ordinary standalone CLI LIVE
-for the exact IT8812C over USB INSTR / System VISA. A normal USB dry-run lists
+All three support `--simulate`, `--dry-run` and ordinary CLI/Worker LIVE
+for the exact IT8812C over USB or ASRL INSTR / System VISA. A normal USB dry-run lists
 `*IDN?` and the selected query, with `max_reads` for `--all` and
 `live_access: "product"`. Neither a Contributor flag nor Input OFF is required
 for normal diagnostics; the exact identity is verified before querying.
-Worker LIVE remains blocked. ASRL requires explicit Contributor authorization.
+Ordinary ASRL LIVE uses the existing VISA serial settings; explicit serial overrides remain Contributor-only.
 Use `error` only when removing a queue entry is intended; `--all` explicitly
 consumes a bounded number of entries. Do not consume another controller’s queue.
 
@@ -296,8 +297,8 @@ retains its own Contributor scope and physical Input OFF precheck.
 ## Measurement Extensions
 
 `measure-min-max`, `measure-discharge`, `set-average` and `average-status`
-support `--simulate` and `--dry-run`. All four refuse Product and Worker LIVE
-before opening VISA. The standalone CLI `average-status` also supports the
+support `--simulate`, `--dry-run` and Product/Worker LIVE. Average setup
+requires verified Input OFF. The standalone CLI `average-status` also supports the
 contributor scope described in [Configuration readback](#configuration-readback).
 The standalone CLI also accepts `--hardware-validation measurement-extensions`
 for the two native measurement commands and `set-average`. Use a separately
@@ -381,7 +382,7 @@ fresh with an empty TRACE buffer and example TWO settings. The simulated
 batch becomes available at the first Feed poll. To capture with settings
 from a preceding Configure, submit both jobs to the same simulated Worker.
 Dry-run validates arguments without touching the instrument, simulator state,
-or files. TRACE Product LIVE is disabled.
+or files. TRACE Product LIVE uses the native capture and its existing safety guards.
 
 ```powershell
 .\.venv\Scripts\electronicload-tool.exe trace-configure --source TWO --points 40 --interval-s 1 --dry-run --json
@@ -413,17 +414,15 @@ It never changes the setpoint or switches range while Input is ON.
 See [Fixed Software Auto Range](#fixed-software-auto-range) for all three Fixed modes.
 Before LIVE configuration, Core checks the exact IT8812C identity. Product
 LIVE checks `FUNC?` before and after `SYST:REM` and requires a fresh physical
-Input OFF readback immediately before entering remote. Product LIVE currently
-refuses any reported resistance function, including ordinary Fixed CR with
-LED OFF. The approved queries cannot distinguish it from CR-LED or verify
-the LED state in other modes.
+Input OFF readback immediately before entering remote. Product LIVE
+refuses ordinary Fixed CR with LED OFF as an origin for `set-cc`. A standalone
+CR-LED exit requires confirmed LED OFF before the mode switch. Sequence and
+powered Workflow cannot bypass the ordinary CR-to-CC restriction.
 
 An approved contributor trial can switch from Fixed CR with
-`set-cc --hardware-validation cr-led`. It exercises the same Core CC setup
-with the CR-LED interlock enabled. A future Product LIVE approval for this
-transition requires model-specific physical evidence and a support-policy
-update to allow that same Core path. A switch performed outside the tool
-may leave LED state that the current Product LIVE guard cannot establish.
+`set-cc --hardware-validation cr-led`. It uses the separately scoped Core CC
+setup with the CR-LED interlock. This does not grant Product permission for
+ordinary CR-to-CC handoff.
 The controlled script plans a conditional contributor handoff before the CC
 trial and the powered TRACE capture. It uses the handoff only if ordinary
 `set-cc` reads a resistance function and refuses before entering remote.
@@ -455,16 +454,15 @@ There is no automatic `SYST:LOC` or `SYST:RWL` command; closing VISA never
 implies Input OFF or returning to local. An ON readback failure is UNKNOWN;
 it is never claimed to be OFF or retried automatically.
 
-Normal Fixed CV use is available for **dry-run and simulation only** until exact
-IT8812C voltage-range programming/readback is confirmed on physical hardware.
+Fixed CV supports **LIVE, dry-run and simulation** with exact range/setpoint readback.
 Use `set-cv --voltage <V> --range auto|low|high` (Low 0.1–18 V, 1 mV;
 High 0.1–120 V, 10 mV). Invalid values and unrepresentable resolutions
 are rejected without rounding. The simulator supports CV configuration and
-confirmed simulated Input ON/OFF; normal physical CV Input ON is blocked even
-with ON confirmation. Controlled physical trials require the separate
+confirmed simulated Input ON/OFF; physical CV Input ON requires explicit
+confirmation and the shared Core interlocks. Controlled validation trials require the separate
 [hardware-validation path](#controlled-instrument-validation).
 
-Fixed CR is also available for **dry-run and simulation only**. Use
+Fixed CR supports **LIVE, dry-run and simulation**. Use
 `set-cr --resistance <ohms> --range auto|low|high`: Low **0.05–10 Ω** and
 High **10–7,500 Ω**, including 10 Ω in either explicitly selected range.
 Auto prefers Low at the shared 10 Ω boundary. Explicit High remains High.
@@ -531,26 +529,23 @@ before resuming.
 ```
 
 The SCPI commands are defined in the [IT8800 Programming Guide V2.1](https://assets.testequity.com/te1/Documents/pdf/itech/ITECH_IT8800-Programming-Guide-EN.pdf).
-Ordinary physical `set-cr` and CR Input ON are blocked, including with the
-legacy contributor override. The explicit hardware-validation path is separate.
-Results use `resistance_ohm` and `range`; simulated readback also includes
-`range_readback_ohm` (a simulator convention only).
+Ordinary physical `set-cr` and CR Input ON use the shared Core policy and
+confirmed LED OFF. The explicit hardware-validation path remains separate.
+Results use `resistance_ohm`, `range` and range readback.
 
-Fixed CW (Constant Power) supports **dry-run and simulation only** through
+Fixed CW (Constant Power) supports **LIVE, dry-run and simulation** through
 `set-cw --power <W>`. Power is required, from **0 to 250 W inclusive** in
 **0.01 W** steps; 0 W is allowed. Invalid, nonfinite, out-of-range and
 non-step-aligned values are rejected without rounding or clamping. CW has no
-Range option. These are IT8812C offline limits, not physical programming
-evidence or DUT safety limits.
+Range option. These are IT8812C model limits, not DUT safety limits.
 
 CW simulation verifies Fixed mode and the power setpoint, reports `power_w`,
 and leaves Input OFF. Setup while Input is ON is refused; simulated ON requires
 explicit confirmation and OFF remains explicit. Dry-run reports
 `hardware_access: false` without changing simulation state. There is no
-CW circuit/DUT model or setpoint-derived V/I/P accuracy guarantee. Ordinary
-LIVE `set-cw` is refused before opening VISA, and normal physical CW Input ON
-is refused before writes, including with the legacy contributor override.
-Controlled physical trials require the separate hardware-validation path.
+CW circuit/DUT model or setpoint-derived V/I/P accuracy guarantee. LIVE
+`set-cw` verifies actual readback, and Input ON requires explicit confirmation
+and the shared Core interlocks. Controlled validation trials remain separate.
 
 ```powershell
 .\.venv\Scripts\electronicload-tool.exe set-cc --simulate --current 1.5 --range low --json
@@ -691,11 +686,11 @@ unchanged. Consumers may read this additive capability field; existing
 manual requests and result/JSONL structures stay compatible.
 
 Software Auto does not expand Product LIVE support. Fixed CC retains exact
-identity/USB INSTR/System VISA checks, confirmed Input OFF before `SYST:REM`
+identity/USB or ASRL INSTR/System VISA checks, confirmed Input OFF before `SYST:REM`
 and every setup write, numeric Low selector or High `MAX`, and final range,
 setpoint and Input OFF readbacks. Input ON still needs explicit authorization;
-Stop, process exit and VISA close never mean Input OFF. CV/CR/CW, Transient and
-LIST remain Product LIVE blocked. Transient/LIST Auto rules are unchanged.
+Stop, process exit and VISA close never mean Input OFF. Transient/LIST Auto rules
+remain subject to the shared Core policy.
 
 The separate CLI-only CV/CR hardware-validation path also resolves Auto before
 planning commands or comparing expected settings. It retains its existing
@@ -734,7 +729,8 @@ with confirmed Input OFF. The simulated threshold accepts 0–120 V without an
 assumed step and persists across mode changes. The IT8812C manual describes VON
 as ineffective in CV mode.
 
-In a simulated Worker, `short-on` requires Fixed CC/CV/CR/CW, confirmed Input ON
+LIVE Short setup is limited to Fixed CC with Input OFF, Transient OFF and Timer OFF;
+never enable Input while Short is ON. In a simulated Worker, `short-on` requires Fixed CC/CV/CR/CW, confirmed Input ON
 and Short OFF. Read state with `short-status`. **After `short-off`, a DUT can
 still be loaded by the previous Fixed setting if Input remains ON. Explicitly
 issue `input-off` and confirm OFF to stop loading.**
@@ -777,9 +773,8 @@ multi-command cycle. Dry-run validates arguments without inspecting/changing sta
 .\.venv\Scripts\electronicload-tool.exe input-timer-status --simulate --json
 ```
 
-All four commands, including Status, are blocked before physical VISA access
-on normal Product LIVE and Worker LIVE paths, including the legacy contributor
-override. Input Timer does not expand Product LIVE support.
+All four commands, including Status, use the shared Core LIVE policy.
+LIVE Timer setup/enable is limited to Fixed CC with Input OFF and Short/Transient OFF.
 
 See [Input Timer contributor validation](#controlled-timer-validation) for the separately authorized physical procedure.
 
@@ -789,7 +784,11 @@ Core, CLI, Simulator and the Common v3 Worker support Continuous, Pulse and
 Toggle for all four functions. Each setup replaces the complete inactive
 Transient configuration. Use `set-transient-cc`, `set-transient-cv`,
 `set-transient-cr` or `set-transient-cw`, followed by the shared controls.
-Normal Product and Worker LIVE Transient requests are refused before VISA access.
+LIVE powered Transient supports HOLD for all four functions and TIMER for CC;
+other powered combinations are refused. LIVE result fields follow the
+[Transient result contract](../contracts/electronicload-cli-jsonl-contract.md#transient-results):
+verified configuration uses canonical units; trigger dispatch is not waveform
+completion, and Disable does not read configuration.
 
 ### Setup arguments
 
@@ -880,8 +879,9 @@ See [Transient contributor validation](#contributor-transient-validation) for th
 ## Native LIST CC
 
 Core, CLI, Simulator and the Common v3 Worker support IT8812C native CC LIST
-configuration in simulation and dry-run. Product LIVE LIST is blocked before
-VISA opens, including with the contributor override. CV/CR/CW LIST and native
+configuration in simulation, dry-run and LIVE. LIVE requires finite CC LIST,
+with BUS or EXTERNAL for powered operation. Save reports dispatch and working
+buffer readback, not independent slot verification. CV/CR/CW LIST and native
 OCP/OPP/Battery tests are outside this interface.
 
 ### Configuration and CLI
@@ -1082,7 +1082,8 @@ while communication is trusted. Check the returned Input state.
 Use a single simulated Worker to retain settings between commands. Simulation
 stores settings and register state. Physical trip timing and power limiting
 require the [contributor procedure](#contributor-protection-validation).
-Ordinary CLI and Worker requests support simulation and dry-run only.
+Ordinary CLI and Worker requests also support LIVE status, settings and Clear
+under the shared Core safety policy.
 
 ## Software Sequence
 
@@ -1793,7 +1794,7 @@ with the registered IT8812C over System VISA. For ASRL, use the explicit
 [contributor transport option](#asrl-contributor-validation). Each trial uses one session.
 Fixed setup and Input switching verify the applicable interlocks and settings.
 Use an exclusive instrument and an independent manual OFF method. Ordinary CLI
-and Worker LIVE are closed for Sequence.
+and Worker use the shared Product Sequence policy; Contributor trials remain separately bounded.
 
 The contributor scope accepts only the four fixed documents, for 0.1 A CC,
 3 V CV, 1000 Ω CR and 0.10 W CW. Each has one ON, a 0.25 s Wait, measurement,
@@ -1994,7 +1995,7 @@ IT8812C USB/ASRL System VISA. In that scope, Enable, Input ON and software Trigg
 compare the expected function, full dynamic configuration and Trigger Setup
 with physical readback. Input ON also requires `--confirm`. When restoring a
 snapshot, contributor `trigger-configure` can supply both Source and interval
-for any source. The Product and Worker LIVE paths reject Trigger Setup.
+for any source. Ordinary Product and Worker Trigger Setup use the shared Core policy.
 The CLI-only `trigger-observe` command accepts the exact validation
 configuration and a bounded observation deadline. It does not enable Input.
 

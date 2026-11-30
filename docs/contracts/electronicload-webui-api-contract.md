@@ -2,8 +2,10 @@
 
 This local browser interface is separate from the CLI JSONL and Common v3
 Worker contracts. Core continues to own instrument behavior. WebUI supports
-Identify, Fixed Mode, Input Control and Measurement in `simulate` or `dry-run`,
-and monitoring only in `simulate`. All WebUI LIVE is blocked, including discovery.
+Identify, Fixed Mode, Input Control and Measurement in `simulate`, `dry-run`
+or `live`, and monitoring in `simulate` or `live`. LIVE uses the shared Core
+policy for implemented commands and an explicit USB/ASRL INSTR resource.
+Discovery is passive, operator-initiated enumeration only.
 
 ## Local access
 
@@ -31,7 +33,7 @@ The session is not a hardware authorization and expires on server restart.
 | GET | `/api/jobs/{job_id}` | Full job status, snapshot, result/error |
 | DELETE | `/api/jobs/completed` | Remove only finished jobs |
 | GET | `/api/monitor` | Monitor state and retained samples |
-| POST | `/api/monitor/start` | Explicitly start simulated monitoring |
+| POST | `/api/monitor/start` | Explicitly start Live or Simulate monitoring |
 | POST | `/api/monitor/stop` | Cooperatively stop the identified monitor |
 | GET | `/api/monitor/{monitor_id}/events` | Session-protected SSE snapshots |
 | POST | `/api/pc-output/select-folder` | Windows directory picker |
@@ -40,7 +42,8 @@ The session is not a hardware authorization and expires on server restart.
 Context updates include `context_generation`, `mode`, an applicable model field
 (`expected_model_id` or `planning_model_id`) and optionally `resource` only
 in Live mode. Resource is not opened. The server owns the fixed backend
-(`system`), physical detection (`null`), model and locked write status.
+(`system`), detected model (initially `null`), model and write status (`locked`
+without a resource, `core_checked` with an explicit LIVE resource).
 The generation changes only for a new device context; stale mutations are
 rejected. The server snapshots context at job admission.
 
@@ -59,12 +62,15 @@ Submit an offline job as JSON:
 }
 ```
 
+LIVE jobs instead use `expected_model_id` and `resource` in runtime, matching
+current context. `list-resources` is LIVE-only and permits a null resource;
+it lists supported resource forms without probing or choosing a device.
 The generation must equal the current server context. The catalog lists the
 primary Read command and the `commands` available in each workspace.
 
 | Command | `parameters` |
 | --- | --- |
-| `identify`, `input-state`, `measure`, `fixed-status`, `fixed-slew-status`, `input-off` | `{}` |
+| `identify`, `input-state`, `measure`, `fixed-status`, `fixed-slew-status`, `input-off`, `list-resources` | `{}` |
 | `set-cc` | `current`, `range`; optional paired `rise_slew`, `fall_slew` |
 | `set-cv` | `voltage`, `range` |
 | `set-cr` | `resistance`, `range` |
@@ -107,12 +113,17 @@ work; browser disconnect alone does not stop a job or change hardware state.
 
 Start accepts only `{"context_generation": n}`; Stop accepts
 `{"context_generation": n, "monitor_id": "..."}`. Both return the current
-snapshot. Only Simulate is admitted. Start is rejected while another monitor
+snapshot. Live with an explicit resource and Simulate are admitted. Start is rejected while another monitor
 is active or stopping. Stop does not turn Input OFF and waits cooperatively
 for the in-flight read pair. A context change invalidates the old monitor.
 Foreground admission has priority and waits for the current pair to release
 I/O. The next read is scheduled one second after a pair finishes; no ticks
-are queued. Monitor reads use the same simulator as foreground operations.
+are queued. Simulate reads share the same simulator; LIVE reads use the
+admitted resource and Core identity checks. An unsafe LIVE read stops monitoring,
+invalidates detection and fails a foreground job waiting on the read pair with
+`monitor_untrusted` before dispatch. Explicit Stop during a failed pair does
+not suppress this protection. No job is automatically retried; a fresh explicit
+request follows Core checks. Neither monitor Stop nor this failure means Input OFF.
 
 Snapshots include `monitor_id`, `context_generation`, `active`, `status`,
 `stale`, `error`, `revision`, `last_success` and `samples`. An idle snapshot

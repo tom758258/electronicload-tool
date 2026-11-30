@@ -16,7 +16,7 @@ from .identity import MODEL_ID, parse_identity
 from .simulator import ControlSimulator, TRACE_BUFFER_FULL
 from .visa import (TraceSessionLost, mark_session_untrusted, open_session,
                    require_trusted_session,
-                   open_request_session, validate_request_connection)
+                   open_request_session, product_serial_options, validate_request_connection)
 
 TRACE_COMMANDS = ("trace-configure", "trace-start", "trace-status")
 CONFIG_FIELDS = frozenset({"source", "points", "interval_s"})
@@ -416,13 +416,17 @@ def execute(command, *, mode="live", resource=None, backend="system", model_id=M
             arguments=None, simulator=None, stop: Event | None = None,
             cancel: Event | None = None, hardware_validation: str | None = None,
             asrl=None):
-    """Run offline TRACE or explicitly authorized contributor validation."""
+    """Run validated TRACE in the selected execution mode."""
     if command not in TRACE_COMMANDS or mode not in ("live", "simulate", "dry-run"):
         raise LoadError("argument_error", "Unknown TRACE command or execution mode.")
     if model_id != MODEL_ID:
         raise LoadError("unsupported_model", "The requested model profile is not registered.")
+    if hardware_validation is None and asrl is not None:
+        raise LoadError("unsupported_live_scope", "Explicit Contributor serial options require a Contributor scope.")
+    if hardware_validation is None and asrl is None:
+        asrl = product_serial_options(resource, mode)
     validate_request_connection(resource, backend, mode=mode, asrl=asrl,
-                                allowed=hardware_validation == "trace")
+                                allowed=hardware_validation in (None, "trace"))
     arguments = arguments if arguments is not None else {}
     if not isinstance(arguments, dict):
         raise LoadError("argument_error", "TRACE arguments must be an object.")
@@ -441,8 +445,6 @@ def execute(command, *, mode="live", resource=None, backend="system", model_id=M
     if hardware_validation not in (None, "trace") or (
             hardware_validation == "trace" and mode == "simulate"):
         raise LoadError("argument_error", "TRACE contributor validation requires live or dry-run.")
-    if mode == "live" and hardware_validation != "trace":
-        raise LoadError("unsupported_live_scope", "TRACE Product LIVE is not open.")
     marker = ({"validation_only": True, "validation_scope": "trace"}
               if hardware_validation == "trace" else {})
     if mode == "dry-run":
@@ -469,7 +471,6 @@ def execute(command, *, mode="live", resource=None, backend="system", model_id=M
             raise
 
     if mode == "live":
-        # Contributor-only: no permission change to Worker or Product LIVE.
         # Closing VISA never implies Input OFF.
         with open_request_session(resource, asrl, open_session, model_id=model_id) as (session, runtime):
             result = run(session)

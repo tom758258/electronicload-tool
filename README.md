@@ -16,19 +16,19 @@ Simulation and dry-run never grant hardware authorization.
 ## Features
 
 - VISA resource discovery, identity, Input state and V/I/P measurement.
-- Standalone USB system diagnostics: SCPI version, display mode and Error Queue.
+- USB/ASRL system diagnostics: SCPI version, display mode and Error Queue.
 - [RS-232 contributor validation](docs/cli/README.md#asrl-contributor-validation) for the shared IT8812C validation matrix over an explicit ASRL INSTR resource.
 - Fixed CC and deliberate Input ON/OFF with the existing hardware safety gates.
-- Offline Fixed CV/CR/CW and software Auto Range for Fixed CC/CV/CR.
-- Offline Fixed CC paired optional Slew, standalone VON setup/status, and Fixed-mode Short ON/OFF/status.
-- Offline Fixed Input Timer setup/enable/disable/status, with Short and dynamic-mode exclusions.
-- Offline Transient CC/CV/CR/CW (Continuous, Pulse, Toggle) and native LIST CC.
-- Offline protection status, settings and clear, with separately approved contributor validation.
+- Fixed CV/CR/CW and software Auto Range for Fixed CC/CV/CR.
+- Fixed CC paired optional Slew, standalone VON setup/status, and Input-OFF-only LIVE Short ON/OFF/status.
+- Fixed Input Timer setup/enable/disable/status, with Short and dynamic-mode exclusions.
+- Transient CC/CV/CR/CW (Continuous, Pulse, Toggle) and native LIST CC.
+- Protection status, settings and clear, with separately approved contributor validation.
 - [Configuration readback](docs/cli/README.md#configuration-readback) for the active mode and dedicated status commands.
 - Hardware-free simulation and dry-run; Common v3 Worker with JSON/JSONL for automation.
 - Fail-closed model, command, transport and backend permissions; no implicit Input ON.
-- Offline Software Sequence with JSON preview, simulator and one Worker job per run. See the [CLI guide](docs/cli/README.md#software-sequence).
-- [Offline workflows](docs/cli/README.md#basic-workflows) for periodic or conditional measurement, timed CC load and CC discharge through the CLI or Worker.
+- Software Sequence with JSON preview, simulator and one Worker job per run. See the [CLI guide](docs/cli/README.md#software-sequence).
+- [Workflows](docs/cli/README.md#basic-workflows) for periodic or conditional measurement, timed CC load and CC discharge through the CLI or Worker.
 
 ## Project Structure
 
@@ -56,23 +56,23 @@ applies when a second physical model is selected. See the
 | --- | --- |
 | Python 3.10+ | Runtime |
 | [PyVISA](https://pyvisa.readthedocs.io/) | VISA communication |
-| System VISA (PyVISA `@ivi`) | Required external runtime for authorized USB INSTR LIVE commands and ASRL INSTR contributor validation |
+| System VISA (PyVISA `@ivi`) | Required external runtime for USB INSTR and ASRL INSTR LIVE commands |
 | [uv](https://docs.astral.sh/uv/) | Locked local development environment |
 | FastAPI / Uvicorn | Optional local WebUI runtime (`webui` extra) |
 | pytest / Ruff / build | Optional development tools declared in `pyproject.toml` |
 
 The single Python distribution and its dependencies are defined in
 [pyproject.toml](pyproject.toml) and [uv.lock](uv.lock).
-The WebUI supports offline Identify, Fixed Mode, Input Control and Measurement,
-plus simulated Live Data monitoring. All WebUI LIVE
-access is blocked, including discovery. No Desktop component is implemented.
+The WebUI supports Identify, Fixed Mode, Input Control, Measurement and Live
+Data monitoring using the shared Core LIVE policy or the existing offline
+modes. Discovery is explicit and passive. No Desktop component is implemented.
 
 ### VISA Connections and LIVE Support
 
-Normal IT8812C LIVE operation uses USB INSTR and System VISA. Standalone CLI
-also permits basic System Queries (`scpi-version`, `display-mode`, `error`)
-without a Contributor scope. Worker LIVE and ASRL Contributor permissions are
-separate. See [Supported Models](docs/core/supported-models.md#product-live-support)
+IT8812C LIVE operation uses explicit USB INSTR or ASRL INSTR (RS-232) with
+System VISA. CLI and Worker share Core's verified command policy; WebUI exposes
+its implemented commands under the same policy. Contributor-only validation
+trials remain separate. See [Supported Models](docs/core/supported-models.md#product-live-support)
 and the [CLI connection reference](docs/cli/README.md#visa-connection-behavior).
 
 ## Install

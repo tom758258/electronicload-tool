@@ -1,5 +1,8 @@
 <a id="electronic-load-tool-cli"></a>
 
+> **LIVE 政策：** 以 [支援型號](../core/supported-models.zh-TW.md#product-live-support) 為準。
+> CLI、Worker 共用 Core 精確 USB／ASRL 政策；Contributor 試驗仍另行授權，不擴大正式操作權限。
+
 # Electronic Load Tool CLI
 
 <a id="documentation-set"></a>
@@ -175,14 +178,13 @@ ASRL 身分確認成功後，其他查詢使用一般 I/O 逾時。ASRL 擁有�
 先關閉裝置 handle 再關閉 Manager。開啟、設定、查詢與清理錯誤皆終止請求；
 清理失敗與原始錯誤一併回報。兩種連線路徑皆不依賴 PyVISA 自動 Clear 或重試。
 
-Core 依標準 Model ID、指令、傳輸、VISA Backend、執行範圍及必要功能限制 LIVE 存取。
-IT8812C Product 與 Worker LIVE 需要 USB INSTR 與 System VISA。
-三個基本 System Query 僅限 Standalone CLI，依
-[支援型號](../core/supported-models.zh-TW.md#product-live-support) 的精確指令權限。
-ASRL INSTR 僅供另行授權的 Standalone CLI Contributor 驗證使用，透過
-`--validation-connection asrl` 並搭配相關指令專屬範圍及確認。
-選用的序列通訊覆寫僅影響 ASRL。被動探索可以列出 ASRL Resource，但自動身分查詢只查詢 USB。
-序列選項及受控實機程序請參閱 [ASRL Contributor 驗證](#asrl-contributor-validation)。
+Core 依標準 Model ID、指令、傳輸、VISA Backend 及必要功能限制 LIVE 存取。
+IT8812C 的 CLI、Worker 共用 Core 政策，支援明確 USB INSTR 與 ASRL INSTR（RS-232）及 System VISA。
+ASRL 正式操作直接指定實際 `--resource`，不需 Contributor scope。
+序列通訊覆寫及驗證專用試驗維持 Contributor 契約。
+被動探索可以列出 ASRL Resource，但自動身分查詢只查詢 USB。
+參閱 [支援型號](../core/supported-models.zh-TW.md#product-live-support)
+及 [ASRL Contributor 驗證](#asrl-contributor-validation)。
 
 <a id="results-and-exits"></a>
 
@@ -270,10 +272,10 @@ Input 變更或 Remote/Local 指令。VISA 開啟狀態未就緒時拒絕，不�
 包含失敗前已解析的項目及數量。無法得知失敗讀取是否另消耗一個項目。
 System Query 指令不送出設定寫入或 Queue Clear 指令。
 
-三者均支援 `--simulate`、`--dry-run` 與精確 IT8812C USB INSTR／System VISA 的一般 Standalone CLI LIVE。
+三者均支援 `--simulate`、`--dry-run` 與精確 IT8812C USB／ASRL INSTR／System VISA 的一般 CLI、Worker LIVE。
 正常 USB dry-run 列出 `*IDN?` 與選定的查詢，`--all` 含 `max_reads`，以及 `live_access: "product"`。
 正常診斷無需 Contributor 旗標或 Input OFF；查詢前驗證精確身分。
-Worker LIVE 仍遭拒絕。ASRL 須明確 Contributor 授權。
+一般 ASRL LIVE 使用既有 VISA 序列設定；明確序列參數覆寫仍限 Contributor。
 僅在有意移除 Queue 項目時使用 `error`；`--all` 明確消耗有界數量的項目。
 不要消耗其他控制器的 Queue。
 
@@ -293,7 +295,7 @@ Worker LIVE 仍遭拒絕。ASRL 須明確 Contributor 授權。
 ## 量測擴充
 
 `measure-min-max`、`measure-discharge`、`set-average` 及 `average-status`
-支援 `--simulate` 與 `--dry-run`。四者均在開啟 VISA 前拒絕 Product 及 Worker LIVE。
+支援 `--simulate`、`--dry-run` 及 Product／Worker LIVE；Average 設定須確認 Input OFF。
 Standalone CLI 的 `average-status` 亦支援[設定讀回](#configuration-readback)所述 Contributor 範圍。
 Standalone CLI 另外接受 `--hardware-validation measurement-extensions`，適用於兩個原生量測指令與
 `set-average`。使用另行授權的 USB 或 ASRL INSTR Resource 與 System VISA。
@@ -364,7 +366,7 @@ JSON 結果包含設定、`interval_s` 的精確十進位字串及完整樣本�
 兩個指令均支援模擬與 dry-run。Standalone 模擬以空的 TRACE Buffer 及 TWO 範例設定重新開始。
 模擬 Batch 在第一次 Feed Poll 時可用。若要使用前一個 Configure 的設定擷取，
 將兩個 Job 提交至同一模擬 Worker。Dry-run 驗證參數，不接觸儀器、模擬狀態或檔案。
-TRACE Product LIVE 未開放。
+TRACE Product LIVE 使用原生擷取路徑及既有安全 Guard。
 
 ```powershell
 .\.venv\Scripts\electronicload-tool.exe trace-configure --source TWO --points 40 --interval-s 1 --dry-run --json
@@ -394,13 +396,11 @@ Fixed CC 使用完整的 `set-cc` 請求，包含安培值及必填的 `auto`、
 三種 Fixed 模式請參閱 [Fixed 軟體 Auto Range](#fixed-software-auto-range)。
 LIVE 設定前，Core 檢查精確 IT8812C 身分。Product LIVE 在 `SYST:REM` 前後檢查 `FUNC?`，
 並在進入 Remote 前立即取得新的實體 Input OFF 讀回。
-目前 Product LIVE 拒絕任何回報的電阻功能，包括 LED OFF 的一般 Fixed CR。
-已核准查詢無法將其與 CR-LED 區分，也無法核對其他模式下的 LED 狀態。
+Product LIVE 拒絕 LED OFF 的一般 Fixed CR→CC 交接。
+獨立 CR-LED 離開需在模式切換前確認 LED OFF；Sequence 與 powered Workflow 不可繞過一般 CR→CC 限制。
 
 已核准的 Contributor 試驗可透過 `set-cc --hardware-validation cr-led` 從 Fixed CR 切換。
-它使用同一 Core CC 設定，啟用 CR-LED 互鎖。未來若核准此轉換的 Product LIVE，
-需要型號專屬實機證據及支援政策更新以允許相同 Core 路徑。
-在工具外進行切換可能留下現有 Product LIVE Guard 無法確認的 LED 狀態。
+它使用獨立範圍的 Core CC 設定及 CR-LED 互鎖，不授予一般 CR→CC Product 權限。
 受控腳本在 CC 試驗與有載 TRACE 擷取前規劃條件式 Contributor 交接。
 僅在一般 `set-cc` 讀到電阻功能並於進入 Remote 前拒絕時使用。
 交接確認 Input OFF，且在 CC 設定前使用 Core LED OFF 互鎖。
@@ -426,13 +426,13 @@ Core 檢查目前**實體** Fixed CC、電流／Range、Transient／Short OFF �
 沒有自動 `SYST:LOC` 或 `SYST:RWL` 指令；關閉 VISA 絕不代表 Input OFF 或回到 Local。
 ON 讀回失敗為 UNKNOWN，絕不宣稱 OFF 或自動重試。
 
-一般 Fixed CV 僅提供 **dry-run 與模擬**，直到實機確認精確 IT8812C 電壓 Range 設定／讀回。
+Fixed CV 支援 **LIVE、dry-run 與模擬**，並核對精確 Range／設定值讀回。
 使用 `set-cv --voltage <V> --range auto|low|high`（Low 0.1–18 V、1 mV；
 High 0.1–120 V、10 mV）。無效值及無法以解析度表示的值直接拒絕，不四捨五入。
-模擬器支援 CV 設定及經確認的模擬 Input ON/OFF；一般實體 CV Input ON 即使確認 ON 仍被拒絕。
+模擬器支援 CV 設定及經確認的模擬 Input ON/OFF；實體 CV Input ON 須明確確認及 Core 互鎖。
 受控實機試驗需使用獨立[硬體驗證路徑](#controlled-instrument-validation)。
 
-Fixed CR 亦僅提供 **dry-run 與模擬**。使用 `set-cr --resistance <ohms> --range auto|low|high`：
+Fixed CR 支援 **LIVE、dry-run 與模擬**。使用 `set-cr --resistance <ohms> --range auto|low|high`：
 Low **0.05–10 Ω**，High **10–7,500 Ω**，明確選取任一 Range 均包含 10 Ω。
 Auto 在共用 10 Ω 邊界優先 Low。明確 High 保持 High。
 Core 接受所選 Range 內有限數值，不強制小數位、固定步階或四捨五入。
@@ -487,11 +487,10 @@ Slow Rise 試驗後恢復一般有載 CLI 或 Worker 操作前，須確認 Disab
 ```
 
 SCPI 指令定義於 [IT8800 Programming Guide V2.1](https://assets.testequity.com/te1/Documents/pdf/itech/ITECH_IT8800-Programming-Guide-EN.pdf)。
-一般實體 `set-cr` 與 CR Input ON 皆遭拒絕，包括使用舊 Contributor Override。
-明確硬體驗證路徑為獨立路徑。結果使用 `resistance_ohm` 與 `range`；
-模擬讀回另含 `range_readback_ohm`（僅模擬器慣例）。
+一般實體 `set-cr` 與 CR Input ON 使用共用 Core 政策，須確認 LED OFF。
+明確硬體驗證路徑仍獨立。結果使用 `resistance_ohm`、`range` 及 Range 讀回。
 
-Fixed CW（定功率）透過 `set-cw --power <W>` 僅支援 **dry-run 與模擬**。
+Fixed CW（定功率）透過 `set-cw --power <W>` 支援 **LIVE、dry-run 與模擬**。
 必須提供功率，範圍 **0 至 250 W（含）**，步階 **0.01 W**；允許 0 W。
 無效、非有限、超範圍及不符合步階的值直接拒絕，不四捨五入或夾限。
 CW 沒有 Range 選項。這是 IT8812C 離線限制，而非實體程式設定證據或 DUT 安全限制。
@@ -500,8 +499,8 @@ CW 模擬核對 Fixed 模式及功率設定值，回報 `power_w` 並保持 Inpu
 Input ON 時設定遭拒絕；模擬 ON 需要明確確認，OFF 仍須明確執行。
 Dry-run 回報 `hardware_access: false`，不變更模擬狀態。
 沒有 CW 電路／DUT 模型或由設定值推得的 V/I/P 精度保證。
-一般 LIVE `set-cw` 在開啟 VISA 前遭拒絕，一般實體 CW Input ON 在寫入前遭拒絕，
-包括使用舊 Contributor Override。受控實機試驗須使用獨立硬體驗證路徑。
+LIVE `set-cw` 核對實際讀回；實體 CW Input ON 須明確確認及 Core 互鎖。
+受控驗證試驗仍使用獨立硬體驗證路徑。
 
 ```powershell
 .\.venv\Scripts\electronicload-tool.exe set-cc --simulate --current 1.5 --range low --json
@@ -624,11 +623,11 @@ Manifest schema 2 在三個指令公布 `range_options: ["auto", "low", "high"]`
 其 `kind: "async_job"` 及 Worker protocol 3 不變。
 使用端可讀取此新增能力欄位；既有手動請求及結果／JSONL 結構保持相容。
 
-軟體 Auto 不擴大 Product LIVE 支援。Fixed CC 保留精確身分／USB INSTR／System VISA 檢查、
+軟體 Auto 不擴大 Product LIVE 支援。Fixed CC 保留精確身分／USB 或 ASRL INSTR／System VISA 檢查、
 `SYST:REM` 與每次設定寫入前確認 Input OFF、數字 Low Selector 或 High `MAX`，
 以及最終 Range、設定值及 Input OFF 讀回。
 Input ON 仍須明確授權；Stop、程序結束與 VISA Close 絕不代表 Input OFF。
-CV/CR/CW、Transient 與 LIST 仍遭 Product LIVE 拒絕。Transient/LIST Auto 規則不變。
+Transient/LIST Auto 規則仍受共用 Core 政策約束。
 
 獨立、僅 CLI 的 CV/CR 硬體驗證路徑也在規劃指令或比較預期設定前解析 Auto。
 保留既有授權及安全 Gate，包括 `VOLT:RANG:AUTO OFF`；這不是執行實機試驗的許可。
@@ -661,6 +660,7 @@ VON 要求門檻及 Latch（`on` 或 `off`），並確認 Input OFF。
 模擬門檻接受 0–120 V，無假定步階，跨模式變更保留。
 IT8812C 手冊說明 VON 在 CV 模式無效。
 
+LIVE Short 設定限 Fixed CC、Input OFF、Transient OFF、Timer OFF；Short ON 時不得啟用 Input。
 在模擬 Worker 中，`short-on` 要求 Fixed CC/CV/CR/CW、確認 Input ON 及 Short OFF。
 使用 `short-status` 讀取狀態。**`short-off` 後若 Input 仍 ON，DUT 可能繼續受先前 Fixed 設定負載。
 明確執行 `input-off` 並確認 OFF，才能停止負載。**
@@ -703,8 +703,7 @@ Dry-run 驗證參數，不檢視／變更狀態。
 .\.venv\Scripts\electronicload-tool.exe input-timer-status --simulate --json
 ```
 
-四個指令（包含 Status）在一般 Product LIVE 與 Worker LIVE 路徑均於實體 VISA 存取前拒絕，
-包含舊 Contributor Override。Input Timer 不擴大 Product LIVE 支援。
+四個指令（包含 Status）使用共用 Core LIVE 政策；LIVE Timer 設定／啟用限 Fixed CC、Input OFF、Short／Transient OFF。
 
 另行授權的實機程序請參閱 [Input Timer Contributor 驗證](#controlled-timer-validation)。
 
@@ -715,7 +714,9 @@ Dry-run 驗證參數，不檢視／變更狀態。
 Core、CLI、Simulator 與 Common v3 Worker 支援四種功能的 Continuous、Pulse 與 Toggle。
 每次設定取代完整、未啟用的 Transient 設定。
 使用 `set-transient-cc`、`set-transient-cv`、`set-transient-cr` 或 `set-transient-cw`，接著使用共用控制。
-一般 Product 與 Worker LIVE Transient 請求在 VISA 存取前拒絕。
+LIVE 有載 Transient 支援四種功能的 HOLD 及 CC 的 TIMER；其他有載組合仍拒絕。
+LIVE 結果欄位遵循 [Transient 結果契約](../contracts/electronicload-cli-jsonl-contract.md#transient-results)：
+已驗證的設定使用統一單位欄位，Trigger 送出不代表波形完成，Disable 不讀回設定。
 
 <a id="setup-arguments"></a>
 
@@ -806,8 +807,8 @@ Stop、結束或 VISA Close 皆不證明 OFF。
 
 ## 原生 LIST CC
 
-Core、CLI、Simulator 與 Common v3 Worker 在模擬及 dry-run 中支援 IT8812C 原生 CC LIST 設定。
-Product LIVE LIST 在 VISA 開啟前遭拒絕，包括 Contributor Override。
+Core、CLI、Simulator 與 Common v3 Worker 支援 IT8812C 原生 CC LIST 設定的 LIVE、模擬及 dry-run。
+LIVE 限有限 CC LIST，有載操作限 BUS 或 EXTERNAL。Save 回報派送及 Working Buffer 讀回，不代表獨立驗證 Slot 內容。
 CV/CR/CW LIST 與原生 OCP/OPP/Battery Test 不屬於此介面。
 
 <a id="configuration-and-cli"></a>
@@ -994,7 +995,7 @@ Set 在 `applied` 回報請求及已驗證欄位。
 
 使用單一模擬 Worker 跨指令保留設定。模擬儲存設定及 Register 狀態。
 實體 Trip 時間及功率限制需要 [Contributor 程序](#contributor-protection-validation)。
-一般 CLI 與 Worker 請求僅支援模擬與 dry-run。
+一般 CLI 與 Worker 也支援共用 Core 安全政策下的 LIVE 狀態、設定及 Clear。
 
 <a id="software-sequence"></a>
 
@@ -1632,7 +1633,7 @@ CV 停用硬體 Auto Range 並選擇 18/120 V；CR 選擇 10/7500 Ω。
 腳本使用 `sequence --file <file> --hardware-validation sequence --resource <USB-INSTR> --backend system --confirm --json`，
 透過 System VISA 使用註冊的 IT8812C。ASRL 使用明確 [Contributor 傳輸選項](#asrl-contributor-validation)。
 每次試驗使用一個 Session。Fixed 設定與 Input 切換核對適用互鎖及設定。
-使用獨占儀器及獨立人工 OFF 方法。一般 CLI 與 Worker LIVE 對 Sequence 關閉。
+使用獨占儀器及獨立人工 OFF 方法。一般 CLI 與 Worker 使用共用 Product Sequence 政策；Contributor 試驗仍有獨立界線。
 
 Contributor 範圍僅接受四份 Fixed 文件，分別為 0.1 A CC、3 V CV、1000 Ω CR 與 0.10 W CW。
 各含一次 ON、0.25 s Wait、量測及核對 OFF。初次 Enter 授權四次試驗 Sequence 批次，
@@ -1793,7 +1794,7 @@ Standalone Contributor 範圍 `--hardware-validation trigger` 限 IT8812C USB/AS
 該範圍中 Enable、Input ON 及 Software Trigger 比較預期功能、完整 Dynamic 設定及 Trigger Setup
 與實體讀回。Input ON 另須 `--confirm`。
 還原快照時 Contributor `trigger-configure` 可對任意 Source 同時提供 Source 與 Interval。
-Product 與 Worker LIVE 路徑拒絕 Trigger Setup。
+一般 Product 與 Worker Trigger Setup 使用共用 Core 政策。
 僅 CLI 的 `trigger-observe` 指令接受精確驗證設定及有界觀察期限。不啟用 Input。
 
 <a id="reports"></a>

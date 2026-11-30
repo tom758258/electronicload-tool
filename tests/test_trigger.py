@@ -1231,9 +1231,9 @@ def test_native_list_setup_reports_selected_mode_after_settings_mismatch(monkeyp
 def test_trigger_cli_and_native_refusals_do_not_open_visa(monkeypatch, capsys):
     monkeypatch.setattr(control, "open_session", lambda *_, **__: pytest.fail("VISA opened"))
     for command, args in [("trigger-status", []), ("trigger-configure", ["--source", "BUS"])]:
-        assert cli.main([command, *args, "--json", "--resource", RESOURCE,
+        assert cli.main([command, *args, "--json", "--resource", "TCPIP0::unsupported.invalid::INSTR",
                          "--validation-allow-pending-live-support"]) == 2
-        assert json.loads(capsys.readouterr().out)["error"]["code"] == "unsupported_live_scope"
+        assert json.loads(capsys.readouterr().out)["error"]["code"] == "invalid_resource"
     assert cli.main(["trigger-configure", "--dry-run", "--source", "timer",
                      "--interval-s", "0.12500000000000001", "--json"]) == 0
     assert json.loads(capsys.readouterr().out)["result"]["interval_s"] == "0.12500000000000001"
@@ -1252,3 +1252,46 @@ def test_trigger_cli_and_native_refusals_do_not_open_visa(monkeypatch, capsys):
     assert manual.value.code == "unsupported_live_scope"
     with pytest.raises(LoadError, match="finite LIST repeats"):
         physical("set-list-cc", list_configuration=list_configuration(repeat_count=65536))
+
+
+def test_product_finite_list_cycle_and_slot_readback(monkeypatch):
+    fake = TriggerFake()
+    slots = {}
+
+    def slot_write(device, command):
+        if command == "LIST:SAV 1" and device.mode == "LIST":
+            slots[1] = device.list_steps.copy()
+        elif command == "LIST:RCL 1" and device.mode == "FIX":
+            device.list_steps = slots[1].copy()
+
+    fake.after_write = slot_write
+    session(fake, monkeypatch)
+
+    def product(command, **args):
+        result = control.execute(command, resource=RESOURCE, **args)
+        assert "validation_only" not in result
+        return result
+
+    assert product("trigger-configure", trigger_source="BUS")["source"] == "BUS"
+    assert product("set-list-cc", list_configuration=list_configuration())["input_state"] == "OFF"
+    saved = product("list-save", slot=1)
+    assert saved["save_dispatched"] and saved["input_state"] == "OFF"
+    assert saved["configuration"]["steps"][0]["current_a"] == 1
+    product("list-exit")
+    alternate = list_configuration()
+    alternate["steps"][0]["current_a"] = 3
+    product("set-list-cc", list_configuration=alternate)
+    assert product("list-status")["configuration"]["steps"][0]["current_a"] == 3
+    recalled = product("list-recall", slot=1)
+    assert recalled["recall_dispatched"] and recalled["configuration_readback"]
+    assert recalled["configuration"]["steps"][0]["current_a"] == 1
+    assert product("input-on", confirmed=True)["input_state"] == "ON"
+    assert product("list-trigger")["waveform_completion_known"] is False
+    assert "*TRG" in fake.calls
+    assert product("input-off")["input_state"] == "OFF"
+    product("list-exit")
+    assert fake.mode == "FIX" and not fake.input
+    fake.calls.clear()
+    with pytest.raises(LoadError):
+        product("set-list-cc", list_configuration=list_configuration(repeat_count=65536))
+    assert all("?" in call for call in fake.calls)

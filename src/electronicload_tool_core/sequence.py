@@ -13,7 +13,7 @@ from .hardware_validation import (
 from .identity import MODEL_ID, parse_identity
 from .readonly import read_measurement
 from .simulator import ControlSimulator
-from .visa import (open_request_session, open_session, require_trusted_session,
+from .visa import (open_request_session, open_session, product_serial_options, require_trusted_session,
                    validate_request_connection)
 
 COMMAND = "sequence"
@@ -116,8 +116,9 @@ def _check_stop(stop):
 
 
 class _Execution:
-    def __init__(self, loops, live, stop):
+    def __init__(self, loops, live, stop, *, product_live=False):
         self.live = live
+        self.product_live = product_live
         self.stop = stop
         self.identified = False
         self.initial_off_confirmed = False
@@ -160,7 +161,7 @@ class _Execution:
                 if action in SETPOINT_FIELDS:
                     sequence_fixed_setup(session, action, arguments, self.stop,
                                          on_remote_attempt=self._remote_attempt,
-                                         on_input_state=self._observe_input)
+                                         on_input_state=self._observe_input, product_live=self.product_live)
                     self.remote_attempted = False
                     setup = action, arguments
                 elif action == "input-on":
@@ -260,10 +261,15 @@ def execute(document, *, mode="live", model_id=MODEL_ID, backend="system", resou
         raise LoadError("unsupported_model", "The requested model profile is not registered.")
     if hardware_validation is not None and (hardware_validation != COMMAND or mode == "simulate"):
         raise LoadError("argument_error", "Sequence hardware validation requires live or dry-run.")
-    if mode == "live" and hardware_validation is None:
-        raise LoadError("unsupported_live_scope", "Product LIVE is not open for Sequence.")
+    if mode == "live" and hardware_validation is None and any(
+            SLEW_FIELDS & settings.keys() for _, settings in steps):
+        raise LoadError("unsupported_live_scope", "Sequence LIVE does not yet support combined slew setup.")
+    if hardware_validation is None and asrl is not None:
+        raise LoadError("unsupported_live_scope", "Explicit Contributor serial options require a Contributor scope.")
+    if hardware_validation is None and asrl is None:
+        asrl = product_serial_options(resource, mode)
     validate_request_connection(resource, backend, mode=mode, asrl=asrl,
-                                allowed=hardware_validation == COMMAND)
+                                allowed=hardware_validation in (None, COMMAND))
     marker = {"validation_only": True, "validation_scope": COMMAND} if hardware_validation else {}
     if hardware_validation:
         validate_sequence_trial(loops, steps)
@@ -276,7 +282,8 @@ def execute(document, *, mode="live", model_id=MODEL_ID, backend="system", resou
     if contains_on and not confirmed:
         raise LoadError("confirmation_required", "Sequence Input ON requires explicit run confirmation.")
 
-    execution = _Execution(loops, mode == "live", stop if stop is not None else Event())
+    execution = _Execution(loops, mode == "live", stop if stop is not None else Event(),
+                           product_live=mode == "live" and hardware_validation is None)
     if mode == "simulate":
         return execution.run(simulator if simulator is not None else ControlSimulator(), steps)
     _check_stop(execution.stop)

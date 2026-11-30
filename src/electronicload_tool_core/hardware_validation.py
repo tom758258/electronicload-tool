@@ -71,11 +71,13 @@ def _observe_input_timer(session, expected, stop):
 
 
 def execute_input_timer(command, *, mode, resource, seconds, current, range_name,
-                        expected, confirmed, stop, model_id, asrl=None, on_write_started=None):
-    """CLI-only bounded CC validation. Normal Product/Worker Timer LIVE stays closed."""
+                        expected, confirmed, stop, model_id, asrl=None, on_write_started=None, product=False):
+    """Use the validated native Timer path; observation remains Contributor-only."""
     if mode not in {"live", "dry-run"} or command not in {*c.INPUT_TIMER_COMMANDS,
                                                            "input-on", "input-off"}:
         raise LoadError("argument_error", "Command/mode does not match Input Timer validation.")
+    if product and (command not in c.INPUT_TIMER_COMMANDS or expected is not None):
+        raise LoadError("argument_error", "Product Timer accepts settings and status only.")
     if current is not None or range_name is not None:
         raise LoadError("argument_error", "Use expected validation settings for Timer Input ON.")
     if command == "set-input-timer":
@@ -104,7 +106,7 @@ def execute_input_timer(command, *, mode, resource, seconds, current, range_name
     writes = {"set-input-timer": f"INP:TIM:DEL {seconds}",
               "input-timer-enable": "INP:TIM 1", "input-timer-disable": "INP:TIM 0",
               "input-on": "INP ON", "input-off": "INP OFF"}
-    marker = {"validation_only": True, "validation_scope": "input-timer"}
+    marker = {} if product else {"validation_only": True, "validation_scope": "input-timer"}
     if mode == "dry-run":
         return {**marker, "command": command, "hardware_access": False,
                 "planned_writes": ["SYST:REM", writes[command]] if command in writes else [],
@@ -314,8 +316,9 @@ def _sequence(scope, settings, *, set_hold=True):
 
 
 def _perform(session, command, scope, expected, sequence, stop, *, trigger=None, trigger_scope=False,
-             fixed_baseline=None):
-    parse_identity(c._query(session, "*IDN?"))
+             fixed_baseline=None, identified=False):
+    if not identified:
+        parse_identity(c._query(session, "*IDN?"))
     if command == "input-off":
         # Reuse the established explicit OFF and bounded confirmation path.
         return c._perform(session, command, current=None, voltage=None, resistance=None,
@@ -1158,7 +1161,8 @@ def validate_sequence_trial(loops, steps):
                         "Sequence hardware validation permits only the four fixed trials from live-cli-check.ps1.")
 
 
-def sequence_fixed_setup(session, action, settings, stop, *, on_remote_attempt, on_input_state):
+def sequence_fixed_setup(session, action, settings, stop, *, on_remote_attempt, on_input_state,
+                         product_live=False):
     """Apply the authorized Fixed setup without changing other instrument settings."""
     scope = action.removeprefix("set-")
     simulated = isinstance(session, ControlSimulator)
@@ -1172,7 +1176,8 @@ def sequence_fixed_setup(session, action, settings, stop, *, on_remote_attempt, 
     if scope == "cc":
         if simulated and c._flag(session, c.LED_QUERY) != "OFF":
             raise LoadError("cr_led_enabled", "Disable CR-LED before Sequence setup.")
-        c._set_fixed_cc(session, settings["current"], settings["range"], stop, "sequence",
+        c._set_fixed_cc(session, settings["current"], settings["range"], stop,
+                        "product-sequence" if product_live else "sequence",
                         on_remote_attempt=on_remote_attempt, on_input_state=on_input_state)
         if simulated and "rise_slew" in settings:
             slew = c.validate_fixed_cc_slew(settings["range"], settings["rise_slew"], settings["fall_slew"])

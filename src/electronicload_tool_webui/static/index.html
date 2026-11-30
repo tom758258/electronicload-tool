@@ -24,12 +24,12 @@
     <div class="panel-body device-grid">
       <label><span data-i18n="mode">Execution Mode</span><select id="mode" disabled><option value="live">Live</option><option value="simulate">Simulate</option><option value="dry-run">Dry-run</option><option value="" disabled hidden data-i18n="unknown">Unknown</option></select></label>
       <label><span id="model-label" data-i18n="expected">Expected Model</span><select id="model" disabled></select></label>
-      <label><span data-i18n="resource">VISA Resource</span><input id="resource" disabled autocomplete="off" placeholder="—"></label>
+      <label><span data-i18n="resource">VISA Resource</span><input id="resource" list="resource-options" disabled autocomplete="off" placeholder="—"><datalist id="resource-options"></datalist></label>
       <div><span data-i18n="backend">Backend</span><div class="value">System VISA</div></div>
       <div><span data-i18n="detected">Detected Model</span><div class="value" id="detected">—</div></div>
-      <div><span data-i18n="writes">Hardware Writes</span><div class="value locked" data-i18n="locked">Locked</div></div>
+      <div><span data-i18n="writes">Hardware Writes</span><div id="hardware-writes" class="value">Locked</div></div>
       <div class="actions span-all">
-        <button class="secondary" disabled data-i18n="scan">Scan Device</button>
+        <button id="scan-device" class="secondary" disabled data-i18n="scan">Scan Device</button>
         <button class="secondary" disabled id="identify" data-i18n="identify">Identify</button>
         <button class="secondary" disabled id="supported" data-i18n="supported">Supported Devices</button>
         <span id="device-status" class="muted"></span>
@@ -108,7 +108,7 @@
   </details>
   <details class="panel" id="help">
     <summary data-i18n="help">Help</summary>
-    <div class="panel-body"><p data-i18n="helpText">Choose Simulate or Dry-run. Apply Fixed Mode settings, use the independent Input ON/OFF buttons and Read the supported workspaces. Start Monitor is available in Simulate only. Dry-run displays a command plan; LIVE is unavailable. Closing this tab does not stop the server.</p></div>
+    <div class="panel-body"><p data-i18n="helpText">Choose Live, Simulate or Dry-run. In Live, enter or explicitly list a USB/ASRL INSTR resource ; Core verifies identity before instrument access. Input ON requires confirmation. Start Monitor is available for Simulate or an explicit Live resource. Dry-run displays a command plan. Closing this tab does not stop the server or turn Input OFF.</p></div>
   </details>
   <dialog id="supported-dialog"><h2 data-i18n="supported">Supported Devices</h2><div id="supported-content"></div><form method="dialog"><button class="secondary" data-i18n="close">Close</button></form></dialog>
 </main>

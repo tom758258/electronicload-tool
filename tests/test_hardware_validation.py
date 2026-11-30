@@ -20,7 +20,8 @@ class ValidationFake(Fake):
                        'RES:LED:STAT': '0', 'RES:VDR': '0', 'CURR:SLEW:STAT': '0',
                        'CURR:TRAN:MODE': 'CONT', 'CURR:TRAN:ALEV': '.1',
                        'CURR:TRAN:BLEV': '.2', 'CURR:SLEW:POS': '.1', 'CURR:SLEW:NEG': '.1',
-                       'CURR:TRAN:AWID': '.001', 'CURR:TRAN:BWID': '.002', 'TRIG:SOUR': 'HOLD'}
+                       'CURR:TRAN:AWID': '.001', 'CURR:TRAN:BWID': '.002', 'TRIG:SOUR': 'HOLD',
+                       'TRIG:TIM': '.01', 'INP:TIM': '0'}
         for prefix in ('VOLT', 'RES', 'POW'):
             self.values.update({f'{prefix}:TRAN:MODE': 'CONT', f'{prefix}:TRAN:ALEV': '1',
                                 f'{prefix}:TRAN:BLEV': '2', f'{prefix}:TRAN:AWID': '.001',
@@ -384,6 +385,9 @@ def test_validation_cr_led_exit_stops_on_unconfirmed_off(monkeypatch, failure, c
         def corrupt_readback(device, command):
             if command == 'RES:LED:STAT 0':
                 del device.values['RES:LED:STAT']
+                # The base Fake has an OFF default; explicitly fail the readback
+                # rather than accidentally falling through to that default.
+                device.response_errors['RES:LED:STAT?'] = TimeoutError('PRIVATE-RESOURCE')
 
         fake.after_write = corrupt_readback
     else:
@@ -753,15 +757,19 @@ def test_validation_scope_keeps_identity_transport_and_model_guards(monkeypatch)
 
 
 @pytest.mark.parametrize('scope,settings', TRIALS[:5])
-def test_normal_live_and_legacy_override_still_refuse(monkeypatch, scope, settings):
+def test_product_fixed_cycles_reuse_native_setup(monkeypatch, scope, settings):
     fake = ValidationFake()
     session(fake, monkeypatch)
-    setup(scope, settings)
-    fake.calls.clear()
-    with pytest.raises(LoadError) as error:
-        control.execute('input-on', resource=RESOURCE, confirmed=True, validation=True)
-    assert error.value.code == 'unsupported_live_scope'
-    assert all(c.endswith('?') for c in fake.calls)
+    command = "set-" + scope
+    args = {**settings}
+    if "range" in args:
+        args["range_name"] = args.pop("range")
+    result = control.execute(command, resource=RESOURCE, **args)
+    assert result["input_state"] == "OFF" and "validation_only" not in result
+    assert control.execute("input-on", resource=RESOURCE, confirmed=True)["input_state"] == "ON"
+    assert control.execute("input-off", resource=RESOURCE)["input_state"] == "OFF"
+    assert fake.calls.count("INP ON") == fake.calls.count("INP OFF") == 1
+    assert not fake.input
 
 
 def test_cli_validation_json_and_precise_voltage(capsys):
@@ -984,11 +992,12 @@ def sequence_trial_document(setup, *, wait=0.25):
             "steps": [{"action": action, "arguments": args} for action, args in steps]}
 
 
-def run_sequence(setup=SEQUENCE_CC, *, wait=0.25, confirmed=True, resource=RESOURCE, **kwargs):
+def run_sequence(setup=SEQUENCE_CC, *, wait=0.25, confirmed=True, resource=RESOURCE,
+                 hardware_validation="sequence", **kwargs):
     from electronicload_tool_core.sequence import execute
 
     return execute(sequence_trial_document(setup, wait=wait), resource=resource,
-                   hardware_validation="sequence", confirmed=confirmed, **kwargs)
+                   hardware_validation=hardware_validation, confirmed=confirmed, **kwargs)
 
 
 def sequence_cli_error(tmp_path, capsys, setup=SEQUENCE_CC):
@@ -1008,7 +1017,8 @@ def sequence_cli_error(tmp_path, capsys, setup=SEQUENCE_CC):
     (("set-cr", {"resistance": 1000, "range": "auto"}), "RES 1000", "RES?"),
     (("set-cw", {"power": 0.10}), "POW 0.1", "POW?"),
 ])
-def test_sequence_live_fixed_modes_in_one_session(sequence_visa, setup, write, query):
+@pytest.mark.parametrize("hardware_validation", ["sequence", None])
+def test_sequence_live_fixed_modes_in_one_session(sequence_visa, setup, write, query, hardware_validation):
     fake, calls = sequence_visa
     if setup == SEQUENCE_CC:
         def rounded_cc_readback(inst, command):
@@ -1016,7 +1026,7 @@ def test_sequence_live_fixed_modes_in_one_session(sequence_visa, setup, write, q
                 inst.current = 0.10001
 
         fake.after_write = rounded_cc_readback
-    result = run_sequence(setup)
+    result = run_sequence(setup, hardware_validation=hardware_validation)
     assert calls.count("open_resource") == 1
     assert "session_close" in calls and "manager_close" in calls
     assert fake.calls.count("INP ON") == fake.calls.count("INP OFF") == 1
@@ -1027,7 +1037,8 @@ def test_sequence_live_fixed_modes_in_one_session(sequence_visa, setup, write, q
     assert query in fake.calls[remote:first_on]
     assert not any(call.startswith(("RES:LED:STAT ", "*RST", "SYST:LOC", "TRAN OFF", "SYST:ERR?"))
                    for call in fake.calls)
-    assert result["validation_only"] and result["cleanup"]["off_confirmed"] and not fake.input
+    assert result.get("validation_only", False) == (hardware_validation is not None)
+    assert result["cleanup"]["off_confirmed"] and not fake.input
     assert result["measurements"][0]["step_index"] == 5
 
 
@@ -1175,3 +1186,93 @@ def test_sequence_does_not_resend_explicit_off(
     assert details["original_error"]["code"] == cause
     assert details["input_state"] == state
     assert not details["cleanup"]["attempted"] and not details["cleanup"]["off_confirmed"]
+
+
+@pytest.mark.parametrize("after_remote", [False, True])
+def test_product_sequence_refuses_unvalidated_cr_to_cc(sequence_visa, after_remote):
+    fake, _ = sequence_visa
+    if after_remote:
+        fake.after_remote = lambda device: setattr(device, "function", "RES")
+    else:
+        fake.function = "RES"
+    with pytest.raises(LoadError) as error:
+        run_sequence(hardware_validation=None)
+    assert error.value.code == "unsupported_live_scope"
+    assert [call for call in fake.calls if "?" not in call] == (["SYST:REM"] if after_remote else [])
+    assert not fake.input
+
+
+@pytest.mark.parametrize("function", ["CC", "CV", "CR", "CW"])
+def test_product_transient_cycle(monkeypatch, function):
+    fake = ValidationFake()
+    session(fake, monkeypatch)
+
+    def product(command, **args):
+        result = control.execute(command, resource=RESOURCE, **args)
+        assert "validation_only" not in result
+        return result
+
+    unit = {"CC": "a", "CV": "v", "CR": "ohm", "CW": "w"}[function]
+    expected = {"transient_mode": "continuous", "range": None if function == "CW" else "low"}
+    if function == "CC":
+        expected.update(level_a_a=.1, level_b_a=.2, width_a_s=.001, width_b_s=.002,
+                        rise_slew_a_per_us="0.1", fall_slew_a_per_us="0.1")
+    else:
+        level = "10" if function == "CR" else 10.0
+        expected.update({f"level_a_{unit}": level, f"level_b_{unit}": level,
+                         "width_a_s": "0.001", "width_b_s": "0.002"})
+
+    def check(result, *, enabled, input_state):
+        assert result["configured"] is True
+        assert result["function"] == function and result["mode"] == "continuous"
+        assert result["range"] == expected["range"]
+        assert result["configuration"] == expected
+        assert result["enabled"] is enabled and result["input_state"] == input_state
+        assert result["last_trigger"] is None
+        assert result["state_source"] == "instrument_readback"
+
+    check(product("set-transient-" + function.lower(), transient=transient(function=function)),
+          enabled=False, input_state="OFF")
+    check(product("transient-enable"), enabled=True, input_state="OFF")
+    check(product("transient-status"), enabled=True, input_state="OFF")
+    check(product("input-on", confirmed=True), enabled=True, input_state="ON")
+    triggered = product("transient-trigger")
+    check(triggered, enabled=True, input_state="ON")
+    assert triggered["waveform_completion_known"] is False
+    assert triggered["trigger_dispatched_at_utc"]
+    assert "TRIG:IMM" in fake.calls
+    assert product("input-off")["input_state"] == "OFF"
+    disabled = product("transient-disable")
+    assert disabled["enabled"] is False and disabled["input_state"] == "OFF"
+    assert all(disabled[key] is None for key in
+               ("configured", "function", "mode", "range", "configuration", "last_trigger"))
+    check(product("transient-status"), enabled=False, input_state="OFF")
+    assert not fake.input and not fake.transient
+
+
+def test_product_auxiliary_settings_keep_input_off(monkeypatch):
+    fake = ValidationFake()
+    fake.values.update({"VOLT:ON": ".5", "VOLT:LATC": "1", "SENS:AVER:COUN": "2"})
+
+    def short_write(device, command):
+        if command in {"INP:SHOR 0", "INP:SHOR 1"}:
+            device.short = command.endswith("1")
+
+    fake.after_write = short_write
+    session(fake, monkeypatch)
+    def product(command, **args):
+        result = control.execute(command, resource=RESOURCE, **args)
+        assert "validation_only" not in result
+        return result
+
+    result = product("set-cc", current=".1", range_name="low", rise_slew=".1", fall_slew=".2")
+    assert Decimal(str(result["fall_slew_a_per_us"])) == Decimal(".2")
+    result = product("set-von", voltage="1", latch="off")
+    assert result["latch"] == "off" and Decimal(result["threshold_v"]) == 1
+    assert product("short-on")["short_state"] == "ON"
+    with pytest.raises(LoadError):
+        product("input-on", confirmed=True)
+    assert product("short-off")["short_state"] == "OFF"
+    assert product("set-average", count=8)["average_count"] == 8
+    assert product("average-status")["average_count"] == 8
+    assert "INP ON" not in fake.calls and not fake.input

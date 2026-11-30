@@ -18,45 +18,22 @@
 
 ## Product LIVE 支援
 
-| Model ID | 連線 | 執行範圍 | 指令 |
-| --- | --- | --- | --- |
-| `itech-it8812c` | USB INSTR + System VISA (`@ivi`) | Standalone CLI 與 Worker | `identify`, `input-state`, `measure`, `set-cc`, `input-on`, `input-off` |
-| `itech-it8812c` | USB INSTR + System VISA (`@ivi`) | 僅 Standalone CLI | `scpi-version`, `display-mode`, `error` |
+CLI、Worker 共用 Core 正式 LIVE 政策；WebUI 僅提供現有已實作工作區的功能，
+無額外入口實機驗證門檻。
 
-操作人員提供 USB Resource，Core 核對精確身分。
-Fixed CC 控制適用於 `set-cc` 及 `input-on`。Input ON 需要明確確認。
-三個 Standalone 基本診斷不需要 Contributor 範圍；
-`error` 明確消耗 Queue 項目（預設一個，`--all` 最多 20 個）。
-它們不變更負載設定或 Input 狀態。
-這是明確診斷授權，而非實體驗證的宣稱或 Worker LIVE 的擴充。
-ASRL 僅供受控 Contributor 驗證使用。
-參閱 [CLI 連線參考](../cli/README.zh-TW.md#visa-connection-behavior)。
+| Model ID | 連線 | 執行範圍 |
+| --- | --- | --- |
+| `itech-it8812c` | USB INSTR / System VISA (`@ivi`) | Core、CLI、Worker、已實作 WebUI |
+| `itech-it8812c` | ASRL INSTR（RS-232）、既有 VISA 序列設定 / System VISA (`@ivi`) | 同上 |
+| 其他型號、傳輸、Backend | 不支援 | 無 |
 
-<a id="visa-connection-support"></a>
-
-## VISA 連線支援
-
-| 傳輸及 Backend | Product CLI | Worker | Contributor |
-| --- | --- | --- | --- |
-| USB INSTR + System VISA (`@ivi`) | 上方精確指令 | 上方精確共用指令 | 明確、另行授權範圍 |
-| ASRL INSTR / RS-232 + System VISA (`@ivi`) | 不提供 | 不提供 | 明確、另行授權的 Standalone CLI 範圍 |
-| 其他傳輸或 Backend | 不提供 | 不提供 | 不提供 |
-
-CLI 的 `--backend system` 對應 System VISA。
-需要外部 VISA 執行環境，不提供自動 Backend fallback。
-Resource 探索不授予 LIVE 權限。
-連線詳細資訊與 ASRL 選項請參閱 [CLI 連線參考](../cli/README.zh-TW.md#visa-connection-behavior)
-及 [ASRL Contributor 驗證](../cli/README.zh-TW.md#asrl-contributor-validation)。
-
-<a id="worker-live-support"></a>
-
-## Worker LIVE 支援
-
-Worker LIVE 僅使用 Product 矩陣的 USB INSTR/System VISA 共用列。
-Input ON 額外需要 Worker 啟動 `--allow-input-on`、
-每次請求 `confirm_input_on: true` 及 Core 實體 Guard。
-Standalone System Query 及 Contributor 範圍不是 Worker LIVE 權限。
-參閱 [Worker 合約](../contracts/electronicload-worker-contract.md)。
+已核准功能包含 Fixed CC/CV/CR/CW、Transient CC/CV/CR/CW、TRACE、CR-LED、
+Current Slow Rise、Trigger、Input Timer、Protection、System Query、Readback、
+Sequence、Workflow、Measurement Extensions、Auxiliary Controls、LIST CC。
+每次 LIVE 由 Core 核對實際身分與安全條件。Worker 的
+`--allow-input-on` 與逐次 `confirm_input_on: true`（含可啟用 Input 的 Sequence、
+Workflow）仍適用。CLI、WebUI 保留明確 Input ON 確認。不得回退模擬。
+Contributor 驗證專用指令與序列參數覆寫不屬正式操作。
 
 <a id="contributor-validation"></a>
 
@@ -78,9 +55,9 @@ PlanOnly、模擬與 dry-run 不建立實體證據。
 | 功能 | Low | High 或單一 Range |
 | --- | --- | --- |
 | Fixed CC | 0–6 A，0.0001 A 步階 | 0–60 A，0.001 A 步階 |
-| Fixed CV（離線） | 0.1–18 V，0.001 V 步階 | 0.1–120 V，0.01 V 步階 |
-| Fixed CR（離線） | 0.05–10 Ω | 10–7500 Ω |
-| Fixed CW（離線） | 不適用 | 0–250 W，0.01 W 步階 |
+| Fixed CV | 0.1–18 V，0.001 V 步階 | 0.1–120 V，0.01 V 步階 |
+| Fixed CR | 0.05–10 Ω | 10–7500 Ω |
+| Fixed CW | 不適用 | 0–250 W，0.01 W 步階 |
 | CC Slew 程式設定 | 0.0001–0.25 A/µs | 0.001–2.5 A/µs |
 | CC Slew 讀回 | 0.0001–0.5 A/µs | 0.001–5 A/µs |
 
@@ -108,14 +85,14 @@ Hardware Power 讀回最大值 260 W，及獨立範圍的儀器 MAX Defaults／�
 
 <a id="unsupported-scope"></a>
 
-## 未支援範圍
+## 不支援範圍
 
-未知或不符型號、其他傳輸／Backend 與未列出的 LIVE 指令或功能組合遭拒絕。
-Fixed CV/CR/CW、擴充量測、設定讀回、輔助控制、Timer、Transient、LIST、Trigger、
-Protection、TRACE、Software Sequence 及基本工作流程不會因離線或 Contributor 支援而取得 Product 或 Worker LIVE。
-原生 CV/CR/CW LIST 及原生 OCP/OPP/Battery Test 不屬於已實作 LIST 介面。
-有載 MANUAL Contributor Trigger 仍遭拒絕。WebUI 僅允許 Simulate 與 Dry-run 的 Identify、Fixed Mode、Input Control、Measurement（Simulate／Dry-run）與即時監控（僅 Simulate）；
-所有 WebUI LIVE 操作（包含 Resource 探索）均遭拒絕。Desktop 尚未實作。
+未知型號、不符身分、其他傳輸或 Backend、未驗證功能組合及驗證專用試驗仍拒絕。
+不開放 powered MANUAL Trigger、原生 CV/CR/CW LIST、原生 OCP/OPP/Battery。
+CR-LED 與 Short 設定限 Input OFF，LIST 限有限且已驗證 Trigger 組合；
+Sequence Slew 混合與無界限 powered Workflow 設定不支援。
+一般 CR→CC 交接仍拒絕，包含 Sequence 與 powered Workflow。
+獨立 Fixed 設定離開 CR-LED 需確認 LED OFF。WebUI 尚未實作的工作區及 Desktop 維持原狀。
 
 <a id="current-implementation"></a>
 <a id="multi-model-architecture"></a>

@@ -58,7 +58,7 @@ export function createBasicControls({ state, el, t, submit, available, notify })
   }
   function recordJob(job) {
     if (!confirmed() || job.context.context_generation !== state.controls.generation ||
-        job.context.mode !== "simulate" || !job.finished_at) return;
+        !["live", "simulate"].includes(job.context.mode) || !job.finished_at) return;
     const time = job.finished_at;
     const result = job.status === "completed" ? job.result : job.error?.details?.partial;
     if (result) {
@@ -155,7 +155,7 @@ export function createBasicControls({ state, el, t, submit, available, notify })
     el("input-editor").hidden = workspace?.id !== "input-control";
     el("measurement-editor").hidden = workspace?.id !== "measurement";
     for (const prefix of ["basic", "workspace"]) {
-      el(prefix + "-apply").disabled = !available("set-cc");
+      el(prefix + "-apply").disabled = !available("set-" + state.controls.draft.function.toLowerCase());
       el(prefix + "-on").disabled = !available("input-on");
       el(prefix + "-off").disabled = !available("input-off");
       for (const field of ["function", "setpoint", "range"]) el(prefix + "-" + field).disabled = !state.context;
@@ -164,7 +164,7 @@ export function createBasicControls({ state, el, t, submit, available, notify })
     el("use-readback").disabled = !confirmed()?.readback || !state.context;
   }
   async function apply(advanced) {
-    if (!available("set-cc")) return;
+    if (!available("set-" + state.controls.draft.function.toLowerCase())) return;
     let request;
     try { request = fixedParameters(state.controls.draft, advanced); }
     catch (_) { notify("invalidFixedDraft"); return; }
@@ -177,10 +177,15 @@ export function createBasicControls({ state, el, t, submit, available, notify })
         if (!state.context) return;
         state.controls.draft[field] = input.value;
         renderDraft();
+        for (const target of ["basic", "workspace"]) el(target + "-apply").disabled = !available("set-" + state.controls.draft.function.toLowerCase());
       });
     }
     el(prefix + "-apply").addEventListener("click", () => apply(prefix === "workspace"));
-    el(prefix + "-on").addEventListener("click", () => submit("input-on", { confirmed: true }));
+    el(prefix + "-on").addEventListener("click", () => {
+      if (available("input-on") && (state.context.mode !== "live" || globalThis.confirm(t("confirmInputOn")))) {
+        return submit("input-on", { confirmed: true });
+      }
+    });
     el(prefix + "-off").addEventListener("click", () => submit("input-off"));
   }
   for (const [id, field] of [["rise-slew", "rise"], ["fall-slew", "fall"]]) {

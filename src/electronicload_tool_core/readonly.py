@@ -11,7 +11,8 @@ from .readback import COMMANDS as READBACK_COMMANDS, execute as execute_readback
 from .simulator import Simulator
 from .visa import (ASRL_IDN_TIMEOUT_MS, ASRL_OPEN_TIMEOUT_MS, TERMINATION, TIMEOUT_MS,
                    SerialOptions, open_asrl_session, open_request_session, open_session, query as _query,
-                   require_trusted_session, validate_connection, validate_request_connection)
+                   product_serial_options, require_trusted_session, validate_connection,
+                   validate_request_connection)
 
 BASIC_MEASUREMENTS = {
     "voltage": ("voltage_v", "MEAS:VOLT?"),
@@ -47,10 +48,11 @@ SYSTEM_QUERIES = {
 MAX_ERROR_READS = 20
 QUERIES.update({command: ("*IDN?", query) for command, query in SYSTEM_QUERIES.items()})
 COMMANDS = (*QUERIES, *READBACK_COMMANDS)
-# Exact Product LIVE command allowlist; model, USB and backend checks remain mandatory.
-PRODUCT_LIVE_COMMANDS = frozenset({"identify", "input-state", "measure"})
-# Standalone USB diagnostics are explicitly admitted; Worker permissions are unchanged.
-CLI_DIAGNOSTIC_LIVE_COMMANDS = frozenset({"scpi-version", "display-mode", ERROR_QUEUE_COMMAND})
+# Exact IT8812C Product LIVE commands on USB/ASRL System VISA.
+PRODUCT_LIVE_COMMANDS = frozenset({
+    "identify", "input-state", "measure", "scpi-version", "display-mode", ERROR_QUEUE_COMMAND,
+    "measure-min-max", "measure-discharge",
+})
 ASRL_READONLY_SCOPE = "asrl-readonly"
 ASRL_READONLY_COMMANDS = frozenset({"identify", "input-state", "measure"})
 
@@ -188,7 +190,7 @@ def execute(
     hardware_validation: str | None = None, serial_options: SerialOptions | None = None,
     asrl=None, standalone_cli: bool = False,
 ) -> dict:
-    """Run one request; only the standalone CLI may opt into basic USB diagnostics."""
+    """Run an exact-scoped request; retain explicit Contributor read-only access."""
     if command not in COMMANDS or mode not in ("live", "dry-run", "simulate"):
         raise LoadError("argument_error", "Unknown command or execution mode.")
     validate_metric(command, metric)
@@ -218,12 +220,11 @@ def execute(
                          if hardware_validation else {})
     if model_id != MODEL_ID:
         raise LoadError("unsupported_model", "The requested model profile is not registered.")
+    product_live = command in PRODUCT_LIVE_COMMANDS and hardware_validation is None and asrl is None
+    if product_live:
+        asrl = product_serial_options(resource, mode)
     validate_request_connection(resource, backend, mode=mode, asrl=asrl,
-                                allowed=hardware_validation is not None)
-    product_live = command in PRODUCT_LIVE_COMMANDS or (
-        standalone_cli and asrl is None and hardware_validation is None
-        and command in CLI_DIAGNOSTIC_LIVE_COMMANDS
-    )
+                                allowed=hardware_validation is not None or product_live)
     if mode == "dry-run":
         return {
             "queries": (["*IDN?", NATIVE_MEASUREMENTS[command][metric][1]]
@@ -244,7 +245,8 @@ def execute(
             return _read(simulator or Simulator(), command, metric, all_errors)
         with open_request_session(resource, asrl, open_session, model_id=model_id) as (session, runtime):
             require_trusted_session(session)
-            result = {**_read(session, command, metric, all_errors), "visa": runtime, **validation_result}
+            result = {**_read(session, command, metric, all_errors), "visa": runtime, **validation_result,
+                      **({"transport": "asrl"} if product_live and asrl is not None else {})}
         return result
     except LoadError as exc:
         if command == "input-state":

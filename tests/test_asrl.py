@@ -222,7 +222,7 @@ def test_asrl_native_cleanup_retains_failures_and_usb_can_open(asrl_library, fak
     ("readback", {}), ("scpi-version", {}), ("measure-min-max", {}),
     ("measure", {"resource": None}), ("measure", {"resource": USB}),
     ("measure", {"model_id": "another-model"}), ("measure", {"backend": "@py"}),
-    ("measure", {"mode": "simulate"}), ("measure", {"hardware_validation": None}),
+    ("measure", {"mode": "simulate"}),
     ("measure", {"resource": USB, "hardware_validation": None, "serial_options": SerialOptions(baud_rate=1)}),
     ("measure", {"serial_options": SerialOptions(data_bits=0)}),
     ("measure", {"serial_options": SerialOptions(baud_rate=1 << 32), "mode": "dry-run"}),
@@ -267,7 +267,6 @@ def test_asrl_contributor_refuses_late_identity_before_control_writes(asrl_libra
 
 
 @pytest.mark.parametrize("command,args,code", [
-    ("input-off", [], "invalid_resource"),
     ("input-on", ["--validation-connection", "asrl"], "confirmation_required"),
     ("set-cv", ["--voltage", "3", "--range", "low", "--validation-connection", "asrl"],
      "unsupported_live_scope"),
@@ -279,3 +278,39 @@ def test_asrl_contributor_keeps_product_and_workflow_refusals(asrl_library, caps
     assert main([command, "--resource", ASRL_SCOPE["resource"], "--json", *args]) == 2
     assert json.loads(capsys.readouterr().out)["error"]["code"] == code
     assert asrl_library.events == []
+
+
+@pytest.mark.parametrize("command,options,replies,queries", [
+    ("identify", [], {}, []),
+    ("input-state", [], {}, ["INP:STAT?"]),
+    ("measure", [], {}, ["MEAS:VOLT?", "MEAS:CURR?", "FETC:POW?"]),
+    ("scpi-version", [], {"SYST:VERS?": "1999.0"}, ["SYST:VERS?"]),
+    ("measure-discharge", ["--metric", "time"], {"MEAS:TIME?": "10"}, ["MEAS:TIME?"]),
+])
+def test_asrl_product_cli_uses_exact_session(asrl_library, capsys, command, options, replies, queries):
+    asrl_library.replies.update(replies)
+    assert main([command, "--resource", ASRL_SCOPE["resource"], "--json", *options]) == 0
+    result = json.loads(capsys.readouterr().out)["result"]
+    assert result["transport"] == "asrl" and "validation_only" not in result
+    assert [event[1:] for event in asrl_library.events if event[0] == "query"] == [
+        ("*IDN?", 1000), *((query, 5000) for query in queries),
+    ]
+    assert asrl_library.events[-2:] == [("close", 11), ("close", 10)]
+
+
+def test_asrl_product_worker_and_webui_share_native_read_path(asrl_library):
+    from electronicload_tool_cli.worker import Runtime
+    from electronicload_tool_webui import commands
+    from electronicload_tool_core.identity import MODEL_ID
+
+    resource = ASRL_SCOPE["resource"]
+    worker = Runtime(mode="live", resource=resource)
+    assert worker._execute("measure", {}, {"mode": "live"})["power_w"] == 6
+    assert commands.execute("measure", {"mode": "live", "resource": resource,
+                            "expected_model_id": MODEL_ID}, None)["power_w"] == 6
+    assert [event[1] for event in asrl_library.events if event[0] == "query"] == [
+        "*IDN?", "MEAS:VOLT?", "MEAS:CURR?", "FETC:POW?",
+    ] * 2
+    assert [event for event in asrl_library.events if event[0] == "close"] == [
+        ("close", 11), ("close", 10), ("close", 11), ("close", 10),
+    ]

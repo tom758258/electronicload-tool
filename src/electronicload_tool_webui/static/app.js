@@ -22,7 +22,15 @@ function renderNotice() {
   el("notice").hidden = !state.notice;
   text("notice", state.notice ? [t(state.notice.key), state.notice.detail].filter(Boolean).join(" — ") : "");
 }
-function available(command) { return !!state.context && state.context.mode !== "live" && !!command && !state.busy && !state.updatingContext && !state.submitting && !state.polling && !state.refreshing; }
+function available(command) {
+  const context = state.context;
+  if (!context || !command || state.busy || state.updatingContext || state.submitting || state.polling || state.refreshing) return false;
+  if (command === "list-resources") return context.mode === "live";
+  const workspace = state.groups.flatMap(g => g.workspaces).find(w => w.commands?.includes(command) || w.command === command);
+  if (!workspace?.implemented || !workspace.modes?.includes(context.mode)) return false;
+  if (context.mode !== "live") return true;
+  return !!context.resource; // Every LIVE request uses Core's identity and safety checks.
+}
 function syncControls() {
   const context = state.context;
   const contextLocked = state.updatingContext || state.refreshing || state.submitting;
@@ -30,6 +38,7 @@ function syncControls() {
   el("model").disabled = true; // The only registered profile is explicitly displayed.
   el("resource").disabled = !context || context.mode !== "live" || contextLocked;
   el("identify").disabled = !available("identify");
+  el("scan-device").disabled = !available("list-resources");
   el("supported").disabled = !context;
   el("read").disabled = !available(selected()?.command);
   el("refresh").disabled = contextLocked || state.polling;
@@ -45,6 +54,7 @@ function renderContext(resetResource = true) {
     text("model-label", t("model"));
     el("model").value = "";
     text("detected", "—");
+    text("hardware-writes", t("locked"));
     text("device-status", t("contextUnavailable"));
     syncControls();
     return;
@@ -56,8 +66,9 @@ function renderContext(resetResource = true) {
   el("model-label").dataset.i18n = label;
   text("model-label", t(label));
   el("model").value = context.mode === "live" ? context.expected_model_id : context.planning_model_id;
-  text("detected", "—");
-  text("device-status", t(context.mode === "live" ? "liveDenied" : "offlineReady"));
+  text("detected", context.detected_model_id ?? "—");
+  text("hardware-writes", t(context.resource && context.mode === "live" ? "coreChecked" : "locked"));
+  text("device-status", t(context.mode === "live" ? (context.resource ? "liveReady" : "selectResource") : "offlineReady"));
   syncControls();
 }
 function navButton(item, selectedId, action) {
@@ -90,7 +101,7 @@ function renderWorkspace() {
     syncControls();
     return;
   }
-  const reason = !workspace.implemented ? "notImplemented" : state.context.mode === "live" ? "liveDenied" : state.busy ? "busy" : "offlineReady";
+  const reason = !workspace.implemented ? "notImplemented" : state.busy ? "busy" : state.context.mode === "live" ? (state.context.resource ? "liveReady" : "selectResource") : "offlineReady";
   const extra = workspace.id === "system-information" ? "partialSystem" : null;
   text("workspace-reason", [t(reason), extra && t(extra)].filter(Boolean).join(" "));
   const entries = (workspace.commands || [workspace.command]).map(command =>
@@ -100,7 +111,8 @@ function renderWorkspace() {
   const entry = { success: latest("success"), error: latest("error") };
   if (entry.success && entry.error && compareTimestamps(entry.success.finished_at, entry.error.finished_at) >= 0) entry.error = null;
   const result = entry.success?.result || entry.error?.error?.details?.partial;
-  text("workspace-message", result ? t((entry.success || entry.error).context.mode === "dry-run" ? "plan" : "simulated") : t("noResult"));
+  const resultMode = (entry.success || entry.error)?.context.mode;
+  text("workspace-message", result ? t(resultMode === "dry-run" ? "plan" : resultMode === "live" ? "physicalResult" : "simulated") : t("noResult"));
   el("result-fields").replaceChildren();
   if (result) {
     for (const [key, value] of Object.entries(result)) {
@@ -171,6 +183,13 @@ function updateJob(job) {
   state.busy = active(job);
   recordResult(state, job);
   basic.recordJob(job);
+  if (job.status === "completed" && job.command === "list-resources" &&
+      job.context.context_generation === state.context?.context_generation) {
+    el("resource-options").replaceChildren(...(job.result?.resources ?? []).map(item => {
+      const option = document.createElement("option"); option.value = item.resource; return option;
+    }));
+    notify("resourcesListed");
+  }
   if (state.detailId && !state.history.some(item => item.job_id === state.detailId)) {
     state.detailId = null;
     invalidateDetail();
@@ -188,6 +207,22 @@ async function followJob(jobId, recovery = null) {
   try {
     await pollJob(jobId, updateJob);
     terminal = true;
+    // Synchronize server-owned identification and write lock after explicit LIVE work.
+    if (state.context?.mode === "live" && !state.updatingContext) {
+      const generation = state.context.context_generation;
+      try {
+        const context = await request("/api/context");
+        if (state.context?.context_generation === generation && context.context_generation === generation && !state.updatingContext) {
+          state.context = context; renderContext(false);
+          await live.refresh();
+        }
+      } catch (_) {
+        if (state.context?.context_generation === generation) {
+          state.context = { ...state.context, detected_model_id: null };
+          renderContext(false);
+        }
+      }
+    }
     // Status updates are independent of view recovery. Only reconcile the final
     // history snapshot after that recovery settles, to avoid competing snapshots.
     if (recovery) await recovery;
@@ -255,7 +290,9 @@ async function submit(command, parameters = {}, numeric = []) {
   const context = state.context;
   try {
     const job = await request("/api/jobs", "POST", { command, parameters, runtime: {
-      mode: context.mode, backend: context.backend, planning_model_id: context.planning_model_id,
+      mode: context.mode, backend: context.backend,
+      ...(context.mode === "live" ? { resource: context.resource, expected_model_id: context.expected_model_id }
+        : { planning_model_id: context.planning_model_id }),
       context_generation: context.context_generation,
     }}, numeric);
     state.submitting = false;
@@ -281,7 +318,7 @@ async function changeContext() {
   await live.refresh();
 }
 function renderSupported() {
-  el("supported-content").replaceChildren(...state.supported.map(model => make("p", `${model.canonical_model} (${model.model_id}) — ${t("liveDenied")}`)));
+  el("supported-content").replaceChildren(...state.supported.map(model => make("p", `${model.canonical_model} (${model.model_id}) — ${model.webui_live ? "USB / ASRL · System VISA" : t("liveDenied")}`)));
 }
 function renderAll() { renderContext(false); renderCatalog(); renderHistory(); renderDetail(); renderSupported(); renderNotice(); basic.renderValues(); live.render(); }
 function getSetting(key, fallback) { try { return localStorage.getItem(key) ?? fallback; } catch (_) { return fallback; } }
@@ -297,6 +334,7 @@ el("mode").addEventListener("change", changeContext);
 el("resource").addEventListener("change", changeContext);
 el("read").addEventListener("click", () => submit(selected()?.command));
 el("identify").addEventListener("click", () => submit("identify"));
+el("scan-device").addEventListener("click", () => submit("list-resources"));
 el("supported").addEventListener("click", () => el("supported-dialog").showModal());
 document.querySelector('a[href="#help"]').addEventListener("click", () => { el("help").open = true; });
 el("refresh").addEventListener("click", async () => {

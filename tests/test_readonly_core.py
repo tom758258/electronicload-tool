@@ -120,11 +120,10 @@ def test_system_query_queue_failure_keeps_parsed_entries(fake_visa, monkeypatch,
     (SYSTEM_SCOPE, {"backend": "other"}, "unsupported_backend"),
     (STANDALONE_SCOPE, {"resource": None}, "missing_resource"),
     (SYSTEM_SCOPE, {"resource": None}, "missing_resource"),
-    (STANDALONE_SCOPE, {"resource": "ASRL1::INSTR"}, "invalid_resource"),
+    (STANDALONE_SCOPE, {"resource": "ASRL1::RAW"}, "invalid_resource"),
     (SYSTEM_SCOPE, {"resource": "ASRL1::INSTR"}, "invalid_resource"),
     (STANDALONE_SCOPE, {"model_id": "other"}, "unsupported_model"),
     (SYSTEM_SCOPE, {"model_id": "other"}, "unsupported_model"),
-    (SYSTEM_SCOPE, {"hardware_validation": None, "validation": True}, "unsupported_live_scope"),
     (SYSTEM_SCOPE, {"mode": "simulate"}, "argument_error"),
 ])
 def test_system_query_rejects_wrong_scope_before_visa(fake_visa, scope, overrides, code):
@@ -155,7 +154,7 @@ def test_native_measurement_queries_and_fields(fake_visa, command, metric, queri
     assert fake_visa.calls == ["*IDN?", *queries]
     plan = execute(command, mode="dry-run", metric=metric)
     assert plan["queries"] == ["*IDN?", *queries]
-    assert plan["live_access"] == "blocked"
+    assert plan["live_access"] == "product"
 
 
 @pytest.mark.parametrize("command", ["measure-min-max", "measure-discharge"])
@@ -188,13 +187,15 @@ def test_native_measurement_scientific_numeric_reply(fake_visa):
                    simulator=fake_visa.session) == {"capacity_ah": 0.25}
 
 
-@pytest.mark.parametrize("command", ["measure-min-max", "measure-discharge"])
-@pytest.mark.parametrize("validation", [False, True])
-def test_native_measurement_live_blocked_before_visa(fake_visa, command, validation):
-    with pytest.raises(LoadError) as error:
-        execute(command, resource=RESOURCE, validation=validation)
-    assert error.value.code == "unsupported_live_scope"
-    assert fake_visa.calls == []
+@pytest.mark.parametrize("command,metric,queries,expected", NATIVE_CASES)
+def test_native_measurement_product_live(fake_visa, command, metric, queries, expected):
+    fake_visa.responses.update(dict(zip(queries, map(str, expected.values()))))
+    result = execute(command, resource=RESOURCE, metric=metric)
+    assert expected.items() <= result.items()
+    assert "validation_only" not in result
+    assert fake_visa.calls[-(len(queries) + 3):] == [
+        "*IDN?", *queries, "session_close", "manager_close",
+    ]
 
 
 def test_identity_keeps_detected_and_canonical_fields_separate():
@@ -246,7 +247,7 @@ def test_observed_itech_manufacturer_spelling_allows_exact_readonly_scope(
     ({"resource": RESOURCE, "backend": "@py"}, "unsupported_backend"),
     ({"resource": RESOURCE, "model_id": "other"}, "unsupported_model"),
     ({"resource": "TCPIP0::example.invalid::INSTR"}, "invalid_resource"),
-    ({"resource": "ASRL1::INSTR"}, "invalid_resource"),
+    ({"resource": "ASRL1::RAW"}, "invalid_resource"),
     ({"resource": "USB0::1::2::X::RAW"}, "invalid_resource"),
     ({"resource": "USB0::65536::2::X::INSTR"}, "invalid_resource"),
 ])

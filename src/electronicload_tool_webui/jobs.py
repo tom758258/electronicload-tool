@@ -50,13 +50,18 @@ class JobManager:
         self._jobs = OrderedDict()
         self._active = None
         self._closing = False
-        self._monitor = Monitor(self._cv, self._simulator, lambda: self._active is not None)
+        self._monitor = Monitor(self._cv, self._simulator, lambda: self._active is not None,
+                                self._invalidate_identity)
         self._context = {
             "mode": "live", "resource": None, "backend": "system",
             "expected_model_id": MODEL_ID, "detected_model_id": None,
             "planning_model_id": MODEL_ID, "context_generation": 0,
             "hardware_writes": "locked",
         }
+
+    def _invalidate_identity(self, generation):
+        if self._context["context_generation"] == generation:
+            self._context.update(detected_model_id=None)
 
     def context(self):
         with self._cv:
@@ -75,8 +80,9 @@ class JobManager:
         if resource is not None:
             try:
                 resource.encode("utf-8")
-            except UnicodeEncodeError as exc:
-                raise invalid("Resource must contain valid Unicode text.") from exc
+                commands.validate_resource(resource.strip())
+            except (UnicodeEncodeError, ValueError, LoadError) as exc:
+                raise invalid(str(exc)) from exc
         for field in ("planning_model_id", "expected_model_id"):
             if field in payload and payload[field] != MODEL_ID:
                 raise invalid("Model is not registered.")
@@ -91,7 +97,7 @@ class JobManager:
             if mode != self._context["mode"] or normalized_resource != self._context["resource"]:
                 self._monitor.invalidate()
                 self._context.update(mode=mode, resource=normalized_resource,
-                                     detected_model_id=None, hardware_writes="locked",
+                                     detected_model_id=None, hardware_writes=("core_checked" if normalized_resource else "locked"),
                                      context_generation=self._context["context_generation"] + 1)
             return deepcopy(self._context)
 
@@ -112,20 +118,33 @@ class JobManager:
         if not isinstance(mode, str) or mode not in commands.MODES or runtime["backend"] != "system":
             raise invalid("Invalid execution mode or backend.")
         if mode == "live":
-            raise RequestError(403, "live_not_authorized", "WebUI LIVE is not authorized.")
-        if ("resource" in runtime or "expected_model_id" in runtime
+            if command not in commands.LIVE_COMMANDS:
+                raise RequestError(403, "live_not_authorized", "Command is not authorized for WebUI LIVE.")
+            if ("planning_model_id" in runtime or runtime.get("expected_model_id") != MODEL_ID
+                    or "resource" not in runtime):
+                raise invalid("LIVE requires the expected model and explicit resource context.")
+            if command != "list-resources":
+                try:
+                    commands.validate_resource(runtime["resource"])
+                except (LoadError, ValueError) as exc:
+                    raise invalid("A valid explicit USB or ASRL INSTR resource is required.") from exc
+        elif (command == "list-resources" or "resource" in runtime or "expected_model_id" in runtime
                 or runtime.get("planning_model_id") != MODEL_ID):
             raise invalid("Offline requests require the registered planning model only.")
         with self._cv:
             self._check_generation(runtime["context_generation"])
-            if mode != self._context["mode"]:
-                raise RequestError(409, "stale_context", "Execution mode changed; refresh first.")
+            if mode != self._context["mode"] or (mode == "live" and
+                    runtime["resource"] != self._context["resource"]):
+                raise RequestError(409, "stale_context", "Device context changed; refresh first.")
+            # Core identifies the actual instrument in every LIVE command.
+            # A prior Identify job is useful UI information, not a second
+            # feature authorization or physical-validation requirement.
             if self._closing:
                 raise RequestError(503, "shutting_down", "Server is stopping.")
             if self._active is not None:
                 raise RequestError(409, "busy", "A foreground job is already active.")
             try:
-                commands.validate_parameters(command, parameters, runtime["planning_model_id"])
+                commands.validate_parameters(command, parameters, MODEL_ID)
             except (ValueError, LoadError, DecimalException, OverflowError) as exc:
                 raise invalid(str(exc)) from exc
             job_id = uuid4().hex
@@ -135,7 +154,8 @@ class JobManager:
             self._jobs[job_id] = job
             self._active = job_id
             try:
-                self._executor.submit(self._run, job_id, deepcopy(parameters))
+                self._executor.submit(self._run, job_id, deepcopy(parameters),
+                                      self._monitor.failure_revision)
             except RuntimeError as exc:
                 self._jobs.pop(job_id)
                 self._active = None
@@ -145,14 +165,21 @@ class JobManager:
             return {"ok": True, "job_id": job_id, "status": job["status"],
                     "status_url": f"/api/jobs/{job_id}"}
 
-    def _run(self, job_id, parameters):
+    def _run(self, job_id, parameters, monitor_revision):
         with self._cv:
             self._cv.wait_for(lambda: not self._monitor.reading)
             job = self._jobs[job_id]
             job.update(status="running", started_at=timestamp())
+            monitor_failed = (job["context"]["mode"] == "live"
+                              and self._monitor.failure_revision != monitor_revision
+                              and self._monitor.failed_generation == job["context"]["context_generation"])
         result = error = None
         status = "failed"
         try:
+            if monitor_failed:
+                raise LoadError("monitor_untrusted",
+                                "LIVE monitor lost communication before execution. "
+                                "Check the instrument and explicitly submit again.", 3)
             args = (job["command"], job["context"], self._simulator)
             result = commands.execute(*args, parameters) if parameters else commands.execute(*args)
             json.dumps(result, allow_nan=False)
@@ -170,6 +197,15 @@ class JobManager:
         finally:
             with self._cv:
                 job.update(status=status, result=result, error=error, finished_at=timestamp())
+                generation = job["context"]["context_generation"]
+                if job["context"]["mode"] == "live" and generation == self._context["context_generation"]:
+                    if job["command"] == "identify":
+                        if status == "completed":
+                            self._context.update(detected_model_id=MODEL_ID)
+                        else:
+                            self._invalidate_identity(generation)
+                    elif self._monitor.unsafe_live_error(error):
+                        self._invalidate_identity(generation)
                 self._active = None
                 self._monitor.foreground_changed(error)
                 while len(self._jobs) > HISTORY_LIMIT:
@@ -198,9 +234,10 @@ class JobManager:
             self._check_generation(payload["context_generation"])
             if self._closing:
                 raise RequestError(503, "shutting_down", "Server is stopping.")
-            if self._context["mode"] != "simulate":
+            mode = self._context["mode"]
+            if mode == "dry-run" or (mode == "live" and not self._context["resource"]):
                 raise RequestError(403, "monitor_not_authorized",
-                                   "Monitor is available only in Simulate.")
+                                   "Monitor requires Simulate or an explicit LIVE resource.")
             if self._monitor.running:
                 raise RequestError(409, "busy", "Monitor is already running or stopping.")
             try:

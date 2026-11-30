@@ -31,8 +31,9 @@ from electronicload_tool_core.trace import (CONFIG_FIELDS, CSV_FIELDS, TRACE_COM
                                            execute as trace_execute,
                                            validate_configuration, validate_csv)
 from electronicload_tool_core.trigger import validate_setup as validate_trigger_setup
-from electronicload_tool_core.visa import TraceSessionLost, mark_session_untrusted, validate_connection
-from electronicload_tool_core.workflows import (COMMANDS as WORKFLOW_COMMANDS,
+from electronicload_tool_core.visa import (TraceSessionLost, mark_session_untrusted, product_serial_options,
+                                           validate_connection)
+from electronicload_tool_core.workflows import (CC_COMMANDS, COMMANDS as WORKFLOW_COMMANDS,
                                                 execute as workflow_execute,
                                                 validate_arguments as validate_workflow_arguments)
 from .json_input import decode_decimal_json
@@ -480,6 +481,7 @@ def _handler(runtime):
                     raise LoadError("invalid_request", "job_id must be a string.")
                 context = _context(req, runtime.mode)
                 arguments = _arguments(command, req.get("arguments", {}), runtime)
+                requires_input_on = command == "input-on"
                 if command == SEQUENCE_COMMAND:
                     if set(arguments) - {"document", "confirm_input_on"}:
                         raise LoadError("argument_error", "Sequence accepts only document and confirm_input_on.")
@@ -487,12 +489,14 @@ def _handler(runtime):
                     if type(confirmed) is not bool:
                         raise LoadError("argument_error", "confirm_input_on must be boolean.")
                     _, _, contains_on = validate_document(arguments.get("document"))
+                    requires_input_on = contains_on
                     if contains_on and context["mode"] != "dry_run" and not confirmed:
                         raise LoadError("confirmation_required", "Sequence Input ON requires explicit run confirmation.")
                 if command in WORKFLOW_COMMANDS:
                     core_mode = "dry-run" if context["mode"] == "dry_run" else context["mode"]
                     validate_workflow_arguments(command, arguments, mode=core_mode)
-                if command == "input-on" and context["mode"] == "live":
+                    requires_input_on = command in CC_COMMANDS
+                if requires_input_on and context["mode"] == "live":
                     if not runtime.allow_input_on:
                         raise LoadError("input_on_not_allowed", "Worker Input ON is disabled.")
                     if arguments.get("confirm_input_on") is not True:
@@ -535,7 +539,8 @@ def run_worker(*, mode="simulate", resource=None, backend="system",
                allow_input_on=False, port=0):
     if mode not in {"simulate", "live"}:
         raise LoadError("invalid_mode", "Worker requires live or simulate mode.")
-    validate_connection(resource, backend, required=mode == "live")
+    validate_connection(resource, backend, required=mode == "live",
+                        asrl=product_serial_options(resource, mode) is not None)
     runtime = Runtime(mode=mode, resource=resource, backend=backend,
                       allow_input_on=allow_input_on, port=port)
     try:

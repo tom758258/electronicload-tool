@@ -149,11 +149,11 @@ def test_trigger_worker_persists_exact_setup_without_extending_live(worker, monk
                for name in ('trigger-status', 'trigger-configure'))
 
     monkeypatch.setattr(control, 'open_session', lambda *_, **__: pytest.fail('VISA opened'))
-    runtime = Runtime(mode='live', resource='USB0::0xFFFF::0x0001::SYNTHETIC::INSTR')
+    runtime = Runtime(mode='live', resource='TCPIP0::unsupported.invalid::INSTR')
     for command, arguments in [('trigger-status', {}), ('trigger-configure', {'source': 'BUS'})]:
         runtime.run_job({'worker_job_id': command, 'job_id': None, 'command': command},
                         arguments, {'mode': 'live'})
-        assert json.loads(capsys.readouterr().out.splitlines()[-1])['error']['code'] == 'unsupported_live_scope'
+        assert json.loads(capsys.readouterr().out.splitlines()[-1])['error']['code'] == 'invalid_resource'
 
 
 def test_cr_led_and_slow_rise_worker_persist_settings_and_validate_decimal_input(worker, capsys):
@@ -209,13 +209,13 @@ def test_cr_led_and_slow_rise_worker_live_refuses_before_visa(monkeypatch, capsy
     from electronicload_tool_core import control
 
     monkeypatch.setattr(control, 'open_session', lambda *_, **__: pytest.fail('VISA opened'))
-    runtime = Runtime(mode='live', resource='USB0::0xFFFF::0x0001::SYNTHETIC::INSTR')
+    runtime = Runtime(mode='live', resource='TCPIP0::unsupported.invalid::INSTR')
     for command in ('set-cr-led', 'cr-led-status', *control.SLOW_RISE_COMMANDS):
         arguments = {'resistance': 50, 'range': 'auto', 'vdrop': 1} if command == 'set-cr-led' else {}
         runtime.run_job({'worker_job_id': command, 'job_id': None, 'command': command},
                         arguments, {'mode': 'live'})
         result = json.loads(capsys.readouterr().out.splitlines()[-1])
-        assert result['state'] == 'failed' and result['error']['code'] == 'unsupported_live_scope'
+        assert result['state'] == 'failed' and result['error']['code'] == 'invalid_resource'
 
 
 def test_measurement_worker_admission_results_and_average_state(worker, capsys):
@@ -313,7 +313,7 @@ def test_offline_live_jobs_fail_before_visa(fake_visa, commands):
     from http.server import ThreadingHTTPServer
     from electronicload_tool_cli import worker as worker_module
     runtime = worker_module.Runtime(mode='live',
-                                    resource='USB0::0xFFFF::0x0001::SYNTHETIC::INSTR',
+                                    resource='TCPIP0::unsupported.invalid::INSTR',
                                     allow_input_on=True)
     with ThreadingHTTPServer(('127.0.0.1', 0), worker_module._handler(runtime)) as server:
         runtime.server, runtime.port = server, server.server_port
@@ -333,16 +333,9 @@ def test_offline_live_jobs_fail_before_visa(fake_visa, commands):
                     time.sleep(0.01)
                 else:
                     pytest.fail(f'{command} job did not finish')
-                if command == 'measure':
-                    assert terminal['state'] == 'succeeded'
-                    assert terminal['result']['power_w'] == 6.0
-                    queries = [call for call in fake_visa.calls
-                               if isinstance(call, str) and call.endswith('?')]
-                    assert queries == ['*IDN?', 'MEAS:VOLT?', 'MEAS:CURR?', 'FETC:POW?']
-                else:
-                    assert terminal['state'] == 'failed' and terminal['result'] is None
-                    assert terminal['error']['code'] == 'unsupported_live_scope'
-                    assert fake_visa.calls == []
+                assert terminal['state'] == 'failed' and terminal['result'] is None
+                assert terminal['error']['code'] == 'invalid_resource'
+                assert fake_visa.calls == []
         finally:
             server.shutdown()
             thread.join(timeout=3)
@@ -693,8 +686,22 @@ def test_live_worker_model_range_admission_and_authorization(monkeypatch):
         code, rejected = http(command_url, live_request('input-on', {}))
         assert code == 409 and rejected['error']['code'] == 'confirmation_required'
         runtime.allow_input_on = False
-        assert http(command_url, live_request('input-on',
-                    {'confirm_input_on': True}))[0] == 409
+        powered_jobs = (
+            ('input-on', {'confirm_input_on': True}),
+            ('sequence', sequence_request(
+                SEQUENCE_SET, SEQUENCE_ON, SEQUENCE_OFF, confirm_input_on=True,
+            )['arguments']),
+            ('cc-timed-load', {'current': 0.1, 'duration_s': 5, 'confirm_input_on': True}),
+            ('cc-discharge', {'current': 0.1, 'cutoff_voltage': 4.5, 'timeout_s': 6,
+                              'confirm_input_on': True}),
+        )
+        previous_job = runtime.snapshot()['last_job']
+        for powered_command, powered_arguments in powered_jobs:
+            code, rejected = http(command_url, live_request(powered_command, powered_arguments))
+            assert code == 409 and rejected['error']['code'] == 'input_on_not_allowed'
+            assert rejected['worker_job_id'] is None
+            assert runtime.snapshot()['last_job'] == previous_job
+        assert len(calls) == 1
         runtime.allow_input_on = True
         code, accepted = http(command_url, live_request('input-on',
                                {'confirm_input_on': True}))
@@ -814,12 +821,12 @@ def test_cr_live_worker_job_fails_without_visa(monkeypatch, capsys):
         pytest.fail('CR Worker attempted to open VISA')
 
     monkeypatch.setattr(control, 'open_session', forbidden_open)
-    runtime = Runtime(mode='live', resource='USB0::0xFFFF::0x0001::SYNTHETIC::INSTR')
+    runtime = Runtime(mode='live', resource='TCPIP0::unsupported.invalid::INSTR')
     job = {'worker_job_id': 'cr-live', 'job_id': 'request-cr', 'command': 'set-cr'}
     runtime.run_job(job, {'resistance': 5, 'range': 'low'}, {'mode': 'live'})
     terminal = runtime.snapshot()['last_job']
     assert terminal['state'] == 'failed' and terminal['ok'] is False
-    assert terminal['error']['code'] == 'unsupported_live_scope'
+    assert terminal['error']['code'] == 'invalid_resource'
     events = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
     assert events[-1]['event'] == 'job_finished'
     assert events[-1]['error'] == terminal['error']
@@ -903,12 +910,12 @@ def test_cw_live_worker_job_fails_without_visa(monkeypatch, capsys):
         pytest.fail('CW Worker attempted to open VISA')
 
     monkeypatch.setattr(control, 'open_session', forbidden_open)
-    runtime = Runtime(mode='live', resource='USB0::0xFFFF::0x0001::SYNTHETIC::INSTR')
+    runtime = Runtime(mode='live', resource='TCPIP0::unsupported.invalid::INSTR')
     job = {'worker_job_id': 'cw-live', 'job_id': 'request-cw', 'command': 'set-cw'}
     runtime.run_job(job, {'power': 5}, {'mode': 'live'})
     terminal = runtime.snapshot()['last_job']
     assert terminal['state'] == 'failed' and terminal['ok'] is False
-    assert terminal['error']['code'] == 'unsupported_live_scope'
+    assert terminal['error']['code'] == 'invalid_resource'
     events = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
     assert events[-1]['event'] == 'job_finished'
     assert events[-1]['error'] == terminal['error']
@@ -1044,13 +1051,13 @@ def test_transient_live_worker_terminal_refuses_before_visa(command, monkeypatch
     from electronicload_tool_cli.worker import Runtime
     from electronicload_tool_core import control
     monkeypatch.setattr(control, 'open_session', lambda *_, **__: pytest.fail('VISA opened'))
-    runtime = Runtime(mode='live', resource='USB0::0xFFFF::0x0001::SYNTHETIC::INSTR')
+    runtime = Runtime(mode='live', resource='TCPIP0::unsupported.invalid::INSTR')
     job = {'worker_job_id': 'synthetic', 'job_id': None, 'command': command}
     arguments = transient_arguments(function=command[-2:].upper()) if command.startswith('set-transient-') else {}
     runtime.run_job(job, arguments, {'mode': 'live'})
     events = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
     assert events[-1]['event'] == 'job_finished' and not events[-1]['ok']
-    assert events[-1]['error']['code'] == 'unsupported_live_scope'
+    assert events[-1]['error']['code'] == 'invalid_resource'
 
 
 def list_arguments(repeat_count=1):
@@ -1197,7 +1204,7 @@ def test_list_live_worker_terminal_refuses_before_visa(command, monkeypatch, cap
     from electronicload_tool_cli.worker import Runtime
     from electronicload_tool_core import control
     monkeypatch.setattr(control, 'open_session', lambda *_, **__: pytest.fail('VISA opened'))
-    runtime = Runtime(mode='live', resource='USB0::0xFFFF::0x0001::SYNTHETIC::INSTR')
+    runtime = Runtime(mode='live', resource='TCPIP0::unsupported.invalid::INSTR')
     job = {'worker_job_id': 'list-live', 'job_id': None, 'command': command}
     arguments = (list_arguments() if command == 'set-list-cc' else
                  {'slot': 1} if command in {'list-save', 'list-recall'} else {})
@@ -1205,7 +1212,7 @@ def test_list_live_worker_terminal_refuses_before_visa(command, monkeypatch, cap
     terminal = runtime.snapshot()['last_job']
     events = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
     assert terminal['state'] == 'failed' and not terminal['ok']
-    assert terminal['error']['code'] == 'unsupported_live_scope'
+    assert terminal['error']['code'] == 'invalid_resource'
     assert events[-1]['event'] == 'job_finished' and events[-1]['error'] == terminal['error']
 
 
@@ -1375,12 +1382,12 @@ def test_fixed_slew_von_short_live_worker_refuses_before_visa(command, arguments
     from electronicload_tool_core import control
 
     monkeypatch.setattr(control, 'open_session', lambda *_, **__: pytest.fail('VISA opened'))
-    runtime = Runtime(mode='live', resource='USB0::0xFFFF::0x0001::SYNTHETIC::INSTR')
+    runtime = Runtime(mode='live', resource='TCPIP0::unsupported.invalid::INSTR')
     job = {'worker_job_id': 'offline-control', 'job_id': None, 'command': command}
     runtime.run_job(job, arguments, {'mode': 'live'})
     terminal = runtime.snapshot()['last_job']
     event = json.loads(capsys.readouterr().out.splitlines()[-1])
-    assert terminal['state'] == 'failed' and terminal['error']['code'] == 'unsupported_live_scope'
+    assert terminal['state'] == 'failed' and terminal['error']['code'] == 'invalid_resource'
     assert event['event'] == 'job_finished' and event['error'] == terminal['error']
 
 
@@ -1442,7 +1449,7 @@ def test_input_timer_live_worker_terminal_refuses_before_visa(command, monkeypat
     from electronicload_tool_core import control
     from electronicload_tool_core.errors import LoadError
     monkeypatch.setattr(control, 'open_session', lambda *_, **__: pytest.fail('VISA opened'))
-    runtime = Runtime(mode='live', resource='USB0::0xFFFF::0x0001::SYNTHETIC::INSTR')
+    runtime = Runtime(mode='live', resource='TCPIP0::unsupported.invalid::INSTR')
     arguments = {'seconds': 5} if command == 'set-input-timer' else {}
     with pytest.raises(LoadError):
         _arguments(command, {**arguments, 'hardware_validation': 'input-timer'}, runtime)
@@ -1450,7 +1457,7 @@ def test_input_timer_live_worker_terminal_refuses_before_visa(command, monkeypat
     runtime.run_job(job, arguments, {'mode': 'live'})
     event = json.loads(capsys.readouterr().out.splitlines()[-1])
     assert event['event'] == 'job_finished' and event['state'] == 'failed'
-    assert event['error']['code'] == 'unsupported_live_scope'
+    assert event['error']['code'] == 'invalid_resource'
 
 
 def test_trace_worker_simulation_returns_full_batch_and_preserves_decimal_tokens(worker, capsys, tmp_path):
@@ -1830,12 +1837,12 @@ def test_configuration_readback_worker_uses_session_and_async_contract(worker, c
 
     assert main(["manifest", "--json"]) == 0
     manifest = json.loads(capsys.readouterr().out)
-    runtime = Runtime(mode="live", resource="USB0::0xFFFF::0x0001::SYNTHETIC::INSTR")
+    runtime = Runtime(mode="live", resource="TCPIP0::unsupported.invalid::INSTR")
     for command in ("readback", "fixed-status", "fixed-slew-status", "trace-status"):
         assert manifest["commands"][command] == {"kind": "async_job"}
         runtime.run_job({"worker_job_id": command, "job_id": None, "command": command}, {}, {"mode": "live"})
         result = json.loads(capsys.readouterr().out.splitlines()[-1])
-        assert result["error"]["code"] == "unsupported_live_scope"
+        assert result["error"]["code"] == "invalid_resource"
 
 
 def test_sequence_worker_admission_dry_run_and_simulator_state(worker):
@@ -2045,7 +2052,7 @@ def test_worker_summary_keeps_workflow_cleanup_failure_after_later_success(trace
 def test_workflow_worker_valid_live_jobs_fail_before_fake_visa(capsys, fake_visa):
     from electronicload_tool_cli.worker import Runtime
 
-    runtime = Runtime(mode="live", resource="USB0::0xFFFF::0x0001::SYNTHETIC::INSTR",
+    runtime = Runtime(mode="live", resource="TCPIP0::unsupported.invalid::INSTR",
                       allow_input_on=True)
     for command, arguments in (
         ("measure-log", {"interval_s": 1, "count": 1}),
@@ -2055,7 +2062,28 @@ def test_workflow_worker_valid_live_jobs_fail_before_fake_visa(capsys, fake_visa
         job = {"command": command, "worker_job_id": command, "job_id": None}
         runtime.run_job(job, arguments, {"mode": "live"})
         terminal = runtime.snapshot()["last_job"]
-        assert terminal["state"] == "failed" and terminal["error"]["code"] == "unsupported_live_scope"
+        assert terminal["state"] == "failed" and terminal["error"]["code"] == "invalid_resource"
     terminal_events = [event for line in capsys.readouterr().out.splitlines()
                        if (event := json.loads(line))["event"] == "job_finished"]
     assert len(terminal_events) == 2 and not fake_visa.calls
+
+
+@pytest.mark.parametrize("resource", [
+    "USB0::0xFFFF::0x0001::SYNTHETIC::INSTR", "ASRL999::INSTR",
+])
+def test_worker_live_dispatch_uses_shared_core_without_validation_scope(monkeypatch, resource):
+    from electronicload_tool_cli import worker as worker_module
+
+    calls = []
+
+    def execute(command, **kwargs):
+        calls.append((command, kwargs))
+        return {"input_state": "OFF"}
+
+    monkeypatch.setattr(worker_module, "control_execute", execute)
+    runtime = worker_module.Runtime(mode="live", resource=resource)
+    assert runtime._execute("set-cv", {"voltage": 3, "range": "low"}, {"mode": "live"}) == {"input_state": "OFF"}
+    command, kwargs = calls[0]
+    assert command == "set-cv"
+    assert kwargs["resource"] == resource and kwargs["mode"] == "live"
+    assert "hardware_validation" not in kwargs and "validation" not in kwargs
