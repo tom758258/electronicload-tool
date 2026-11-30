@@ -64,14 +64,28 @@ export function createBasicControls({ state, el, t, submit, available, notify })
     if (result) {
       inputEvidence(result, time);
       if (job.command === "measure") measurementEvidence(result, time);
-      if (job.command === "fixed-status" || job.command.startsWith("set-")) {
-        const fixed = fixedEvidence(result);
+      const fixedApply = ["set-cc", "set-cv", "set-cr", "set-cw", "set-cr-led"].includes(job.command);
+      if (job.command === "readback") {
+        const fixed = result.active_mode === "fixed"
+          ? fixedEvidence({ ...result, ...result.configuration }) : null;
+        update("fixed", fixed, time);
+      } else if (job.command === "fixed-status" || fixedApply || job.command === "cr-led-status") {
+        const fixed = job.command === "cr-led-status" && !result.fixed_cr ? null : fixedEvidence(result);
         if (fixed) {
           update("fixed", fixed, time);
           if (job.command === "fixed-status") update("readback", fixed, time);
-          else if (job.status === "completed") update("applied", fixed, time);
+          else if (fixedApply && job.status === "completed") update("applied", fixed, time);
+        } else if (job.command === "cr-led-status" && result.fixed_cr === false) {
+          // A CR settings read is not evidence that CR is the active mode.
+          const data = confirmed();
+          if (data?.fixed?.value?.function === "CR") update("fixed", null, time);
         }
       }
+    }
+    if (job.status === "failed" && job.command === "set-cr-led" &&
+        (job.error?.details?.completed_steps?.length || job.error?.details?.led_enabled === null ||
+          ["write_failed", "query_failed", "cleanup_failed", "execution_failed"].includes(job.error?.code))) {
+      update("fixed", null, time);
     }
     if (job.status === "failed" && (job.error?.details?.input_state === "UNKNOWN" ||
         (job.error?.code === "execution_failed" && ["input-on", "input-off"].includes(job.command)))) {
@@ -113,7 +127,7 @@ export function createBasicControls({ state, el, t, submit, available, notify })
   function renderFixed(id, entry, currentInput) {
     const fields = el(id);
     fields.replaceChildren();
-    if (!entry) return;
+    if (!entry?.value) return;
     const result = entry.value;
     const fn = result.function;
     const pairs = [["functionLabel", fn], ["setpoint", result[modes[fn][1]] + " " + modes[fn][2]]];
@@ -122,6 +136,7 @@ export function createBasicControls({ state, el, t, submit, available, notify })
         result.rise_slew_a_per_us != null && result.fall_slew_a_per_us != null) {
       pairs.push(["riseSlew", result.rise_slew_a_per_us], ["fallSlew", result.fall_slew_a_per_us]);
     } else if (fn === "CC" && result.configured === false) pairs.push(["advanced", t("unconfigured")]);
+    if (result.led_enabled != null) pairs.push(["led_enabled", t(result.led_enabled ? "on" : "off")]);
     if (result.active_mode) pairs.push(["active_mode", result.active_mode]);
     else if (result.function_mode) pairs.push(["function_mode", result.function_mode]);
     if (id === "fixed-current-fields") pairs.push(["input", currentInput ?? "UNKNOWN"]);

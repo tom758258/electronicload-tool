@@ -92,7 +92,10 @@ Hardware Power 讀回最大值 260 W，及獨立範圍的儀器 MAX Defaults／�
 CR-LED 與 Short 設定限 Input OFF，LIST 限有限且已驗證 Trigger 組合；
 Sequence Slew 混合與無界限 powered Workflow 設定不支援。
 一般 CR→CC 交接仍拒絕，包含 Sequence 與 powered Workflow。
-獨立 Fixed 設定離開 CR-LED 需確認 LED OFF。WebUI 尚未實作的工作區及 Desktop 維持原狀。
+獨立 Fixed 設定離開 CR-LED 需確認 LED OFF。WebUI 提供 System Information、
+Configuration Readback、SCPI Error Queue、Input Control、Fixed Mode、VON、Short、
+CR-LED、Current Slow Rise、Input Timer、Measurement、Min/Max、Discharge Measurement、
+Average 及 Live Data。其他工作區及 Desktop 尚未實作。不要求各入口分別實機驗證。
 
 <a id="current-implementation"></a>
 <a id="multi-model-architecture"></a>

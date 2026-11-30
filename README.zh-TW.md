@@ -65,7 +65,9 @@ Core 目前實作一個型號 ITECH IT8812C。選定第二個實體型號時才�
 | pytest / Ruff / build | `pyproject.toml` 宣告的選用開發工具 |
 
 單一 Python 發行套件及其依賴定義於 [pyproject.toml](pyproject.toml) 與 [uv.lock](uv.lock)。
-WebUI 支援 Identify、Fixed Mode、Input Control、Measurement 及即時監控，使用共用 Core LIVE 政策或既有離線模式。
+WebUI 支援 System Information、Configuration Readback、SCPI Error Queue、Fixed Mode、
+Input Control、VON、Short、CR-LED、Current Slow Rise、Input Timer、Measurement、
+Min/Max、Discharge Measurement、Average 及即時監控，使用共用 Core LIVE 政策及適用離線模式。
 Resource 探索須明確啟動且僅被動列舉。尚未實作 Desktop 元件。
 
 <a id="visa-connections-and-live-support"></a>
@@ -131,7 +133,7 @@ Short ON/OFF 與明確 Input OFF）使用同一模擬 Worker。
 .\.venv\Scripts\electronicload-tool-webui-launcher.exe
 ```
 
-離線操作及啟動選項請參閱 [WebUI README](docs/webui/README.zh-TW.md)。
+操作及啟動選項請參閱 [WebUI README](docs/webui/README.zh-TW.md)。
 
 <a id="build"></a>
 

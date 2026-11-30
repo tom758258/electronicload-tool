@@ -3,6 +3,7 @@ import { t, localized, setLocale } from "./i18n.js";
 import { active, pollJob } from "./jobs.js";
 import { compareTimestamps, createState, recordResult, pruneResults, resultKey, retainHistory } from "./state.js";
 import { createBasicControls } from "./basic.js";
+import { createPhase3Controls } from "./phase3.js";
 import { createLiveData } from "./live-data.js";
 import { initializePcOutput } from "./pc-output.js";
 
@@ -10,6 +11,7 @@ const el = id => document.getElementById(id);
 const state = createState();
 const text = (id, value) => { el(id).textContent = value; };
 const basic = createBasicControls({ state, el, t, submit, available, notify });
+const phase3 = createPhase3Controls({ state, el, t, submit, available, notify });
 const live = createLiveData({ state, el, t, notify, onSample: basic.recordMonitor });
 initializePcOutput(el, notify);
 function make(tag, value) { const node = document.createElement(tag); node.textContent = value; return node; }
@@ -43,10 +45,10 @@ function syncControls() {
   el("read").disabled = !available(selected()?.command);
   el("refresh").disabled = contextLocked || state.polling;
   el("clear").disabled = !context || contextLocked || state.polling;
-  basic.sync(selected()); live.sync();
+  basic.sync(selected()); phase3.sync(selected()); live.sync();
 }
 function renderContext(resetResource = true) {
-  basic.contextChanged(); live.setContext();
+  basic.contextChanged(); phase3.contextChanged(); live.setContext();
   if (!state.context) {
     el("mode").value = "";
     el("resource").value = "";
@@ -102,17 +104,18 @@ function renderWorkspace() {
     return;
   }
   const reason = !workspace.implemented ? "notImplemented" : state.busy ? "busy" : state.context.mode === "live" ? (state.context.resource ? "liveReady" : "selectResource") : "offlineReady";
-  const extra = workspace.id === "system-information" ? "partialSystem" : null;
-  text("workspace-reason", [t(reason), extra && t(extra)].filter(Boolean).join(" "));
+  text("workspace-reason", t(reason));
   const entries = (workspace.commands || [workspace.command]).map(command =>
     state.results.get(resultKey(state.context.context_generation, command)) || {});
   const latest = key => entries.map(item => item[key]).filter(Boolean)
     .sort((a, b) => compareTimestamps(b.finished_at, a.finished_at))[0];
   const entry = { success: latest("success"), error: latest("error") };
   if (entry.success && entry.error && compareTimestamps(entry.success.finished_at, entry.error.finished_at) >= 0) entry.error = null;
-  const result = entry.success?.result || entry.error?.error?.details?.partial;
+  const partial = entry.error?.error?.details?.partial;
+  const result = entry.success?.result || (partial && Object.keys(partial).length ? partial : null);
   const resultMode = (entry.success || entry.error)?.context.mode;
-  text("workspace-message", result ? t(resultMode === "dry-run" ? "plan" : resultMode === "live" ? "physicalResult" : "simulated") : t("noResult"));
+  text("workspace-message", !result ? t("noResult") : !entry.success ? t("partialResult")
+    : t(resultMode === "dry-run" ? "plan" : resultMode === "live" ? "physicalResult" : "simulated"));
   el("result-fields").replaceChildren();
   if (result) {
     for (const [key, value] of Object.entries(result)) {
@@ -183,6 +186,7 @@ function updateJob(job) {
   state.busy = active(job);
   recordResult(state, job);
   basic.recordJob(job);
+  phase3.recordJob(job);
   if (job.status === "completed" && job.command === "list-resources" &&
       job.context.context_generation === state.context?.context_generation) {
     el("resource-options").replaceChildren(...(job.result?.resources ?? []).map(item => {
@@ -276,6 +280,7 @@ async function recoverHistoryViews(history, resume) {
       if (!entry[slot] || compareTimestamps(result.finished_at, entry[slot].finished_at) >= 0) entry[slot] = result;
       state.results.set(resultKey(generation, summary.command), entry);
       basic.recordJob(result);
+      phase3.recordJob(result);
     }
     for (const entry of state.results.values()) {
       if (entry.success && entry.error && compareTimestamps(entry.success.finished_at, entry.error.finished_at) >= 0) delete entry.error;
@@ -332,7 +337,7 @@ el("locale").addEventListener("change", () => { setLocale(el("locale").value); s
 el("theme").addEventListener("change", () => { theme(el("theme").value); setSetting("eload-theme", el("theme").value); });
 el("mode").addEventListener("change", changeContext);
 el("resource").addEventListener("change", changeContext);
-el("read").addEventListener("click", () => submit(selected()?.command));
+el("read").addEventListener("click", () => phase3.read(selected()));
 el("identify").addEventListener("click", () => submit("identify"));
 el("scan-device").addEventListener("click", () => submit("list-resources"));
 el("supported").addEventListener("click", () => el("supported-dialog").showModal());

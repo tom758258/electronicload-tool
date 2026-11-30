@@ -12,24 +12,24 @@ OFFLINE_MODES = ("simulate", "dry-run")
 # Presentation only. Core owns registered identity and command semantics.
 GROUPS = (
     ("system", "System", "系統", (
-        ("system-information", "System Information", "系統資訊", "identify"),
-        ("configuration-readback", "Configuration Readback", "設定讀回", None),
-        ("scpi-error-queue", "SCPI Error Queue", "SCPI 錯誤佇列", None),
+        ("system-information", "System Information", "系統資訊", "system-information"),
+        ("configuration-readback", "Configuration Readback", "設定讀回", "readback"),
+        ("scpi-error-queue", "SCPI Error Queue", "SCPI 錯誤佇列", "error"),
     )),
     ("input-fixed", "Input / Fixed", "輸入 / 固定模式", (
         ("input-control", "Input Control", "輸入控制", "input-state"),
         ("fixed-mode", "Fixed Mode", "固定模式", "fixed-status"),
-        ("von-setup", "VON Setup", "VON 設定", None),
-        ("short-control", "Short Control", "短路控制", None),
-        ("cr-led-setup", "CR-LED Setup", "CR-LED 設定", None),
-        ("current-slow-rise", "Current Slow Rise", "電流緩升", None),
-        ("input-timer", "Input Timer", "輸入計時器", None),
+        ("von-setup", "VON Setup", "VON 設定", "von-status"),
+        ("short-control", "Short Control", "短路控制", "short-status"),
+        ("cr-led-setup", "CR-LED Setup", "CR-LED 設定", "cr-led-status"),
+        ("current-slow-rise", "Current Slow Rise", "電流緩升", "current-slow-rise-status"),
+        ("input-timer", "Input Timer", "輸入計時器", "input-timer-status"),
     )),
     ("measurement", "Measurement", "量測", (
         ("measurement", "Measurement", "量測", "measure"),
-        ("min-max", "Min / Max", "最小 / 最大值", None),
-        ("discharge-measurement", "Discharge Measurement", "放電量測", None),
-        ("average-setup", "Average Setup", "平均設定", None),
+        ("min-max", "Min / Max", "最小 / 最大值", "measure-min-max"),
+        ("discharge-measurement", "Discharge Measurement", "放電量測", "measure-discharge"),
+        ("average-setup", "Average Setup", "平均設定", "average-status"),
         ("trace-capture", "TRACE Capture", "TRACE 擷取", None),
     )),
     ("transient", "Transient", "動態模式", (
@@ -51,7 +51,29 @@ GROUPS = (
     )),
 )
 FIXED_COMMANDS = {"set-cc": "current", "set-cv": "voltage", "set-cr": "resistance", "set-cw": "power"}
+SYSTEM_INFORMATION_COMMANDS = ("identify", "scpi-version", "display-mode")
+SYSTEM_QUERY_JOBS = frozenset({"system-information", *readonly.SYSTEM_QUERIES})
+AUXILIARY_SETUP_FIELDS = {
+    "set-von": {"voltage", "latch"},
+    "set-cr-led": {"resistance", "range", "vdrop"},
+    "set-input-timer": {"seconds"},
+    "set-average": {"count"},
+}
+AUXILIARY_COMMANDS = frozenset({
+    *control.AUXILIARY_COMMANDS, *control.INPUT_TIMER_COMMANDS,
+    *control.AVERAGE_COMMANDS, *control.SLOW_RISE_COMMANDS,
+    "set-cr-led", "cr-led-status",
+})
 WORKSPACE_COMMANDS = {
+    "system-information": ("system-information", *SYSTEM_INFORMATION_COMMANDS),
+    "von-setup": ("von-status", "set-von"),
+    "short-control": ("short-status", "short-on", "short-off"),
+    "cr-led-setup": ("cr-led-status", "set-cr-led"),
+    "current-slow-rise": ("current-slow-rise-status", "current-slow-rise-enable",
+                          "current-slow-rise-disable"),
+    "input-timer": ("input-timer-status", "set-input-timer",
+                    "input-timer-enable", "input-timer-disable"),
+    "average-setup": ("average-status", "set-average"),
     "fixed-mode": ("fixed-status", "fixed-slew-status", *FIXED_COMMANDS),
     "input-control": ("input-state", "input-on", "input-off"),
 }
@@ -63,6 +85,8 @@ LIVE_COMMANDS = COMMANDS & (
     readonly.PRODUCT_LIVE_COMMANDS | control.PRODUCT_LIVE_COMMANDS
     | set(readback.COMMANDS) | {"list-resources"}
 )
+if set(SYSTEM_INFORMATION_COMMANDS) <= LIVE_COMMANDS:
+    LIVE_COMMANDS |= {"system-information"}
 
 
 def validate_resource(resource):
@@ -127,6 +151,44 @@ def control_arguments(command, parameters):
                     raise ValueError("Fixed values must be finite JSON numbers.")
                 args[name] = value
         return args
+    if command in AUXILIARY_SETUP_FIELDS:
+        if parameters.keys() != AUXILIARY_SETUP_FIELDS[command]:
+            raise ValueError("Missing, unknown or inapplicable setup parameters.")
+        args = {}
+        for name, value in parameters.items():
+            if name == "range":
+                if not isinstance(value, str) or value not in control.FIXED_RANGE_CHOICES:
+                    raise ValueError("Invalid range.")
+                args["range_name"] = value
+            elif name == "latch":
+                if value not in ("on", "off"):
+                    raise ValueError("Latch must be on or off.")
+                args[name] = value
+            elif name in ("seconds", "count"):
+                if type(value) is not int:
+                    raise ValueError("Expected a JSON integer.")
+                args[name] = value
+            else:
+                if type(value) not in (int, Decimal) or (
+                    isinstance(value, Decimal) and not value.is_finite()
+                ):
+                    raise ValueError("Setup values must be finite JSON numbers.")
+                args[name] = value
+        return args
+    if command == "error":
+        if parameters.keys() - {"all"}:
+            raise ValueError("Unknown Error Queue parameters.")
+        all_errors = parameters.get("all", False)
+        readonly.validate_error_queue_all(all_errors)
+        return {"all_errors": all_errors}
+    if command in readonly.NATIVE_MEASUREMENTS:
+        if parameters.keys() - {"metric"} or (
+            "metric" in parameters and not isinstance(parameters["metric"], str)
+        ):
+            raise ValueError("Expected an applicable measurement metric.")
+        metric = parameters.get("metric")
+        readonly.validate_metric(command, metric)
+        return {"metric": metric}
     if command == "input-on":
         if parameters != {"confirmed": True} or parameters.get("confirmed") is not True:
             raise ValueError("Input ON requires explicit confirmation.")
@@ -138,12 +200,36 @@ def control_arguments(command, parameters):
 
 def validate_parameters(command, parameters, model_id):
     args = control_arguments(command, parameters)
-    if command in FIXED_COMMANDS:
+    if command in FIXED_COMMANDS or command in AUXILIARY_SETUP_FIELDS:
         # A Core dry-run validates exact values without reading/mutating the simulator.
         control.execute(command, mode="dry-run", model_id=model_id, **args)
 
 
-def execute(command: str, context: dict, simulator, parameters=None) -> dict:
+def _system_information(common, system_query_simulator):
+    """One foreground job, three existing Core reads, no synthetic device data."""
+    result = {}
+    plans = {}
+    for command in SYSTEM_INFORMATION_COMMANDS:
+        arguments = dict(common)
+        if command in readonly.SYSTEM_QUERIES and common["mode"] == "simulate":
+            arguments["simulator"] = system_query_simulator
+        try:
+            observed = readonly.execute(command, **arguments)
+        except LoadError as exc:
+            exc.details.update(partial=result, failed_command=command)
+            raise
+        if common["mode"] == "dry-run":
+            plans[command] = observed
+        elif command == "identify":
+            result.update(observed)
+        else:
+            field = {"scpi-version": "scpi_version", "display-mode": "display_mode"}[command]
+            result[field] = observed[field]
+    return {"hardware_access": False, "plans": plans} if common["mode"] == "dry-run" else result
+
+
+def execute(command: str, context: dict, simulator, parameters=None, *,
+            system_query_simulator=None) -> dict:
     """Call Core directly with the immutable admitted context."""
     mode = context["mode"]
     if command not in COMMANDS or mode not in MODES or (
@@ -160,8 +246,14 @@ def execute(command: str, context: dict, simulator, parameters=None) -> dict:
               "resource": context.get("resource") if mode == "live" else None,
               "backend": "system",
               "simulator": simulator if mode == "simulate" else None}
-    if command in FIXED_COMMANDS or command in ("input-on", "input-off"):
+    if command == "system-information":
+        return _system_information(common, system_query_simulator)
+    if command in FIXED_COMMANDS or command in AUXILIARY_COMMANDS or command in ("input-on", "input-off"):
         return control.execute(command, **common, **args)
+    if command in readonly.SYSTEM_QUERIES and mode == "simulate":
+        common["simulator"] = system_query_simulator
+    if command == "readback":
+        return readback.execute(command, **common)
     if command in ("fixed-status", "fixed-slew-status"):
         result = readback.execute(command, **common)
         if command == "fixed-status" and context["mode"] == "dry-run":
@@ -174,4 +266,4 @@ def execute(command: str, context: dict, simulator, parameters=None) -> dict:
                 raise
             result = {**result, **slew}
         return result
-    return readonly.execute(command, **common)
+    return readonly.execute(command, **common, **args)

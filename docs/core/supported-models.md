@@ -92,9 +92,11 @@ Finite CC LIST uses the validated Trigger combinations. Sequence slew
 combinations and unbounded powered Workflow settings are unsupported.
 Ordinary CR-to-CC handoff is refused, including in Sequence and powered Workflow.
 CR-LED exit in standalone Fixed setup requires confirmed LED OFF.
-WebUI exposes its existing System Information, Input Control, Fixed Mode,
-Measurement and Live Data features; other workspaces and Desktop remain
-unimplemented. There is no separate physical validation requirement by entry point.
+WebUI exposes System Information, Configuration Readback, SCPI Error Queue,
+Input Control, Fixed Mode, VON, Short, CR-LED, Current Slow Rise, Input Timer,
+Measurement, Min/Max, Discharge Measurement, Average and Live Data. Other
+workspaces and Desktop remain unimplemented. There is no separate physical
+validation requirement by entry point.
 
 <a id="current-implementation"></a>
 <a id="multi-model-architecture"></a>

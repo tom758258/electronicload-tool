@@ -12,7 +12,7 @@ from uuid import uuid4
 
 from electronicload_tool_core.errors import LoadError
 from electronicload_tool_core.identity import MODEL_ID
-from electronicload_tool_core.simulator import ControlSimulator
+from electronicload_tool_core.simulator import ControlSimulator, Simulator
 
 from . import commands
 from .monitor import Monitor
@@ -47,6 +47,7 @@ class JobManager:
         self._cv = Condition()
         self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="eload-webui")
         self._simulator = ControlSimulator()
+        self._system_query_simulator = Simulator()
         self._jobs = OrderedDict()
         self._active = None
         self._closing = False
@@ -181,7 +182,11 @@ class JobManager:
                                 "LIVE monitor lost communication before execution. "
                                 "Check the instrument and explicitly submit again.", 3)
             args = (job["command"], job["context"], self._simulator)
-            result = commands.execute(*args, parameters) if parameters else commands.execute(*args)
+            if job["command"] in commands.SYSTEM_QUERY_JOBS:
+                result = commands.execute(*args, parameters,
+                                          system_query_simulator=self._system_query_simulator)
+            else:
+                result = commands.execute(*args, parameters) if parameters else commands.execute(*args)
             json.dumps(result, allow_nan=False)
             status = "completed"
         except LoadError as exc:
@@ -199,7 +204,7 @@ class JobManager:
                 job.update(status=status, result=result, error=error, finished_at=timestamp())
                 generation = job["context"]["context_generation"]
                 if job["context"]["mode"] == "live" and generation == self._context["context_generation"]:
-                    if job["command"] == "identify":
+                    if job["command"] in ("identify", "system-information"):
                         if status == "completed":
                             self._context.update(detected_model_id=MODEL_ID)
                         else:

@@ -57,7 +57,11 @@ async function verify(tempDir) {
   let boundedHistory = null, releaseEvicted, deferEvicted = false;
   let extended = false, submitted = [], monitor = null, monitorStarts = 0, streamRead = null;
   let folderChoice = null, folderOpen = null, folderLocale = null;
-  let fixedReadback = null, fixedReadError = false;
+  let fixedReadback = null, fixedReadError = false, auxiliaryFailure = false, systemFailure = false, configurationOverride = null;
+  const workspace = (id, command, commands = [command]) => ({
+    id, label: id, label_zh: id, command, commands,
+    modes: ["live", "simulate", "dry-run"], implemented: true,
+  });
   const response = data => ({ ok: true, status: 200, json: async () => JSON.parse(JSON.stringify(data)) });
   globalThis.fetch = async (path, options) => {
     if (path === bootstrapFailure) throw Error("Bootstrap temporarily unavailable");
@@ -68,12 +72,20 @@ async function verify(tempDir) {
       label_zh: "量測", workspaces: [{ id: "measurement", label: "Measurement",
         label_zh: "量測", command: "measure", modes: ["live", "simulate", "dry-run"], implemented: true },
         { id: "input-control", label: "Input Control", label_zh: "輸入控制",
-          command: "input-state", commands: ["input-state", "input-on", "input-off"], modes: ["live", "simulate", "dry-run"], implemented: true }] }, { id: "input-fixed", label: "Input / Fixed",
+          command: "input-state", commands: ["input-state", "input-on", "input-off"], modes: ["live", "simulate", "dry-run"], implemented: true },
+        workspace("min-max", "measure-min-max"), workspace("discharge-measurement", "measure-discharge"),
+        workspace("average-setup", "average-status", ["average-status", "set-average"])] }, { id: "input-fixed", label: "Input / Fixed",
           label_zh: "輸入 / 固定", workspaces: [{ id: "fixed-mode", label: "Fixed Mode", label_zh: "固定模式",
-          command: "fixed-status", commands: ["fixed-status", "fixed-slew-status", "set-cc", "set-cv", "set-cr", "set-cw"], modes: ["live", "simulate", "dry-run"], implemented: true }] },
+          command: "fixed-status", commands: ["fixed-status", "fixed-slew-status", "set-cc", "set-cv", "set-cr", "set-cw"], modes: ["live", "simulate", "dry-run"], implemented: true },
+          workspace("von-setup", "von-status", ["von-status", "set-von"]),
+          workspace("short-control", "short-status", ["short-status", "short-on", "short-off"]),
+          workspace("cr-led-setup", "cr-led-status", ["cr-led-status", "set-cr-led"]),
+          workspace("current-slow-rise", "current-slow-rise-status", ["current-slow-rise-status", "current-slow-rise-enable", "current-slow-rise-disable"]),
+          workspace("input-timer", "input-timer-status", ["input-timer-status", "set-input-timer", "input-timer-enable", "input-timer-disable"])] },
         { id: "system", label: "System", label_zh: "系統", workspaces: [
           { id: "system-information", label: "System Information", label_zh: "系統資訊",
-            command: "identify", modes: ["live", "simulate", "dry-run"], implemented: true }] }]);
+            command: "system-information", commands: ["system-information", "identify", "scpi-version", "display-mode"], modes: ["live", "simulate", "dry-run"], implemented: true },
+          workspace("configuration-readback", "readback"), workspace("scpi-error-queue", "error")] }]);
     if (path === "/api/context" && options.method === "POST") {
       mutations++;
       const request = JSON.parse(options.body);
@@ -126,10 +138,30 @@ async function verify(tempDir) {
         ...(body.parameters.rise_slew === undefined ? {} : {
           rise_slew_a_per_us: String(body.parameters.rise_slew), fall_slew_a_per_us: String(body.parameters.fall_slew),
         }) };
-      const result = body.command === "input-on" ? { input_state: "ON" } : body.command === "input-off" ? { input_state: "OFF" } : body.command === "fixed-status" ? fixed : body.command === "set-cw" ? { function: "POW", power_w: body.parameters.power, input_state: "OFF" } : setCc;
-      const failed = body.command === "fixed-status" && fixedReadError;
+      const auxiliary = {
+        "system-information": { manufacturer: "ITECH Ltd", model: "IT8812C", firmware: "1.0", scpi_version: "1999.0", display_mode: "NORMAL" },
+        readback: configurationOverride ?? { active_mode: "fixed", function: "CR", function_mode: "FIX", input_state: "OFF",
+          transient_enabled: false, short_state: "OFF", configuration: { resistance_ohm: 1, range: "low", led_enabled: true, vdrop_v: "0.25" } },
+        error: body.parameters.all ? { errors: [{ error_code: -120, message: "Synthetic" }], read_count: 2, empty_confirmed: true, limit_reached: false } : { error_code: -120, message: "Synthetic" },
+        "von-status": { threshold_v: "2.125", latch: "off" },
+        "set-von": { threshold_v: String(body.parameters.voltage), latch: body.parameters.latch, input_state: "OFF" },
+        "short-status": { short_state: "OFF" }, "short-on": { short_state: "ON" }, "short-off": { short_state: "OFF" },
+        "cr-led-status": { function: "RES", fixed_cr: false, resistance_ohm: 2, range: "low", vdrop_v: "0", led_enabled: false },
+        "set-cr-led": { function: "RES", fixed_cr: true, function_mode: "FIX", resistance_ohm: body.parameters.resistance, range: body.parameters.range, vdrop_v: String(body.parameters.vdrop), led_enabled: true, input_state: "OFF" },
+        "current-slow-rise-status": { enabled: false }, "current-slow-rise-enable": { enabled: true }, "current-slow-rise-disable": { enabled: false },
+        "input-timer-status": { seconds: 5, enabled: false },
+        "set-input-timer": { seconds: body.parameters.seconds, enabled: false },
+        "input-timer-enable": { seconds: 5, enabled: true }, "input-timer-disable": { seconds: 5, enabled: false },
+        "measure-min-max": body.parameters.metric ? { current_max_a: 0.5 } : { voltage_min_v: 4, voltage_max_v: 5, current_min_a: 0.1, current_max_a: 0.5 },
+        "measure-discharge": { capacity_ah: 0.125, discharge_time_s: 5 },
+        "average-status": { average_count: 2 }, "set-average": { average_count: body.parameters.count },
+      };
+      const result = auxiliary[body.command] ?? (body.command === "input-on" ? { input_state: "ON" } : body.command === "input-off" ? { input_state: "OFF" } : body.command === "fixed-status" ? fixed : body.command === "set-cw" ? { function: "POW", power_w: body.parameters.power, input_state: "OFF" } : setCc);
+      const failed = (body.command === "fixed-status" && fixedReadError) || (body.command === "error" && auxiliaryFailure) || (body.command === "system-information" && systemFailure);
       job = { job_id: "A", command: body.command, context: { ...context }, status: failed ? "failed" : "completed", created_at: "2026-01-02T00:00:00Z", started_at: "2026-01-02T00:00:00Z", finished_at: new Date(Date.UTC(2026,0,2,0,0,submitted.length)).toISOString(),
-        result: failed ? null : result, error: failed ? { code: "read_failed", details: { partial: result } } : null };
+        result: failed ? null : result, error: failed ? { code: "read_failed", details: body.command === "error" ? { errors: [{ error_code: -121, message: "Partial" }], read_count: 1 } : body.command === "system-information"
+          ? { partial: { manufacturer: result.manufacturer, model: result.model, firmware: result.firmware, scpi_version: result.scpi_version }, failed_command: "display-mode" }
+          : { partial: result } } : null };
       return response({ ok: true, job_id: "A", status: "queued", status_url: "/api/jobs/A" });
     }
     if (path === "/api/jobs" && options.method === "POST") {
@@ -232,7 +264,7 @@ async function verify(tempDir) {
   assert.equal(el("model").children[0].textContent, "IT8812C");
   assert.equal(el("supported-content").children.length, 1);
   assert.equal(el("categories").children[0].textContent, "Measurement");
-  assert.equal(el("workspaces").children.length, 2);
+  assert.equal(el("workspaces").children.length, 5);
   assert.equal(el("mode").value, "simulate");
   assert.equal(submissions, 0);
   assert.equal(mutations, 0);
@@ -780,6 +812,129 @@ async function verify(tempDir) {
   assert.equal(submitted.at(-1).command, "input-off");
   assert.equal(confirmationCalls, 2);
   delete globalThis.confirm;
+
+  // New workspaces use the actual workbench handlers, the common HTTP job path,
+  // precise JSON tokens, and explicit readback. Navigation never submits a job.
+  el("mode").value = "simulate";
+  await el("mode").events.change();
+  const select = (category, index) => {
+    el("categories").children[category].events.click();
+    el("workspaces").children[index].events.click();
+  };
+  const currentFields = () => el("phase-current-fields").children.filter((_, i) => i % 2).map(node => node.textContent);
+  select(2, 0);
+  await el("read").events.click();
+  assert.equal(submitted.at(-1).command, "system-information");
+  assert.ok(currentFields().includes("1999.0"));
+  assert.equal(el("phase-stale").hidden, true);
+  systemFailure = true;
+  await el("read").events.click();
+  assert.equal(el("phase-stale").hidden, false);
+  assert.match(el("phase-stale").textContent, /Partial result/);
+  assert.ok(!currentFields().includes("NORMAL"));
+  assert.ok(currentFields().includes("1999.0"));
+  systemFailure = false;
+  select(2, 1);
+  await el("read").events.click();
+  assert.equal(submitted.at(-1).command, "readback");
+  assert.ok(currentFields().includes("CR"));
+  configurationOverride = { active_mode: "transient", function: "CC", input_state: "OFF",
+    transient_enabled: true, short_state: "OFF", configuration: { transient_mode: "pulse", level_a_a: 0.1, level_b_a: 0.2 } };
+  await el("read").events.click();
+  assert.ok(currentFields().includes("pulse"));
+  assert.equal(el("fixed-current-fields").children.length, 0);
+  configurationOverride = { active_mode: "list", function: "CC", input_state: "OFF",
+    configuration: { range: "low", repeat_count: 2, step_count: 4 } };
+  await el("read").events.click();
+  assert.ok(currentFields().includes("list"));
+  assert.ok(currentFields().includes("4"));
+  configurationOverride = null;
+  select(2, 2);
+  assert.equal(el("read").textContent, "Read Next");
+  await el("read").events.click();
+  assert.deepEqual(submitted.at(-1).parameters, { all: false });
+  assert.equal(el("phase-queue-rows").children[0].children[0].textContent, "-120");
+  await el("phase-error-all").events.click();
+  assert.deepEqual(submitted.at(-1).parameters, { all: true });
+  assert.match(el("phase-queue-state").textContent, /Empty queue confirmed/);
+  auxiliaryFailure = true;
+  await el("phase-error-all").events.click();
+  assert.equal(el("phase-queue-rows").children[0].children[0].textContent, "-121");
+  assert.match(el("phase-queue-state").textContent, /Read failed/);
+  auxiliaryFailure = false;
+  const beforeNavigation = submitted.length;
+  select(1, 1);
+  el("phase-voltage").value = "1.00000000000000001";
+  el("phase-latch").value = "on";
+  select(0, 2);
+  select(1, 1);
+  assert.equal(el("phase-voltage").value, "1.00000000000000001");
+  assert.equal(submitted.length, beforeNavigation);
+  await el("phase-apply").events.click();
+  assert.equal(submitted.at(-1).command, "set-von");
+  assert.match(submitted.at(-1).raw, /"voltage":1\.00000000000000001/);
+  await el("read").events.click();
+  assert.equal(el("phase-voltage").value, "1.00000000000000001");
+  el("phase-use-readback").events.click();
+  assert.equal(el("phase-voltage").value, "2.125");
+  assert.equal(el("phase-latch").value, "off");
+  select(1, 2);
+  await el("phase-short-on").events.click();
+  assert.equal(submitted.at(-1).command, "short-on");
+  await el("phase-short-off").events.click();
+  assert.equal(submitted.at(-1).command, "short-off");
+  select(1, 3);
+  el("phase-resistance").value = "1";
+  el("phase-cr-range").value = "low";
+  el("phase-vdrop").value = "0.25";
+  await el("phase-apply").events.click();
+  assert.equal(submitted.at(-1).command, "set-cr-led");
+  assert.equal(el("basic-input-value").textContent, "OFF");
+  select(1, 0);
+  assert.ok(el("fixed-current-fields").children.some(node => node.textContent === "CR"));
+  select(1, 4);
+  await el("phase-slow-enable").events.click();
+  assert.equal(submitted.at(-1).command, "current-slow-rise-enable");
+  await el("phase-slow-disable").events.click();
+  assert.equal(submitted.at(-1).command, "current-slow-rise-disable");
+  select(1, 5);
+  el("phase-seconds").value = "5.0";
+  const countBeforeInvalid = submitted.length;
+  await el("phase-apply").events.click();
+  assert.equal(submitted.length, countBeforeInvalid);
+  el("phase-seconds").value = "5";
+  await el("phase-apply").events.click();
+  assert.deepEqual(submitted.at(-1).parameters, { seconds: 5 });
+  await el("phase-timer-enable").events.click();
+  assert.equal(submitted.at(-1).command, "input-timer-enable");
+  await el("phase-timer-disable").events.click();
+  assert.equal(submitted.at(-1).command, "input-timer-disable");
+  select(0, 2);
+  el("phase-min-max-metric").value = "current-max";
+  await el("read").events.click();
+  assert.deepEqual(submitted.at(-1).parameters, { metric: "current-max" });
+  assert.equal(el("phase-metrics").children[0].children[1].textContent, "— V");
+  assert.equal(el("phase-metrics").children[3].children[1].textContent, "0.5 A");
+  el("phase-min-max-metric").value = "";
+  await el("read").events.click();
+  assert.deepEqual(submitted.at(-1).parameters, {});
+  select(0, 3);
+  await el("read").events.click();
+  assert.equal(submitted.at(-1).command, "measure-discharge");
+  select(0, 4);
+  el("phase-count").value = "8";
+  await el("phase-apply").events.click();
+  assert.deepEqual(submitted.at(-1).parameters, { count: 8 });
+  await el("read").events.click();
+  assert.equal(el("phase-count").value, "8");
+  el("phase-use-readback").events.click();
+  assert.equal(el("phase-count").value, "2");
+  const countBeforeContext = submitted.length;
+  el("mode").value = "dry-run";
+  await el("mode").events.change();
+  assert.equal(el("phase-count").value, "");
+  assert.equal(el("phase-use-readback").disabled, true);
+  assert.equal(submitted.length, countBeforeContext);
 }
 
 mkdirSync(".tmp_tests", { recursive: true });
