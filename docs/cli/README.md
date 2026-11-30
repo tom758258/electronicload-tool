@@ -785,7 +785,10 @@ Toggle for all four functions. Each setup replaces the complete inactive
 Transient configuration. Use `set-transient-cc`, `set-transient-cv`,
 `set-transient-cr` or `set-transient-cw`, followed by the shared controls.
 LIVE powered Transient supports HOLD for all four functions and TIMER for CC;
-other powered combinations are refused.
+other powered combinations are refused. LIVE result fields follow the
+[Transient result contract](../contracts/electronicload-cli-jsonl-contract.md#transient-results):
+verified configuration uses canonical units; trigger dispatch is not waveform
+completion, and Disable does not read configuration.
 
 ### Setup arguments
 
