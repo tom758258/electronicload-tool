@@ -6,6 +6,7 @@ from . import control as c, hardware_validation as native, readback
 from .contributor_settings import _guard, _list_settings, _slew, _slew_writes, _von, _von_writes
 from .errors import LoadError
 from .identity import parse_identity
+from .simulator import transient_settings
 from .trigger import SOURCE_TOKENS, software_trigger, validate_setup
 from .visa import open_request_session, require_trusted_session
 
@@ -42,6 +43,22 @@ def _dynamic(session, selection):
     return native._configuration(scope, snapshot["configuration"]), trigger
 
 
+def _transient_result(function, result):
+    """Serialize only the configuration and state actually verified by native control."""
+    raw = result.get("configuration")
+    configuration = None
+    if raw is not None:
+        values = {key: value if key in {"transient_mode", "range"} else Decimal(value)
+                  for key, value in raw.items()}
+        configuration = transient_settings(function, values)
+    return {**result, "configured": True if configuration is not None else None,
+            "function": function if configuration is not None else None,
+            "mode": configuration["transient_mode"] if configuration is not None else None,
+            "range": configuration.get("range") if configuration is not None else None,
+            "last_trigger": None, "configuration": configuration,
+            "state_source": "instrument_readback"}
+
+
 def _input_on(session, confirmed, stop):
     if confirmed is not True:
         raise LoadError("confirmation_required", "Input ON needs explicit confirmation.")
@@ -56,8 +73,9 @@ def _input_on(session, confirmed, stop):
         if selection["active_mode"] == "list":
             return native._validation_list(session, "input-on", settings, trigger, [], stop)
         scope = "transient-" + selection["function"].lower()
-        return native._perform(session, "input-on", scope, settings, [], stop, trigger=trigger,
-                               trigger_scope=True, identified=True)
+        result = native._perform(session, "input-on", scope, settings, [], stop, trigger=trigger,
+                                 trigger_scope=True, identified=True)
+        return _transient_result(selection["function"], result)
     function = selection["function"]
     if function == "CC":
         # Keep the original Fixed CC checks and ON/OFF confirmation.
@@ -269,11 +287,13 @@ def _dispatch(session, command, *, stop, current, voltage, resistance, power, ra
         # Preserve explicit TIMER selection for the validated CC combination;
         # the original native Transient setup establishes HOLD otherwise.
         use_timer = scope == "transient-cc" and trigger["source"] == "TIMER"
-        return native._perform(session, command, scope, settings,
-                               native._sequence(scope, settings, set_hold=not use_timer), stop,
-                               trigger_scope=use_timer, identified=True)
+        result = native._perform(session, command, scope, settings,
+                                 native._sequence(scope, settings, set_hold=not use_timer), stop,
+                                 trigger_scope=use_timer, identified=True)
+        return _transient_result(scope.removeprefix("transient-").upper(), result)
     if command == "transient-disable":
-        return native._perform(session, command, "transient-cc", None, [], stop, identified=True)
+        result = native._perform(session, command, "transient-cc", None, [], stop, identified=True)
+        return _transient_result(None, result)
     if command in {"transient-enable", "transient-trigger"}:
         _timer_off(session)
         selection = readback._selection(session)
@@ -282,8 +302,9 @@ def _dispatch(session, command, *, stop, current, voltage, resistance, power, ra
         settings, trigger = _dynamic(session, selection)
         if command == "transient-trigger":
             software_trigger(trigger["source"])
-        return native._perform(session, command, "transient-" + selection["function"].lower(),
-                               settings, [], stop, trigger=trigger, trigger_scope=True, identified=True)
+        result = native._perform(session, command, "transient-" + selection["function"].lower(),
+                                 settings, [], stop, trigger=trigger, trigger_scope=True, identified=True)
+        return _transient_result(selection["function"], result)
     if command == "set-list-cc":
         settings = native._finite_list(list_configuration)
         return native._validation_list(session, command, settings, None, native._list_writes(settings), stop)
