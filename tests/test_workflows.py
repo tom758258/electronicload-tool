@@ -469,8 +469,11 @@ def test_workflow_contributor_cli_uses_one_readonly_visa_session(fake_visa, caps
 @pytest.mark.parametrize("scenario", ["timed", "timed_latency", "timed_fractional_clock", "early_wake", "early_drop", "late_drop",
                                        "sample_gap", "capacity", "stop", "lost", "late_off", "late_off_reply",
                                        "late_on_reply", "late_off_budget_reply", "voltage",
-                                       "discharge_drop", "discharge_input_off"])
+                                       "discharge_drop", "discharge_input_off", "product_timed", "product_capacity",
+                                       "product_lost", "product_cr_origin"])
 def test_contributor_cc_owns_bounded_on_and_cleanup(clock, monkeypatch, capsys, scenario):
+    product = scenario.startswith("product_")
+    scenario = scenario.removeprefix("product_")
     class PhysicalLoad(ValidationFake):
         query_delay = 0.15
 
@@ -524,6 +527,8 @@ def test_contributor_cc_owns_bounded_on_and_cleanup(clock, monkeypatch, capsys, 
 
     fake = PhysicalLoad()
     fake.range = 6
+    if scenario == "cr_origin":
+        fake.function = "RES"
     fake.values.update({"INP:TIM": "0", "MEAS:VOLT": "5", "MEAS:CURR": "0.1", "FETC:POW": "0.5"})
     opened = []
 
@@ -556,14 +561,18 @@ def test_contributor_cc_owns_bounded_on_and_cleanup(clock, monkeypatch, capsys, 
     command = "cc-discharge" if discharge else "cc-timed-load"
     settings = (["--cutoff-voltage", "4.5", "--cutoff-capacity-ah", "0.00010", "--interval-s", "0.5",
                  "--timeout-s", "6"] if discharge else ["--duration-s", "5"])
-    args = [command, "--resource", RESOURCE, "--hardware-validation", "workflow", "--current", "0.1",
-            *settings, "--json"]
+    args = [command, "--resource", RESOURCE, *([] if product else ["--hardware-validation", "workflow"]),
+            "--current", "0.1", *settings, "--json"]
     assert main(args) == 2
     assert json.loads(capsys.readouterr().out)["error"]["code"] == "confirmation_required"
     assert not opened
     status = main([*args, "--confirm"], contributor_stop=clock, workflow_on_write_started=reported_start.append)
     outcome = json.loads(capsys.readouterr().out)
     assert opened == [RESOURCE]
+    if scenario == "cr_origin":
+        assert status == 2 and outcome["error"]["code"] == "unsupported_live_scope"
+        assert not reported_start and all("?" in call for call in fake.calls)
+        return
     assert reported_start == [int(fake.dispatched * 10**9)]
     assert fake.calls.count("INP ON") == 1
     if scenario == "lost":

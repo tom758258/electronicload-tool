@@ -1,5 +1,6 @@
 """WebUI public HTTP contracts, with the repository's no-hardware fixture."""
 
+from threading import Event
 from time import monotonic, sleep
 import re
 import json
@@ -331,3 +332,77 @@ def test_live_identify_measure_and_context_use_shared_core(client, fake_visa):
     assert client.get("/api/context").json()["detected_model_id"] == "itech-it8812c"
     assert client.post("/api/jobs", json=payload(live, "input-on")).status_code == 400
     assert "INP ON" not in fake_visa.calls
+
+
+@pytest.mark.parametrize("command,parameters,stop_monitor", [
+    ("input-on", {"confirmed": True}, False), ("input-off", {}, False),
+    ("set-cc", {"current": 0.1, "range": "low"}, False),
+    ("set-cv", {"voltage": 3, "range": "low"}, False),
+    ("set-cr", {"resistance": 1000, "range": "high"}, False),
+    ("set-cw", {"power": 1}, False),
+    ("input-on", {"confirmed": True}, True),
+])
+def test_live_monitor_failure_blocks_waiting_control(client, monkeypatch, command, parameters, stop_monitor):
+    from electronicload_tool_core.errors import LoadError
+    from electronicload_tool_webui import commands
+
+    live = client.post("/api/context", json={"mode": "live", "context_generation": 0,
+                       "resource": "ASRL999::INSTR"}).json()
+    entered, release = Event(), Event()
+    calls = []
+
+    def execute(name, context, simulator, parameters=None):
+        calls.append(name)
+        if name == "measure":
+            entered.set()
+            assert release.wait(5)
+            raise LoadError("query_failed", "Synthetic communication failure.", 3)
+        return {"input_state": "OFF"}
+
+    monkeypatch.setattr(commands, "execute", execute)
+    generation = {"context_generation": live["context_generation"]}
+    started = client.post("/api/monitor/start", json=generation)
+    assert started.status_code == 200
+    try:
+        assert entered.wait(5)
+        body = payload(live, command)
+        body["parameters"] = parameters
+        submitted = client.post("/api/jobs", json=body)
+        assert submitted.status_code == 202
+        if stop_monitor:
+            assert client.post("/api/monitor/stop", json={
+                **generation, "monitor_id": started.json()["monitor_id"]}).status_code == 200
+        assert calls == ["measure"]
+    finally:
+        release.set()
+    deadline = monotonic() + 5
+    while monotonic() < deadline:
+        job = client.get(submitted.json()["status_url"]).json()
+        if job["status"] in {"failed", "completed"}:
+            break
+        sleep(0.01)
+    assert job["status"] == "failed" and job["error"]["code"] == "monitor_untrusted"
+    assert calls == ["measure"]
+    wait_monitor(client, lambda snapshot: not snapshot["active"])
+    assert client.get("/api/context").json()["detected_model_id"] is None
+    # A new explicit request can undergo Core checks; never retry the old job.
+    assert terminal(client, "input-off", live)["status"] == "completed"
+    assert calls == ["measure", "input-off"]
+
+
+def test_live_passive_discovery_preserves_context(client, monkeypatch):
+    from electronicload_tool_webui import commands
+
+    resources = ["USB0::0xFFFF::0x0001::SYNTHETIC::INSTR", "ASRL999::INSTR",
+                 "TCPIP0::unsupported.invalid::INSTR"]
+    def discover(*, live_only):
+        assert live_only is False
+        return {"backend": "system", "live_only": False, "count": len(resources),
+                "resources": [{"resource": resource} for resource in resources]}
+
+    monkeypatch.setattr(commands.discovery, "discover_resources", discover)
+    live = client.get("/api/context").json()
+    result = terminal(client, "list-resources", live)["result"]
+    assert result["count"] == 2
+    assert [row["resource"] for row in result["resources"]] == resources[:2]
+    assert client.get("/api/context").json() == live

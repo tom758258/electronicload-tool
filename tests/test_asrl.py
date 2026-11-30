@@ -296,3 +296,21 @@ def test_asrl_product_cli_uses_exact_session(asrl_library, capsys, command, opti
         ("*IDN?", 1000), *((query, 5000) for query in queries),
     ]
     assert asrl_library.events[-2:] == [("close", 11), ("close", 10)]
+
+
+def test_asrl_product_worker_and_webui_share_native_read_path(asrl_library):
+    from electronicload_tool_cli.worker import Runtime
+    from electronicload_tool_webui import commands
+    from electronicload_tool_core.identity import MODEL_ID
+
+    resource = ASRL_SCOPE["resource"]
+    worker = Runtime(mode="live", resource=resource)
+    assert worker._execute("measure", {}, {"mode": "live"})["power_w"] == 6
+    assert commands.execute("measure", {"mode": "live", "resource": resource,
+                            "expected_model_id": MODEL_ID}, None)["power_w"] == 6
+    assert [event[1] for event in asrl_library.events if event[0] == "query"] == [
+        "*IDN?", "MEAS:VOLT?", "MEAS:CURR?", "FETC:POW?",
+    ] * 2
+    assert [event for event in asrl_library.events if event[0] == "close"] == [
+        ("close", 11), ("close", 10), ("close", 11), ("close", 10),
+    ]

@@ -342,3 +342,22 @@ def test_input_timer_set_and_fixed_mode_change_retain_enabled_state():
     execute('set-input-timer', sim, seconds=60)
     execute('set-cv', sim, voltage=5, range_name='low')
     assert execute('input-timer-status', sim) == {'seconds': 60, 'enabled': True}
+
+
+def test_product_input_timer_settings_and_fixed_cc_cycle(monkeypatch):
+    fake = ValidationFake()
+    fake.current = 1
+    fake.values.update({"INP:TIM:DEL": "10", "INP:TIM": "0"})
+    session(fake, monkeypatch)
+    def product(command, **args):
+        result = control.execute(command, resource=RESOURCE, **args)
+        assert "validation_only" not in result
+        return result
+
+    assert product("set-input-timer", seconds=5)["seconds"] == 5
+    assert product("input-timer-enable")["enabled"]
+    assert product("input-on", confirmed=True)["input_state"] == "ON"
+    assert product("input-timer-status")["input_state"] == "ON"
+    assert product("input-off")["input_state"] == "OFF"
+    assert not product("input-timer-disable")["enabled"]
+    assert not fake.input

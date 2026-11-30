@@ -379,8 +379,9 @@ def test_trace_cli_entry_points_and_live_refusal(capsys, tmp_path):
 @pytest.mark.parametrize(("source", "points", "count"), [
     ("VOLT", 10, 10), ("CURR", 10, 10), ("TWO", 40, 20),
 ])
+@pytest.mark.parametrize("scope", ["trace", None])
 def test_trace_hardware_validation_cli_only_uses_native_capture(
-    monkeypatch, clock, source, points, count,
+    monkeypatch, clock, source, points, count, scope,
 ):
     """A recording VISA object exercises the exact contributor-live dispatcher."""
     session = RecordingVISA()
@@ -394,14 +395,16 @@ def test_trace_hardware_validation_cli_only_uses_native_capture(
     monkeypatch.setattr(trace, "open_session", fake_open)
     configuration = {"source": source, "points": points, "interval_s": 1}
     result = trace.execute("trace-configure", mode="live", resource=RESOURCE,
-                           hardware_validation="trace", arguments=configuration)
-    assert result["validation_only"] and result["validation_scope"] == "trace"
+                           hardware_validation=scope, arguments=configuration)
+    assert result.get("validation_only", False) == (scope is not None)
+    assert result.get("validation_scope") == scope
     assert result["visa"]["library"] == "FAKE"
     acquired = trace.execute("trace-start", mode="live", resource=RESOURCE,
-                             hardware_validation="trace", arguments={})
+                             hardware_validation=scope, arguments={})
     assert len(acquired["samples"]) == count
     assert acquired["source"] == source and acquired["points"] == points
-    assert acquired["validation_only"] and acquired["visa"]["manufacturer"] == "FAKE"
+    assert acquired.get("validation_only", False) == (scope is not None)
+    assert acquired["visa"]["manufacturer"] == "FAKE"
     assert opened == [RESOURCE, RESOURCE]
     assert session.calls.count("TRAC:FEED:CONT NEXT") == 1
     assert session.calls.count("TRIG") == 1
