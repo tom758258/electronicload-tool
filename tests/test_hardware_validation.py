@@ -1212,13 +1212,41 @@ def test_product_transient_cycle(monkeypatch, function):
         assert "validation_only" not in result
         return result
 
-    product("set-transient-" + function.lower(), transient=transient(function=function))
-    assert product("transient-enable")["enabled"]
-    assert product("input-on", confirmed=True)["input_state"] == "ON"
-    assert product("transient-trigger")["waveform_completion_known"] is False
+    unit = {"CC": "a", "CV": "v", "CR": "ohm", "CW": "w"}[function]
+    expected = {"transient_mode": "continuous", "range": None if function == "CW" else "low"}
+    if function == "CC":
+        expected.update(level_a_a=.1, level_b_a=.2, width_a_s=.001, width_b_s=.002,
+                        rise_slew_a_per_us="0.1", fall_slew_a_per_us="0.1")
+    else:
+        level = "10" if function == "CR" else 10.0
+        expected.update({f"level_a_{unit}": level, f"level_b_{unit}": level,
+                         "width_a_s": "0.001", "width_b_s": "0.002"})
+
+    def check(result, *, enabled, input_state):
+        assert result["configured"] is True
+        assert result["function"] == function and result["mode"] == "continuous"
+        assert result["range"] == expected["range"]
+        assert result["configuration"] == expected
+        assert result["enabled"] is enabled and result["input_state"] == input_state
+        assert result["last_trigger"] is None
+        assert result["state_source"] == "instrument_readback"
+
+    check(product("set-transient-" + function.lower(), transient=transient(function=function)),
+          enabled=False, input_state="OFF")
+    check(product("transient-enable"), enabled=True, input_state="OFF")
+    check(product("transient-status"), enabled=True, input_state="OFF")
+    check(product("input-on", confirmed=True), enabled=True, input_state="ON")
+    triggered = product("transient-trigger")
+    check(triggered, enabled=True, input_state="ON")
+    assert triggered["waveform_completion_known"] is False
+    assert triggered["trigger_dispatched_at_utc"]
     assert "TRIG:IMM" in fake.calls
     assert product("input-off")["input_state"] == "OFF"
-    assert not product("transient-disable")["enabled"]
+    disabled = product("transient-disable")
+    assert disabled["enabled"] is False and disabled["input_state"] == "OFF"
+    assert all(disabled[key] is None for key in
+               ("configured", "function", "mode", "range", "configuration", "last_trigger"))
+    check(product("transient-status"), enabled=False, input_state="OFF")
     assert not fake.input and not fake.transient
 
 
