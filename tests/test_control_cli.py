@@ -368,7 +368,7 @@ def test_fixed_slew_von_short_cli_results(capsys, arguments, expected):
       '--hardware-validation', 'cv', '--resource', 'USB0::0xFFFF::0x0001::SYNTHETIC::INSTR'],
      'unsupported_live_scope'),
     (['short-off', '--validation-allow-pending-live-support',
-      '--resource', 'USB0::0xFFFF::0x0001::SYNTHETIC::INSTR'], 'unsupported_live_scope'),
+      '--resource', 'TCPIP0::unsupported.invalid::INSTR'], 'invalid_resource'),
 ])
 def test_fixed_slew_von_short_cli_refusal(capsys, arguments, code):
     assert main([*arguments, '--json']) == 2

@@ -347,7 +347,7 @@ def test_protection_cli_json_confirmation_and_live_refusal(capsys):
     assert call("protection-clear", "--dry-run")[1]["error"]["code"] == "confirmation_required"
     for command, args in (("protection-status", []), ("protection-clear", ["--confirm"]),
                           ("protection-set", ["--confirm", "--hardware-power-limit", "0.5"])):
-        code, result = call(command, "--resource", RESOURCE, "--validation-allow-pending-live-support", *args)
-        assert code == 2 and result["error"]["code"] == "unsupported_live_scope"
+        code, result = call(command, "--resource", "TCPIP0::unsupported.invalid::INSTR", "--validation-allow-pending-live-support", *args)
+        assert code == 2 and result["error"]["code"] == "invalid_resource"
     assert call("input-on", "--dry-run", "--confirm", "--protection-trial",
                 "hardware-power")[1]["error"]["code"] == "argument_error"

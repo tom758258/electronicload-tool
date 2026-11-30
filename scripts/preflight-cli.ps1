@@ -67,7 +67,7 @@ try {
             $simulated = Invoke-PreflightCli ($command + @('--simulate','--confirm'))
             $refused = Invoke-PreflightCli ($command + @('--simulate')) 2
             $live = Invoke-PreflightCli ($command + @('--validation-allow-pending-live-support',
-                '--resource','USB0::0xFFFF::0x0001::SYNTHETIC::INSTR','--confirm')) 2
+                '--resource','TCPIP0::unsupported.invalid::INSTR','--confirm')) 2
             $manifest = Invoke-PreflightCli @('manifest')
             $invalid = $document.Replace('{"action":"input-state","arguments":{}}',
                 '{"action":"input-on","arguments":{}}')
@@ -77,7 +77,7 @@ try {
                 $plan.result.input_on_requires_confirmation -ne $true -or
                 $simulated.result.completed_steps -ne 12 -or
                 $simulated.result.measurements.Count -ne 2 -or $simulated.result.input_state -cne 'OFF' -or
-                $refused.error.code -cne 'confirmation_required' -or $live.error.code -cne 'unsupported_live_scope' -or
+                $refused.error.code -cne 'confirmation_required' -or $live.error.code -cne 'invalid_resource' -or
                 $manifest.commands.sequence.kind -cne 'async_job' -or
                 $precheck.error.details.reason -cne 'fresh_fixed_setup_required' -or
                 $precheck.error.details.step_index -ne 6) {
@@ -100,12 +100,12 @@ try {
                 '--resource','ASRL999::INSTR','--validation-connection','asrl')
             $simulated = Invoke-PreflightCli @($command,'--simulate')
             $refused = Invoke-PreflightCli @($command,'--validation-allow-pending-live-support',
-                '--resource','USB0::0xFFFF::0x0001::SYNTHETIC::INSTR') 2
+                '--resource','TCPIP0::unsupported.invalid::INSTR') 2
             if ($manifest.commands.$command.kind -cne 'async_job' -or
                 $plan.result.hardware_access -ne $false -or $plan.result.planned_writes.Count -ne 0 -or
                 $asrlPlan.result.transport -cne 'asrl' -or $asrlPlan.result.planned_writes.Count -ne 0 -or
                 $simulated.mode -cne 'simulate' -or $simulated.command -cne $command -or
-                $refused.error.code -cne 'unsupported_live_scope') {
+                $refused.error.code -cne 'invalid_resource') {
                 throw "Readback preflight failed: $command."
             }
         }
@@ -127,8 +127,8 @@ try {
                 throw 'Protection preview or simulation failed.'
             }
             $refused = Invoke-PreflightCli (@($command,'--validation-allow-pending-live-support',
-                '--resource','USB0::0xFFFF::0x0001::SYNTHETIC::INSTR') + $extra) 2
-            if ($refused.error.code -cne 'unsupported_live_scope') { throw 'Protection LIVE refusal failed.' }
+                '--resource','TCPIP0::unsupported.invalid::INSTR') + $extra) 2
+            if ($refused.error.code -cne 'invalid_resource') { throw 'Protection LIVE refusal failed.' }
         }
         Write-Host 'PASS: Protection preflight'
         exit 0
@@ -146,8 +146,8 @@ try {
                 throw 'Trigger preview or simulation failed.'
             }
             $refused = Invoke-PreflightCli (@($command,'--validation-allow-pending-live-support',
-                '--resource','USB0::0xFFFF::0x0001::SYNTHETIC::INSTR') + $argsForCommand) 2
-            if ($refused.error.code -cne 'unsupported_live_scope') { throw 'Trigger LIVE refusal failed.' }
+                '--resource','TCPIP0::unsupported.invalid::INSTR') + $argsForCommand) 2
+            if ($refused.error.code -cne 'invalid_resource') { throw 'Trigger LIVE refusal failed.' }
         }
         Write-Host 'PASS: Trigger Setup preflight'
         exit 0
@@ -176,8 +176,8 @@ try {
             if ($manifest.commands.$command.kind -cne 'async_job') { throw 'Manifest command missing.' }
             $arguments = @(if ($command -eq 'set-cr-led') { $led } else { $command })
             $refused = Invoke-PreflightCli ($arguments + @('--validation-allow-pending-live-support',
-                '--resource','USB0::0xFFFF::0x0001::SYNTHETIC::INSTR')) 2
-            if ($refused.error.code -cne 'unsupported_live_scope') { throw 'LIVE refusal failed.' }
+                '--resource','TCPIP0::unsupported.invalid::INSTR')) 2
+            if ($refused.error.code -cne 'invalid_resource') { throw 'LIVE refusal failed.' }
         }
         Write-Host 'PASS: CR-LED and Current Slow Rise preflight'
         exit 0
@@ -209,7 +209,7 @@ try {
         if ($invalid.error.code -cne 'argument_error') {
             throw 'TRACE invalid points were not refused.'
         }
-        $fictional = 'USB0::0xFFFF::0x0001::SYNTHETIC::INSTR'
+        $fictional = 'TCPIP0::unsupported.invalid::INSTR'
         foreach ($command in @('trace-start','trace-configure')) {
             $required = $(if ($command -eq 'trace-configure') {
                 @('--source','TWO','--points','10','--interval-s','1')
@@ -219,8 +219,8 @@ try {
                 if ($withOverride) { $override = @('--validation-allow-pending-live-support') }
                 $refused = Invoke-PreflightCli (@($command) + $required + $override +
                     @('--resource',$fictional)) 2
-                if ($refused.error.code -cne 'unsupported_live_scope') {
-                    throw 'Ordinary TRACE LIVE must remain closed.'
+                if ($refused.error.code -cne 'invalid_resource') {
+                    throw 'Unsupported TRACE transport must be refused.'
                 }
             }
         }
@@ -250,8 +250,8 @@ try {
             $setting = @($command)
             if ($command -eq 'set-input-timer') { $setting += @('--seconds', '5') }
             $refusal = Invoke-PreflightCli ($setting + @('--validation-allow-pending-live-support',
-                '--resource', 'USB0::0xFFFF::0x0001::SYNTHETIC::INSTR')) 2
-            if ($refusal.error.code -cne 'unsupported_live_scope') { throw 'Timer LIVE refusal failed.' }
+                '--resource', 'TCPIP0::unsupported.invalid::INSTR')) 2
+            if ($refusal.error.code -cne 'invalid_resource') { throw 'Timer LIVE refusal failed.' }
         }
         Write-Host 'PASS: Input Timer preflight'
         if ($InputTimerOnly) { exit 0 }
@@ -320,8 +320,8 @@ try {
                 default { $command }
             }
             $refusal = Invoke-PreflightCli (@($setting) + @('--validation-allow-pending-live-support',
-                '--resource', 'USB0::0xFFFF::0x0001::SYNTHETIC::INSTR')) 2
-            if ($refusal.error.code -cne 'unsupported_live_scope') {
+                '--resource', 'TCPIP0::unsupported.invalid::INSTR')) 2
+            if ($refusal.error.code -cne 'invalid_resource') {
                 throw "$command LIVE refusal failed."
             }
         }
@@ -396,10 +396,10 @@ try {
                 if ($override) { $extraArgs += '--validation-allow-pending-live-support' }
                 $setting = @(('--' + $case.Field), $case.Low)
                 $output = & $cli $case.Command @setting --range auto @extraArgs `
-                    --resource 'USB0::0xFFFF::0x0001::SYNTHETIC::INSTR' --json
+                    --resource 'TCPIP0::unsupported.invalid::INSTR' --json
                 $code = $LASTEXITCODE
                 $result = ($output -join "`n") | ConvertFrom-Json
-                if ($code -ne 2 -or $result.error.code -cne 'unsupported_live_scope') {
+                if ($code -ne 2 -or $result.error.code -cne 'invalid_resource') {
                     throw "$($case.Command) Auto LIVE refusal failed."
                 }
             }
@@ -494,11 +494,11 @@ try {
     foreach ($override in @($false, $true)) {
         $extraArgs = @()
         if ($override) { $extraArgs += '--validation-allow-pending-live-support' }
-        $output = & $cli set-cr --resource 'USB0::0xFFFF::0x0001::SYNTHETIC::INSTR' `
+        $output = & $cli set-cr --resource 'TCPIP0::unsupported.invalid::INSTR' `
             --resistance 5 --range low @extraArgs --json
         $code = $LASTEXITCODE
         $result = ($output -join "`n") | ConvertFrom-Json
-        if ($code -ne 2 -or $result.error.code -ne 'unsupported_live_scope') {
+        if ($code -ne 2 -or $result.error.code -ne 'invalid_resource') {
             throw 'CR LIVE refusal failed.'
         }
     }
@@ -551,12 +551,12 @@ try {
     foreach ($override in @($false, $true)) {
         $extraArgs = @()
         if ($override) { $extraArgs += '--validation-allow-pending-live-support' }
-        $output = & $cli set-cw --resource 'USB0::0xFFFF::0x0001::SYNTHETIC::INSTR' `
+        $output = & $cli set-cw --resource 'TCPIP0::unsupported.invalid::INSTR' `
             --power 5 @extraArgs --json
         $code = $LASTEXITCODE
         $result = ($output -join "`n") | ConvertFrom-Json
         if ($code -ne 2 -or $result.ok -ne $false -or $result.command -ne 'set-cw' -or
-            $result.error.code -ne 'unsupported_live_scope') {
+            $result.error.code -ne 'invalid_resource') {
             throw 'CW LIVE refusal failed.'
         }
         Write-Host "PASS: CW LIVE refusal (override: $override)"
@@ -688,10 +688,10 @@ try {
         foreach ($override in @($false, $true)) {
             $extras = @()
             if ($override) { $extras += '--validation-allow-pending-live-support' }
-            $output = & $cli $case.Command @setup @extras --resource 'USB0::0xFFFF::0x0001::SYNTHETIC::INSTR' --json
+            $output = & $cli $case.Command @setup @extras --resource 'TCPIP0::unsupported.invalid::INSTR' --json
             $code = $LASTEXITCODE
             $result = ($output -join "`n") | ConvertFrom-Json
-            if ($code -ne 2 -or $result.error.code -cne 'unsupported_live_scope') {
+            if ($code -ne 2 -or $result.error.code -cne 'invalid_resource') {
                 throw "$($case.Command) LIVE refusal failed."
             }
         }
@@ -704,10 +704,10 @@ try {
         foreach ($override in @($false, $true)) {
             $extraArgs = @()
             if ($override) { $extraArgs += '--validation-allow-pending-live-support' }
-            $output = & $cli $command @setup --resource 'USB0::0xFFFF::0x0001::SYNTHETIC::INSTR' @extraArgs --json
+            $output = & $cli $command @setup --resource 'TCPIP0::unsupported.invalid::INSTR' @extraArgs --json
             $code = $LASTEXITCODE
             $result = ($output -join "`n") | ConvertFrom-Json
-            if ($code -ne 2 -or $result.error.code -ne 'unsupported_live_scope') {
+            if ($code -ne 2 -or $result.error.code -ne 'invalid_resource') {
                 throw "Transient LIVE refusal failed: $command."
             }
             Write-Host "PASS: $command LIVE refusal (override: $override)"

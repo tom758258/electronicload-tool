@@ -3,7 +3,7 @@
 This local browser interface is separate from the CLI JSONL and Common v3
 Worker contracts. Core continues to own instrument behavior. WebUI supports
 Identify, Fixed Mode, Input Control and Measurement in `simulate` or `dry-run`,
-and monitoring only in `simulate`. All WebUI LIVE is blocked, including discovery.
+and monitoring in `simulate` or `live`. LIVE uses the shared Core policy for implemented commands and an explicit USB/ASRL INSTR resource. Discovery is passive, operator-initiated enumeration only.
 
 ## Local access
 

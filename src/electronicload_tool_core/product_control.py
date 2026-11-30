@@ -68,6 +68,8 @@ def _input_on(session, confirmed, stop):
                 timer = native._input_timer_snapshot(session)
                 if not timer["enabled"] or timer["input_state"] != "OFF":
                     raise LoadError("unsafe_input_state", "Timer Input OFF is not confirmed.")
+            if stop is not None and stop.is_set():
+                raise LoadError("stopping", "Input ON was blocked because Worker is stopping.")
             return settings
         return c._turn_input_on(session, check_cc)
     scope = function.lower()
@@ -229,8 +231,8 @@ def _dispatch(session, command, *, stop, current, voltage, resistance, power, ra
         return c._cr_setup(session, c.validate_resistance(resistance, range_name), range_name,
                            c.validate_vdrop(vdrop) if command == "set-cr-led" else None, stop)
     if command == "set-cc":
-        scope = None
-        c._input_off(session)
+        scope = "product"
+        c._fixed_setup_guard(session, stop)
         origin = c._query(session, "FUNC?").upper()
         if origin in c.RESISTANCE_FUNCTIONS:
             # The Full reports skipped direct CR-to-CC handoff. The separately

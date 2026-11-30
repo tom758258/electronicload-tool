@@ -433,7 +433,7 @@ def test_cli_workflows_use_json_with_simulator_and_refuse_live(command, flags, c
     assert outcome["ok"] and outcome["command"] == command
     assert main([command, *flags]) == 2
     outcome = json.loads(capsys.readouterr().out)
-    assert outcome["error"]["code"] == "unsupported_live_scope"
+    assert outcome["error"]["code"] == "missing_resource"
 
 @pytest.mark.parametrize("command,options,count,stop_reason", [
     ("measure-log", ["--count", "2"], 2, "completed"),

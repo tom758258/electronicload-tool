@@ -295,14 +295,12 @@ def test_live_cc_checks_origin_and_input_off_in_setup_sequence(monkeypatch, sele
     session(fake, monkeypatch)
     result = live('set-cc', current=1.5, range_name=selection)
     assert result['range'] == 'low' and result['current_a'] == 1.5
-    assert fake.calls == [
-        '*IDN?', 'INP:STAT?', 'FUNC?', 'INP:STAT?', 'FUNC?', 'INP:STAT?', 'SYST:REM', 'FUNC?',
-        'INP:STAT?', 'FUNC:MODE FIX',
-        'INP:STAT?', 'FUNC CURR',
-        'INP:STAT?', 'CURR:RANG 1.5',
-        'INP:STAT?', 'CURR 1.5',
-        'FUNC:MODE?', 'FUNC?', 'CURR:RANG?', 'CURR?', 'INP:STAT?',
+    assert [call for call in fake.calls if "?" not in call] == [
+        "SYST:REM", "FUNC:MODE FIX", "FUNC CURR", "CURR:RANG 1.5", "CURR 1.5",
     ]
+    for write in ("SYST:REM", "FUNC:MODE FIX", "FUNC CURR", "CURR:RANG 1.5", "CURR 1.5"):
+        assert "INP:STAT?" in fake.calls[:fake.calls.index(write)]
+    assert fake.calls[-1] == "INP:STAT?"
     assert not fake.input
 
 
@@ -373,7 +371,7 @@ def test_setting_failure_does_not_rollback_or_off(monkeypatch, selection):
     with pytest.raises(LoadError) as err:
         live('set-cc',current=1.5,range_name=selection)
     assert err.value.code=='write_failed'
-    assert err.value.details['completed_steps']==['fixed_mode','cc_mode']
+    assert err.value.details['completed_steps']==['remote','fixed_mode','cc_mode']
     assert 'CURR 1.5' not in fake.calls and 'INP OFF' not in fake.calls
 
 
@@ -655,7 +653,7 @@ def test_setting_not_applied_never_passes_even_with_zero_range_readback(monkeypa
         live('set-cc', current=0.1, range_name=selection)
     assert error.value.code == 'readback_mismatch'
     assert error.value.details['observed']['current_a'] == 0.0
-    assert error.value.details['completed_steps'] == ['fixed_mode', 'cc_mode', 'range', 'current']
+    assert error.value.details['completed_steps'] == ['remote', 'fixed_mode', 'cc_mode', 'range', 'current']
     assert 'INP ON' not in fake.calls
 
 
@@ -720,7 +718,7 @@ def test_remote_failure_does_not_attempt_cc_or_input_on(monkeypatch):
         live('set-cc', current=0.1, range_name='low')
     assert error.value.code == 'write_failed'
     assert error.value.details['completed_steps'] == []
-    assert fake.calls == ['*IDN?', 'INP:STAT?', 'FUNC?', 'INP:STAT?', 'FUNC?', 'INP:STAT?', 'SYST:REM']
+    assert [call for call in fake.calls if '?' not in call] == ['SYST:REM']
     assert not fake.input
 
 

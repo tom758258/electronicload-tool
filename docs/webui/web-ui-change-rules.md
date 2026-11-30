@@ -10,8 +10,8 @@ Use the established Scopes, Powers and Meters WebUI patterns where applicable.
   simulator behavior, timing, VISA and instrument safety. WebUI and CLI are
   independent adapters; neither imports the other.
 - Do not expose an arbitrary SCPI, Contributor or standalone CLI permission
-  override. A Core or CLI LIVE permission does not authorize WebUI LIVE.
-  New exact-scoped LIVE operation and hardware safety behavior require separate
+  override. WebUI exposes only implemented commands permitted by the shared Core LIVE policy.
+  New exact-scoped LIVE operation and hardware safety behavior require
   approval under AGENTS.md. Unavailable actions fail closed in the backend.
 - Do not select a VISA resource, scan, start monitoring, or operate hardware
   automatically because of page load, navigation, edits or presentation changes.
