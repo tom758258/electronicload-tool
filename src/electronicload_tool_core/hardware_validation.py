@@ -1161,7 +1161,8 @@ def validate_sequence_trial(loops, steps):
                         "Sequence hardware validation permits only the four fixed trials from live-cli-check.ps1.")
 
 
-def sequence_fixed_setup(session, action, settings, stop, *, on_remote_attempt, on_input_state):
+def sequence_fixed_setup(session, action, settings, stop, *, on_remote_attempt, on_input_state,
+                         product_live=False):
     """Apply the authorized Fixed setup without changing other instrument settings."""
     scope = action.removeprefix("set-")
     simulated = isinstance(session, ControlSimulator)
@@ -1175,7 +1176,8 @@ def sequence_fixed_setup(session, action, settings, stop, *, on_remote_attempt, 
     if scope == "cc":
         if simulated and c._flag(session, c.LED_QUERY) != "OFF":
             raise LoadError("cr_led_enabled", "Disable CR-LED before Sequence setup.")
-        c._set_fixed_cc(session, settings["current"], settings["range"], stop, "sequence",
+        c._set_fixed_cc(session, settings["current"], settings["range"], stop,
+                        "product-sequence" if product_live else "sequence",
                         on_remote_attempt=on_remote_attempt, on_input_state=on_input_state)
         if simulated and "rise_slew" in settings:
             slew = c.validate_fixed_cc_slew(settings["range"], settings["rise_slew"], settings["fall_slew"])

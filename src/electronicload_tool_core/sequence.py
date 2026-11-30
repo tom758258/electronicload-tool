@@ -116,8 +116,9 @@ def _check_stop(stop):
 
 
 class _Execution:
-    def __init__(self, loops, live, stop):
+    def __init__(self, loops, live, stop, *, product_live=False):
         self.live = live
+        self.product_live = product_live
         self.stop = stop
         self.identified = False
         self.initial_off_confirmed = False
@@ -160,7 +161,7 @@ class _Execution:
                 if action in SETPOINT_FIELDS:
                     sequence_fixed_setup(session, action, arguments, self.stop,
                                          on_remote_attempt=self._remote_attempt,
-                                         on_input_state=self._observe_input)
+                                         on_input_state=self._observe_input, product_live=self.product_live)
                     self.remote_attempted = False
                     setup = action, arguments
                 elif action == "input-on":
@@ -281,7 +282,8 @@ def execute(document, *, mode="live", model_id=MODEL_ID, backend="system", resou
     if contains_on and not confirmed:
         raise LoadError("confirmation_required", "Sequence Input ON requires explicit run confirmation.")
 
-    execution = _Execution(loops, mode == "live", stop if stop is not None else Event())
+    execution = _Execution(loops, mode == "live", stop if stop is not None else Event(),
+                           product_live=mode == "live" and hardware_validation is None)
     if mode == "simulate":
         return execution.run(simulator if simulator is not None else ControlSimulator(), steps)
     _check_stop(execution.stop)

@@ -1042,14 +1042,18 @@ def _set_fixed_cc(session, current, range_name, stop, cc_mode_scope=None, *,
     simulated = isinstance(session, ControlSimulator)
     guard_mode = cc_mode_scope is not None or simulated
     allow_led_cleanup = cc_mode_scope == "cr-led" or simulated
+    sequence_scope = cc_mode_scope in {"sequence", "product-sequence"}
     setup_stop = stop if guard_mode else None
     completed = []
 
     def check_origin(*, before_remote):
         if guard_mode:
-            _fixed_setup_guard(session, stop, fixed_only=cc_mode_scope == "sequence",
+            _fixed_setup_guard(session, stop, fixed_only=sequence_scope,
                                on_input_state=on_input_state)
-        if cc_mode_scope == "sequence":
+        if sequence_scope:
+            if (cc_mode_scope == "product-sequence"
+                    and _query(session, "FUNC?").upper() in RESISTANCE_FUNCTIONS):
+                raise LoadError("unsupported_live_scope", "CR-to-CC handoff is not physically validated.")
             if _check_mode_change(session, fixed_cc=True):
                 raise LoadError("cr_led_enabled", "Disable CR-LED before Sequence setup.")
             return False
@@ -1081,7 +1085,7 @@ def _set_fixed_cc(session, current, range_name, stop, cc_mode_scope=None, *,
             _set_led(session, False, stop)
             completed.append("led_off")
         for action, name in sequence:
-            if cc_mode_scope == "sequence":
+            if sequence_scope:
                 _fixed_setup_guard(session, stop, fixed_only=True, on_input_state=on_input_state)
             _mutation_off(session, setup_stop, on_input_state=on_input_state)
             _write(session, action)

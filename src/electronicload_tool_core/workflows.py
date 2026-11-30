@@ -288,7 +288,7 @@ def _measure(session, command, settings, quantities, stop, result, record_row, *
     raise LoadError("workflow_timeout", "Workflow reached its time limit.", 3)
 
 
-def _run_cc(session, settings, stop, result, run_load, *, on_write_started=None):
+def _run_cc(session, settings, stop, result, run_load, *, on_write_started=None, product_live=False):
     cleanup = result["cleanup"]
     setup_in_progress = True
     initial_off = False
@@ -344,7 +344,7 @@ def _run_cc(session, settings, stop, result, run_load, *, on_write_started=None)
         else:
             cc = {"current": settings["current"], "range": settings["range"]}
             sequence_fixed_setup(session, "set-cc", cc, stop, on_remote_attempt=remote_attempt,
-                                 on_input_state=observe)
+                                 on_input_state=observe, product_live=product_live)
             remote_attempted = False
             sequence_input_on(session, ("set-cc", cc), stop, on_attempt=input_on_attempt,
                               on_remote_attempt=remote_attempt, on_input_state=observe)
@@ -460,7 +460,7 @@ def _timed_current_samples(session, stop, result, start_ns):
 
 
 def _run(session, command, settings, stop, result, quantities, record_row, *, require_input_off=False,
-         on_write_started=None):
+         on_write_started=None, product_live=False):
     if command in CC_COMMANDS:
         if require_input_off:
             session = _BoundedCCSession(session)
@@ -473,7 +473,8 @@ def _run(session, command, settings, stop, result, quantities, record_row, *, re
                 return _wait_load(stop, settings["duration_s"])
             return _measure(session, command, settings, quantities, stop, result, record_row, load_started=start)
 
-        _run_cc(session, settings, stop, result, run_load, on_write_started=on_write_started)
+        _run_cc(session, settings, stop, result, run_load, on_write_started=on_write_started,
+                product_live=product_live)
         if require_input_off and command == "cc-timed-load":
             off_ns = result["off_write_started_ns"]
             final_sample = result["current_samples"][-1]
@@ -567,7 +568,7 @@ def execute(command, *, mode="live", arguments, model_id=MODEL_ID, backend="syst
             return
         with open_request_session(resource, asrl, open_session, model_id=model_id) as (session, runtime):
             _run(session, command, settings, stop, result, quantities, record_row, require_input_off=True,
-                 on_write_started=on_write_started)
+                 on_write_started=on_write_started, product_live=not contributor)
         result["visa"] = runtime
 
     started = monotonic()

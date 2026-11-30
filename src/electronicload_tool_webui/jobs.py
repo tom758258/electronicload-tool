@@ -154,7 +154,8 @@ class JobManager:
             self._jobs[job_id] = job
             self._active = job_id
             try:
-                self._executor.submit(self._run, job_id, deepcopy(parameters))
+                self._executor.submit(self._run, job_id, deepcopy(parameters),
+                                      self._monitor.failure_revision)
             except RuntimeError as exc:
                 self._jobs.pop(job_id)
                 self._active = None
@@ -164,14 +165,21 @@ class JobManager:
             return {"ok": True, "job_id": job_id, "status": job["status"],
                     "status_url": f"/api/jobs/{job_id}"}
 
-    def _run(self, job_id, parameters):
+    def _run(self, job_id, parameters, monitor_revision):
         with self._cv:
             self._cv.wait_for(lambda: not self._monitor.reading)
             job = self._jobs[job_id]
             job.update(status="running", started_at=timestamp())
+            monitor_failed = (job["context"]["mode"] == "live"
+                              and self._monitor.failure_revision != monitor_revision
+                              and self._monitor.failed_generation == job["context"]["context_generation"])
         result = error = None
         status = "failed"
         try:
+            if monitor_failed:
+                raise LoadError("monitor_untrusted",
+                                "LIVE monitor lost communication before execution. "
+                                "Check the instrument and explicitly submit again.", 3)
             args = (job["command"], job["context"], self._simulator)
             result = commands.execute(*args, parameters) if parameters else commands.execute(*args)
             json.dumps(result, allow_nan=False)

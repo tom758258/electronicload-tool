@@ -33,6 +33,8 @@ class Monitor:
         self.mode = None
         self.thread = None
         self.reading = False
+        self.failure_revision = 0
+        self.failed_generation = None
         self.cancel = False
         self.data = None
         self.samples = deque(maxlen=SAMPLE_LIMIT)
@@ -164,6 +166,12 @@ class Monitor:
                 finally:
                     with self.cv:
                         # Stop/context invalidation does not publish a late reading.
+                        # Stop must not hide an in-flight communication failure
+                        # from a waiting LIVE job.
+                        if unsafe and self.mode == "live":
+                            self.failure_revision += 1
+                            self.failed_generation = context["context_generation"]
+                            self.invalidate_identity(self.failed_generation)
                         self.reading = False
                         next_read = monotonic() + INTERVAL
                         if not self.cancel:
@@ -178,8 +186,6 @@ class Monitor:
                                              or self.data["stale"])
                             if unsafe:
                                 self.cancel = True
-                                if self.mode == "live":
-                                    self.invalidate_identity(context["context_generation"])
                         self.cv.notify_all()
         finally:
             with self.cv:
