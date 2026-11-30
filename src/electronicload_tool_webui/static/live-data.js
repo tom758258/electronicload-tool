@@ -19,7 +19,14 @@ export function statistics(samples, key) {
     avg: values.reduce((sum, value) => sum + value / values.length, 0), count: values.length };
 }
 function format(value) { return finite(value) ? String(value) : "—"; }
-function axisLabel(value) { return finite(value) ? String(Number(value.toPrecision(8))) : "—"; }
+function axisLabels(values) {
+  // Keep labels concise, but preserve enough digits to distinguish close ticks.
+  for (let precision = 8; precision <= 17; precision++) {
+    const labels = values.map(value => String(Number(value.toPrecision(precision))));
+    if (new Set(labels).size === values.length) return labels;
+  }
+  return values.map(String);
+}
 const svgNS = "http://www.w3.org/2000/svg";
 function svg(tag, attrs, label) {
   const node = document.createElementNS(svgNS, tag);
@@ -36,14 +43,18 @@ function drawChart(chart, samples) {
   quantities.forEach(([key, name, unit], index) => {
     const { min, max, count } = statistics(samples, key);
     if (!count) return;
-    const pad = Math.max((max - min) * 0.1, Math.max(Math.abs(max), 1) * 1e-9);
+    const magnitude = Math.max(Math.abs(min), Math.abs(max));
+    const pad = max === min ? Math.max(magnitude * 0.01, 1e-9)
+      : Math.max((max - min) * 0.1, magnitude * Number.EPSILON * 4);
     const low = min - pad, high = max + pad, top = 8 + index * 100, bottom = top + 80;
     const y = value => bottom - (value - low) / (high - low) * (bottom - top);
     chart.append(svg("text", { x: 4, y: top + 14 }, unit));
-    for (const value of [low, (low + high) / 2, high]) {
+    const ticks = [low, (low + high) / 2, high];
+    const labels = axisLabels(ticks);
+    ticks.forEach((value, index) => {
       chart.append(svg("line", { x1: 100, x2: 760, y1: y(value), y2: y(value), class: "chart-grid" }),
-        svg("text", { x: 95, y: y(value) + 4, "text-anchor": "end" }, axisLabel(value)));
-    }
+        svg("text", { x: 95, y: y(value) + 4, "text-anchor": "end" }, labels[index]));
+    });
     let path = "", connected = false;
     samples.forEach((sample, i) => {
       if (!finite(sample[key])) { connected = false; return; }

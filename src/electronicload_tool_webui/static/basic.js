@@ -1,4 +1,4 @@
-import { createControlState } from "./state.js";
+import { compareTimestamps, createControlState } from "./state.js";
 import { decimalToken } from "./api.js";
 
 const modes = { CC: ["current", "current_a", "A"], CV: ["voltage", "voltage_v", "V"],
@@ -21,11 +21,7 @@ export function fixedParameters(draft, advanced) {
   return { command, parameters, numeric };
 }
 function later(candidate, existing) {
-  if (!existing) return true;
-  const delta = Date.parse(candidate) - Date.parse(existing);
-  const canonical = value => value.replace(/(?:\.(\d+))?Z$/, (_, digits = "") =>
-    "." + digits.padEnd(6, "0") + "Z");
-  return delta > 0 || (delta === 0 && canonical(candidate) > canonical(existing));
+  return !existing || compareTimestamps(candidate, existing) > 0;
 }
 function fixedEvidence(result) {
   const fn = functions[result.function];

@@ -273,14 +273,24 @@ def test_monitor_endpoints_and_session_scope(client):
 
 
 def test_pc_output_folder_explicit_requests(client, monkeypatch, tmp_path):
-    picker = iter([None, tmp_path])
-    monkeypatch.setattr(desktop, "select_directory_with_dialog", lambda: next(picker))
+    picker = iter(["", str(tmp_path)])
+    titles = []
+
+    def ask_directory(title):
+        titles.append(title)
+        return next(picker)
+
+    monkeypatch.setattr(desktop, "_is_windows", lambda: True)
+    monkeypatch.setattr(desktop, "_ask_directory", ask_directory)
     assert client.post("/api/pc-output/select-folder", json={}).json() == {
         "selected": False, "folder_path": None}
-    assert client.post("/api/pc-output/select-folder", json={}).json() == {
+    assert client.post("/api/pc-output/select-folder", json={"locale": "zh-TW"}).json() == {
         "selected": True, "folder_path": str(tmp_path)}
+    for locale in ("invalid", None, True, [], {}):
+        assert client.post("/api/pc-output/select-folder", json={"locale": locale}).status_code == 400
+    assert client.post("/api/pc-output/select-folder", json={"title": "custom"}).status_code == 400
+    assert titles == ["Select PC output folder", "選擇 PC 輸出資料夾"]
     opened = []
-    monkeypatch.setattr(desktop, "_is_windows", lambda: True)
     monkeypatch.setattr(desktop.os, "startfile", opened.append, raising=False)
     target = tmp_path / "output"
     assert not target.exists()

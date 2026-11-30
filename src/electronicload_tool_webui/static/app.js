@@ -1,7 +1,7 @@
 import { request } from "./api.js";
 import { t, localized, setLocale } from "./i18n.js";
 import { active, pollJob } from "./jobs.js";
-import { createState, recordResult, pruneResults, resultKey, retainHistory } from "./state.js";
+import { compareTimestamps, createState, recordResult, pruneResults, resultKey, retainHistory } from "./state.js";
 import { createBasicControls } from "./basic.js";
 import { createLiveData } from "./live-data.js";
 import { initializePcOutput } from "./pc-output.js";
@@ -96,9 +96,9 @@ function renderWorkspace() {
   const entries = (workspace.commands || [workspace.command]).map(command =>
     state.results.get(resultKey(state.context.context_generation, command)) || {});
   const latest = key => entries.map(item => item[key]).filter(Boolean)
-    .sort((a, b) => b.finished_at.localeCompare(a.finished_at))[0];
+    .sort((a, b) => compareTimestamps(b.finished_at, a.finished_at))[0];
   const entry = { success: latest("success"), error: latest("error") };
-  if (entry.success && entry.error && entry.success.finished_at >= entry.error.finished_at) entry.error = null;
+  if (entry.success && entry.error && compareTimestamps(entry.success.finished_at, entry.error.finished_at) >= 0) entry.error = null;
   const result = entry.success?.result || entry.error?.error?.details?.partial;
   text("workspace-message", result ? t((entry.success || entry.error).context.mode === "dry-run" ? "plan" : "simulated") : t("noResult"));
   el("result-fields").replaceChildren();
@@ -238,12 +238,12 @@ async function recoverHistoryViews(history, resume) {
       if (!state.history.some(item => item.job_id === summary.job_id)) continue;
       const entry = state.results.get(resultKey(generation, summary.command)) || {};
       const slot = result.status === "completed" ? "success" : "error";
-      if (!entry[slot] || entry[slot].finished_at <= result.finished_at) entry[slot] = result;
+      if (!entry[slot] || compareTimestamps(result.finished_at, entry[slot].finished_at) >= 0) entry[slot] = result;
       state.results.set(resultKey(generation, summary.command), entry);
       basic.recordJob(result);
     }
     for (const entry of state.results.values()) {
-      if (entry.success && entry.error && entry.success.finished_at >= entry.error.finished_at) delete entry.error;
+      if (entry.success && entry.error && compareTimestamps(entry.success.finished_at, entry.error.finished_at) >= 0) delete entry.error;
     }
     renderWorkspace();
   }

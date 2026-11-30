@@ -201,9 +201,13 @@ def create_app(port: int, *, instance_id: str | None = None, manager: JobManager
 
     @app.post("/api/pc-output/select-folder")
     async def select_folder(request: Request):
-        exact_fields(await read_object(request), ())
+        payload = await read_object(request)
+        exact_fields(payload, (), ("locale",))
+        locale = payload.get("locale", "en")
+        if locale not in ("en", "zh-TW"):
+            raise invalid("Folder picker locale must be en or zh-TW.")
         try:
-            selected = await asyncio.to_thread(desktop.select_directory_with_dialog)
+            selected = await asyncio.to_thread(desktop.select_directory_with_dialog, locale)
         except desktop.FolderSelectionUnavailable as exc:
             raise RequestError(503, "folder_unavailable", str(exc)) from exc
         return {"selected": selected is not None, "folder_path": str(selected) if selected else None}

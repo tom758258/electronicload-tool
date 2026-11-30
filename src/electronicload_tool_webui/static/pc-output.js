@@ -14,7 +14,8 @@ export function initializePcOutput(el, notify) {
     pending = true; input.disabled = select.disabled = open.disabled = true;
     try {
       if (selecting) {
-        const result = await request("/api/pc-output/select-folder", "POST", {});
+        const locale = document.documentElement.lang === "zh-TW" ? "zh-TW" : "en";
+        const result = await request("/api/pc-output/select-folder", "POST", { locale });
         if (result.selected && typeof result.folder_path === "string") {
           input.value = result.folder_path; save();
         }

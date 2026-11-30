@@ -10,7 +10,7 @@ class Element {
     this.value = ""; this.textContent = ""; this.disabled = false;
   }
   addEventListener(name, callback) { this.events[name] = callback; }
-  setAttribute() {}
+  setAttribute(name, value) { (this.attributes ??= {})[name] = value; }
   replaceChildren(...nodes) { this.children = nodes; }
   append(...nodes) { this.children.push(...nodes); }
 }
@@ -33,7 +33,7 @@ async function verify(tempDir) {
     documentElement: new Element(),
     getElementById: el,
     createElement: () => new Element(),
-    createElementNS: () => new Element(),
+    createElementNS: (_, tag) => Object.assign(new Element(), { tagName: tag }),
     querySelector: selector => selector.includes("meta") ? { content: "test-session" } : el("help-link"),
     querySelectorAll: () => [],
   };
@@ -56,7 +56,7 @@ async function verify(tempDir) {
   let deferHistorical = false, deferActive = false, failHistorical = false;
   let boundedHistory = null, releaseEvicted, deferEvicted = false;
   let extended = false, submitted = [], monitor = null, monitorStarts = 0, streamRead = null;
-  let folderChoice = null, folderOpen = null;
+  let folderChoice = null, folderOpen = null, folderLocale = null;
   let fixedReadback = null, fixedReadError = false;
   const response = data => ({ ok: true, status: 200, json: async () => JSON.parse(JSON.stringify(data)) });
   globalThis.fetch = async (path, options) => {
@@ -68,7 +68,7 @@ async function verify(tempDir) {
       label_zh: "量測", workspaces: [{ id: "measurement", label: "Measurement",
         label_zh: "量測", command: "measure", implemented: true },
         { id: "input-control", label: "Input Control", label_zh: "輸入控制",
-          command: "input-state", implemented: true }] }, { id: "input-fixed", label: "Input / Fixed",
+          command: "input-state", commands: ["input-state", "input-on", "input-off"], implemented: true }] }, { id: "input-fixed", label: "Input / Fixed",
           label_zh: "輸入 / 固定", workspaces: [{ id: "fixed-mode", label: "Fixed Mode", label_zh: "固定模式",
           command: "fixed-status", commands: ["fixed-status", "set-cc", "set-cv", "set-cr", "set-cw"], implemented: true }] }]);
     if (path === "/api/context" && options.method === "POST") {
@@ -110,7 +110,10 @@ async function verify(tempDir) {
         options.signal.addEventListener("abort", () => resolve({ done: true }), { once: true });
       }), releaseLock() {} }) } };
     }
-    if (extended && path === "/api/pc-output/select-folder") return response({ selected: !!folderChoice, folder_path: folderChoice });
+    if (extended && path === "/api/pc-output/select-folder") {
+      folderLocale = JSON.parse(options.body).locale;
+      return response({ selected: !!folderChoice, folder_path: folderChoice });
+    }
     if (extended && path === "/api/pc-output/open-folder") { folderOpen = JSON.parse(options.body).pc_output_dir; return response({ ok: true }); }
     if (extended && path === "/api/jobs" && options.method === "POST") {
       const body = JSON.parse(options.body);
@@ -624,6 +627,15 @@ async function verify(tempDir) {
   await until(() => el("live-power").textContent === "0.4 W" && !!streamRead);
   assert.equal(el("measure-power").textContent, "0.4 W");
   assert.equal(el("sample-count").textContent, "1 / 5000");
+  const assertDistinctAxes = () => {
+    const ticks = el("trend-chart").children.filter(node =>
+      node.tagName === "text" && node.attributes?.x === "95");
+    assert.equal(ticks.length, 9);
+    for (let i = 0; i < ticks.length; i += 3) {
+      assert.equal(new Set(ticks.slice(i, i + 3).map(node => node.textContent)).size, 3);
+    }
+  };
+  assertDistinctAxes(); // Constant nonzero voltage/power and zero current.
   assert.equal(el("statistics-rows").children[2].children[3].textContent, "0.4");
   el("samples-panel").open = true; el("samples-panel").events.toggle();
   assert.equal(el("sample-rows").children.length, 1);
@@ -636,6 +648,11 @@ async function verify(tempDir) {
   assert.match(el("monitor-status").textContent, /Monitor stopped/);
   assert.equal(el("sample-count").textContent, "1 / 5000");
   assert.equal(submitted.length, appliedCount);
+  monitor = { ...monitor, revision: monitor.revision + 1, samples: [
+    sample, { ...sample, sequence: 2, timestamp: "2026-01-03T00:00:01Z", voltage_v: 5.00000001 },
+  ] };
+  await el("refresh").events.click();
+  assertDistinctAxes(); // Near-constant voltage still has distinguishable ticks.
   const { retainSamples, statistics } = await import(pathToFileURL(join(tempDir, "live-data.js")).href);
   const many = Array.from({ length: 5001 }, (_, index) => ({ ...sample, sequence: index + 1 }));
   const retained = retainSamples([], many);
@@ -647,9 +664,13 @@ async function verify(tempDir) {
   el("pc-output-dir").value = "existing";
   await el("select-folder").events.click();
   assert.equal(el("pc-output-dir").value, "existing");
+  assert.equal(folderLocale, "en");
   folderChoice = "selected";
+  el("locale").value = "zh-TW"; el("locale").events.change();
   await el("select-folder").events.click();
+  assert.equal(folderLocale, "zh-TW");
   assert.equal(el("pc-output-dir").value, "selected");
+  el("locale").value = "en"; el("locale").events.change();
   el("pc-output-dir").value = "";
   await el("open-folder").events.click();
   assert.equal(folderOpen, "data");
@@ -684,6 +705,39 @@ async function verify(tempDir) {
     samples: [...monitor.samples, { ...sample, sequence: 2, timestamp: newTime, input_state: "ON" }] };
   await el("refresh").events.click();
   assertInput("ON", newTime);
+
+  // Cross-command workspace results must use chronological timestamps, not
+  // string order, and retain a later error even within the same millisecond.
+  const oldTime = "2026-01-05T00:00:00Z";
+  const newerTime = "2026-01-05T00:00:00.900001Z";
+  const errorTime = "2026-01-05T00:00:00.900002Z";
+  const oldFixed = { ...historicalInput, job_id: "old-fixed", command: "set-cc",
+    status: "completed", finished_at: oldTime, result: { current_a: 0.1 }, error: null };
+  const newFixed = { ...oldFixed, job_id: "new-fixed", command: "fixed-status",
+    finished_at: newerTime, result: { current_a: 0.2 } };
+  const failedFixed = { ...newFixed, job_id: "failed-fixed", command: "set-cv",
+    finished_at: errorTime, status: "failed", result: null, error: { code: "later_error" } };
+  boundedHistory = [failedFixed, newFixed, oldFixed];
+  await el("refresh").events.click();
+  el("categories").children[1].events.click();
+  assert.equal(el("result-fields").children[1].textContent, "0.2");
+  assert.match(el("workspace-error").textContent, /later_error/);
+  const newestFixed = { ...oldFixed, job_id: "newest-fixed", finished_at: "2026-01-05T00:00:01Z",
+    result: { current_a: 0.3 } };
+  boundedHistory = [newestFixed, failedFixed, newFixed, oldFixed];
+  await el("refresh").events.click();
+  assert.equal(el("result-fields").children[1].textContent, "0.3");
+  assert.equal(el("workspace-error").textContent, "");
+  const oldInput = { ...oldFixed, job_id: "old-input", command: "input-state", result: { input_state: "OFF" } };
+  const newInput = { ...oldInput, job_id: "new-input", command: "input-on",
+    finished_at: newerTime, result: { input_state: "ON" } };
+  const failedInput = { ...failedFixed, job_id: "failed-input", command: "input-off" };
+  boundedHistory = [failedInput, newInput, oldInput];
+  await el("refresh").events.click();
+  el("categories").children[0].events.click();
+  el("workspaces").children[1].events.click();
+  assert.equal(el("result-fields").children[1].textContent, "ON");
+  assert.match(el("workspace-error").textContent, /later_error/);
   el("mode").value = "dry-run";
   await el("mode").events.change();
   assert.equal(el("monitor-start").disabled, true);

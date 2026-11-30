@@ -49,7 +49,7 @@ def _ask_directory(title: str) -> str:
         owner.destroy()
 
 
-def select_directory_with_dialog() -> Path | None:
+def select_directory_with_dialog(locale: str = "en") -> Path | None:
     """Select a Windows folder without spawning PowerShell or a console."""
     if not _is_windows():
         raise FolderSelectionUnavailable("folder selection dialog is unavailable")
@@ -57,7 +57,8 @@ def select_directory_with_dialog() -> Path | None:
         raise FolderSelectionUnavailable("folder selection dialog is already open")
     try:
         try:
-            selected = _ask_directory("Select PC output folder")
+            title = "選擇 PC 輸出資料夾" if locale == "zh-TW" else "Select PC output folder"
+            selected = _ask_directory(title)
         except Exception as exc:  # pragma: no cover - native GUI/runtime dependent
             raise FolderSelectionUnavailable("folder selection dialog is unavailable") from exc
     finally:

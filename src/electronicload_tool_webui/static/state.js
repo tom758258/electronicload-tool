@@ -1,3 +1,13 @@
+// Server timestamps are UTC ISO strings with optional microseconds. Compare
+// chronologically, including distinct observations within one millisecond.
+export function compareTimestamps(a, b) {
+  const delta = Date.parse(a) - Date.parse(b);
+  if (delta) return delta;
+  const canonical = value => value.replace(/(?:\.(\d+))?Z$/, (_, digits = "") =>
+    "." + digits.padEnd(6, "0") + "Z");
+  const left = canonical(a), right = canonical(b);
+  return left === right ? 0 : left > right ? 1 : -1;
+}
 export function createDraft() {
   return { function: "CC", setpoint: "", range: "auto", rise: "", fall: "" };
 }

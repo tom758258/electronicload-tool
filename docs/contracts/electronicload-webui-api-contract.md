@@ -130,7 +130,8 @@ drains active work before closing streams and the server.
 
 ## PC output folder
 
-Select Folder accepts an empty object and returns `selected` and
+Select Folder accepts an empty object or an optional `locale` field (`en`
+by default, or `zh-TW`) for the dialog title. It returns `selected` and
 `folder_path` (null when cancelled). Open Folder accepts an optional
 `pc_output_dir` string; a blank or omitted value uses `data`. It creates a
 missing directory only on explicit request, opens it in the Windows shell,
