@@ -50,6 +50,7 @@ async function verify(tempDir) {
     created_at: "2026-01-01T00:00:00Z", started_at: "2026-01-01T00:00:00Z",
     finished_at: null, result: null, error: null };
   let failPoll = true, deferContext = false, releaseContext, mutations = 0, submissions = 0;
+  let contextReads = 0;
   let bootstrapFailure = "/api/health", allowSubmission = false, submittedGets = 0;
   let failContextPost = false, applyFailedContextPost = false, failContextGet = false;
   let failHistory = false, deferDetailFailure = false, releaseDetailFailure, completedGets = 0;
@@ -102,6 +103,7 @@ async function verify(tempDir) {
       return response(context);
     }
     if (path === "/api/context") {
+      contextReads++;
       if (failContextGet) throw Error("Context read unavailable");
       const snapshot = { ...context };
       if (deferContext) await new Promise(resolve => { releaseContext = resolve; });
@@ -114,15 +116,15 @@ async function verify(tempDir) {
     if (extended && path === "/api/monitor/start") {
       monitorStarts++;
       assert.equal(JSON.parse(options.body).context_generation, context.context_generation);
-      monitor = { context_generation: context.context_generation, monitor_id: "monitor-A", active: true, status: "running", revision: 1, samples: [] };
+      monitor = { context_generation: context.context_generation, monitor_id: "monitor-" + monitorStarts, active: true, status: "running", revision: 1, samples: [] };
       return response(monitor);
     }
     if (extended && path === "/api/monitor/stop") {
-      assert.equal(JSON.parse(options.body).monitor_id, "monitor-A");
+      assert.equal(JSON.parse(options.body).monitor_id, monitor.monitor_id);
       monitor = { ...monitor, active: false, status: "stopped", revision: monitor.revision + 1 };
       return response(monitor);
     }
-    if (extended && path === "/api/monitor/monitor-A/events") {
+    if (extended && path === "/api/monitor/" + monitor?.monitor_id + "/events") {
       assert.equal(options.headers["X-WebUI-Session"], "test-session");
       return { ok: true, body: { getReader: () => ({ read: () => new Promise(resolve => {
         streamRead = resolve;
@@ -1192,6 +1194,84 @@ async function verify(tempDir) {
   select(3, 0);
   assert.equal(el("dyn-active").textContent, "fixed");
   assert.equal(el("dyn-input").textContent, "ON");
+  assert.equal(submitted.length, beforeSnapshots);
+
+  // Exercise the same SSE/Refresh handlers with deliberately reordered context
+  // replies. A stopped monitor can be restarted with a different monitor ID.
+  const startIdentityMonitor = async () => {
+    streamRead = null;
+    await el("monitor-start").events.click();
+    await until(() => !!streamRead);
+  };
+  const loseIdentity = async time => {
+    context = { ...context, detected_model_id: null };
+    monitor = { ...monitor, revision: monitor.revision + 1, active: false,
+      status: "stopped", stale: true, error: "query_failed", last_trust_loss: time };
+    const send = streamRead; streamRead = null;
+    send({ done: false, value: new TextEncoder().encode("data: " + JSON.stringify(monitor) + "\n\n") });
+    await until(() => el("monitor-status").textContent.includes("query_failed"));
+  };
+  const restoreIdentity = async () => {
+    // A separate explicit Identify on the server has succeeded.
+    context = { ...context, detected_model_id: model };
+    await el("refresh").events.click();
+    assert.equal(el("detected").textContent, model);
+  };
+
+  // A: a full Refresh snapshot precedes loss, but its response is delayed.
+  await startIdentityMonitor();
+  const readsBeforeA = contextReads;
+  releaseContext = null; deferContext = true;
+  const delayedRefresh = el("refresh").events.click();
+  await until(() => !!releaseContext);
+  const releaseRefresh = releaseContext; deferContext = false;
+  await loseIdentity("2026-01-06T00:00:04Z");
+  releaseRefresh();
+  await delayedRefresh;
+  assert.equal(el("detected").textContent, "—");
+  assert.equal(el("basic-input-value").textContent, "UNKNOWN");
+  assert.equal(contextReads, readsBeforeA + 2);
+
+  // B: an older loss GET must not overwrite a newer explicit Refresh.
+  await restoreIdentity();
+  await startIdentityMonitor();
+  releaseContext = null; deferContext = true;
+  await loseIdentity("2026-01-06T00:00:05Z");
+  await until(() => !!releaseContext);
+  const releaseLoss = releaseContext; deferContext = false;
+  await restoreIdentity();
+  releaseLoss(); await tick();
+  assert.equal(el("detected").textContent, model);
+
+  // C: loss while recovering a rejected Context POST must not be dropped.
+  await startIdentityMonitor();
+  const originalResource = context.resource, originalGeneration = context.context_generation;
+  const readsBeforeC = contextReads;
+  failContextPost = true; releaseContext = null; deferContext = true;
+  el("resource").value = "ASRL999::INSTR";
+  const rejectedChange = el("resource").events.change();
+  await until(() => !!releaseContext);
+  const releaseRecovery = releaseContext; deferContext = false;
+  await loseIdentity("2026-01-06T00:00:06Z");
+  releaseRecovery(); await rejectedChange; failContextPost = false;
+  assert.equal(context.context_generation, originalGeneration);
+  assert.equal(el("resource").value, originalResource);
+  assert.equal(el("detected").textContent, "—");
+  assert.equal(contextReads, readsBeforeC + 2);
+
+  // A successful context change must discard old-generation identity GETs.
+  await restoreIdentity();
+  await startIdentityMonitor();
+  releaseContext = null; deferContext = true;
+  await loseIdentity("2026-01-06T00:00:07Z");
+  await until(() => !!releaseContext);
+  const releaseOldGeneration = releaseContext; deferContext = false;
+  el("mode").value = "dry-run";
+  await el("mode").events.change();
+  releaseOldGeneration(); await tick();
+  assert.equal(el("mode").value, "dry-run");
+  assert.equal(context.context_generation, originalGeneration + 1);
+  assert.equal(el("detected").textContent, "—");
   assert.equal(submitted.length, beforeSnapshots);
 }
 

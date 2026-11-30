@@ -16,7 +16,7 @@ const phase3 = createPhase3Controls({ state, el, t, submit, available, notify })
 const dynamic = createDynamicControls({ state, el, t, submit, available, notify, goTrigger: () => {
   state.category = "trigger"; state.workspace = "trigger-setup"; renderCatalog();
 }});
-let identityRequest = 0;
+let identityRequest = 0, readingContext = false, deferredIdentityGeneration = null;
 const live = createLiveData({ state, el, t, notify,
   onSample: sample => { basic.recordMonitor(sample); dynamic.syncEvidence(); },
   onTrustLoss: time => {
@@ -218,11 +218,35 @@ function updateJob(job) {
   }
   renderHistory(); renderWorkspace();
 }
+// Full context reads and mutations supersede older identity-only GETs.
+// A loss observed during a full read may postdate its server snapshot. Re-read
+// the same generation before publishing it, rather than losing that notification.
+async function replaceContext(read) {
+  ++identityRequest;
+  readingContext = true;
+  try {
+    let context = await read();
+    while (context?.mode === "live" && deferredIdentityGeneration === context.context_generation) {
+      deferredIdentityGeneration = null;
+      try { context = await request("/api/context"); }
+      catch (_) { context = { ...context, detected_model_id: null }; }
+    }
+    state.context = context;
+  } finally {
+    deferredIdentityGeneration = null;
+    readingContext = false;
+  }
+}
 async function syncLiveIdentity() {
-  if (state.context?.mode !== "live" || state.updatingContext) return false;
-  const generation = state.context.context_generation, version = ++identityRequest;
+  if (state.context?.mode !== "live") return false;
+  const generation = state.context.context_generation;
+  if (readingContext) {
+    deferredIdentityGeneration = generation;
+    return false;
+  }
+  const version = ++identityRequest;
   const current = () => identityRequest === version && state.context?.context_generation === generation &&
-    !state.updatingContext;
+    !readingContext;
   try {
     const context = await request("/api/context");
     if (current() && context.context_generation === generation) {
@@ -332,9 +356,18 @@ async function changeContext() {
     payload.expected_model_id = state.context.expected_model_id;
   } else payload.planning_model_id = state.context.planning_model_id;
   state.updatingContext = true; syncControls();
-  try { state.context = await request("/api/context", "POST", payload); notify(null); }
-  catch (err) { notify("requestError", err.message); try { state.context = await request("/api/context"); } catch (_) { state.context = null; } }
-  finally { state.updatingContext = false; renderContext(); renderWorkspace(); syncControls(); }
+  try {
+    await replaceContext(async () => {
+      try {
+        const context = await request("/api/context", "POST", payload);
+        notify(null);
+        return context;
+      } catch (err) {
+        notify("requestError", err.message);
+        try { return await request("/api/context"); } catch (_) { return null; }
+      }
+    });
+  } finally { state.updatingContext = false; renderContext(); renderWorkspace(); syncControls(); }
   await live.refresh();
 }
 function renderSupported() {
@@ -365,7 +398,7 @@ el("refresh").addEventListener("click", async () => {
   state.refreshing = true; syncControls(); notify(null);
   if (state.detailId) invalidateDetail();
   try {
-    try { state.context = await request("/api/context"); }
+    try { await replaceContext(() => request("/api/context")); }
     catch (err) {
       state.context = null;
       renderContext(); renderWorkspace();
