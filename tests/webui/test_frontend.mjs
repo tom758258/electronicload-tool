@@ -146,7 +146,7 @@ async function verify(tempDir) {
         "von-status": { threshold_v: "2.125", latch: "off" },
         "set-von": { threshold_v: String(body.parameters.voltage), latch: body.parameters.latch, input_state: "OFF" },
         "short-status": { short_state: "OFF" }, "short-on": { short_state: "ON" }, "short-off": { short_state: "OFF" },
-        "cr-led-status": { function: "RES", fixed_cr: false, resistance_ohm: 2, range: "low", vdrop_v: "0", led_enabled: false },
+        "cr-led-status": { function: "CURR", function_mode: "FIX", fixed_cr: false, resistance_ohm: 2, range: "low", vdrop_v: "0", led_enabled: false },
         "set-cr-led": { function: "RES", fixed_cr: true, function_mode: "FIX", resistance_ohm: body.parameters.resistance, range: body.parameters.range, vdrop_v: String(body.parameters.vdrop), led_enabled: true, input_state: "OFF" },
         "current-slow-rise-status": { enabled: false }, "current-slow-rise-enable": { enabled: true }, "current-slow-rise-disable": { enabled: false },
         "input-timer-status": { seconds: 5, enabled: false },
@@ -892,6 +892,15 @@ async function verify(tempDir) {
   assert.equal(el("basic-input-value").textContent, "OFF");
   select(1, 0);
   assert.ok(el("fixed-current-fields").children.some(node => node.textContent === "CR"));
+  el("workspace-setpoint").value = "0.7";
+  el("workspace-setpoint").events.input();
+  select(1, 3);
+  await el("read").events.click();
+  assert.equal(submitted.at(-1).command, "cr-led-status");
+  assert.equal(el("fixed-current-fields").children.length, 0);
+  assert.ok(el("fixed-applied-fields").children.some(node => node.textContent === "CR"));
+  assert.equal(el("workspace-setpoint").value, "0.7");
+  assert.equal(el("basic-input-value").textContent, "OFF");
   select(1, 4);
   await el("phase-slow-enable").events.click();
   assert.equal(submitted.at(-1).command, "current-slow-rise-enable");
@@ -935,6 +944,42 @@ async function verify(tempDir) {
   assert.equal(el("phase-count").value, "");
   assert.equal(el("phase-use-readback").disabled, true);
   assert.equal(submitted.length, countBeforeContext);
+
+  // The same evidence must remain invalid after newest-first recovery, even
+  // when there is no Fixed state yet. CR settings do not confirm a setpoint
+  // for any other selected mode.
+  const crEvidence = { function: "RES", function_mode: "FIX", fixed_cr: true,
+    resistance_ohm: "1", range: "low", vdrop_v: "0.25", led_enabled: true, input_state: "OFF" };
+  const ccEvidence = { function: "CURR", function_mode: "FIX", current_a: 0.1, range: "low", input_state: "OFF" };
+  const crRead = { resistance_ohm: "2", range: "low", vdrop_v: "0", led_enabled: false, fixed_cr: false };
+  for (const [command, previous, selection] of [
+    ["set-cr-led", crEvidence, { function_mode: "FIX", function: "CURR" }],
+    ["set-cc", ccEvidence, { function_mode: "LIST", function: "CURR" }],
+    ["set-cc", ccEvidence, { function_mode: "FIX", function: "VOLT" }],
+    ["set-cc", ccEvidence, { function_mode: "FIX", function: "CURR" }],
+  ]) {
+    context = { ...context, mode: "simulate", context_generation: context.context_generation + 1 };
+    const old = { ...oldFixed, context: { ...context }, command, result: previous };
+    const read = { ...old, job_id: "cr-mode-read", command: "cr-led-status",
+      finished_at: newerTime, result: { ...crRead, ...selection } };
+    boundedHistory = [read, old];
+    const beforeRecovery = submitted.length;
+    await el("refresh").events.click();
+    assert.equal(el("fixed-current-fields").children.length, 0);
+    assert.ok(el("fixed-applied-fields").children.some(node =>
+      node.textContent === (command === "set-cr-led" ? "CR" : "CC")));
+    assert.equal(submitted.length, beforeRecovery);
+  }
+  // A newer full Fixed read restores Current State; the older CR status
+  // must not invalidate it, even when recovered after the new read.
+  const confirmedFixed = { ...boundedHistory[1], job_id: "confirmed-fixed", command: "fixed-status",
+    finished_at: "2026-01-05T00:00:01Z", result: ccEvidence };
+  context = { ...context, context_generation: context.context_generation + 1 };
+  boundedHistory = [confirmedFixed, ...boundedHistory].map(entry => ({ ...entry, context: { ...context } }));
+  await el("refresh").events.click();
+  assert.ok(el("fixed-current-fields").children.some(node => node.textContent === "CC"));
+  assert.ok(el("fixed-current-fields").children.some(node => node.textContent === "0.1 A"));
+  assert.equal(el("use-readback").disabled, false);
 }
 
 mkdirSync(".tmp_tests", { recursive: true });

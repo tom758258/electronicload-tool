@@ -76,9 +76,9 @@ export function createBasicControls({ state, el, t, submit, available, notify })
           if (job.command === "fixed-status") update("readback", fixed, time);
           else if (fixedApply && job.status === "completed") update("applied", fixed, time);
         } else if (job.command === "cr-led-status" && result.fixed_cr === false) {
-          // A CR settings read is not evidence that CR is the active mode.
-          const data = confirmed();
-          if (data?.fixed?.value?.function === "CR") update("fixed", null, time);
+          // This reply has no confirmed setpoint for the selected mode.
+          // Retain the invalidation timestamp even during newest-first recovery.
+          update("fixed", null, time);
         }
       }
     }
