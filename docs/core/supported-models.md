@@ -13,9 +13,7 @@ documented in the [Core README](README.md).
 
 ## Product LIVE Support
 
-The IT8812C Full LIVE reports dated 2026-11-30 record 363 PASS, 0 FAIL,
-11 SKIP and 0 NOT RUN per interface (USB and ASRL). All 21 modes are eligible
-for the shared Core Product LIVE policy. CLI and Worker use that same policy;
+CLI and Worker share the Core Product LIVE policy for the supported feature families.
 WebUI exposes only the commands implemented in its current workspaces.
 
 | Model ID | Connection | Execution scope |
@@ -91,8 +89,9 @@ combinations and Contributor-only trial/observation commands remain refused.
 Powered MANUAL Trigger, native CV/CR/CW LIST and native OCP/OPP/Battery tests
 are not opened. CR-LED and Short setup evidence applies with Input OFF.
 Finite CC LIST uses the validated Trigger combinations. Sequence slew
-combinations and unbounded powered Workflow settings are not opened by
-the Full results. The 11 skipped cases are not counted as physical evidence.
+combinations and unbounded powered Workflow settings are unsupported.
+Ordinary CR-to-CC handoff is refused, including in Sequence and powered Workflow.
+CR-LED exit in standalone Fixed setup requires confirmed LED OFF.
 WebUI exposes its existing System Information, Input Control, Fixed Mode,
 Measurement and Live Data features; other workspaces and Desktop remain
 unimplemented. There is no separate physical validation requirement by entry point.

@@ -18,9 +18,8 @@
 
 ## Product LIVE 支援
 
-2026-11-30 USB 與 ASRL Full LIVE 報告各為 363 PASS／0 FAIL／11 SKIP／0 NOT RUN。
-核准的 21 Mode 由 Core 共用正式 LIVE 政策管理；CLI、Worker 共用該政策，
-WebUI 僅提供現有已實作工作區的功能，無額外入口實機驗證門檻。
+CLI、Worker 共用 Core 正式 LIVE 政策；WebUI 僅提供現有已實作工作區的功能，
+無額外入口實機驗證門檻。
 
 | Model ID | 連線 | 執行範圍 |
 | --- | --- | --- |
@@ -91,8 +90,9 @@ Hardware Power 讀回最大值 260 W，及獨立範圍的儀器 MAX Defaults／�
 未知型號、不符身分、其他傳輸或 Backend、未驗證功能組合及驗證專用試驗仍拒絕。
 不開放 powered MANUAL Trigger、原生 CV/CR/CW LIST、原生 OCP/OPP/Battery。
 CR-LED 與 Short 設定限 Input OFF，LIST 限有限且已驗證 Trigger 組合；
-Sequence Slew 混合與未驗證 powered Workflow 範圍不因 Full 自動擴張。
-每介面 11 SKIP 不視為實機證據。WebUI 尚未實作的工作區及 Desktop 維持原狀。
+Sequence Slew 混合與無界限 powered Workflow 設定不支援。
+一般 CR→CC 交接仍拒絕，包含 Sequence 與 powered Workflow。
+獨立 Fixed 設定離開 CR-LED 需確認 LED OFF。WebUI 尚未實作的工作區及 Desktop 維持原狀。
 
 <a id="current-implementation"></a>
 <a id="multi-model-architecture"></a>

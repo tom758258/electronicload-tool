@@ -44,7 +44,9 @@ responses are separate surfaces. The CLI emits its final result after cleanup;
 human-readable diagnostics do not belong on machine-mode stdout.
 Authorized ASRL contributor results carry `transport: "asrl"` and
 `validation_only: true` inside the result when using the contributor
-ASRL connection. Neither is permission for Worker LIVE.
+ASRL connection. Ordinary ASRL Product results carry `transport: "asrl"`
+without a Contributor marker. CLI and Worker share the Core policy; the marker
+is not an authorization override.
 
 ## CLI command inventory
 

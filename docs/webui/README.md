@@ -1,11 +1,10 @@
 # Electronic Load Tool WebUI
 
 The WebUI is a local browser interface for Electronic Load Tool. It uses the
-same Core as the CLI and does not launch CLI subprocesses. The available
-operations are Identify, Fixed Mode, Input Control and Measurement in Simulate
-and Dry-run, plus Live Data monitoring in Simulate only. Live instrument
-discovery, hardware writes and other workspaces are unavailable. Simulator
-values are not physical measurements.
+same Core as the CLI and does not launch CLI subprocesses. Identify, Fixed Mode,
+Input Control and Measurement support Live, Simulate and Dry-run; Live Data
+monitoring supports Live and Simulate. Discovery is explicit passive enumeration.
+Other workspaces are not implemented. Simulator values are not physical measurements.
 
 ## Documentation Set
 
@@ -41,7 +40,8 @@ The WebUI binds only to numeric IPv4 loopback. Remote hosting is unsupported.
 
 ## Use the workbench
 
-Select Simulate or Dry-run and the registered planning model. Read System
+Select Live with an explicit USB INSTR or ASRL INSTR resource, or Simulate or
+Dry-run with the registered planning model. Read System
 Information, Fixed Mode, Input Control or Measurement. Basic Controls and the
 Fixed Mode workspace share the function, setpoint and range draft. CC, CV, CR
 and CW are supported; CW has no range field. Only the Fixed Mode workspace
@@ -51,12 +51,16 @@ Input ON. Input ON and OFF are independent explicit actions.
 
 Dry-run returns a command plan, not a reading. Simulate uses a shared simulator
 for the lifetime of the server; its Input starts OFF. Live mode is the initial
-mode; it rejects execution, leaves Hardware Writes locked and does not access VISA.
+mode; no resource is selected and Hardware Writes remain locked until one is supplied.
+Each LIVE request checks exact identity and safety in Core. Scan Device lists
+resources without probing or selecting them. Input ON requires operator confirmation.
 
-Start Monitor explicitly in Simulate. The monitor waits one second after each
+Start Monitor explicitly in Live or Simulate. The monitor waits one second after each
 completed read pair, yields to foreground jobs, and retains at most 5000 samples.
 The trend chart, statistics and sample table use Core voltage, current and power.
-Failures preserve the last successful values with stale status. Stop Monitor
+Failures preserve the last successful values with stale status. A LIVE communication
+failure stops monitoring and fails a foreground job waiting on that read pair;
+no automatic retry or Input OFF is implied. Inspect the instrument before a new request. Stop Monitor
 stops sampling, not Input. Refresh reconnects to an existing monitor without
 starting another. Changing device context discards the old monitor. Monitoring
 creates no CSV files or foreground job history entries.

@@ -3,9 +3,9 @@
 # Electronic Load Tool WebUI
 
 WebUI 是 Electronic Load Tool 的本機瀏覽器介面，與 CLI 共用 Core，
-不透過 CLI 子程序執行。可使用 Simulate 與 Dry-run 的 Identify、Fixed Mode、
-Input Control 及 Measurement，以及僅限 Simulate 的即時監控。
-實機掃描、硬體寫入及其他工作區尚未開放。模擬資料不是實機量測結果。
+不透過 CLI 子程序執行。Identify、Fixed Mode、Input Control 及 Measurement 支援 Live、
+Simulate 與 Dry-run；即時監控支援 Live 與 Simulate。Resource 探索須明確啟動且僅被動列舉。
+其他工作區尚未實作。模擬資料不是實機量測結果。
 
 <a id="documentation-set"></a>
 
@@ -46,7 +46,7 @@ Launcher 需要具有圖形介面的 Python/Tk 環境。它會自動啟動 Serve
 
 ## 使用命令工作區
 
-選擇 Simulate 或 Dry-run 及已註冊的規劃型號。可讀取 System Information、
+選擇 Live 並指定明確 USB INSTR 或 ASRL INSTR Resource，或選擇 Simulate／Dry-run 及已註冊的規劃型號。可讀取 System Information、
 Fixed Mode、Input Control 或 Measurement。Basic Controls 與 Fixed Mode 工作區
 共用功能、設定值及檔位草稿，支援 CC、CV、CR、CW，其中 CW 無檔位欄位。
 僅 Fixed Mode 工作區可套用選填的成對 CC Slew 設定。Read 不覆寫草稿；
@@ -54,12 +54,15 @@ Use Readback 可明確複製最近讀回值。Apply 不會開啟 Input，Input O
 為獨立的明確操作。
 
 Dry-run 回傳命令計畫而非讀值；Simulate 於同一 Server 生命週期內使用共用模擬器，
-模擬 Input 初始為 OFF。初始模式為 Live，但拒絕執行，Hardware Writes 維持鎖定，
-且不存取 VISA。
+模擬 Input 初始為 OFF。初始模式為 Live，尚未選擇 Resource，Hardware Writes 維持鎖定。
+每次 LIVE 請求由 Core 核對精確身分及安全條件。Scan Device 僅列舉，不探測或選取裝置。
+Input ON 需要操作員確認。
 
-在 Simulate 明確按下 Start Monitor 才開始監控。每組讀取完成後等待一秒，
+在 Live 或 Simulate 明確按下 Start Monitor 才開始監控。每組讀取完成後等待一秒，
 前景工作優先，最多保留 5000 筆取樣。趨勢圖、統計及樣本表使用 Core 回傳的
-電壓、電流及功率。讀取失敗保留最近成功數值並標示過期狀態。Stop Monitor 只停止取樣，
+電壓、電流及功率。讀取失敗保留最近成功數值並標示過期狀態。
+LIVE 通訊失信會停止監控，等待該組讀取的前景工作失敗，不自動重試或關閉 Input。
+重新提交前請檢查儀器。Stop Monitor 只停止取樣，
 不關閉 Input。Refresh 重新連接既有監控，不另行啟動；切換裝置情境時清除舊監控。
 監控不建立 CSV 或前景工作歷程。
 

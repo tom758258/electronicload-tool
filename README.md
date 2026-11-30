@@ -16,19 +16,19 @@ Simulation and dry-run never grant hardware authorization.
 ## Features
 
 - VISA resource discovery, identity, Input state and V/I/P measurement.
-- Standalone USB system diagnostics: SCPI version, display mode and Error Queue.
+- USB/ASRL system diagnostics: SCPI version, display mode and Error Queue.
 - [RS-232 contributor validation](docs/cli/README.md#asrl-contributor-validation) for the shared IT8812C validation matrix over an explicit ASRL INSTR resource.
 - Fixed CC and deliberate Input ON/OFF with the existing hardware safety gates.
-- Offline Fixed CV/CR/CW and software Auto Range for Fixed CC/CV/CR.
-- Offline Fixed CC paired optional Slew, standalone VON setup/status, and Fixed-mode Short ON/OFF/status.
-- Offline Fixed Input Timer setup/enable/disable/status, with Short and dynamic-mode exclusions.
-- Offline Transient CC/CV/CR/CW (Continuous, Pulse, Toggle) and native LIST CC.
-- Offline protection status, settings and clear, with separately approved contributor validation.
+- Fixed CV/CR/CW and software Auto Range for Fixed CC/CV/CR.
+- Fixed CC paired optional Slew, standalone VON setup/status, and Input-OFF-only LIVE Short ON/OFF/status.
+- Fixed Input Timer setup/enable/disable/status, with Short and dynamic-mode exclusions.
+- Transient CC/CV/CR/CW (Continuous, Pulse, Toggle) and native LIST CC.
+- Protection status, settings and clear, with separately approved contributor validation.
 - [Configuration readback](docs/cli/README.md#configuration-readback) for the active mode and dedicated status commands.
 - Hardware-free simulation and dry-run; Common v3 Worker with JSON/JSONL for automation.
 - Fail-closed model, command, transport and backend permissions; no implicit Input ON.
-- Offline Software Sequence with JSON preview, simulator and one Worker job per run. See the [CLI guide](docs/cli/README.md#software-sequence).
-- [Offline workflows](docs/cli/README.md#basic-workflows) for periodic or conditional measurement, timed CC load and CC discharge through the CLI or Worker.
+- Software Sequence with JSON preview, simulator and one Worker job per run. See the [CLI guide](docs/cli/README.md#software-sequence).
+- [Workflows](docs/cli/README.md#basic-workflows) for periodic or conditional measurement, timed CC load and CC discharge through the CLI or Worker.
 
 ## Project Structure
 
