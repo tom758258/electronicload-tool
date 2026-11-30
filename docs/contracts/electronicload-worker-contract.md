@@ -731,9 +731,11 @@ LIVE `set-cw` retains HTTP 202 async admission, then fails with
 before any control write or power query, even with the CLI contributor override.
 CW support does not change Worker Stop, cleanup or existing Product LIVE scope.
 
-LIVE Input ON has two gates: the Worker starts with `--allow-input-on`, and the
-single `input-on` request carries `confirm_input_on: true`. Neither gate
-replaces Core's physical checks. Before LIVE ON, Core requires physical input OFF,
+LIVE requests that can enable Input require two gates: the Worker starts with
+`--allow-input-on`, and the request carries `confirm_input_on: true`. This
+applies to `input-on`, a Sequence containing Input ON, `cc-timed-load` and
+`cc-discharge`. The admission gates do not grant LIVE support to commands
+that remain offline-only. Neither gate replaces Core's physical checks. Before LIVE ON, Core requires physical input OFF,
 CC+FIX, valid current/range within the model range, Transient OFF and Short
 OFF. It does not compare against any previous `set-cc` command. An existing ON
 is rejected. Readback failure following an ON attempt returns UNKNOWN, not

@@ -693,8 +693,22 @@ def test_live_worker_model_range_admission_and_authorization(monkeypatch):
         code, rejected = http(command_url, live_request('input-on', {}))
         assert code == 409 and rejected['error']['code'] == 'confirmation_required'
         runtime.allow_input_on = False
-        assert http(command_url, live_request('input-on',
-                    {'confirm_input_on': True}))[0] == 409
+        powered_jobs = (
+            ('input-on', {'confirm_input_on': True}),
+            ('sequence', sequence_request(
+                SEQUENCE_SET, SEQUENCE_ON, SEQUENCE_OFF, confirm_input_on=True,
+            )['arguments']),
+            ('cc-timed-load', {'current': 0.1, 'duration_s': 5, 'confirm_input_on': True}),
+            ('cc-discharge', {'current': 0.1, 'cutoff_voltage': 4.5, 'timeout_s': 6,
+                              'confirm_input_on': True}),
+        )
+        previous_job = runtime.snapshot()['last_job']
+        for powered_command, powered_arguments in powered_jobs:
+            code, rejected = http(command_url, live_request(powered_command, powered_arguments))
+            assert code == 409 and rejected['error']['code'] == 'input_on_not_allowed'
+            assert rejected['worker_job_id'] is None
+            assert runtime.snapshot()['last_job'] == previous_job
+        assert len(calls) == 1
         runtime.allow_input_on = True
         code, accepted = http(command_url, live_request('input-on',
                                {'confirm_input_on': True}))
