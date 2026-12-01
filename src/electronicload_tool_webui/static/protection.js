@@ -1,5 +1,5 @@
 import { decimalToken } from "./api.js";
-import { compareTimestamps, liveTrustLost } from "./state.js";
+import { compareTimestamps, liveTrustLost, pendingLoadMutation, currentInputValue } from "./state.js";
 
 const fields = ["software_current_enabled", "software_current_limit", "software_current_delay",
   "software_power_limit", "software_power_delay", "hardware_power_limit"];
@@ -83,7 +83,7 @@ export function createProtectionControls({ state, el, t, submit, available, capa
   }
   function syncInput() {
     acceptSafety(state.context?.protection_safety, state.context?.context_generation);
-    el("protection-input").textContent = (state.context && state.controls.generation === generation ? state.controls.input?.value : null) ?? "UNKNOWN";
+    el("protection-input").textContent = state.context && state.controls.generation === generation ? currentInputValue(state) : "UNKNOWN";
     // Context/Job/Monitor snapshots share a server revision. Late snapshots
     // or historical Job evidence cannot resurrect or erase this warning.
     // When a newer generation is known but its full Context is unavailable,
@@ -117,7 +117,7 @@ export function createProtectionControls({ state, el, t, submit, available, capa
     }
     el("protection-current").replaceChildren(...table);
     syncInput();
-    el("protection-condition").textContent = state.context && condition?.value ? JSON.stringify(condition.value) + " · " + condition.time : t("dynUnknown");
+    el("protection-condition").textContent = state.context && !pendingLoadMutation(state) && condition?.value ? JSON.stringify(condition.value) + " · " + condition.time : t("dynUnknown");
     el("protection-event-value").textContent = state.context && events?.value ? JSON.stringify(events.value) + " · " + events.time : t("dynUnknown");
   }
   for (const field of fields) {

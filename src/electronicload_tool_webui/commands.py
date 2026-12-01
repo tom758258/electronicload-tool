@@ -412,6 +412,19 @@ def _system_information(common, system_query_simulator):
     return {"hardware_access": False, "plans": plans} if common["mode"] == "dry-run" else result
 
 
+def _verify_csv_target(filename, *, workflow):
+    """Recheck the admitted path without treating filesystem failure as instrument I/O."""
+    path = Path(filename)
+    code = "workflow_csv_path_changed" if workflow else "trace_csv_path_changed"
+    details = {"workflow_execution_started": False} if workflow else {}
+    try:
+        changed = path.resolve() != path
+    except (OSError, RuntimeError) as exc:
+        raise LoadError(code, "Could not verify CSV output path before execution.", 3, **details) from exc
+    if changed:
+        raise LoadError(code, "CSV output path changed before execution.", **details)
+
+
 def execute(command: str, context: dict, simulator, parameters=None, *,
             system_query_simulator=None, trace_args=None, cancel=None, long_args=None,
             execution_evidence=None) -> dict:
@@ -440,16 +453,11 @@ def execute(command: str, context: dict, simulator, parameters=None, *,
         if command == sequence.COMMAND:
             return sequence.execute(**common, **args, stop=cancel, execution_evidence=execution_evidence)
         if args["arguments"].get("csv"):
-            path = Path(args["arguments"]["csv"])
-            if path.resolve() != path:
-                raise LoadError("workflow_csv_path_changed", "CSV output path changed before execution.",
-                                workflow_execution_started=False)
+            _verify_csv_target(args["arguments"]["csv"], workflow=True)
         return workflows.execute(command, **common, **args, stop=cancel, execution_evidence=execution_evidence)
     if command in trace.TRACE_COMMANDS:
         if command == "trace-start" and args["arguments"].get("csv"):
-            path = Path(args["arguments"]["csv"])
-            if path.resolve() != path:
-                raise LoadError("trace_csv_path_changed", "CSV output path changed before execution.")
+            _verify_csv_target(args["arguments"]["csv"], workflow=False)
         return trace.execute(command, **common, **args, cancel=cancel)
     if command in protection.COMMANDS:
         return protection.execute(command, **common, **args)

@@ -256,6 +256,9 @@ No CSV is created in Dry-run.
 Sequence and Workflow jobs use the same SSE and foreground slot. The Core
 `stopping` error with an actual Stop request and no unconfirmed cleanup or CSV
 failure is cancelled; normal completion or other failure can win the race.
+Once all Sequence loops and their final OFF check complete, or a read-only
+sampling workflow records its final required sample, a late Stop cannot
+replace that completion; subsequent cleanup or CSV errors still fail the Job.
 No Job is resubmitted or hardware I/O performed by the Cancel handler.
 The Core result or error details retain progress, last measurement, cutoff,
 Input state and cleanup where applicable. No per-sample or per-step events
@@ -268,7 +271,11 @@ Stop with explicit `started: false` before the first instrument or simulator
 command preserves prior Input, load settings and identity evidence. A cleanup failure
 is not a clean Stop. An earlier LIVE Input observation before a later step or
 Wait is historical; it does not confirm current OFF at Job completion. Actual
-terminal observations retain their original confirmation time.
+terminal observations retain their original confirmation time. While a
+Sequence or powered Workflow is queued/running (including Stop requested),
+the browser masks potentially outdated current load evidence without
+discarding the last actual observation. It restores or updates evidence
+according to the terminal result, not the Stop acknowledgement.
 A Workflow CSV preparation failure with explicit
 `workflow_execution_started: false` occurred before execution; initial UNKNOWN
 is not a new Input observation, and this failure alone does not invalidate

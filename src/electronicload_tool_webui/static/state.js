@@ -46,6 +46,18 @@ export function dynamicModeEvidence(job) {
 }
 
 export const longCommands = new Set(["sequence", "measure-log", "measure-until", "cc-timed-load", "cc-discharge"]);
+// Active load jobs can change the previously observed state. Mask current
+// evidence only while active; never discard the last actual observation here.
+export function pendingLoadMutation(state) {
+  return !!state.context && state.context.mode !== "dry-run" && (state.history || []).some(job =>
+    job.context.context_generation === state.context.context_generation &&
+    job.context.mode === state.context.mode &&
+    ["queued", "running"].includes(job.status) &&
+    ["sequence", "cc-timed-load", "cc-discharge"].includes(job.command));
+}
+export function currentInputValue(state) {
+  return pendingLoadMutation(state) ? "UNKNOWN" : state.controls.input?.value ?? "UNKNOWN";
+}
 export function createDraft() {
   return { function: "CC", setpoint: "", range: "auto", rise: "", fall: "" };
 }

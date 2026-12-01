@@ -1,4 +1,4 @@
-import { compareTimestamps, createControlState, uncertainFixedMutation, uncertainDynamicMutation, dynamicModeMutations, dynamicModeEvidence, liveTrustLost, longCommands } from "./state.js";
+import { compareTimestamps, createControlState, uncertainFixedMutation, uncertainDynamicMutation, dynamicModeMutations, dynamicModeEvidence, liveTrustLost, longCommands, pendingLoadMutation, currentInputValue } from "./state.js";
 import { decimalToken } from "./api.js";
 
 const modes = { CC: ["current", "current_a", "A"], CV: ["voltage", "voltage_v", "V"],
@@ -205,24 +205,26 @@ export function createBasicControls({ state, el, t, submit, available, notify })
     }
   }
   function renderValues() {
-    const data = confirmed();
+    const data = confirmed(), pending = pendingLoadMutation(state);
     for (const prefix of ["basic", "workspace", "live"]) {
-      write(prefix + "-input-value", data?.input?.value ?? "UNKNOWN");
+      write(prefix + "-input-value", data ? currentInputValue(state) : "UNKNOWN");
       write(prefix + "-input-time", showTime(data?.input?.confirmedTime));
     }
     for (const [key, [name, unit]] of Object.entries(metrics)) {
       for (const prefix of ["live", "measure"]) write(prefix + "-" + name,
         (data?.measured?.value?.[key] ?? "—") + " " + unit);
     }
-    write("live-last-update", showTime(data?.measured?.time));
-    write("measure-time", showTime(data?.measured?.time));
-    renderFixed("fixed-current-fields", data?.fixed, data?.input?.value);
-    write("fixed-current-time", showTime(data?.fixed?.time));
+    const measurementTime = showTime(data?.measured?.time) + (pending && data?.measured?.value ? " · " + t("stale") : "");
+    write("live-last-update", measurementTime);
+    write("measure-time", measurementTime);
+    renderFixed("fixed-current-fields", pending ? null : data?.fixed, data ? currentInputValue(state) : "UNKNOWN");
+    write("fixed-current-time", showTime(data?.fixed?.time) + (pending ? " · " + t("stale") : ""));
     write("fixed-applied-time", showTime(data?.applied?.time));
     write("fixed-readback-time", showTime(data?.readback?.time));
     renderFixed("fixed-applied-fields", data?.applied);
   }
   function sync(workspace) {
+    renderValues();
     const fixed = workspace?.id === "fixed-mode";
     el("fixed-editor").hidden = !fixed;
     el("workspace-apply").hidden = !fixed;

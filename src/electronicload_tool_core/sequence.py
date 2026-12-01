@@ -207,7 +207,8 @@ class _Execution:
                                 loop_index=loop)
             self.result["cleanup"]["off_confirmed"] = True
             self.result["completed_loops"] += 1
-        _check_stop(self.stop)
+        # All loops and the final OFF observation are complete. A late Stop
+        # cannot undo that result; session close still has to succeed.
 
     def _cleanup(self, session, error):
         cleanup = self.result["cleanup"]

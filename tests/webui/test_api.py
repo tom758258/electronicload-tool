@@ -1108,7 +1108,7 @@ def sequence_document(*steps):
         {"action": action, "arguments": arguments} for action, arguments in steps]}
 
 
-def test_sequence_workflows_use_shared_simulator_and_csv(client, tmp_path):
+def test_sequence_workflows_use_shared_simulator_and_csv(client, tmp_path, monkeypatch):
     sim = select_mode(client, "simulate")
     document = sequence_document(("set-cc", {"current": 0.1, "range": "low"}),
                                  ("input-on", {}), ("measure", {}), ("input-off", {}))
@@ -1183,6 +1183,43 @@ def test_sequence_workflows_use_shared_simulator_and_csv(client, tmp_path):
                                and s["samples"][-1]["sequence"] > sequence_number)
         assert resumed["monitor_id"] == monitor_id
         assert resumed["samples"][-1]["input_state"] == "OFF"
+        # Admission resolves the real path; only the adapter's second check
+        # fails. No instrument or simulator operation should be dispatched.
+        from electronicload_tool_webui import commands
+
+        class UnresolvablePath:
+            def __init__(self, filename):
+                self.filename = filename
+
+            def resolve(self):
+                raise OSError("Synthetic path failure")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(commands, "Path", UnresolvablePath)
+            for command, settings in [
+                ("cc-discharge", {"current": 0.1, "cutoff_voltage": 1, "timeout_s": 1,
+                                  "confirm_input_on": True}),
+                ("measure-log", {"interval_s": 1, "count": 1}),
+                ("trace-start", {}),
+            ]:
+                settings["csv_output"] = {**output, "filename": "blocked.csv"}
+                if command == "trace-start":
+                    settings["csv_output"].update(format="data", time_columns="elapsed")
+                rejected = terminal(client, command, sim, settings)
+                assert rejected["status"] == "failed", rejected
+                if command == "trace-start":
+                    assert rejected["error"]["code"] == "trace_csv_path_changed"
+                else:
+                    assert rejected["error"]["code"] == "workflow_csv_path_changed"
+                    assert rejected["error"]["details"]["workflow_execution_started"] is False
+                    assert not rejected["load_mutation_possible"]
+                assert not rejected["live_trust_lost"]
+                assert rejected["csv_artifact"]["status"] == "not_confirmed"
+                assert not (tmp_path / "runs" / "blocked.csv").exists()
+                assert client.get("/api/context").json()["load_safety"]["state"] is None
+        resumed_again = wait_monitor(client, lambda s: s["active"] and not s["stale"] and s["samples"]
+                                     and s["samples"][-1]["sequence"] > resumed["samples"][-1]["sequence"])
+        assert resumed_again["monitor_id"] == monitor_id
     finally:
         client.post("/api/monitor/stop", json={**generation, "monitor_id": monitor_id})
         wait_monitor(client, lambda s: not s["active"])
@@ -1229,7 +1266,7 @@ def test_sequence_workflow_strict_admission(client, tmp_path):
 
 
 @pytest.mark.parametrize("resource", ["USB0::0xFFFF::0x0001::SYNTHETIC::INSTR", "ASRL999::INSTR"])
-def test_sequence_workflows_live_readonly_and_exact_policy(client, monkeypatch, resource):
+def test_sequence_workflows_live_readonly_and_exact_policy(client, monkeypatch, tmp_path, resource):
     from contextlib import contextmanager
     from electronicload_tool_core import sequence, workflows, visa
     from test_workflows import RecordingLoad
@@ -1276,26 +1313,55 @@ def test_sequence_workflows_live_readonly_and_exact_policy(client, monkeypatch, 
         assert client.post("/api/jobs", json=body).status_code == 403
     assert load.io == before
 
+    from electronicload_tool_webui import commands
 
-@pytest.mark.parametrize("command", ["sequence", "cc-timed-load", "cc-discharge", "measure-log", "measure-until"])
-def test_sequence_workflow_cooperative_stop_through_real_simulator(client, monkeypatch, command):
+    def unresolvable_path(_):
+        class Unresolvable:
+            def resolve(self):
+                raise RuntimeError("Synthetic symlink loop")
+        return Unresolvable()
+
+    with monkeypatch.context() as patch:
+        patch.setattr(commands, "Path", unresolvable_path)
+        rejected = terminal(client, "measure-log", live, {"interval_s": 1, "count": 1,
+                            "csv_output": {"pc_output_dir": str(tmp_path), "filename": "blocked.csv"}})
+    assert rejected["status"] == "failed"
+    assert rejected["error"]["code"] == "workflow_csv_path_changed"
+    assert rejected["error"]["details"]["workflow_execution_started"] is False
+    assert not rejected["live_trust_lost"]
+    assert rejected["csv_artifact"]["status"] == "not_confirmed"
+    assert load.io == before and not (tmp_path / "blocked.csv").exists()
+
+
+@pytest.mark.parametrize(("command", "complete"), [
+    ("sequence", False), ("cc-timed-load", False), ("cc-discharge", False),
+    ("measure-log", False), ("measure-until", False),
+    ("sequence", True), ("measure-log", True), ("measure-until", True),
+])
+def test_sequence_workflow_cooperative_stop_through_real_simulator(client, monkeypatch, tmp_path, command, complete):
     from electronicload_tool_core.simulator import ControlSimulator
 
-    entered = Event()
+    entered, release = Event(), Event()
     write, query = ControlSimulator.write, ControlSimulator.query
     powered = command in {"sequence", "cc-timed-load", "cc-discharge"}
+    input_reads = 0
 
     def observe_write(self, text):
         result = write(self, text)
-        if powered and text == "INP ON" and self.input_on:
+        if powered and not complete and text == "INP ON" and self.input_on:
             entered.set()
         return result
 
     def observe_query(self, text):
+        nonlocal input_reads
         result = query(self, text)
+        if text == "INP:STAT?":
+            input_reads += 1
         if (command == "measure-log" and text == "FETC:POW?") or (
-                command == "measure-until" and text == "MEAS:VOLT?"):
+                command == "measure-until" and text == "MEAS:VOLT?") or (
+                command == "sequence" and complete and text == "INP:STAT?" and input_reads == 3):
             entered.set()
+            assert release.wait(3)
         return result
 
     monkeypatch.setattr(ControlSimulator, "write", observe_write)
@@ -1312,6 +1378,11 @@ def test_sequence_workflow_cooperative_stop_through_real_simulator(client, monke
         "measure-until": {"metric": "voltage", "operator": "lt", "threshold": 1,
                           "interval_s": 60, "timeout_s": 120},
     }
+    if complete and command == "sequence":
+        settings[command] = {"document": sequence_document(("input-state", {}))}
+    elif complete:
+        settings[command].update({"count": 1} if command == "measure-log" else {"threshold": 13})
+        settings[command]["csv_output"] = {"pc_output_dir": str(tmp_path), "filename": "final.csv"}
     body = payload(current, command)
     body["parameters"] = settings[command]
     accepted = client.post("/api/jobs", json=body)
@@ -1320,7 +1391,10 @@ def test_sequence_workflow_cooperative_stop_through_real_simulator(client, monke
     try:
         assert entered.wait(2), client.get(url).json()
     finally:
-        stopped = client.post(url + "/cancel", json={"context_generation": current["context_generation"]})
+        try:
+            stopped = client.post(url + "/cancel", json={"context_generation": current["context_generation"]})
+        finally:
+            release.set()
     assert stopped.status_code == 202, stopped.text
     deadline = monotonic() + 5
     while monotonic() < deadline:
@@ -1328,9 +1402,21 @@ def test_sequence_workflow_cooperative_stop_through_real_simulator(client, monke
         if job["status"] in {"completed", "failed", "cancelled"}:
             break
         sleep(0.01)
+    assert job["execution_evidence"]["started"] is True
+    if complete:
+        assert job["status"] == "completed", job
+        assert job["cancel_requested"]
+        if command == "sequence":
+            assert job["result"]["completed_loops"] == job["result"]["completed_steps"] == 1
+            assert job["result"]["input_state"] == "OFF"
+        else:
+            assert job["result"]["sample_count"] == 1 and job["result"]["csv_written"]
+            assert job["result"]["stop_reason"] == ("completed" if command == "measure-log" else "condition_met")
+            assert job["csv_artifact"]["status"] == "complete"
+            assert len((tmp_path / "final.csv").read_text(encoding="utf-8").splitlines()) == 2
+        return
     assert job["status"] == "cancelled", job
     assert job["error"]["code"] == "stopping"
-    assert job["execution_evidence"]["started"] is True
     if powered:
         assert job["error"]["details"]["cleanup"]["off_confirmed"]
         observation = job["execution_evidence"]["input_observation"]

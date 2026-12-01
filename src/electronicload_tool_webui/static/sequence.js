@@ -18,46 +18,57 @@ const newStep = (action = "measure") => ({ action,
   collapsed: false });
 const initialDraft = () => ({ loop_count: "1", steps: [newStep()] });
 
+function sequenceError(key) {
+  return Object.assign(new Error(key), { translationKey: key });
+}
+function sequenceInteger(value) {
+  try { return integerToken(value); } catch (_) { throw sequenceError("seqInvalidInteger"); }
+}
+function sequenceDecimal(value) {
+  try { return decimalToken(value); } catch (_) { throw sequenceError("seqInvalidDecimal"); }
+}
+
 export function sequenceRequest(draft) {
-  const loops = integerToken(draft.loop_count);
+  const loops = sequenceInteger(draft.loop_count);
   if (loops < 1 || loops > 255 || draft.steps.length < 1 || draft.steps.length > maxSteps ||
-      loops * draft.steps.length > 10000) throw Error("Invalid Sequence loop or step count.");
+      loops * draft.steps.length > 10000) throw sequenceError("seqInvalidCount");
   const steps = draft.steps.map(step => {
-    if (!Object.hasOwn(specs, step.action)) throw Error("Invalid Sequence action.");
+    if (!Object.hasOwn(specs, step.action)) throw sequenceError("seqInvalidAction");
     const args = {};
     for (const key of specs[step.action]) {
       if (key === "range") {
-        if (!ranges.includes(step.arguments[key])) throw Error("Invalid range.");
+        if (!ranges.includes(step.arguments[key])) throw sequenceError("seqInvalidRange");
         args.range = step.arguments.range;
-      } else args[key] = decimalToken(step.arguments[key]);
+      } else args[key] = sequenceDecimal(step.arguments[key]);
     }
     if (step.action === "set-cc" && (step.arguments.rise_slew || step.arguments.fall_slew)) {
-      args.rise_slew = decimalToken(step.arguments.rise_slew ?? "");
-      args.fall_slew = decimalToken(step.arguments.fall_slew ?? "");
+      args.rise_slew = sequenceDecimal(step.arguments.rise_slew ?? "");
+      args.fall_slew = sequenceDecimal(step.arguments.fall_slew ?? "");
     }
     return { action: step.action, arguments: args };
   });
   return { version: 1, loop_count: loops, steps };
 }
 export function parseSequenceJson(source) {
-  const doc = parseExactJson(source);
+  let doc;
+  try { doc = parseExactJson(source); } catch (_) { throw sequenceError("seqInvalidJson"); }
   if (!exactKeys(doc, ["version", "loop_count", "steps"]) || !(doc.version instanceof NumberToken) ||
       doc.version.raw !== "1" || !(doc.loop_count instanceof NumberToken) || !Array.isArray(doc.steps)) {
-    throw Error("Invalid Sequence document.");
+    throw sequenceError("seqInvalidDocument");
   }
-  const draft = { loop_count: String(integerToken(doc.loop_count.raw)), steps: doc.steps.map(step => {
+  const draft = { loop_count: String(sequenceInteger(doc.loop_count.raw)), steps: doc.steps.map(step => {
     if (!exactKeys(step, ["action", "arguments"]) || typeof step.action !== "string" ||
-        !Object.hasOwn(specs, step.action)) throw Error("Invalid Sequence step.");
+        !Object.hasOwn(specs, step.action)) throw sequenceError("seqInvalidStep");
     const required = specs[step.action], args = step.arguments;
     const optional = step.action === "set-cc" && args && Object.hasOwn(args, "rise_slew") ? ["rise_slew", "fall_slew"] : [];
-    if (!exactKeys(args, [...required, ...optional])) throw Error("Invalid Sequence arguments.");
+    if (!exactKeys(args, [...required, ...optional])) throw sequenceError("seqInvalidArguments");
     const result = newStep(step.action);
     for (const key of [...required, ...optional]) {
       if (key === "range") {
-        if (!ranges.includes(args[key])) throw Error("Invalid range.");
+        if (!ranges.includes(args[key])) throw sequenceError("seqInvalidRange");
         result.arguments[key] = args[key];
       } else {
-        if (!(args[key] instanceof NumberToken)) throw Error("Expected a JSON number.");
+        if (!(args[key] instanceof NumberToken)) throw sequenceError("seqExpectedNumber");
         result.arguments[key] = args[key].raw;
       }
     }
@@ -75,6 +86,7 @@ export function createSequenceControls({ state, el, t, submit, available, notify
   let generation = null, draft = initialDraft(), revision = 0, validated = null, pending = false, message = "";
   let selected = false, fileRead = 0, cards = null, locale = null, lastContext = null, retry = false;
   const context = () => state.context?.context_generation === generation ? state.context : null;
+  const displayError = error => error.translationKey ? t(error.translationKey) : error.message;
   const locked = () => !context() || state.updatingContext || state.refreshing || state.submitting;
   const job = () => state.history.find(item => item.command === "sequence" && active(item));
   const change = (structural = false) => {
@@ -87,7 +99,7 @@ export function createSequenceControls({ state, el, t, submit, available, notify
     ? { confirm_input_on: true } : {}) });
   function contextChanged() {
     if (!state.context) {
-      if (pending) { revision++; pending = false; retry = true; message = t("validationUnavailable"); }
+      if (pending) { revision++; pending = false; retry = true; message = sequenceError("validationUnavailable"); }
       fileRead++; return;
     }
     if (generation !== state.context.context_generation) {
@@ -96,12 +108,12 @@ export function createSequenceControls({ state, el, t, submit, available, notify
     }
   }
   async function validateDoc(doc, gen) {
-    if (!jobBodyFits(context(), "sequence", runParameters(doc), sequenceNumeric)) throw Error(t("dynRequestTooLarge"));
+    if (!jobBodyFits(context(), "sequence", runParameters(doc), sequenceNumeric)) throw sequenceError("dynRequestTooLarge");
     const value = await request("/api/validate-settings", "POST", {
       command: "sequence", parameters: { document: doc }, context_generation: gen,
     }, sequenceNumeric);
     if (value.ok !== true || value.context_generation !== gen ||
-        typeof value.preview?.input_on_requires_confirmation !== "boolean") throw Error(t("validationUnavailable"));
+        typeof value.preview?.input_on_requires_confirmation !== "boolean") throw sequenceError("validationUnavailable");
     return value.preview;
   }
   async function validate() {
@@ -113,7 +125,7 @@ export function createSequenceControls({ state, el, t, submit, available, notify
       const preview = await validateDoc(doc, gen);
       if (context() && version === revision && gen === generation) validated = { doc, preview };
     } catch (error) {
-      if (context() && version === revision && gen === generation) message = error.message;
+      if (context() && version === revision && gen === generation) message = error;
     } finally {
       if (version === revision && gen === generation) { pending = false; sync(); }
     }
@@ -189,7 +201,7 @@ export function createSequenceControls({ state, el, t, submit, available, notify
     el("seq-count").textContent = draft.steps.length + " / " + maxSteps + " · " + t("seqExpanded") + ": " +
       (Number.isSafeInteger(expanded) ? expanded : "—");
     el("seq-validation").textContent = !context() ? t("contextUnavailable") : pending ? t("dynValidating") :
-      message || (validated ? t(context().mode === "live" && validated.preview.live_eligible === false ?
+      (message ? displayError(message) : "") || (validated ? t(context().mode === "live" && validated.preview.live_eligible === false ?
         "seqLiveDenied" : "seqValid") : t("seqNeedsValidation"));
     renderCards();
     if (retry && !locked()) void validate();
@@ -216,7 +228,7 @@ export function createSequenceControls({ state, el, t, submit, available, notify
     const read = ++fileRead, gen = generation, version = revision;
     const fresh = () => read === fileRead && version === revision && gen === generation && !locked() && selected;
     try {
-      if (file.size > LIST_FILE_LIMIT) throw Error(t("dynRequestTooLarge"));
+      if (file.size > LIST_FILE_LIMIT) throw sequenceError("dynRequestTooLarge");
       const next = parseSequenceJson(new TextDecoder("utf-8", { fatal: true }).decode(await file.arrayBuffer()));
       const doc = sequenceRequest(next);
       if (!fresh()) return;
@@ -224,7 +236,7 @@ export function createSequenceControls({ state, el, t, submit, available, notify
       if (!fresh()) return;
       draft = next; cards = null; revision++; validated = { doc, preview }; pending = false; message = ""; retry = false;
       sync(); notify("seqLoaded");
-    } catch (error) { if (fresh()) notify("seqFileError", error.message); }
+    } catch (error) { if (fresh()) notify("seqFileError", displayError(error)); }
   });
   el("seq-save").addEventListener("click", async () => {
     if (locked() || !validated || pending || !selected) return;
@@ -236,7 +248,7 @@ export function createSequenceControls({ state, el, t, submit, available, notify
       const url = URL.createObjectURL(new Blob([json], { type: "application/json" }));
       try { const link = node("a"); link.href = url; link.download = "sequence.json"; link.click(); }
       finally { setTimeout(() => URL.revokeObjectURL(url), 1000); }
-    } catch (error) { if (gen === generation && version === revision && context()) notify("seqFileError", error.message); }
+    } catch (error) { if (gen === generation && version === revision && context()) notify("seqFileError", displayError(error)); }
   });
   return { contextChanged, sync };
 }

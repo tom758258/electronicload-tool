@@ -297,13 +297,19 @@ def _measure(session, command, settings, quantities, stop, result, record_row, *
         if record_row is not None:
             record_row({"sample_index": result["sample_count"], "elapsed_s": sampled - started,
                         **reading, **({"capacity_ah": result["capacity_ah"]} if discharge else {})})
+        # A recorded final read-only sample establishes completion even if
+        # Stop arrives before the next iteration. Powered discharge keeps its
+        # existing Stop/cutoff precedence and OFF cleanup.
+        if not discharge:
+            if command == "measure-log" and result["sample_count"] == settings.get("count"):
+                return "completed"
+            if command == "measure-until":
+                field = BASIC_MEASUREMENTS[settings["metric"]][0]
+                if OPERATORS[settings["operator"]](Decimal(str(reading[field])), settings["threshold"]):
+                    return "condition_met"
+            if result["sample_count"] == MAX_SAMPLES:
+                return "sample_limit_reached"
         _check_stop(stop)
-        if command == "measure-log" and result["sample_count"] == settings.get("count"):
-            return "completed"
-        if command == "measure-until":
-            field = BASIC_MEASUREMENTS[settings["metric"]][0]
-            if OPERATORS[settings["operator"]](Decimal(str(reading[field])), settings["threshold"]):
-                return "condition_met"
         if cutoff_reason is not None:
             return cutoff_reason
         if result["sample_count"] == MAX_SAMPLES:

@@ -2467,12 +2467,26 @@ async function verifySequenceWorkflows(tempDir) {
     return { ok: true, json: async () => ({ ok: true, cancel_requested: true }) };
   };
   const available = () => !!state.context;
-  const t = key => key;
+  let translate = key => key;
+  const t = key => translate(key);
   const stopJob = createLongStop({ state, notify: () => {}, syncControls: () => {} });
   const seq = createSequenceControls({ state, el, t, submit, available, notify: () => {}, stopJob });
   seq.contextChanged(); seq.sync({ id: "sequence-editor" });
   assert.equal(el("seq-steps").children.length, 1);
   assert.equal(el("seq-run").disabled, true);
+  el("seq-loop").value = "0"; el("seq-loop").events.input();
+  await el("seq-validate").events.click();
+  assert.equal(el("seq-validation").textContent, "seqInvalidCount");
+  const { t: localizedText, setLocale } = await import(pathToFileURL(join(tempDir, "i18n.js")).href);
+  document.documentElement = new Element();
+  document.querySelectorAll = () => [];
+  setLocale("zh-TW");
+  translate = localizedText;
+  seq.sync({ id: "sequence-editor" });
+  assert.equal(el("seq-validation").textContent, "序列循環次數或步驟數無效。");
+  setLocale("en");
+  translate = key => key;
+  el("seq-loop").value = "1"; el("seq-loop").events.input();
   await el("seq-validate").events.click();
   assert.equal(el("seq-run").disabled, false);
   assert.equal(submissions.length, 0);
@@ -2612,6 +2626,32 @@ async function verifySequenceWorkflows(tempDir) {
   protection.contextChanged();
   protection.recordSafety({ required: false, revision: 0 }, 3);
   assert.equal(el("protection-input").textContent, "UNKNOWN");
+  // Active/cancel-requested load work masks current evidence without
+  // overwriting the last observation, including on history recovery.
+  for (const command of ["sequence", "cc-timed-load", "cc-discharge"]) {
+    state.controls.input = { ...observed, value: "OFF" };
+    state.controls.fixed = { value: { function: "CC", current_a: 0.1 }, time: observed.time };
+    const running = { job_id: "running-load", context: state.context, command,
+      status: "running", cancel_requested: false };
+    state.history = [running];
+    for (const requested of [false, true]) {
+      running.cancel_requested = requested;
+      basic.sync({ id: "fixed-mode" }); protection.sync({ id: "protection-setup" });
+      for (const id of ["basic-input-value", "workspace-input-value", "live-input-value", "protection-input"]) {
+        assert.equal(el(id).textContent, "UNKNOWN");
+      }
+      assert.equal(el("fixed-current-fields").children.length, 0);
+      assert.equal(state.controls.input.value, "OFF");
+      assert.equal(state.controls.input.confirmedTime, observed.confirmedTime);
+    }
+    state.history = [{ ...running, context: { ...state.context, context_generation: 2 } }];
+    basic.sync({ id: "fixed-mode" }); protection.sync({ id: "protection-setup" });
+    assert.equal(el("basic-input-value").textContent, "OFF");
+    assert.equal(el("protection-input").textContent, "OFF");
+    state.history = [];
+    basic.sync({ id: "fixed-mode" });
+    assert.equal(el("basic-input-value").textContent, "OFF");
+  }
   const timeout = { ...sampling, command: "measure-until", status: "failed", result: null,
     error: { code: "workflow_timeout", details: { input_state: "OFF" } } };
   state.controls.input = { ...observed };
