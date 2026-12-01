@@ -75,9 +75,10 @@ export function createBasicControls({ state, el, t, submit, available, notify })
     const result = job.status === "completed" ? job.result :
       longCommands.has(job.command) ? job.error?.details : job.error?.details?.partial;
     const details = job.error?.details;
-    // A failed CSV preparation has no new Input observation or load mutation.
+    // A proven pre-execution Stop or CSV preparation failure has no new Input observation.
     if (longCommands.has(job.command) && job.load_mutation_possible === false &&
-        details?.workflow_execution_started === false) return;
+        (details?.workflow_execution_started === false ||
+         (job.status === "cancelled" && job.execution_evidence?.started === false))) return;
     const inputUnknown = liveTrustLost(job) || (longCommands.has(job.command) && ["failed", "cancelled"].includes(job.status) &&
       (details?.input_state === "UNKNOWN" || (job.load_mutation_possible && !["ON", "OFF"].includes(details?.input_state)))) ||
       (job.status === "failed" &&
@@ -96,7 +97,19 @@ export function createBasicControls({ state, el, t, submit, available, notify })
       // A partial reply must not override a loss of trust at the same timestamp.
       const initialSamplingState = ["measure-log", "measure-until"].includes(job.command)
         && job.error?.code !== "input_not_off";
-      if (!inputUnknown && !initialSamplingState) inputEvidence(result, time);
+      if (!inputUnknown && !initialSamplingState) {
+        const observation = job.execution_evidence?.input_observation;
+        if (observation && observation.state === result.input_state && observation.timestamp) {
+          inputEvidence(result, observation.timestamp);
+          // A LIVE observation before a later step/Wait is historical, not a
+          // new confirmation at Job completion. Keep its actual timestamp.
+          if (job.context.mode === "live" && !observation.terminal) unknownInput(time);
+        } else if (job.context.mode === "live" && longCommands.has(job.command) &&
+                   result.input_state === "OFF") {
+          // No terminal observation was established for this long operation.
+          unknownInput(time);
+        } else inputEvidence(result, time);
+      }
       // LIVE sampling proves OFF at entry, not at completion. Invalidate
       // older current-state evidence at the start boundary, preserving its
       // confirmation time and any newer observation during history replay.

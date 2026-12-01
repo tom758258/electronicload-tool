@@ -261,7 +261,15 @@ The Core result or error details retain progress, last measurement, cutoff,
 Input state and cleanup where applicable. No per-sample or per-step events
 are synthesized. `load_mutation_possible` indicates dispatched non-Dry-run
 operations that may have changed current load settings; it is not proof of a
-specific setting. A Workflow CSV preparation failure with explicit
+specific setting. For Sequence and Workflow jobs, optional `execution_evidence`
+records Core's execution boundary (`started`) and, where applicable, an actual
+`input_observation` with state, UTC timestamp and `terminal` flag. A clean
+Stop with explicit `started: false` before the first instrument or simulator
+command preserves prior Input, load settings and identity evidence. A cleanup failure
+is not a clean Stop. An earlier LIVE Input observation before a later step or
+Wait is historical; it does not confirm current OFF at Job completion. Actual
+terminal observations retain their original confirmation time.
+A Workflow CSV preparation failure with explicit
 `workflow_execution_started: false` occurred before execution; initial UNKNOWN
 is not a new Input observation, and this failure alone does not invalidate
 load evidence or stop an otherwise trusted Monitor. LIVE measurement workflow
@@ -273,7 +281,8 @@ preserving the last confirmation time and any newer observation.
 monotonic `revision`. Unresolved load cleanup evidence is retained independently
 of Job History, scoped by mode and canonical resource. Trusted OFF-unconfirmed
 recovery permits only explicit input-state and input-off on that resource,
-until confirmed OFF. Untrusted cleanup blocks further operation and requires
+until confirmed OFF. Combined unconfirmed OFF and VISA close failure is
+untrusted cleanup, not trusted recovery. Untrusted cleanup blocks further operation and requires
 independent manual safety action. Neither warning is cleared by context
 switching or clearing history. Monitor is not allowed during recovery and
 does not auto-resume after unsafe cleanup. The original Job context and the

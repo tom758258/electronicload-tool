@@ -835,3 +835,72 @@ def test_cancel_queued_sequence_without_dispatching_after_monitor_io(manager, mo
     assert "sequence" not in calls
     manager.stop_monitor({**origin, "monitor_id": monitor["monitor_id"]})
     wait_snapshot(manager, lambda s: not s["active"])
+
+
+
+@pytest.mark.parametrize("command", ["sequence", "cc-timed-load", "cc-discharge"])
+@pytest.mark.parametrize("close_failed", [False, True])
+def test_load_recovery_distinguishes_off_refusal_from_untrusted_close(manager, monkeypatch, command, close_failed):
+    resource = "ASRL999::INSTR"
+    current = manager.update_context({"mode": "live", "resource": resource, "context_generation": 0})
+    settings = {
+        "sequence": {"document": {"version": 1, "loop_count": 1, "steps": [
+            {"action": "set-cc", "arguments": {"current": 0.1, "range": "low"}},
+            {"action": "input-on", "arguments": {}}, {"action": "input-off", "arguments": {}}]},
+            "confirm_input_on": True},
+        "cc-timed-load": {"current": 0.1, "range": "low", "duration_s": 5, "confirm_input_on": True},
+        "cc-discharge": {"current": 0.1, "range": "low", "cutoff_voltage": 4.5, "interval_s": 0.5,
+                         "timeout_s": 6, "cutoff_capacity_ah": 0.00010, "confirm_input_on": True},
+    }
+    calls = []
+
+    def execute(name, snapshot, simulator, parameters=None, **kwargs):
+        calls.append(name)
+        if name == "input-state":
+            return {"input_state": "OFF"}
+        assert name == command
+        details = {"input_state": "UNKNOWN",
+                   "cleanup": {"required": True, "attempted": True, "off_confirmed": False,
+                               "error": {"code": "input_off_not_confirmed"}},
+                   "original_error": {"code": "stopping"}}
+        if close_failed:
+            details["cleanup_errors"] = [{"code": "cleanup_failed", "message": "Could not close session."}]
+        code = "sequence_cleanup_unconfirmed" if name == "sequence" else "workflow_cleanup_unconfirmed"
+        raise LoadError(code, "OFF unconfirmed.", 3, **details)
+
+    monkeypatch.setattr(commands, "execute", execute)
+
+    def submit_live(name, parameters=None):
+        return manager.submit({"command": name, "parameters": parameters or {}, "runtime": {
+            "mode": "live", "backend": "system", "resource": current["resource"],
+            "expected_model_id": current["expected_model_id"],
+            "context_generation": current["context_generation"]}})
+
+    failed = finish(manager, submit_live(command, settings[command])["job_id"])
+    assert failed["status"] == "failed"
+    warning = manager.context()["load_safety"]
+    assert warning["state"] == ("session_untrusted" if close_failed else "off_unconfirmed")
+    manager.clear()
+    # Context changes and equivalent addresses do not erase unresolved warnings.
+    current = manager.update_context({"mode": "live", "resource": "ASRL998::INSTR",
+                                      "context_generation": current["context_generation"]})
+    assert current["load_safety"]["state"] is None
+    current = manager.update_context({"mode": "live", "resource": "ASRL0999::INSTR",
+                                      "context_generation": current["context_generation"]})
+    assert current["load_safety"] == warning and not current["monitor_allowed"]
+    with pytest.raises(RequestError):
+        manager.start_monitor({"context_generation": current["context_generation"]})
+    with pytest.raises(ShutdownIncomplete):
+        manager.shutdown()
+    with pytest.raises(RequestError):
+        submit_live("measure")
+    if close_failed:
+        assert not current["allowed_commands"]
+        for name in ("input-state", "input-off"):
+            with pytest.raises(RequestError):
+                submit_live(name)
+        assert calls == [command]
+    else:
+        assert set(current["allowed_commands"]) == {"input-state", "input-off"}
+        assert finish(manager, submit_live("input-state")["job_id"])["status"] == "completed"
+        assert manager.context()["load_safety"]["state"] is None

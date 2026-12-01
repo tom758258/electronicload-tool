@@ -2633,6 +2633,46 @@ async function verifySequenceWorkflows(tempDir) {
   state.controls.input = { ...observed };
   const fixed = { value: { function: "CC", current_a: 0.1 }, time: observed.time };
   state.controls.fixed = fixed;
+  const sequenceStop = { command: "sequence", context: state.context, status: "cancelled",
+    started_at: sampling.started_at, finished_at: sampling.finished_at, load_mutation_possible: true,
+    execution_evidence: { started: true, input_observation: {
+      state: "OFF", timestamp: "2026-01-01T00:00:40Z", terminal: false } },
+    error: { code: "stopping", details: { input_state: "OFF",
+      cleanup: { required: false, attempted: false, off_confirmed: true } } } };
+  basic.recordJob(sequenceStop);
+  assert.deepEqual(state.controls.input, { value: "UNKNOWN", time: sequenceStop.finished_at,
+    confirmedTime: sequenceStop.execution_evidence.input_observation.timestamp });
+  state.controls.input = { ...observed };
+  const cleanOff = { ...sequenceStop, execution_evidence: { started: true, input_observation: {
+    ...sequenceStop.execution_evidence.input_observation, terminal: true } } };
+  basic.recordJob(cleanOff);
+  assert.deepEqual(state.controls.input, { value: "OFF",
+    time: cleanOff.execution_evidence.input_observation.timestamp,
+    confirmedTime: cleanOff.execution_evidence.input_observation.timestamp });
+  basic.recordMonitor({ timestamp: sampleTime, input_state: "ON", voltage_v: 5, current_a: 0.1, power_w: 0.5 });
+  basic.recordJob(sequenceStop);
+  basic.recordJob(cleanOff);
+  assert.deepEqual(state.controls.input, newerObservation);
+  state.controls.input = { ...observed };
+  state.controls.fixed = fixed;
+  const measured = { value: { voltage_v: 5, current_a: 0.1, power_w: 0.5 }, time: observed.time };
+  state.controls.measured = measured;
+  for (const command of ["sequence", "cc-timed-load", "cc-discharge", "measure-log", "measure-until"]) {
+    basic.recordJob({ ...sequenceStop, command, load_mutation_possible: false,
+      execution_evidence: { started: false }, error: { code: "stopping", details: { input_state: "UNKNOWN" } } });
+    assert.deepEqual(state.controls.input, observed);
+    assert.deepEqual(state.controls.fixed, fixed);
+    assert.deepEqual(state.controls.measured, measured);
+  }
+  // The same non-executed boundary with a real cleanup failure must not
+  // masquerade as a clean Stop or preserve communication trust.
+  basic.recordJob({ ...sequenceStop, status: "failed", live_trust_lost: true,
+    execution_evidence: { started: false }, error: { code: "stopping",
+      details: { input_state: "UNKNOWN", cleanup_errors: [{ code: "cleanup_failed" }] } } });
+  assert.equal(state.controls.input.value, "UNKNOWN");
+  assert.equal(state.controls.fixed.value, null);
+  state.controls.input = { ...observed };
+  state.controls.fixed = fixed;
   const failed = { command: "cc-discharge", context: state.context, status: "failed",
     finished_at: "2026-01-01T00:02:00Z", load_mutation_possible: false,
     error: { code: "workflow_csv_exists", details: { input_state: "UNKNOWN", workflow_execution_started: false } } };

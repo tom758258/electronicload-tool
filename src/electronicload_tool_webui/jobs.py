@@ -154,6 +154,7 @@ class JobManager:
             self._load_warnings[key] = (
                 "session_untrusted" if cleanup.get("reason") == "session_untrusted"
                 or code == "execution_failed"
+                or bool(details.get("cleanup_errors"))
                 or (details.get("original_error") or {}).get("code") in {
                     "query_failed", "write_failed", "invalid_response", "invalid_range_readback",
                     "invalid_identity", "identity_mismatch", "trace_session_untrusted"}
@@ -446,6 +447,7 @@ class JobManager:
         result = error = None
         status = "failed"
         dispatched = False
+        execution_evidence = {}
         try:
             if monitor_failed:
                 raise LoadError("monitor_untrusted",
@@ -460,7 +462,8 @@ class JobManager:
                 result = commands.execute(*args, parameters, trace_args=trace_args, cancel=cancel)
             elif job["command"] in commands.LONG_COMMANDS:
                 dispatched = True
-                result = commands.execute(*args, parameters, long_args=trace_args, cancel=cancel)
+                result = commands.execute(*args, parameters, long_args=trace_args, cancel=cancel,
+                                          execution_evidence=execution_evidence)
             elif job["command"] in commands.SYSTEM_QUERY_JOBS:
                 result = commands.execute(*args, parameters,
                                           system_query_simulator=self._system_query_simulator)
@@ -499,12 +502,18 @@ class JobManager:
                            live_trust_lost=(status == "failed" and job["context"]["mode"] == "live"
                                             and (self._monitor.unsafe_live_error(error)
                                                  or (error or {}).get("code") == "monitor_untrusted")))
+                pre_execution_stop = (job["command"] in commands.LONG_COMMANDS and status == "cancelled"
+                                      and (not dispatched or execution_evidence.get("started") is False))
                 if job["command"] in commands.LONG_COMMANDS:
+                    if pre_execution_stop:
+                        execution_evidence["started"] = False
+                    if execution_evidence:
+                        job["execution_evidence"] = execution_evidence
                     # Never infer the current Fixed/active-mode settings from a script
                     # or workflow. An attempted mutation may have partially succeeded.
                     actions = [step["action"] for step in parameters.get("document", {}).get("steps", [])]
                     job["load_mutation_possible"] = (dispatched and job["context"]["mode"] != "dry-run"
-                        and not commands.pre_execution_csv_failure(error)
+                        and not pre_execution_stop and not commands.pre_execution_csv_failure(error)
                         and (job["command"] in {"cc-timed-load", "cc-discharge"} or any(
                             action.startswith("set-") or action in {"input-on", "input-off"} for action in actions)))
                 if "csv_artifact" in job:
@@ -519,7 +528,7 @@ class JobManager:
                             self._context.update(detected_model_id=MODEL_ID)
                         else:
                             self._invalidate_identity(generation)
-                    elif self._monitor.unsafe_live_error(error):
+                    elif not pre_execution_stop and self._monitor.unsafe_live_error(error):
                         self._invalidate_identity(generation)
                 self._active = None
                 self._cancel_event = None

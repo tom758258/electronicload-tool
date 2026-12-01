@@ -413,7 +413,8 @@ def _system_information(common, system_query_simulator):
 
 
 def execute(command: str, context: dict, simulator, parameters=None, *,
-            system_query_simulator=None, trace_args=None, cancel=None, long_args=None) -> dict:
+            system_query_simulator=None, trace_args=None, cancel=None, long_args=None,
+            execution_evidence=None) -> dict:
     """Call Core directly with the immutable admitted context."""
     mode = context["mode"]
     if command not in COMMANDS or mode not in MODES or (
@@ -437,13 +438,13 @@ def execute(command: str, context: dict, simulator, parameters=None, *,
               "simulator": simulator if mode == "simulate" else None}
     if command in LONG_COMMANDS:
         if command == sequence.COMMAND:
-            return sequence.execute(**common, **args, stop=cancel)
+            return sequence.execute(**common, **args, stop=cancel, execution_evidence=execution_evidence)
         if args["arguments"].get("csv"):
             path = Path(args["arguments"]["csv"])
             if path.resolve() != path:
                 raise LoadError("workflow_csv_path_changed", "CSV output path changed before execution.",
                                 workflow_execution_started=False)
-        return workflows.execute(command, **common, **args, stop=cancel)
+        return workflows.execute(command, **common, **args, stop=cancel, execution_evidence=execution_evidence)
     if command in trace.TRACE_COMMANDS:
         if command == "trace-start" and args["arguments"].get("csv"):
             path = Path(args["arguments"]["csv"])

@@ -3,6 +3,7 @@
 import csv
 import math
 import operator
+from datetime import datetime, timezone
 from decimal import Decimal
 from pathlib import Path
 from threading import TIMEOUT_MAX
@@ -314,7 +315,8 @@ def _measure(session, command, settings, quantities, stop, result, record_row, *
     raise LoadError("workflow_timeout", "Workflow reached its time limit.", 3)
 
 
-def _run_cc(session, settings, stop, result, run_load, *, on_write_started=None, product_live=False):
+def _run_cc(session, settings, stop, result, run_load, *, on_write_started=None, product_live=False,
+            execution_evidence=None):
     cleanup = result["cleanup"]
     setup_in_progress = True
     initial_off = False
@@ -322,8 +324,13 @@ def _run_cc(session, settings, stop, result, run_load, *, on_write_started=None,
     failure = None
     timed = isinstance(session, _BoundedCCSession)
 
-    def observe(state):
+    def observe(state, *, terminal=False):
         result["input_state"] = state
+        if execution_evidence is not None and state in {"ON", "OFF"}:
+            execution_evidence["input_observation"] = {
+                "state": state, "timestamp": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+                "terminal": terminal,
+            }
 
     def remote_attempt():
         nonlocal remote_attempted
@@ -349,9 +356,12 @@ def _run_cc(session, settings, stop, result, run_load, *, on_write_started=None,
 
     try:
         _check_stop(stop)
+        if execution_evidence is not None:
+            execution_evidence["started"] = True
         require_trusted_session(session.session if timed else session)
         parse_identity(control._query(session, "*IDN?"))
-        observe(read_measurement(session, "input-state")["input_state"])
+        initial_state = read_measurement(session, "input-state")["input_state"]
+        observe(initial_state, terminal=initial_state != "OFF")
         if result["input_state"] != "OFF":
             raise LoadError("input_not_off", "Switch off the load before starting the Workflow.")
         initial_off = True
@@ -393,7 +403,7 @@ def _run_cc(session, settings, stop, result, run_load, *, on_write_started=None,
     elif cleanup["required"]:
         cleanup["attempted"] = True
         try:
-            observe(control._turn_input_off(session)["input_state"])
+            observe(control._turn_input_off(session)["input_state"], terminal=True)
             if timed:
                 off_confirmed_ns = monotonic_ns()
                 if off_confirmed_ns - result["on_write_started_ns"] > CONTRIBUTOR_MAX_ON_SECONDS * 10**9:
@@ -486,7 +496,7 @@ def _timed_current_samples(session, stop, result, start_ns):
 
 
 def _run(session, command, settings, stop, result, quantities, record_row, *, require_input_off=False,
-         on_write_started=None, product_live=False):
+         on_write_started=None, product_live=False, execution_evidence=None):
     if command in CC_COMMANDS:
         if require_input_off:
             session = _BoundedCCSession(session)
@@ -500,7 +510,7 @@ def _run(session, command, settings, stop, result, quantities, record_row, *, re
             return _measure(session, command, settings, quantities, stop, result, record_row, load_started=start)
 
         _run_cc(session, settings, stop, result, run_load, on_write_started=on_write_started,
-                product_live=product_live)
+                product_live=product_live, execution_evidence=execution_evidence)
         if require_input_off and command == "cc-timed-load":
             off_ns = result["off_write_started_ns"]
             final_sample = result["current_samples"][-1]
@@ -519,6 +529,8 @@ def _run(session, command, settings, stop, result, quantities, record_row, *, re
             raise LoadError("capacity_cutoff_unconfirmed", "Contributor discharge did not reach the capacity cutoff.", 3)
     else:
         _check_stop(stop)
+        if execution_evidence is not None:
+            execution_evidence["started"] = True
         require_trusted_session(session)
         parse_identity(control._query(session, "*IDN?"))
         if require_input_off:
@@ -530,7 +542,7 @@ def _run(session, command, settings, stop, result, quantities, record_row, *, re
 
 def execute(command, *, mode="live", arguments, model_id=MODEL_ID, backend="system",
             resource=None, simulator=None, stop=None, hardware_validation=None, asrl=None,
-            on_write_started=None):
+            on_write_started=None, execution_evidence=None):
     settings = validate_arguments(command, arguments, mode=mode)
     if model_id != MODEL_ID:
         raise LoadError("unsupported_model", "The requested model profile is not registered.")
@@ -588,17 +600,21 @@ def execute(command, *, mode="live", arguments, model_id=MODEL_ID, backend="syst
         result["capacity_ah"] = 0.0
 
     execution_started = False
+    if execution_evidence is not None:
+        execution_evidence["started"] = False
 
     def run(record_row):
         nonlocal execution_started
         execution_started = True
         if mode == "simulate":
             session = simulator if simulator is not None else ControlSimulator()
-            _run(session, command, settings, stop, result, quantities, record_row)
+            _run(session, command, settings, stop, result, quantities, record_row,
+                 execution_evidence=execution_evidence)
             return
         with open_request_session(resource, asrl, open_session, model_id=model_id) as (session, runtime):
             _run(session, command, settings, stop, result, quantities, record_row, require_input_off=True,
-                 on_write_started=on_write_started, product_live=not contributor)
+                 on_write_started=on_write_started, product_live=not contributor,
+                 execution_evidence=execution_evidence)
         result["visa"] = runtime
 
     started = monotonic()
