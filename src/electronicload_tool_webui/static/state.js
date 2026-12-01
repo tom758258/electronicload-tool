@@ -54,6 +54,11 @@ const sameOrigin = (job, context) => !!context &&
 export function pendingLongSubmission(state) {
   return state.pendingLong && sameOrigin(state.pendingLong, state.context) ? state.pendingLong : null;
 }
+// A busy refusal establishes that another foreground job owns the slot,
+// not that the earlier load observation is still current.
+export function pendingBusyRecovery(state) {
+  return state.busyRecovery && sameOrigin(state.busyRecovery, state.context) ? state.busyRecovery : null;
+}
 export function activeLongJob(state, command) {
   const job = state.history.find(item => item.command === command && activeStatus(item));
   const pending = state.pendingLong;
@@ -104,8 +109,9 @@ export function pendingLoadMutation(state) {
   const changesLoad = job => ["sequence", "cc-timed-load", "cc-discharge"].includes(job.command);
   const pending = pendingLongSubmission(state);
   return !!state.context && state.context.mode !== "dry-run" &&
-    (!!pending && changesLoad(pending) || (state.history || []).some(job =>
-      sameOrigin(job, state.context) && activeStatus(job) && changesLoad(job)));
+    (!!pendingBusyRecovery(state) || !!state.context.load_safety?.state ||
+      !!pending && changesLoad(pending) || (state.history || []).some(job =>
+        sameOrigin(job, state.context) && activeStatus(job) && changesLoad(job)));
 }
 export function currentInputValue(state) {
   return pendingLoadMutation(state) ? "UNKNOWN" : state.controls.input?.value ?? "UNKNOWN";
@@ -121,7 +127,7 @@ export function createState() {
   return { controls: createControlState(), context: null, groups: [], models: [], supported: [], history: [], results: new Map(),
     limits: { history: 0, monitor_samples: 0 },
     category: null, workspace: null, detail: null, detailId: null, detailRequest: 0, busy: false,
-    updatingContext: false, polling: false, submitting: false, refreshing: false, notice: null, pendingLong: null };
+    updatingContext: false, polling: false, submitting: false, refreshing: false, notice: null, pendingLong: null, busyRecovery: null };
 }
 export function retainHistory(history, limit) {
   let finished = 0;

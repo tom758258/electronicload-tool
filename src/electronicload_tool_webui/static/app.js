@@ -12,7 +12,7 @@ import { createProtectionControls } from "./protection.js";
 import { createSequenceControls } from "./sequence.js";
 import { createWorkflowControls, createLongStop } from "./workflows.js";
 import { longCommands, pendingLongSubmission, beginLongSubmission, acceptLongSubmission,
-  rejectLongSubmission, reconcileLongHistory, acceptLongSnapshot } from "./state.js";
+  rejectLongSubmission, reconcileLongHistory, acceptLongSnapshot, pendingBusyRecovery } from "./state.js";
 
 const el = id => document.getElementById(id);
 const state = createState();
@@ -62,7 +62,7 @@ function renderNotice() {
 }
 function available(command) {
   const context = state.context;
-  if (!context || !command || state.busy || pendingLongSubmission(state) ||
+  if (!context || !command || state.busy || pendingLongSubmission(state) || pendingBusyRecovery(state) ||
       state.updatingContext || state.submitting || state.polling || state.refreshing) return false;
   return context.allowed_commands?.includes(command) === true;
 }
@@ -77,7 +77,7 @@ function syncControls() {
   el("supported").disabled = !context;
   el("read").disabled = !available(selected()?.command);
   el("refresh").disabled = contextLocked || state.polling;
-  el("clear").disabled = !context || contextLocked || state.polling;
+  el("clear").disabled = !context || contextLocked || state.polling || !!pendingBusyRecovery(state);
   basic.sync(selected()); phase3.sync(selected()); dynamic.sync(selected());
   trace.sync(selected()); protection.sync(selected()); sequence.sync(selected()); workflows.sync(selected()); live.sync();
 }
@@ -407,9 +407,23 @@ async function followJob(jobId, recovery = null) {
 }
 async function reloadHistory(resume = true) {
   if (state.detailId) invalidateDetail();
+  const busyRecovery = state.busyRecovery;
   const history = await request("/api/jobs");
   state.history = history;
   reconcileLongHistory(state);
+  // History summaries carry the server's actual safety projection even if
+  // the terminal detail GET is unavailable. Merge it before replaying older
+  // observations; do not synthesize a terminal result from the summary.
+  for (const item of history) {
+    const policy = item.context_availability;
+    if (policy?.context_generation === state.context?.context_generation &&
+        Number.isSafeInteger(policy.load_safety?.revision)) rememberAvailability(policy);
+  }
+  const context = mergeAvailability(state.context, latestAvailability);
+  if (context !== state.context) {
+    state.context = context;
+    renderContext(false);
+  }
   const ids = new Set(history.map(item => item.job_id));
   pruneResults(state, ids);
   if (state.detailId) {
@@ -419,16 +433,32 @@ async function reloadHistory(resume = true) {
   }
   const job = history.find(active);
   state.busy = !!job;
+  // An actual active load snapshot now owns the same evidence mask.
+  // Otherwise hold the busy mask through recovery, not just the History GET.
+  if (busyRecovery && state.busyRecovery === busyRecovery && job &&
+      job.context.context_generation === busyRecovery.context.context_generation &&
+      job.context.mode === busyRecovery.context.mode &&
+      ["sequence", "cc-timed-load", "cc-discharge"].includes(job.command)) {
+    state.busyRecovery = null;
+  }
   renderHistory(); renderWorkspace();
   // Track active work even while historical results or detail are unavailable.
   const recovery = recoverHistoryViews(history, resume);
   if (resume && job && !state.polling) void followJob(job.job_id, recovery);
-  await recovery;
+  const recovered = await recovery;
+  if (busyRecovery && state.busyRecovery === busyRecovery) {
+    if (resume) busyRecovery.missingEvidence = !recovered;
+    if (!state.history.some(active) && !busyRecovery.missingEvidence) {
+      state.busyRecovery = null;
+      renderWorkspace();
+    }
+  }
   if (pendingLongSubmission(state) && !state.submitting && !state.polling) {
     notify("longAdmissionUnconfirmed");
   }
 }
 async function recoverHistoryViews(history, resume) {
+  let recovered = true;
   // Recover current context's recent results after browser reload or interrupted polling.
   if (resume && state.context) {
     const generation = state.context.context_generation;
@@ -445,9 +475,12 @@ async function recoverHistoryViews(history, resume) {
       try { result = await request(`/api/jobs/${encodeURIComponent(summary.job_id)}`); }
       catch (err) {
         if (err.status !== 404) notify("requestError", err.message);
+        // Do not release a busy reconciliation on missing load/trust evidence.
+        if (longCommands.has(summary.command) || summary.live_trust_lost ||
+            ["input-on", "input-off", "input-state"].includes(summary.command)) recovered = false;
         continue;
       }
-      if (state.context?.context_generation !== generation) return;
+      if (state.context?.context_generation !== generation) return false;
       // Active polling can evict this historical job while its GET is pending.
       if (!state.history.some(item => item.job_id === summary.job_id)) continue;
       const entry = state.results.get(resultKey(generation, summary.command)) || {};
@@ -466,6 +499,7 @@ async function recoverHistoryViews(history, resume) {
     renderWorkspace();
   }
   if (state.detailId) await loadDetail(state.detailId);
+  return recovered;
 }
 async function submit(command, parameters = {}, numeric = []) {
   if (!available(command)) return;
@@ -478,9 +512,12 @@ async function submit(command, parameters = {}, numeric = []) {
     state.submitting = false;
     return await followJob(job.job_id);
   } catch (err) {
+    const busy = err.status === 409 && err.code === "busy";
+    if (busy && context.mode !== "dry-run") state.busyRecovery = { context };
     rejectLongSubmission(state, pending, err);
     state.submitting = false;
-    state.busy = false;
+    state.busy = busy;
+    syncControls();
     notify("requestError", err.message);
     try { await reloadHistory(); } catch (_) { state.busy = true; }
   } finally { state.submitting = false; syncControls(); }
@@ -551,7 +588,9 @@ el("refresh").addEventListener("click", async () => {
   finally { state.refreshing = false; syncControls(); }
 });
 el("clear").addEventListener("click", async () => {
-  if (!state.context || state.refreshing || state.updatingContext || state.submitting || state.polling) return;
+  // Do not delete the evidence needed to reconcile an unresolved busy refusal.
+  if (!state.context || state.refreshing || state.updatingContext || state.submitting ||
+      state.polling || pendingBusyRecovery(state)) return;
   state.refreshing = true; syncControls();
   if (state.detailId) invalidateDetail();
   try {

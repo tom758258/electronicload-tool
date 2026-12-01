@@ -84,6 +84,10 @@ async function verify(tempDir) {
           : ["input-off", "input-state", ...(value.trace_safety.input_state === "OFF" ? ["trace-configure"] : [])];
         value.monitor_allowed = false;
       }
+      if (value.load_safety?.state) {
+        value.allowed_commands = value.load_safety.state === "session_untrusted" ? [] : ["input-off", "input-state"];
+        value.monitor_allowed = false;
+      }
     }
     return value;
   } });
@@ -1579,10 +1583,13 @@ async function verify(tempDir) {
   assert.equal(el("basic-input-value").textContent, "OFF");
   const originalFetch = globalThis.fetch;
   let releaseAdmission, releaseFirstEvent, cancelled = 0, admissionFailure = null;
+  let deferBusyHistory = false, releaseBusyHistory, failLatestDetail = false;
   const loadId = "admitted-load";
   globalThis.fetch = async (path, options) => {
     if (path === "/api/jobs" && options.method === "POST") {
-      if (admissionFailure === "refused") return { ok: false, status: 409,
+      if (admissionFailure === "refused") return { ok: false, status: 400,
+        json: async () => ({ error: { code: "invalid_request", message: "Invalid request" } }) };
+      if (admissionFailure === "busy") return { ok: false, status: 409,
         json: async () => ({ error: { code: "busy", message: "Busy" } }) };
       if (admissionFailure === "lost") throw Error("Admission response lost");
       const body = JSON.parse(options.body);
@@ -1590,6 +1597,14 @@ async function verify(tempDir) {
       assert.equal(body.runtime.context_generation, context.context_generation);
       await new Promise(resolve => { releaseAdmission = resolve; });
       return response({ ok: true, job_id: loadId, status: "queued" });
+    }
+    if (path === "/api/jobs" && deferBusyHistory) {
+      deferBusyHistory = false;
+      await new Promise(resolve => { releaseBusyHistory = resolve; });
+    }
+    if (path === "/api/jobs/missing-cleanup" && failLatestDetail) {
+      failLatestDetail = false;
+      throw Error("Latest cleanup detail unavailable");
     }
     if (path === "/api/jobs/" + loadId + "/events") {
       await new Promise(resolve => { releaseFirstEvent = resolve; });
@@ -1632,6 +1647,90 @@ async function verify(tempDir) {
   admissionFailure = "refused"; await el("wf-start").events.click();
   assert.equal(el("basic-input-value").textContent, "OFF");
   assert.equal(el("wf-start").disabled, false);
+
+  // A real busy response can mean another client's load has already changed
+  // Input. Do not unmask during the ensuing History GET or after its failure.
+  const competing = { ...beforeLoad, job_id: "bounded-active", command: "cc-timed-load",
+    status: "running", finished_at: null, result: null, error: null, cancel_requested: false };
+  boundedHistory = [competing, beforeLoad];
+  admissionFailure = "busy"; deferBusyHistory = true; deferActive = true; releaseActive = null;
+  const rejectedBusy = el("wf-start").events.click();
+  await until(() => !!releaseBusyHistory);
+  assert.equal(el("basic-input-value").textContent, "UNKNOWN");
+  assert.equal(el("wf-start").disabled, true);
+  assert.equal(el("clear").disabled, true);
+  select(0, 1);
+  assert.equal(el("workspace-input-value").textContent, "UNKNOWN");
+  assert.equal(el("workspace-off").disabled, true);
+  select(5, 0);
+  releaseBusyHistory(); await rejectedBusy;
+  await until(() => !!releaseActive);
+  assert.equal(el("basic-input-value").textContent, "UNKNOWN");
+  assert.equal(el("wf-stop").disabled, false);
+  boundedHistory = [{ ...competing, status: "completed", finished_at: "2026-01-03T00:00:04Z",
+    result: { input_state: "OFF" }, load_mutation_possible: true,
+    execution_evidence: { started: true, input_observation: { state: "OFF",
+      timestamp: "2026-01-03T00:00:03Z", terminal: true } } }, beforeLoad];
+  releaseActive();
+  await until(() => !el("refresh").disabled);
+  assert.equal(el("basic-input-value").textContent, "OFF");
+  assert.equal(el("wf-start").disabled, false);
+
+  // If History itself fails, keep the reconciliation mask and do not let
+  // Clear History remove the evidence that the next Refresh needs.
+  failHistory = true;
+  await el("wf-start").events.click();
+  assert.equal(el("basic-input-value").textContent, "UNKNOWN");
+  assert.equal(el("wf-start").disabled, true);
+  assert.equal(el("clear").disabled, true);
+  const retainedCount = boundedHistory.length;
+  await el("clear").events.click();
+  assert.equal(boundedHistory.length, retainedCount);
+  failHistory = false;
+  await el("refresh").events.click();
+  assert.equal(el("basic-input-value").textContent, "OFF");
+  assert.equal(el("wf-start").disabled, false);
+  assert.equal(el("clear").disabled, false);
+
+  // On a new browser view/generation, the latest failure may have only a
+  // retained summary while its detail is temporarily unavailable. Neither an
+  // earlier OFF nor history deletion resolves the server's safety warning.
+  const safety = { state: "off_unconfirmed", revision: 1 };
+  context = { ...context, context_generation: context.context_generation + 1,
+    load_safety: { state: null, revision: 0 } };
+  const historicalOff = { ...beforeLoad, context: { ...context } };
+  const failedLoad = { ...competing, job_id: "missing-cleanup", context: { ...context },
+    status: "failed", finished_at: "2026-01-03T00:00:06Z", load_mutation_possible: true,
+    error: { code: "workflow_cleanup_unconfirmed", details: { input_state: "UNKNOWN" } },
+    context_availability: { context_generation: context.context_generation,
+      load_safety: safety, allowed_commands: ["input-state", "input-off"], monitor_allowed: false } };
+  boundedHistory = [failedLoad, historicalOff];
+  failLatestDetail = true;
+  await el("refresh").events.click();
+  assert.match(el("load-safety-warning").textContent, /OFF is unconfirmed/i);
+  assert.equal(el("basic-input-value").textContent, "UNKNOWN");
+  assert.equal(el("live-input-value").textContent, "UNKNOWN");
+  assert.notEqual(el("basic-input-time").textContent, "—");
+  assert.equal(el("basic-off").disabled, false);
+  assert.equal(el("wf-start").disabled, true);
+  // The next Context reply also reports the warning; history detail recovery
+  // and later clearing History cannot turn the older observation into OFF.
+  context = { ...context, load_safety: safety };
+  await el("refresh").events.click();
+  assert.equal(el("basic-input-value").textContent, "UNKNOWN");
+  await el("clear").events.click();
+  assert.match(el("load-safety-warning").textContent, /OFF is unconfirmed/i);
+  assert.equal(el("basic-input-value").textContent, "UNKNOWN");
+  // A later explicit OFF confirmation and newer safety revision do recover.
+  context = { ...context, load_safety: { state: null, revision: 2 } };
+  boundedHistory = [{ ...historicalOff, job_id: "confirmed-recovery", command: "input-off",
+    finished_at: "2026-01-03T00:00:07Z" }];
+  await el("refresh").events.click();
+  assert.equal(el("load-safety-warning").textContent, "");
+  assert.equal(el("basic-input-value").textContent, "OFF");
+  assert.equal(el("wf-start").disabled, false);
+  // Context change resets drafts; restore only the explicit test input.
+  el("wf-duration_s").value = "5"; el("wf-duration_s").events.input();
 
   // Localized details remain keys until rendering, including locale switches.
   select(6, 0);

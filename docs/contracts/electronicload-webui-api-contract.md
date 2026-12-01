@@ -278,13 +278,21 @@ discarding the last actual observation. The mask begins at submission,
 including the interval before the first Job snapshot. A non-Dry-run Sequence
 or Workflow's HTTP 202 receipt enables Stop using the admitted Job ID and
 original generation, without manufacturing a History snapshot. A definite
-admission refusal restores the prior evidence. An ambiguous response keeps
+admission refusal restores the prior evidence except that a busy refusal
+keeps current load evidence masked until actual History and applicable Job
+evidence reconcile the other foreground work. An ambiguous response keeps
 the originating context's evidence masked and foreground actions unavailable;
 Refresh can recover a known Job ID and inspect actual History without
 resubmitting. If the Job cannot be identified, independently make the DUT
 safe and explicitly reselect the context; do not infer that the lost
 response means no execution. The browser restores or updates evidence
-according to terminal evidence, not the Stop acknowledgement.
+according to terminal evidence, not the Stop acknowledgement. While the
+server reports unresolved load safety, the shared current load evidence
+remains unconfirmed even if a terminal detail is unavailable or History is
+cleared. Historical observations and their times remain visible as history;
+an explicit recovery result is not replaced by a synthetic one. The
+authoritative safety revision in Context or a retained terminal summary
+governs the mask until recovery clears it.
 A Workflow CSV preparation failure with explicit
 `workflow_execution_started: false` occurred before execution; initial UNKNOWN
 is not a new Input observation, and this failure alone does not invalidate
