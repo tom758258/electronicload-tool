@@ -127,6 +127,13 @@ export function createLiveData({ state, el, t, notify, onSample, onTrustLoss, on
   function sync() {
     const locked = state.updatingContext || state.refreshing || syncing;
     const running = !!snapshot?.active;
+    const usable = current() && running && !disconnected && snapshot.status !== "stopping";
+    for (const id of ["statistics", "samples"]) {
+      const panel = el(id + "-panel");
+      panel.className = "subpanel" + (usable ? "" : " monitor-locked");
+      el(id + "-summary").setAttribute("aria-disabled", String(!usable));
+      if (!usable) panel.open = false;
+    }
     const button = el("monitor-toggle");
     button.disabled = !current() || locked || pending || (running ? snapshot.status === "stopping" : disconnected || !state.context?.monitor_allowed);
     button.textContent = t(running ? (snapshot.status === "stopping" ? "monitor_stopping" : "stopMonitor") : "startMonitor");
@@ -282,6 +289,15 @@ export function createLiveData({ state, el, t, notify, onSample, onTrustLoss, on
   }
   if (typeof ResizeObserver !== "undefined") new ResizeObserver(renderCharts).observe(el("trend-chart"));
   el("monitor-toggle").addEventListener("click", () => action(!snapshot?.active));
-  el("samples-panel").addEventListener("toggle", renderSamples);
-  return { setContext, refresh, sync, render };
+  for (const id of ["statistics", "samples"]) {
+    el(id + "-summary").addEventListener("click", event => {
+      if (!current() || !snapshot?.active || disconnected || snapshot.status === "stopping") event.preventDefault();
+    });
+    el(id + "-panel").addEventListener("toggle", () => {
+      if (!current() || !snapshot?.active || disconnected || snapshot.status === "stopping") el(id + "-panel").open = false;
+      else if (id === "samples") renderSamples();
+    });
+  }
+  return { setContext, refresh, sync, render,
+    canPreview: () => current() && snapshot !== null && !snapshot.active && !snapshot.error && !disconnected && !pending && !syncing };
 }

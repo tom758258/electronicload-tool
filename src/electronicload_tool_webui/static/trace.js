@@ -164,7 +164,7 @@ export function createTraceControls({ state, el, t, submit, available, notify, s
         validation?.status === "unavailable" ? "validationUnavailable" : "traceInvalid");
     const csv = !!el("trace-csv").checked;
     for (const id of ["trace-filename", "trace-format", "trace-time"]) el(id).disabled = !context() || !csv;
-    el("trace-output-root").textContent = el("pc-output-dir").value.trim() || "data";
+    el("trace-output-root").textContent = el("pc-output-dir").value.trim() || t("pcOutputDefault");
     el("trace-start").disabled = !available("trace-start");
     const job = activeCapture();
     el("trace-cancel").disabled = !job || job.cancel_requested || pendingCancel === job.job_id;

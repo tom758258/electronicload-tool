@@ -97,7 +97,7 @@ export function createWorkflowControls({ state, el, t, submit, available, notify
     el("wf-csv").disabled = locked() || !canCsv;
     if (el("wf-filename").value !== draft.filename) el("wf-filename").value = draft.filename;
     el("wf-filename").disabled = locked() || !canCsv || !draft.csv;
-    el("wf-output-root").textContent = el("pc-output-dir").value.trim() || "data";
+    el("wf-output-root").textContent = el("pc-output-dir").value.trim() || t("pcOutputDefault");
     el("wf-hint").textContent = t(powered(command) ? "wfPoweredHint" : "wfMeasureHint");
     const cap = capabilities(Object.keys(commands).find(key => commands[key] === command));
     const liveSettings = cap?.live_settings;

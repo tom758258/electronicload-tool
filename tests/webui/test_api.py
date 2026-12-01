@@ -1573,4 +1573,6 @@ def test_live_sequence_stop_retains_historical_observation(client, monkeypatch, 
     assert not result["error"]["details"]["cleanup"]["attempted"]
     observation = result["execution_evidence"]["input_observation"]
     assert observation["state"] == "OFF" and not observation["terminal"]
-    assert result["started_at"] <= observation["timestamp"] < result["finished_at"]
+    # A coarse wall clock can assign both events the same timestamp.
+    # The explicit non-terminal flag above establishes historical evidence.
+    assert result["started_at"] <= observation["timestamp"] <= result["finished_at"]

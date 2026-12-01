@@ -57,9 +57,9 @@ export function createBasicControls({ state, el, t, submit, available, notify })
       update("measured", Object.fromEntries(Object.keys(metrics).map(key => [key, result[key]])), time);
     }
   }
-  function unknownInput(time) {
+  function unknownInput(time, includeEqual = false) {
     const data = confirmed();
-    if (data && later(time, data.input?.time)) data.input = {
+    if (data && (later(time, data.input?.time) || (includeEqual && data.input && compareTimestamps(time, data.input.time) === 0))) data.input = {
       value: "UNKNOWN", time, confirmedTime: data.input?.confirmedTime,
     };
   }
@@ -104,7 +104,7 @@ export function createBasicControls({ state, el, t, submit, available, notify })
           inputEvidence(result, observation.timestamp);
           // A LIVE observation before a later step/Wait is historical, not a
           // new confirmation at Job completion. Keep its actual timestamp.
-          if (job.context.mode === "live" && !observation.terminal) unknownInput(time);
+          if (job.context.mode === "live" && !observation.terminal) unknownInput(time, true);
         } else if (job.context.mode === "live" && longCommands.has(job.command) &&
                    result.input_state === "OFF") {
           // No terminal observation was established for this long operation.
@@ -115,7 +115,7 @@ export function createBasicControls({ state, el, t, submit, available, notify })
       // older current-state evidence at the start boundary, preserving its
       // confirmation time and any newer observation during history replay.
       if (!inputUnknown && initialSamplingState && job.context.mode === "live" &&
-          result.input_state === "OFF" && job.started_at) unknownInput(job.started_at);
+          result.input_state === "OFF" && job.started_at) unknownInput(job.started_at, true);
       if (job.command === "measure") measurementEvidence(result, time);
       const fixedApply = ["set-cc", "set-cv", "set-cr", "set-cw", "set-cr-led"].includes(job.command);
       if (job.command === "readback" && !liveTrustLost(job)) {

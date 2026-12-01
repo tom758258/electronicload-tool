@@ -1,4 +1,7 @@
 const words = {
+  monitorRequired: ["Available while monitoring is enabled.","監控開啟後才能使用此功能。"],
+  pcOutputShared: ["Configure in Basic Commands.","請至基本命令統一設定。"],
+  pcOutputDefault: ["Default (data)","預設 (data)"],
   notApplicable: ["Not applicable","不適用"],
   "basicTrigger": ["Trigger Setup","觸發設定"],
   "supportState": ["Support","支援狀態"],

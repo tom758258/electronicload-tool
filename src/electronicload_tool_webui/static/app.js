@@ -545,7 +545,7 @@ async function recoverHistoryViews(history, resume) {
   if (state.detailId) await loadDetail(state.detailId);
   return recovered;
 }
-async function submit(command, parameters = {}, numeric = []) {
+async function submitOnce(command, parameters = {}, numeric = []) {
   if (!available(command)) return;
   const context = state.context;
   const pending = beginLongSubmission(state, command, context);
@@ -565,6 +565,40 @@ async function submit(command, parameters = {}, numeric = []) {
     notify("requestError", err.message);
     try { await reloadHistory(); } catch (_) { state.busy = true; }
   } finally { state.submitting = false; syncControls(); }
+}
+// Use existing read-only foreground commands; no monitor samples, deferred
+// writes, or automatic retries. Recheck the current context before each read.
+function previewAllowed(origin) {
+  const context = state.context;
+  if (!context || !origin || context.context_generation !== origin.context_generation ||
+      context.mode !== origin.mode || context.resource !== origin.resource ||
+      historyUnconfirmed || context.monitor_allowed !== true || !live.canPreview() ||
+      context.load_safety?.state || context.trace_safety || context.protection_safety?.required ||
+      !available("input-state") || !available("measure")) return false;
+  if (context.mode === "simulate") return context.hardware_writes === "locked";
+  return context.mode === "live" && context.hardware_writes === "core_checked" &&
+    !!context.resource && !!context.detected_model_id &&
+    context.detected_model_id === context.expected_model_id &&
+    state.supported.some(model => model.model_id === context.detected_model_id &&
+      model.webui_live && model.backend === context.backend);
+}
+async function refreshLivePreview(origin, observedCommand) {
+  for (const command of ["input-state", "measure"]) {
+    if (command === observedCommand) continue;
+    if (!previewAllowed(origin)) return;
+    const job = await submitOnce(command);
+    if (job?.status !== "completed" || job.live_trust_lost) return;
+  }
+}
+async function submit(command, parameters = {}, numeric = []) {
+  const job = await submitOnce(command, parameters, numeric);
+  // Long work owns its terminal evidence; an existing Monitor resumes on
+  // its own cadence. Never append a read after failure or uncertain admission.
+  if (job?.status === "completed" && !job.live_trust_lost &&
+      command !== "list-resources" && command !== "trace-start" && !longCommands.has(command)) {
+    await refreshLivePreview(job.context, command);
+  }
+  return job;
 }
 async function changeContext(identifySelection = false) {
   if (!state.context || state.updatingContext || state.refreshing || state.submitting) return;
@@ -598,6 +632,10 @@ async function changeContext(identifySelection = false) {
       confirmed.resource && available("identify") &&
       (confirmed.context_generation !== payload.context_generation || !state.context.detected_model_id)) {
     await submit("identify");
+  } else if (confirmed && state.context?.context_generation === confirmed.context_generation &&
+      ((identifySelection && mode === "live" && !!confirmed.resource) ||
+       (mode === "simulate" && confirmed.context_generation !== payload.context_generation))) {
+    await refreshLivePreview(state.context);
   }
 }
 function renderResourceOptions() {
@@ -614,6 +652,7 @@ function renderDeviceSummary() {
   text("device-mode-badge", t(mode?.[0] ?? "unknown"));
   el("device-mode-badge").className = "execution-mode-badge mode-" + (context?.mode ?? "unknown");
   el("resource").placeholder = t("waitingScan");
+  el("resource").title = t("confirmResourceHelp");
   if (!context || !mode) { text("device-summary", t("contextUnavailable")); return; }
   const modelName = id => state.models.find(model => model.model_id === id)?.canonical_model || id;
   let summary;

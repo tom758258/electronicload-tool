@@ -1883,6 +1883,79 @@ async function verify(tempDir) {
   assert.equal(context.resource, "ASRL998::INSTR");
   assert.equal(el("resource-options").children.length, 3);
   globalThis.fetch = originalFetch;
+  // Full policy projection: simulate selection reads once; ordinary reads
+  // update values but never create Monitor samples. Existing monitor wins.
+  boundedHistory = null;
+  context = { ...context, hardware_writes: "locked" };
+  extended = true;
+  const previewFetch = globalThis.fetch;
+  const previewCommands = [];
+  let rejectPreview = false;
+  globalThis.fetch = async (path, options) => {
+    if (path === "/api/jobs" && options.method === "POST") {
+      const body = JSON.parse(options.body);
+      previewCommands.push(body.command);
+      if (["input-state","measure"].includes(body.command)) {
+        job = { job_id: "A", command: body.command, context: { ...context }, status: rejectPreview ? "failed" : "completed",
+          created_at: "2026-02-01T00:00:00Z", started_at: "2026-02-01T00:00:00Z",
+          finished_at: new Date(Date.UTC(2026,1,1,0,0,previewCommands.length)).toISOString(),
+          result: rejectPreview ? null : body.command === "input-state" ? { input_state: "OFF" } : { voltage_v: 12, current_a: 0, power_w: 0 },
+          error: rejectPreview ? { code: "read_failed", message: "Synthetic failure" } : null };
+        return response({ job_id: "A", status: "queued", status_url: "/api/jobs/A" });
+      }
+    }
+    return previewFetch(path, options);
+  };
+  el("mode").value = "simulate"; await el("mode").events.change();
+  assert.deepEqual(previewCommands, ["input-state", "measure"]);
+  assert.equal(el("live-input-value").textContent, "OFF");
+  assert.equal(el("live-voltage").textContent, "12 V");
+  assert.equal(el("sample-count").textContent, "0 / 5000");
+  assert.equal(el("statistics-summary").attributes["aria-disabled"], "true");
+  let prevented = false;
+  el("samples-summary").events.click({ preventDefault() { prevented = true; } });
+  assert.equal(prevented, true);
+  el("categories").children.find(button => button.dataset.catalogId === "system").events.click();
+  el("workspaces").children.find(button => button.dataset.catalogId === "system-information").events.click();
+  let before = previewCommands.length;
+  await el("read").events.click();
+  assert.deepEqual(previewCommands.slice(before), ["system-information","input-state","measure"]);
+  assert.equal(el("sample-count").textContent, "0 / 5000");
+  systemFailure = true;
+  before = previewCommands.length;
+  await el("read").events.click();
+  assert.deepEqual(previewCommands.slice(before), ["system-information"]);
+  systemFailure = false;
+  rejectPreview = true;
+  before = previewCommands.length;
+  await el("read").events.click();
+  assert.deepEqual(previewCommands.slice(before), ["system-information","input-state"]);
+  rejectPreview = false;
+  await el("monitor-toggle").events.click();
+  assert.equal(el("statistics-summary").attributes["aria-disabled"], "false");
+  before = previewCommands.length;
+  await el("read").events.click();
+  assert.deepEqual(previewCommands.slice(before), ["system-information"]);
+  const beforeStop = previewCommands.length;
+  await el("monitor-toggle").events.click();
+  assert.equal(el("statistics-summary").attributes["aria-disabled"], "true");
+  assert.equal(previewCommands.length, beforeStop);
+  // Explicit LIVE selection requests identity first, followed by the two
+  // read-only jobs, with no sampling session or duplicate identity.
+  context = { ...context, hardware_writes: "core_checked", detected_model_id: null };
+  el("mode").value = "live"; await el("mode").events.change();
+  before = previewCommands.length;
+  el("resource").value = "ASRL997::INSTR";
+  await el("resource").events.keydown({ key: "Enter", preventDefault() {} });
+  assert.deepEqual(previewCommands.slice(before), ["identify","input-state","measure"]);
+  assert.equal(el("live-input-value").textContent, "OFF");
+  assert.equal(el("live-voltage").textContent, "12 V");
+  assert.equal(el("sample-count").textContent, "0 / 5000");
+  assert.equal(el("statistics-summary").attributes["aria-disabled"], "true");
+  before = previewCommands.length;
+  el("mode").value = "dry-run"; await el("mode").events.change();
+  assert.equal(previewCommands.length, before);
+  globalThis.fetch = originalFetch;
 }
 
 
@@ -3073,6 +3146,11 @@ async function verifySequenceWorkflows(tempDir) {
   basic.recordJob(sequenceStop);
   assert.deepEqual(state.controls.input, { value: "UNKNOWN", time: sequenceStop.finished_at,
     confirmedTime: sequenceStop.execution_evidence.input_observation.timestamp });
+  const sameTime = { ...sequenceStop, finished_at: sequenceStop.execution_evidence.input_observation.timestamp };
+  state.controls.input = { ...observed };
+  basic.recordJob(sameTime);
+  assert.deepEqual(state.controls.input, { value: "UNKNOWN", time: sameTime.finished_at,
+    confirmedTime: sameTime.finished_at });
   state.controls.input = { ...observed };
   const cleanOff = { ...sequenceStop, execution_evidence: { started: true, input_observation: {
     ...sequenceStop.execution_evidence.input_observation, terminal: true } } };
