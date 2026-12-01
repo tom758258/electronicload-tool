@@ -101,13 +101,19 @@ class _BoundedCCSession:
         return self.session.write(command)
 
 
-def _validate_contributor_cc(command, settings, mode):
+def product_cc_settings(command):
+    """Return the exact bounded CC settings shared by Product and validation."""
     expected = {"current": CONTRIBUTOR_CURRENT, "range": "low"}
     if command == "cc-timed-load":
         expected["duration_s"] = CONTRIBUTOR_TIMED_SECONDS
     else:
         expected.update(cutoff_voltage=CONTRIBUTOR_VOLTAGE, cutoff_capacity_ah=CONTRIBUTOR_CAPACITY,
                         interval_s=CONTRIBUTOR_INTERVAL, timeout_s=CONTRIBUTOR_DISCHARGE_SECONDS)
+    return expected
+
+
+def _validate_contributor_cc(command, settings, mode):
+    expected = product_cc_settings(command)
     if "csv" in settings or any(settings.get(key) != value for key, value in expected.items()):
         raise LoadError("unsupported_live_scope", "Use the physically validated bounded CC settings.")
     if mode == "live" and not settings.get("confirm_input_on"):
@@ -174,6 +180,14 @@ def validate_arguments(command, arguments, *, mode):
             raise LoadError("argument_error", "confirm_input_on must be a boolean.")
         if mode == "simulate" and not confirmed:
             raise LoadError("confirmation_required", "Workflow Input ON requires explicit run confirmation.")
+    return settings
+
+
+def validate_product_arguments(command, arguments, *, mode):
+    """Pure Product preflight, including the existing bounded LIVE CC policy."""
+    settings = validate_arguments(command, arguments, mode=mode)
+    if mode == "live" and command in CC_COMMANDS:
+        _validate_contributor_cc(command, settings, mode)
     return settings
 
 

@@ -251,6 +251,12 @@ class _Execution:
         return self.result
 
 
+def validate_product_steps(steps):
+    """Check the existing Product LIVE categorical restriction without I/O."""
+    if any(SLEW_FIELDS & settings.keys() for _, settings in steps):
+        raise LoadError("unsupported_live_scope", "Sequence LIVE does not yet support combined slew setup.")
+
+
 def execute(document, *, mode="live", model_id=MODEL_ID, backend="system", resource=None,
             confirmed=False, simulator=None, stop=None, hardware_validation=None,
             asrl=None):
@@ -261,9 +267,8 @@ def execute(document, *, mode="live", model_id=MODEL_ID, backend="system", resou
         raise LoadError("unsupported_model", "The requested model profile is not registered.")
     if hardware_validation is not None and (hardware_validation != COMMAND or mode == "simulate"):
         raise LoadError("argument_error", "Sequence hardware validation requires live or dry-run.")
-    if mode == "live" and hardware_validation is None and any(
-            SLEW_FIELDS & settings.keys() for _, settings in steps):
-        raise LoadError("unsupported_live_scope", "Sequence LIVE does not yet support combined slew setup.")
+    if mode == "live" and hardware_validation is None:
+        validate_product_steps(steps)
     if hardware_validation is None and asrl is not None:
         raise LoadError("unsupported_live_scope", "Explicit Contributor serial options require a Contributor scope.")
     if hardware_validation is None and asrl is None:

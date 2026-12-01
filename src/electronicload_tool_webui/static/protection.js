@@ -32,6 +32,7 @@ export function createProtectionControls({ state, el, t, submit, available, capa
     const time = job.finished_at;
     const lost = liveTrustLost(job);
     if (lost) recordTrustLoss(time);
+    if (job.load_mutation_possible && newer(time, condition)) condition = { value: null, time };
     if (!job.command.startsWith("protection-")) return;
     if (job.status === "completed") {
       const result = job.result || {};

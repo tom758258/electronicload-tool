@@ -78,10 +78,11 @@ export function createPhase3Controls({ state, el, t, submit, available, notify }
   function recordJob(job) {
     if (!state.context || generation !== job.context.context_generation ||
         !["simulate", "live"].includes(job.context.mode) || !job.finished_at ||
-        !["completed", "failed"].includes(job.status)) return;
+        !["completed", "failed", "cancelled"].includes(job.status)) return;
     const id = workspaceFor(job.command);
     const time = job.finished_at;
     const ok = job.status === "completed";
+    if (job.load_mutation_possible) record("cr-led-setup", "failure", {}, time);
     const value = ok ? job.result : job.error?.details?.partial;
     if (id) {
       const spec = specs[id];

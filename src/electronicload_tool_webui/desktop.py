@@ -97,12 +97,16 @@ def output_directory(value) -> Path:
 
 
 def trace_csv_path(directory, filename) -> Path:
+    return csv_path(directory, filename, prefix="trace")
+
+
+def csv_path(directory, filename, *, prefix) -> Path:
     """Resolve an explicitly chosen root and accept only a single CSV filename."""
     if not isinstance(filename, str) or len(filename) > 200:
         raise ValueError("CSV filename must be a valid filename.")
     if filename == "":
         stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
-        filename = f"trace-{stamp}-{uuid4().hex[:8]}.csv"
+        filename = f"{prefix}-{stamp}-{uuid4().hex[:8]}.csv"
     if (filename != filename.strip() or filename.endswith(".")
             or any(ch in filename for ch in '<>:"/\\|?*')
             or any(ord(ch) < 32 for ch in filename)

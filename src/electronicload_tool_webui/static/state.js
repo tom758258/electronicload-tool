@@ -45,6 +45,7 @@ export function dynamicModeEvidence(job) {
       ["LIST", "TRAN"].includes(job.result?.function_mode)));
 }
 
+export const longCommands = new Set(["sequence", "measure-log", "measure-until", "cc-timed-load", "cc-discharge"]);
 export function createDraft() {
   return { function: "CC", setpoint: "", range: "auto", rise: "", fall: "" };
 }

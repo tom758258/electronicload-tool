@@ -691,3 +691,105 @@ def test_protection_terminal_projects_current_context(manager, monkeypatch, targ
     assert projection["context_generation"] == current["context_generation"]
     assert projection["protection_safety"] == manager.context()["protection_safety"]
     assert projection["protection_safety"]["required"] is required
+
+
+@pytest.mark.parametrize("outcome", ["stopped", "completed", "cleanup", "csv"])
+def test_workflow_stop_retains_slot_and_terminal_evidence(manager, monkeypatch, tmp_path, outcome):
+    current = context(manager, "simulate")
+    entered, stopping, release = Event(), Event(), Event()
+
+    def execute(command, snapshot, simulator, parameters=None, **kwargs):
+        if command == "input-state":
+            return {"input_state": "OFF"}
+        assert command == "cc-discharge"
+        entered.set()
+        assert kwargs["cancel"].wait(3)
+        stopping.set()
+        assert release.wait(3)
+        if outcome == "completed":
+            return {"input_state": "OFF", "csv_written": True}
+        if outcome == "cleanup":
+            raise LoadError("workflow_cleanup_unconfirmed", "OFF unconfirmed", 3, input_state="ON",
+                            cleanup={"required": True, "attempted": True, "off_confirmed": False})
+        details = {"input_state": "OFF", "cleanup": {"required": True, "off_confirmed": True},
+                   "stop_reason": "stopped"}
+        if outcome == "csv":
+            details.update(csv_incomplete=True, csv_close_error="OSError")
+        raise LoadError("stopping", "Stopped", 3, **details)
+
+    monkeypatch.setattr(commands, "execute", execute)
+    accepted = manager.submit({
+        "command": "cc-discharge",
+        "parameters": {"current": 0.1, "cutoff_voltage": 4.5, "timeout_s": 1,
+                       "confirm_input_on": True, "csv_output": {"pc_output_dir": str(tmp_path), "filename": "run.csv"}},
+        "runtime": {"mode": "simulate", "backend": "system", "planning_model_id": current["planning_model_id"],
+                    "context_generation": current["context_generation"]}})
+    job_id = accepted["job_id"]
+    try:
+        assert entered.wait(1)
+        manager.cancel(job_id, {"context_generation": current["context_generation"]})
+        assert stopping.wait(1)
+        assert manager.get(job_id)["cancel_requested"] and manager.get(job_id)["status"] == "running"
+        with pytest.raises(RequestError) as exc:
+            submit(manager, current)
+        assert exc.value.status == 409
+    finally:
+        release.set()
+    job = finish(manager, job_id)
+    assert job["status"] == {"stopped": "cancelled", "completed": "completed",
+                             "cleanup": "failed", "csv": "failed"}[outcome]
+    assert job["load_mutation_possible"]
+    if outcome == "csv":
+        assert job["csv_artifact"]["status"] == "incomplete"
+    if outcome == "cleanup":
+        warning = manager.context()["load_safety"]
+        assert warning["state"] == "off_unconfirmed"
+        manager.clear()
+        assert manager.context()["load_safety"] == warning
+        assert context(manager, "dry-run")["load_safety"]["state"] is None
+        current = context(manager, "simulate")
+        assert current["load_safety"] == warning and not current["monitor_allowed"]
+        with pytest.raises(ShutdownIncomplete, match="Input OFF"):
+            manager.shutdown()
+        with pytest.raises(RequestError):
+            submit(manager, current)
+        assert finish(manager, submit(manager, current, "input-state")["job_id"])["status"] == "completed"
+        assert manager.context()["load_safety"]["state"] is None
+    assert manager.shutdown()
+
+
+def test_cancel_queued_sequence_without_dispatching_after_monitor_io(manager, monkeypatch):
+    current = context(manager, "simulate")
+    reading, release = Event(), Event()
+    calls = []
+
+    def execute(command, snapshot, simulator, parameters=None, **kwargs):
+        calls.append(command)
+        if command == "measure":
+            reading.set()
+            assert release.wait(3)
+            return {"voltage_v": 5.0, "current_a": 0.1, "power_w": 0.5}
+        assert command == "input-state"
+        return {"input_state": "OFF"}
+
+    monkeypatch.setattr(commands, "execute", execute)
+    origin = {"context_generation": current["context_generation"]}
+    monitor = manager.start_monitor(origin)
+    try:
+        assert reading.wait(1)
+        accepted = manager.submit({
+            "command": "sequence", "parameters": {"document": {"version": 1, "loop_count": 1,
+                "steps": [{"action": "measure", "arguments": {}}]}},
+            "runtime": {"mode": "simulate", "backend": "system",
+                        "planning_model_id": current["planning_model_id"], **origin}})
+        job_id = accepted["job_id"]
+        manager.cancel(job_id, origin)
+        assert manager.get(job_id)["cancel_requested"]
+    finally:
+        release.set()
+    job = finish(manager, job_id)
+    assert job["status"] == "cancelled"
+    assert not job["load_mutation_possible"]
+    assert "sequence" not in calls
+    manager.stop_monitor({**origin, "monitor_id": monitor["monitor_id"]})
+    wait_snapshot(manager, lambda s: not s["active"])

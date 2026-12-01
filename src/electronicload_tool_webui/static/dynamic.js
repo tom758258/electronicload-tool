@@ -62,8 +62,13 @@ export function recordDynamicTrustLoss(evidence, time) {
 }
 export function recordDynamicEvidence(evidence, job) {
   if (!job.finished_at || !["simulate", "live"].includes(job.context.mode)
-      || !["completed", "failed"].includes(job.status)) return;
+      || !["completed", "failed", "cancelled"].includes(job.status)) return;
   const { command, finished_at: time } = job;
+  if (job.load_mutation_possible) {
+    activeEvidence(evidence, null, time);
+    setEvidence(evidence.transient, "current", null, time);
+    setEvidence(evidence.list, "current", null, time);
+  }
   const kind = owner(command), ok = job.status === "completed";
   const result = ok ? job.result : job.error?.details?.partial;
   const mode = job.context.mode;

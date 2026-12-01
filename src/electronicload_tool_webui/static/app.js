@@ -9,6 +9,9 @@ import { createLiveData } from "./live-data.js";
 import { initializePcOutput } from "./pc-output.js";
 import { createTraceControls } from "./trace.js";
 import { createProtectionControls } from "./protection.js";
+import { createSequenceControls } from "./sequence.js";
+import { createWorkflowControls, createLongStop } from "./workflows.js";
+import { longCommands } from "./state.js";
 
 const el = id => document.getElementById(id);
 const state = createState();
@@ -22,6 +25,9 @@ const dynamic = createDynamicControls({ state, el, t, submit, available, notify,
 const trace = createTraceControls({ state, el, t, submit, available, notify, syncControls });
 const protection = createProtectionControls({ state, el, t, submit, available, notify, capabilities,
   unavailableSafety: () => latestAvailability?.protection_safety });
+const longStop = createLongStop({ state, notify, syncControls });
+const sequence = createSequenceControls({ state, el, t, submit, available, notify, stopJob: longStop });
+const workflows = createWorkflowControls({ state, el, t, submit, available, notify, capabilities, stopJob: longStop });
 let identityRequest = 0, readingContext = false, deferredIdentityGeneration = null;
 let latestAvailability = null;
 const live = createLiveData({ state, el, t, notify,
@@ -40,7 +46,7 @@ const live = createLiveData({ state, el, t, notify,
     void syncLiveIdentity();
   },
 });
-initializePcOutput(el, notify, () => trace.sync(selected()));
+initializePcOutput(el, notify, () => { trace.sync(selected()); workflows.sync(selected()); });
 function make(tag, value) { const node = document.createElement(tag); node.textContent = value; return node; }
 function selected() { return state.groups.find(g => g.id === state.category)?.workspaces.find(w => w.id === state.workspace); }
 function notify(key, detail = "") {
@@ -69,11 +75,14 @@ function syncControls() {
   el("refresh").disabled = contextLocked || state.polling;
   el("clear").disabled = !context || contextLocked || state.polling;
   basic.sync(selected()); phase3.sync(selected()); dynamic.sync(selected());
-  trace.sync(selected()); protection.sync(selected()); live.sync();
+  trace.sync(selected()); protection.sync(selected()); sequence.sync(selected()); workflows.sync(selected()); live.sync();
 }
 function renderContext(resetResource = true) {
   basic.contextChanged(); phase3.contextChanged(); dynamic.contextChanged();
-  trace.contextChanged(); protection.contextChanged(); live.setContext();
+  trace.contextChanged(); protection.contextChanged(); sequence.contextChanged(); workflows.contextChanged(); live.setContext();
+  const loadSafety = state.context?.load_safety ?? latestAvailability?.load_safety;
+  text("load-safety-warning", loadSafety?.state ? t(loadSafety.state === "session_untrusted" ?
+    "loadUntrusted" : "loadRecovery") + (state.context ? "" : " " + t("contextUnavailable")) : "");
   if (!state.context) {
     el("mode").value = "";
     el("resource").value = "";
@@ -123,7 +132,10 @@ function renderWorkspace() {
   const workspace = selected();
   if (!workspace) return;
   text("workspace-title", localized(workspace));
-  el("read").hidden = !workspace.implemented;
+  const long = longCommands.has(workspace.command);
+  el("read").hidden = !workspace.implemented || long;
+  el("long-result-detail").hidden = true;
+  el("long-result-detail").replaceChildren();
   if (!state.context) {
     text("workspace-reason", t(workspace.implemented ? "contextUnavailable" : "notImplemented"));
     text("workspace-message", t("noResult"));
@@ -140,7 +152,7 @@ function renderWorkspace() {
     .sort((a, b) => compareTimestamps(b.finished_at, a.finished_at))[0];
   const entry = { success: latest("success"), error: latest("error") };
   if (entry.success && entry.error && compareTimestamps(entry.success.finished_at, entry.error.finished_at) >= 0) entry.error = null;
-  const partial = entry.error?.error?.details?.partial;
+  const partial = long ? entry.error?.error?.details : entry.error?.error?.details?.partial;
   const result = entry.success?.result || (partial && Object.keys(partial).length ? partial : null);
   const resultMode = (entry.success || entry.error)?.context.mode;
   text("workspace-message", !result ? t("noResult") : !entry.success ? t("partialResult")
@@ -149,10 +161,23 @@ function renderWorkspace() {
   if (result) {
     for (const [key, value] of Object.entries(result)) {
       if (workspace.id === "trace-capture" && key === "samples") continue;
-      el("result-fields").append(make("dt", t(key)), make("dd", typeof value === "string" ? value : JSON.stringify(value, null, 2)));
+      const label = ["measure-log", "measure-until"].includes(workspace.command) && key === "input_state"
+        ? t("initialInputState") : t(key);
+      if (long && Array.isArray(value)) {
+        const details = make("details", ""), summary = make("summary", t(key) + " (" + value.length + ")");
+        details.append(summary, make("pre", JSON.stringify(value, null, 2)));
+        const dd = make("dd", ""); dd.append(details);
+        el("result-fields").append(make("dt", label), dd);
+      } else el("result-fields").append(make("dt", label), make("dd", long && value == null ? "—" :
+        typeof value === "string" ? value : JSON.stringify(value, null, 2)));
     }
   }
   text("workspace-error", entry.error ? `${t(entry.error.status)}: ${entry.error.error?.code ?? ""} — ${entry.error.error?.message ?? ""}` : "");
+  if (long && entry.success && entry.error?.error?.details) {
+    const panel = el("long-result-detail"), details = make("details", "");
+    details.append(make("summary", t("longLaterResult")), make("pre", JSON.stringify(entry.error.error.details, null, 2)));
+    panel.append(details); panel.hidden = false;
+  }
   syncControls();
 }
 function renderHistory() {
@@ -220,6 +245,12 @@ function mergeAvailability(context, policy) {
       trace_safety: policy.trace_safety ?? null, allowed_commands: policy.allowed_commands,
       monitor_allowed: policy.monitor_allowed };
     if (next.trace_safety && next.mode === "live") next.detected_model_id = null;
+  }
+  if (Number.isSafeInteger(policy.load_safety?.revision) &&
+      policy.load_safety.revision > (context.load_safety?.revision ?? -1)) {
+    next = { ...next, load_safety: policy.load_safety, allowed_commands: policy.allowed_commands,
+      monitor_allowed: policy.monitor_allowed };
+    if (next.load_safety.state === "session_untrusted" && next.mode === "live") next.detected_model_id = null;
   }
   if (Number.isSafeInteger(policy.protection_safety?.revision) &&
       policy.protection_safety.revision > (context.protection_safety?.revision ?? -1)) {
@@ -350,7 +381,7 @@ async function followJob(jobId, recovery = null) {
     finalJob = job;
     terminal = true;
     // Synchronize server-owned identification and write lock after explicit LIVE work.
-    if (await syncLiveIdentity(job.command.startsWith("trace-") || job.command.startsWith("protection-") ||
+    if (await syncLiveIdentity(job.command.startsWith("trace-") || job.command.startsWith("protection-") || longCommands.has(job.command) ||
         !!state.context?.trace_safety || (!!job.protection_safety &&
         job.context.context_generation !== state.context?.context_generation &&
         job.context.mode === state.context?.mode))) await live.refresh();
@@ -394,7 +425,7 @@ async function recoverHistoryViews(history, resume) {
       const key = `${summary.command}:${summary.status}`;
       // Protection evidence is per field and event consumption is independent
       // of ordinary reads. Older retained failures can also carry trust loss.
-      const replayEvidence = summary.command.startsWith("protection-") || summary.status === "failed";
+      const replayEvidence = summary.command.startsWith("protection-") || longCommands.has(summary.command) || summary.status === "failed";
       if (!replayEvidence && found.has(key)) continue;
       found.add(key);
       let result;

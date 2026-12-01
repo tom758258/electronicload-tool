@@ -32,7 +32,7 @@
         <button id="scan-device" class="secondary" disabled data-i18n="scan">Scan Device</button>
         <button class="secondary" disabled id="identify" data-i18n="identify">Identify</button>
         <button class="secondary" disabled id="supported" data-i18n="supported">Supported Devices</button>
-        <span id="device-status" class="muted"></span><p id="trace-safety-warning" class="error" role="status"></p>
+        <span id="device-status" class="muted"></span><p id="trace-safety-warning" class="error" role="status"></p><p id="load-safety-warning" class="error" role="status"></p>
       </div>
     </div>
   </details>
@@ -73,7 +73,7 @@
       <nav id="categories" aria-label="Categories"></nav>
       <nav id="workspaces" aria-label="Workspaces"></nav>
       <section class="workspace">
-        <div class="workspace-head"><div><h2 id="workspace-title">System Information</h2><p id="workspace-reason" class="muted"></p></div><div class="actions"><button id="read" class="secondary" disabled data-i18n="read">Read</button><button id="workspace-apply" class="primary" hidden disabled data-i18n="apply">Apply</button><button id="phase-apply" class="primary" hidden disabled data-i18n="apply">Apply</button><button id="dynamic-apply" class="primary" hidden disabled data-i18n="apply">Apply</button><button id="trace-apply" class="primary" hidden disabled data-i18n="apply">Apply</button><button id="protection-apply" class="primary" hidden disabled data-i18n="apply">Apply</button><button id="phase-error-all" class="secondary" hidden disabled data-i18n="readAll">Read All</button></div></div>
+        <div class="workspace-head"><div><h2 id="workspace-title">System Information</h2><p id="workspace-reason" class="muted"></p></div><div class="actions"><button id="read" class="secondary" disabled data-i18n="read">Read</button><button id="workspace-apply" class="primary" hidden disabled data-i18n="apply">Apply</button><button id="phase-apply" class="primary" hidden disabled data-i18n="apply">Apply</button><button id="dynamic-apply" class="primary" hidden disabled data-i18n="apply">Apply</button><button id="trace-apply" class="primary" hidden disabled data-i18n="apply">Apply</button><button id="protection-apply" class="primary" hidden disabled data-i18n="apply">Apply</button><button id="phase-error-all" class="secondary" hidden disabled data-i18n="readAll">Read All</button><button id="seq-validate" class="secondary" hidden disabled data-i18n="seqValidate">Validate</button><button id="seq-run" class="primary" hidden disabled data-i18n="seqRun">Run</button><button id="seq-stop" class="danger" hidden disabled data-i18n="longStop">Stop</button><button id="wf-start" class="primary" hidden disabled data-i18n="wfStart">Start</button><button id="wf-stop" class="danger" hidden disabled data-i18n="longStop">Stop</button></div></div>
         <div id="fixed-editor" class="workspace-editor" hidden>
           <div class="editor-fields">
         <label><span data-i18n="functionLabel">Function</span><select id="workspace-function"><option>CC</option><option>CV</option><option>CR</option><option>CW</option></select></label>
@@ -232,7 +232,35 @@
             <div class="actions"><button id="protection-events" class="secondary" disabled data-i18n="protectionReadEvents">Read Events</button><button id="protection-clear" class="danger" disabled data-i18n="protectionClear">Clear Protection</button></div>
           </div>
         </div>
-        <div class="workspace-result"><h3 data-i18n="workspaceResult">Workspace Result</h3><p id="workspace-message" class="muted"></p><dl id="result-fields"></dl><p id="workspace-error" class="error" role="status"></p></div>
+        <div id="sequence-editor" class="workspace-editor" hidden>
+          <p class="muted" data-i18n="seqHint">Validate checks the document without executing it. Run requires confirmed Input OFF.</p>
+          <div class="actions"><button id="seq-load" class="secondary" data-i18n="dynLoad">Load JSON</button><button id="seq-save" class="secondary" data-i18n="dynSave">Save JSON</button><input id="seq-file" type="file" accept=".json,application/json" hidden></div>
+          <div class="editor-fields"><label><span data-i18n="seqLoop">Loop Count</span><input id="seq-loop" inputmode="numeric"></label></div>
+          <p id="seq-count" class="muted"></p><p id="seq-validation" role="status"></p>
+          <div id="seq-steps"></div><button id="seq-add" class="secondary" data-i18n="dynAdd">Add Step</button>
+          <p id="seq-job-status" role="status"></p>
+        </div>
+        <div id="workflow-editor" class="workspace-editor" hidden>
+          <div class="control-panel"><h3 data-i18n="dynSettings">Settings</h3><div class="editor-fields">
+            <label id="wf-field-interval_s" hidden><span><span data-i18n="traceInterval">Interval (s)</span></span><input id="wf-interval_s" inputmode="decimal" autocomplete="off"></label>
+            <label id="wf-field-end" hidden><span><span data-i18n="wfEnd">Stop Condition</span></span><select id="wf-end"><option value="count" data-i18n="count">Count</option><option value="duration_s" data-i18n="wfDuration">Duration (s)</option></select></label>
+            <label id="wf-field-count" hidden><span><span data-i18n="count">Count</span></span><input id="wf-count" inputmode="numeric" autocomplete="off"></label>
+            <label id="wf-field-duration_s" hidden><span><span data-i18n="wfDuration">Duration (s)</span></span><input id="wf-duration_s" inputmode="decimal" autocomplete="off"></label>
+            <label id="wf-field-metric" hidden><span><span data-i18n="quantity">Metric</span></span><select id="wf-metric"><option value="voltage" data-i18n="voltage">Voltage</option><option value="current" data-i18n="current">Current</option><option value="power" data-i18n="power">Power</option></select></label>
+            <label id="wf-field-operator" hidden><span><span data-i18n="wfOperator">Operator</span></span><select id="wf-operator"><option value="lt">&lt;</option><option value="le">≤</option><option value="gt">&gt;</option><option value="ge">≥</option></select></label>
+            <label id="wf-field-threshold" hidden><span><span data-i18n="wfThreshold">Threshold</span> (<span id="wf-threshold-unit"></span>)</span><input id="wf-threshold" inputmode="decimal" autocomplete="off"></label>
+            <label id="wf-field-timeout_s" hidden><span><span data-i18n="wfTimeout">Timeout (s)</span></span><input id="wf-timeout_s" inputmode="decimal" autocomplete="off"></label>
+            <label id="wf-field-current" hidden><span><span data-i18n="current_a">Current (A)</span></span><input id="wf-current" inputmode="decimal" autocomplete="off"></label>
+            <label id="wf-field-range" hidden><span><span data-i18n="range">Range</span></span><select id="wf-range"><option value="auto" data-i18n="auto">Auto</option><option value="low" data-i18n="low">Low</option><option value="high" data-i18n="high">High</option></select></label>
+            <label id="wf-field-cutoff_voltage" hidden><span><span data-i18n="wfCutoffV">Cutoff Voltage (V)</span></span><input id="wf-cutoff_voltage" inputmode="decimal" autocomplete="off"></label>
+            <label id="wf-field-cutoff_capacity_ah" hidden><span><span data-i18n="wfCutoffAh">Capacity Cutoff (Ah, optional)</span></span><input id="wf-cutoff_capacity_ah" inputmode="decimal" autocomplete="off"></label>
+          </div><p id="wf-hint" class="muted"></p><p id="wf-live-hint" class="muted"></p></div>
+          <div id="wf-csv-panel" class="control-panel dynamic-panel"><label><input type="checkbox" id="wf-csv" checked><span data-i18n="traceCsv">CSV Output</span></label>
+            <p class="muted"><span data-i18n="traceOutputFolder">PC output folder</span>: <span id="wf-output-root"></span></p>
+            <label><span data-i18n="traceFilename">Filename (.csv, optional)</span> <input id="wf-filename"></label>
+          </div><p id="wf-job-status" role="status"></p><p id="wf-artifact" class="muted"></p><p id="wf-failure-artifact" class="muted"></p>
+        </div>
+        <div class="workspace-result"><h3 data-i18n="workspaceResult">Workspace Result</h3><p id="workspace-message" class="muted"></p><dl id="result-fields"></dl><p id="workspace-error" class="error" role="status"></p><div id="long-result-detail" hidden></div></div>
       </section>
     </div>
   </details>

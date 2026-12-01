@@ -8,7 +8,8 @@ Fixed Mode、Input Control、VON、Short、CR-LED、Current Slow Rise、Input Ti
 Measurement、Min/Max、Discharge Measurement、Average、Transient Setup、LIST Editor、Trigger Setup、TRACE Capture 及 Protection Setup
 在共用 Core 政策範圍內支援 Live、Simulate 與 Dry-run；
 即時監控支援 Live 與 Simulate。Resource 探索須明確啟動且僅被動列舉。
-Sequence 與 Workflows 工作區尚未實作。
+Sequence Editor、Measure Log、Measure Until、Timed Load 與 Discharge Test
+亦遵守共用 Core 政策。
 模擬資料不是實機量測結果。
 
 <a id="documentation-set"></a>
@@ -132,6 +133,27 @@ Use Readback 僅複製至草稿，不提交。Apply、獨立軟體／硬體功�
 不消耗；事件空白不代表無現行故障。失敗或部分操作保留已確認、未確認及未嘗試證據。
 Clear 失敗或 Shutdown 不代表 Input OFF。
 
+### Sequence 與 Workflows
+
+Sequence Editor 使用 Version 1 JSON 與個別步驟卡片。Load、Save、Validate
+只操作 PC 草稿，不執行文件。Run 使用已驗證文件，實機或模擬每次含 Input ON
+的執行都須明確確認。每次循環由 Input OFF 開始，每次 ON 前須有新的 Fixed 設定，
+循環結尾須 OFF。LIVE 不支援 Sequence 成對 Slew 設定；實際儀器狀態由 Core 執行時檢查。
+
+Measure Log 選擇 Count 或 Duration；Measure Until 選擇量測項目、運算子、門檻、
+間隔及逾時。兩者不改變 Input，LIVE 取樣需初始 Input OFF。Timed Load、Discharge Test
+須初始 OFF、明確確認與適用 Core OFF 清理。LIVE 有載設定限既有 Core 受限政策，
+工作區顯示適用設定。放電依實際樣本計算容量；初始電壓低於或等於截止電壓時不啟用負載。
+
+Stop 合作式通知活動工作，等待 I/O 與清理結束，不是緊急斷載，且 Stop 或關閉 Session
+不代表 Input OFF。結果呈現實際終態摘要與部分證據，不虛構逐步或逐樣本進度。
+Measure Log、Measure Until、Discharge Test 使用選用 CSV 及共用目錄；
+LIVE 有載 CSV 與 Timed Load CSV 不可用，沿用 Core CSV 格式。
+
+若負載清理未確認，請以獨立方式確保 DUT 安全。可信通訊的復原僅允許原資源
+明確 Input State、Input OFF；失信時封鎖後續操作。不自動重試 OFF 或重連。
+重新啟動 Server 也不代表 Safe OFF。
+
 PC 輸出資料夾為瀏覽器 Session 設定，留白使用 `data`。可手動輸入路徑，
 或在 Windows 使用 Select Folder，取消選擇保留原設定。明確按下 Open Folder
 會建立尚不存在的資料夾並於 Windows 檔案總管開啟。此設定與監控本身不建立檔案。
@@ -143,8 +165,8 @@ Clear History 只清除已結束的工作。重新啟動 Server 將清除工作�
 沒有持久化歷程或隱式檔案輸出。
 
 請使用 Launcher 的 Quit 停止監控、等待活動工作結束後停止 Server。關閉逾時會顯示錯誤，
-而不是強制中止 Core 呼叫。TRACE 清理未確認或 Quit 期間 CSV 關檔失敗會顯示
-Shutdown incomplete，保留 Launcher 與 Server。依既有 TRACE 復原步驟成功復原後再
+而不是強制中止 Core 呼叫。TRACE、Sequence 或 Workflow 清理未確認，或 Quit 期間 CSV 關檔失敗會顯示
+Shutdown incomplete，保留 Launcher 與 Server。依適用復原步驟成功復原後再
 按 Quit；若僅 CSV 關檔失敗，檢查檔案後可重試。通訊失信須人工獨立處置安全，
 不提供復原 override。已進入退出流程的獨立 Server 會回報清理失敗，不宣稱成功關閉。
 關閉瀏覽器頁籤不會停止 Server，也不代表儀器 Input OFF。

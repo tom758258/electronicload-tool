@@ -2421,6 +2421,125 @@ async function verifyJobSseAndNewEditors(tempDir) {
   assert.deepEqual(options.map(option => [option.value, option.textContent]), [["data", "Data"], ["full", "Full"]]);
 }
 
+async function verifySequenceWorkflows(tempDir) {
+  const { parseSequenceJson, saveSequenceJson, createSequenceControls } = await import(pathToFileURL(join(tempDir, "sequence.js")).href);
+  const { createWorkflowControls, createLongStop } = await import(pathToFileURL(join(tempDir, "workflows.js")).href);
+  const { configureRequestLimit } = await import(pathToFileURL(join(tempDir, "api.js")).href);
+  configureRequestLimit(65536);
+  const raw = '{"version":1,"loop_count":2,"steps":[{"action":"set-cc","arguments":{"current":0.10000000000000000000,"range":"low"}},{"action":"input-on","arguments":{}},{"action":"wait","arguments":{"seconds":1e-3}},{"action":"input-off","arguments":{}}]}';
+  const draft = parseSequenceJson(raw);
+  assert.equal(saveSequenceJson(draft).trim(), raw);
+  for (const invalid of [raw.replace('"version":1', '"version":1,"version":1'),
+    raw.replace("0.10000000000000000000", '"0.1"'), raw.replace('"loop_count":2', '"loop_count":2.0'),
+    raw.replace('"action":"wait"', '"action":"trigger"'), raw.replace('"range":"low"', '"range":"low","rise_slew":0.1')]) {
+    assert.throws(() => parseSequenceJson(invalid));
+  }
+  const nodes = new Map(), el = id => {
+    if (!nodes.has(id)) nodes.set(id, new Element());
+    return nodes.get(id);
+  };
+  globalThis.document = { createElement: () => new Element() };
+  const context = { context_generation: 1, mode: "simulate", backend: "system", planning_model_id: "itech-it8812c" };
+  const state = { context, history: [], results: new Map() };
+  const submissions = [], validations = [], stops = [];
+  const submit = (...args) => submissions.push(args);
+  let confirmed = true;
+  globalThis.confirm = () => confirmed;
+  globalThis.fetch = async (path, options) => {
+    const body = JSON.parse(options.body);
+    if (path === "/api/validate-settings") {
+      validations.push(body);
+      return { ok: true, json: async () => ({ ok: true, context_generation: body.context_generation,
+        preview: { input_on_requires_confirmation: body.parameters.document.steps.some(step => step.action === "input-on"),
+          live_eligible: true } }) };
+    }
+    assert.equal(path, "/api/jobs/origin/cancel"); stops.push(body);
+    return { ok: true, json: async () => ({ ok: true, cancel_requested: true }) };
+  };
+  const available = () => !!state.context;
+  const t = key => key;
+  const stopJob = createLongStop({ state, notify: () => {}, syncControls: () => {} });
+  const seq = createSequenceControls({ state, el, t, submit, available, notify: () => {}, stopJob });
+  seq.contextChanged(); seq.sync({ id: "sequence-editor" });
+  assert.equal(el("seq-steps").children.length, 1);
+  assert.equal(el("seq-run").disabled, true);
+  await el("seq-validate").events.click();
+  assert.equal(el("seq-run").disabled, false);
+  assert.equal(submissions.length, 0);
+  el("seq-add").events.click();
+  assert.equal(el("seq-run").disabled, true);
+  let head = el("seq-steps").children[0].children[0];
+  head.children[2].value = "wait"; head.children[2].events.change();
+  let input = el("seq-steps").children[0].children[1].children[0].children[1];
+  input.value = "0.0001"; input.events.input();
+  head = el("seq-steps").children[0].children[0];
+  head.children[5].events.click();
+  assert.equal(el("seq-steps").children.length, 3);
+  head = el("seq-steps").children[0].children[0]; head.children[0].events.click();
+  assert.equal(el("seq-steps").children[0].children[1].hidden, true);
+  await el("seq-validate").events.click();
+  el("seq-run").events.click();
+  assert.equal(submissions.at(-1)[0], "sequence");
+  assert.equal(submissions.at(-1)[1].document.steps[0].arguments.seconds, "0.0001");
+  assert.equal(validations.at(-1).parameters.document.steps[1].arguments.seconds, 0.0001);
+  state.context = null; seq.contextChanged(); seq.sync({ id: "sequence-editor" });
+  assert.equal(el("seq-add").disabled, true);
+  state.context = context; seq.contextChanged(); seq.sync({ id: "sequence-editor" });
+  assert.equal(el("seq-steps").children.length, 3);
+  state.context = { ...context, context_generation: 2 }; seq.contextChanged(); seq.sync({ id: "sequence-editor" });
+  assert.equal(el("seq-steps").children.length, 1);
+  const wf = createWorkflowControls({ state, el, t, submit, available, notify: () => {}, capabilities: () => ({}), stopJob });
+  wf.contextChanged(); wf.sync({ id: "measure-log" });
+  function edit(field, value, event = "input") {
+    el("wf-" + field).value = value; el("wf-" + field).events[event]();
+  }
+  edit("count", "2");
+  el("pc-output-dir").value = "logs";
+  el("wf-start").events.click();
+  assert.deepEqual(submissions.at(-1)[1], { interval_s: "1", count: 2,
+    csv_output: { pc_output_dir: "logs", filename: "" } });
+  edit("end", "duration_s", "change"); edit("duration_s", "3");
+  el("wf-csv").checked = false; el("wf-csv").events.change();
+  el("wf-start").events.click();
+  assert.deepEqual(submissions.at(-1)[1], { interval_s: "1", duration_s: "3" });
+  wf.sync({ id: "measure-until" }); edit("metric", "power", "change"); edit("threshold", "1"); edit("timeout_s", "4");
+  assert.equal(el("wf-threshold-unit").textContent, "W");
+  el("wf-start").events.click();
+  assert.equal(submissions.at(-1)[1].metric, "power");
+  assert.ok(submissions.at(-1)[1].csv_output);
+  wf.sync({ id: "measure-log" });
+  assert.equal(el("wf-duration_s").value, "3"); assert.equal(el("wf-csv").checked, false);
+  wf.sync({ id: "timed-load" }); edit("current", "0.1"); edit("duration_s", "1");
+  assert.equal(el("wf-csv-panel").hidden, true);
+  confirmed = false; const before = submissions.length; el("wf-start").events.click(); assert.equal(submissions.length, before);
+  confirmed = true; el("wf-start").events.click();
+  assert.deepEqual(submissions.at(-1)[1], { current: "0.1", range: "auto", duration_s: "1", confirm_input_on: true });
+  state.context = { ...context, context_generation: 3, mode: "live", resource: "ASRL999::INSTR", expected_model_id: "itech-it8812c" };
+  wf.contextChanged(); wf.sync({ id: "discharge-test" });
+  assert.equal(el("wf-csv").checked, false); assert.equal(el("wf-csv").disabled, true);
+  edit("current", "0.1"); edit("cutoff_voltage", "4.5"); edit("timeout_s", "6");
+  edit("interval_s", "0.5"); edit("cutoff_capacity_ah", "0.00010");
+  el("wf-start").events.click();
+  assert.equal(submissions.at(-1)[0], "cc-discharge");
+  assert.equal(submissions.at(-1)[1].cutoff_capacity_ah, "0.00010");
+  assert.ok(!Object.hasOwn(submissions.at(-1)[1], "csv_output"));
+  state.history = [{ job_id: "origin", command: "cc-discharge", status: "running",
+    context: { ...context, context_generation: 2 }, cancel_requested: false }];
+  wf.sync({ id: "discharge-test" });
+  await el("wf-stop").events.click();
+  assert.deepEqual(stops, [{ context_generation: 2 }]);
+  assert.equal(state.history[0].cancel_requested, true);
+  const { createBasicControls } = await import(pathToFileURL(join(tempDir, "basic.js")).href);
+  const { createControlState } = await import(pathToFileURL(join(tempDir, "state.js")).href);
+  state.controls = createControlState(3);
+  const observed = { value: "ON", time: "2026-01-01T00:00:00Z", confirmedTime: "2026-01-01T00:00:00Z" };
+  state.controls.input = { ...observed };
+  const basic = createBasicControls({ state, el, t, submit, available, notify: () => {} });
+  basic.recordJob({ command: "measure-log", context: state.context, status: "completed",
+    finished_at: "2026-01-01T00:01:00Z", result: { input_state: "OFF" } });
+  assert.deepEqual(state.controls.input, observed);
+}
+
 mkdirSync(".tmp_tests", { recursive: true });
 const tempDir = mkdtempSync(join(process.cwd(), ".tmp_tests", "webui-js-"));
 try {
@@ -2434,6 +2553,7 @@ try {
   await verify(tempDir);
   await verifyDynamic(tempDir);
   await verifyJobSseAndNewEditors(tempDir);
+  await verifySequenceWorkflows(tempDir);
   console.log("PASS: bootstrap and refresh recovery, explicit Read, context isolation, selected detail, bounded history and Copy JSON (including independent active-job recovery and eviction), Fixed/Input, Monitor SSE, statistics and PC folder interactions.");
 } finally {
   rmSync(tempDir, { recursive: true, force: true });

@@ -1,4 +1,4 @@
-import { compareTimestamps, createControlState, uncertainFixedMutation, uncertainDynamicMutation, dynamicModeMutations, dynamicModeEvidence, liveTrustLost } from "./state.js";
+import { compareTimestamps, createControlState, uncertainFixedMutation, uncertainDynamicMutation, dynamicModeMutations, dynamicModeEvidence, liveTrustLost, longCommands } from "./state.js";
 import { decimalToken } from "./api.js";
 
 const modes = { CC: ["current", "current_a", "A"], CV: ["voltage", "voltage_v", "V"],
@@ -72,9 +72,12 @@ export function createBasicControls({ state, el, t, submit, available, notify })
     if (!confirmed() || job.context.context_generation !== state.controls.generation ||
         !["live", "simulate"].includes(job.context.mode) || !job.finished_at) return;
     const time = job.finished_at;
-    const result = job.status === "completed" ? job.result : job.error?.details?.partial;
+    const result = job.status === "completed" ? job.result :
+      longCommands.has(job.command) ? job.error?.details : job.error?.details?.partial;
     const details = job.error?.details;
-    const inputUnknown = liveTrustLost(job) || (job.status === "failed" &&
+    const inputUnknown = liveTrustLost(job) || (longCommands.has(job.command) && ["failed", "cancelled"].includes(job.status) &&
+      (details?.input_state === "UNKNOWN" || (job.load_mutation_possible && !["ON", "OFF"].includes(details?.input_state)))) ||
+      (job.status === "failed" &&
       (details?.input_state === "UNKNOWN" ||
         (job.error?.code === "input_not_off" &&
           ["trace-configure", "protection-set", "protection-clear"].includes(job.command) &&
@@ -88,7 +91,9 @@ export function createBasicControls({ state, el, t, submit, available, notify })
     }
     if (result) {
       // A partial reply must not override a loss of trust at the same timestamp.
-      if (!inputUnknown) inputEvidence(result, time);
+      const initialSamplingState = ["measure-log", "measure-until"].includes(job.command)
+        && job.error?.code !== "input_not_off";
+      if (!inputUnknown && !initialSamplingState) inputEvidence(result, time);
       if (job.command === "measure") measurementEvidence(result, time);
       const fixedApply = ["set-cc", "set-cv", "set-cr", "set-cw", "set-cr-led"].includes(job.command);
       if (job.command === "readback" && !liveTrustLost(job)) {
@@ -108,6 +113,10 @@ export function createBasicControls({ state, el, t, submit, available, notify })
           update("fixed", null, time);
         }
       }
+    }
+    if (job.load_mutation_possible) {
+      update("fixed", null, time);
+      update("measured", null, time);
     }
     if (dynamicModeEvidence(job) || (dynamicModeMutations.has(job.command) && uncertainDynamicMutation(job))) {
       update("fixed", null, time);
@@ -182,7 +191,7 @@ export function createBasicControls({ state, el, t, submit, available, notify })
     }
     for (const [key, [name, unit]] of Object.entries(metrics)) {
       for (const prefix of ["live", "measure"]) write(prefix + "-" + name,
-        (data?.measured?.value[key] ?? "—") + " " + unit);
+        (data?.measured?.value?.[key] ?? "—") + " " + unit);
     }
     write("live-last-update", showTime(data?.measured?.time));
     write("measure-time", showTime(data?.measured?.time));
