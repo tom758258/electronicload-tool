@@ -705,7 +705,7 @@ def test_protection_terminal_projects_current_context(manager, monkeypatch, targ
 
 
 @pytest.mark.parametrize("outcome", ["stopped", "completed", "cleanup", "csv",
-                                     "visa", "visa_completed", "csv_completed"])
+                                     "visa", "visa_completed", "csv_completed", "csv_pre_execution"])
 def test_workflow_stop_retains_slot_and_terminal_evidence(manager, monkeypatch, tmp_path, outcome):
     current = context(manager, "simulate")
     entered, stopping, release = Event(), Event(), Event()
@@ -723,6 +723,11 @@ def test_workflow_stop_retains_slot_and_terminal_evidence(manager, monkeypatch, 
         if outcome == "cleanup":
             raise LoadError("workflow_cleanup_unconfirmed", "OFF unconfirmed", 3, input_state="ON",
                             cleanup={"required": True, "attempted": True, "off_confirmed": False})
+        if outcome == "csv_pre_execution":
+            raise LoadError("workflow_csv_failed", "CSV preparation and close failed.", 3,
+                            input_state="UNKNOWN", workflow_execution_started=False,
+                            cleanup={"required": False, "off_confirmed": False},
+                            csv_incomplete=True, csv_close_error="OSError", stop_reason="error")
         details = {"input_state": "OFF", "cleanup": {"required": True, "off_confirmed": True},
                    "stop_reason": "stopped"}
         if outcome in {"csv", "csv_completed"}:
@@ -744,7 +749,7 @@ def test_workflow_stop_retains_slot_and_terminal_evidence(manager, monkeypatch, 
         "runtime": {"mode": "simulate", "backend": "system", "planning_model_id": current["planning_model_id"],
                     "context_generation": current["context_generation"]}})
     job_id = accepted["job_id"]
-    quit_fault = outcome in {"visa", "visa_completed", "csv_completed"}
+    quit_fault = outcome in {"visa", "visa_completed", "csv_completed", "csv_pre_execution"}
     try:
         assert entered.wait(1)
         if quit_fault:
@@ -761,15 +766,19 @@ def test_workflow_stop_retains_slot_and_terminal_evidence(manager, monkeypatch, 
         release.set()
     job = finish(manager, job_id)
     assert job["status"] == {"stopped": "cancelled", "completed": "completed"}.get(outcome, "failed")
-    assert job["load_mutation_possible"]
-    if outcome in {"csv", "csv_completed"}:
+    assert job["load_mutation_possible"] is (outcome != "csv_pre_execution")
+    if outcome in {"csv", "csv_completed", "csv_pre_execution"}:
         assert job["csv_artifact"]["status"] == "incomplete"
     if quit_fault:
-        assert job["error"]["details"]["input_state"] == "OFF"
-        assert job["error"]["details"]["cleanup"]["off_confirmed"]
+        if outcome == "csv_pre_execution":
+            assert job["error"]["details"]["workflow_execution_started"] is False
+            assert not job["live_trust_lost"]
+        else:
+            assert job["error"]["details"]["input_state"] == "OFF"
+            assert job["error"]["details"]["cleanup"]["off_confirmed"]
         assert manager.context()["load_safety"]["state"] is None
         manager.clear()
-        expected = "CSV close failed" if outcome == "csv_completed" else "VISA cleanup failed"
+        expected = "CSV close failed" if outcome.startswith("csv_") else "VISA cleanup failed"
         with pytest.raises(ShutdownIncomplete, match=expected):
             manager.shutdown()
         # The failed attempt keeps the server available, with no invented OFF warning.

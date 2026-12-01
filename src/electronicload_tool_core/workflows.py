@@ -604,6 +604,7 @@ def execute(command, *, mode="live", arguments, model_id=MODEL_ID, backend="syst
     started = monotonic()
     csv_created = False
     csv_body_completed = False
+    csv_body_error = None
     try:
         _check_stop(stop)
         if "csv" in settings:
@@ -615,49 +616,52 @@ def execute(command, *, mode="live", arguments, model_id=MODEL_ID, backend="syst
                 raise LoadError("workflow_csv_exists", "Workflow CSV already exists.", 3) from exc
             csv_created = True
             with file:
-                fields = ["sample_index", "elapsed_s", *(BASIC_MEASUREMENTS[item][0] for item in quantities)]
-                if command == "cc-discharge":
-                    fields.append("capacity_ah")
-                writer = csv.DictWriter(file, fields)
-                writer.writeheader()
-                file.flush()
-                if command == "cc-discharge":
-                    # Keep rows in memory and skip export if OFF cleanup is unconfirmed.
-                    rows = []
-                    failure = None
-                    try:
-                        run(rows.append)
-                    except LoadError as exc:
-                        if exc.code == "workflow_cleanup_unconfirmed":
-                            raise
-                        failure = exc
-                    try:
-                        writer.writerows(rows)
-                    except (OSError, csv.Error, KeyboardInterrupt) as exc:
-                        if failure is None:
-                            raise
-                        failure.details["csv_export_error"] = type(exc).__name__
-                    if failure is not None:
-                        raise failure
-                else:
-                    run(writer.writerow)
+                try:
+                    fields = ["sample_index", "elapsed_s", *(BASIC_MEASUREMENTS[item][0] for item in quantities)]
+                    if command == "cc-discharge":
+                        fields.append("capacity_ah")
+                    writer = csv.DictWriter(file, fields)
+                    writer.writeheader()
+                    file.flush()
+                    if command == "cc-discharge":
+                        # Keep rows in memory and skip export if OFF cleanup is unconfirmed.
+                        rows = []
+                        failure = None
+                        try:
+                            run(rows.append)
+                        except LoadError as exc:
+                            if exc.code == "workflow_cleanup_unconfirmed":
+                                raise
+                            failure = exc
+                        try:
+                            writer.writerows(rows)
+                        except (OSError, csv.Error, KeyboardInterrupt) as exc:
+                            if failure is None:
+                                raise
+                            failure.details["csv_export_error"] = type(exc).__name__
+                        if failure is not None:
+                            raise failure
+                    else:
+                        run(writer.writerow)
+                except (LoadError, OSError, csv.Error, KeyboardInterrupt) as exc:
+                    csv_body_error = exc
+                    raise
                 # An exception leaving a successfully completed body is a close/flush failure.
                 csv_body_completed = True
             result["csv_written"] = True
         else:
             run(None)
     except (LoadError, OSError, csv.Error, KeyboardInterrupt) as exc:
-        error = exc
-        if not isinstance(exc, LoadError) and isinstance(exc.__context__, LoadError):
-            # A CSV failure during unwind must preserve execution and safety evidence.
-            error = exc.__context__
-            error.details["csv_close_error"] = type(exc).__name__
-        elif isinstance(exc, KeyboardInterrupt):
+        # Distinguish errors from the CSV body from errors leaving the file context.
+        close_failed = csv_body_completed or (csv_body_error is not None and exc is not csv_body_error)
+        failure = csv_body_error if close_failed and csv_body_error is not None else exc
+        error = failure
+        if isinstance(failure, KeyboardInterrupt):
             error = LoadError("interrupted", "Workflow was interrupted.", 3)
-        elif isinstance(exc, (OSError, csv.Error)):
+        elif isinstance(failure, (OSError, csv.Error)):
             error = LoadError("workflow_csv_failed", "Could not create or write Workflow CSV.", 3,
-                              exception_type=type(exc).__name__)
-        if csv_body_completed:
+                              exception_type=type(failure).__name__)
+        if close_failed:
             error.details["csv_close_error"] = type(exc).__name__
         cause = error.details.get("original_error") or {}
         reason = {"workflow_timeout": "timeout", "stopping": "stopped", "interrupted": "interrupted"}

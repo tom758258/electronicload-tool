@@ -2438,17 +2438,27 @@ async function verifySequenceWorkflows(tempDir) {
     if (!nodes.has(id)) nodes.set(id, new Element());
     return nodes.get(id);
   };
-  globalThis.document = { createElement: () => new Element() };
+  const downloads = [];
+  globalThis.document = { createElement: tag => {
+    const node = new Element();
+    if (tag === "a") node.click = () => downloads.push(node.download);
+    return node;
+  } };
   const context = { context_generation: 1, mode: "simulate", backend: "system", planning_model_id: "itech-it8812c" };
   const state = { context, history: [], results: new Map() };
   const submissions = [], validations = [], stops = [];
   const submit = (...args) => submissions.push(args);
   let confirmed = true, confirmation = "";
+  let deferValidation = false, releaseValidation;
   globalThis.confirm = message => { confirmation = message; return confirmed; };
   globalThis.fetch = async (path, options) => {
     const body = JSON.parse(options.body);
     if (path === "/api/validate-settings") {
       validations.push(body);
+      if (deferValidation) {
+        deferValidation = false;
+        await new Promise(resolve => { releaseValidation = resolve; });
+      }
       return { ok: true, json: async () => ({ ok: true, context_generation: body.context_generation,
         preview: { input_on_requires_confirmation: body.parameters.document.steps.some(step => step.action === "input-on"),
           live_eligible: true } }) };
@@ -2486,8 +2496,44 @@ async function verifySequenceWorkflows(tempDir) {
   assert.equal(el("seq-add").disabled, true);
   state.context = context; seq.contextChanged(); seq.sync({ id: "sequence-editor" });
   assert.equal(el("seq-steps").children.length, 3);
+  // An interrupted picker read must not prevent selecting the same file again.
+  const picker = el("seq-file"), fileBytes = text => new TextEncoder().encode(text).buffer;
+  const file = text => ({ size: text.length, arrayBuffer: async () => fileBytes(text) });
+  const chooseFile = chosen => {
+    picker.value = "sequence.json";
+    picker.files = [chosen];
+    return picker.events.change();
+  };
+  let releaseFile;
+  const priorSubmissions = submissions.length, priorValidations = validations.length;
+  const delayed = chooseFile({ size: raw.length, arrayBuffer: () => new Promise(resolve => { releaseFile = resolve; }) });
+  assert.equal(picker.value, "");
+  state.context = null; seq.contextChanged(); seq.sync({ id: "sequence-editor" });
+  releaseFile(fileBytes(raw)); await delayed;
+  state.context = context; seq.contextChanged(); seq.sync({ id: "sequence-editor" });
+  assert.equal(validations.length, priorValidations);
+  assert.equal(el("seq-steps").children.length, 3);
+  assert.equal(picker.value, "");
+  const sameFile = file(raw);
+  await chooseFile(sameFile);
+  assert.equal(el("seq-steps").children.length, 4);
+  assert.equal(el("seq-loop").value, "2");
+  assert.equal(el("seq-run").disabled, false);
+
+  // A validation reply from the previous generation must not replace a newer file.
+  deferValidation = true;
+  const obsolete = chooseFile(file(raw.replace('"loop_count":2', '"loop_count":3')));
+  await until(() => !!releaseValidation);
   state.context = { ...context, context_generation: 2 }; seq.contextChanged(); seq.sync({ id: "sequence-editor" });
   assert.equal(el("seq-steps").children.length, 1);
+  await chooseFile(sameFile);
+  releaseValidation(); await obsolete;
+  assert.equal(el("seq-loop").value, "2");
+  assert.equal(el("seq-steps").children.length, 4);
+  assert.equal(picker.value, "");
+  await el("seq-save").events.click();
+  assert.equal(downloads.at(-1), "sequence.json");
+  assert.equal(submissions.length, priorSubmissions);
   let liveConfirmation = { source_voltage_v: "5", source_current_limit_a: "0.8", independent_cutoff_s: "10" };
   const wf = createWorkflowControls({ state, el, t, submit, available, notify: () => {},
     capabilities: () => ({ live_confirmation: liveConfirmation }), stopJob });

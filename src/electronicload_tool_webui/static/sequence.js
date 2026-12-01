@@ -209,6 +209,9 @@ export function createSequenceControls({ state, el, t, submit, available, notify
   el("seq-load").addEventListener("click", () => { if (!locked() && selected) el("seq-file").click(); });
   el("seq-file").addEventListener("change", async () => {
     const file = el("seq-file").files?.[0];
+    // Capture the File before clearing the picker so an interrupted read can
+    // be retried with the same file. Late completions never reset a newer pick.
+    el("seq-file").value = "";
     if (!file || locked() || !selected) return;
     const read = ++fileRead, gen = generation, version = revision;
     const fresh = () => read === fileRead && version === revision && gen === generation && !locked() && selected;
@@ -222,7 +225,6 @@ export function createSequenceControls({ state, el, t, submit, available, notify
       draft = next; cards = null; revision++; validated = { doc, preview }; pending = false; message = ""; retry = false;
       sync(); notify("seqLoaded");
     } catch (error) { if (fresh()) notify("seqFileError", error.message); }
-    finally { if (read === fileRead) el("seq-file").value = ""; }
   });
   el("seq-save").addEventListener("click", async () => {
     if (locked() || !validated || pending || !selected) return;
