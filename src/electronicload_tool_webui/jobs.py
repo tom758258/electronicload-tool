@@ -504,6 +504,7 @@ class JobManager:
                     # or workflow. An attempted mutation may have partially succeeded.
                     actions = [step["action"] for step in parameters.get("document", {}).get("steps", [])]
                     job["load_mutation_possible"] = (dispatched and job["context"]["mode"] != "dry-run"
+                        and not commands.pre_execution_csv_failure(error)
                         and (job["command"] in {"cc-timed-load", "cc-discharge"} or any(
                             action.startswith("set-") or action in {"input-on", "input-off"} for action in actions)))
                 if "csv_artifact" in job:

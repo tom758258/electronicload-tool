@@ -140,7 +140,8 @@ def workspace_capabilities(workspace):
                 "hardware_power_readback_max": str(protection.HARDWARE_POWER_READBACK_MAX)}
     if workspace in {"timed-load", "discharge-test"}:
         command = "cc-timed-load" if workspace == "timed-load" else "cc-discharge"
-        return {"live_settings": {key: str(value) for key, value in workflows.product_cc_settings(command).items()}}
+        return {"live_settings": {key: str(value) for key, value in workflows.product_cc_settings(command).items()},
+                "live_confirmation": {key: str(value) for key, value in workflows.product_cc_confirmation().items()}}
     return {}
 
 
@@ -276,6 +277,13 @@ def long_arguments(command, parameters, *, mode):
         args["csv"] = str(csv_path(output["pc_output_dir"], output["filename"], prefix=command))
     workflows.validate_product_arguments(command, args, mode=mode)
     return {"arguments": args}
+
+
+def pre_execution_csv_failure(error):
+    """Only explicit evidence of a Workflow CSV failure before execution is safe."""
+    error = error or {}
+    return (error.get("code") in {"workflow_csv_exists", "workflow_csv_failed", "workflow_csv_path_changed"}
+            and (error.get("details") or {}).get("workflow_execution_started") is False)
 
 
 def sequence_preview(parameters, model_id):
@@ -433,7 +441,8 @@ def execute(command: str, context: dict, simulator, parameters=None, *,
         if args["arguments"].get("csv"):
             path = Path(args["arguments"]["csv"])
             if path.resolve() != path:
-                raise LoadError("workflow_csv_path_changed", "CSV output path changed before execution.")
+                raise LoadError("workflow_csv_path_changed", "CSV output path changed before execution.",
+                                workflow_execution_started=False)
         return workflows.execute(command, **common, **args, stop=cancel)
     if command in trace.TRACE_COMMANDS:
         if command == "trace-start" and args["arguments"].get("csv"):

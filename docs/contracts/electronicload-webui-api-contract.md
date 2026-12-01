@@ -75,7 +75,9 @@ it lists supported resource forms without probing or choosing a device.
 The generation must equal the current server context. The catalog lists the
 primary command and the `commands` available in each workspace. Workspace
 `capabilities` projects applicable Core LIST limits, software-source eligibility
-Protection write/readback limits, and bounded LIVE CC Workflow settings. Context snapshots include `allowed_commands`
+Protection write/readback limits, and bounded LIVE CC Workflow settings and
+`live_confirmation` physical prerequisites (source voltage, source current limit,
+and independent cutoff, in V/A/s respectively). Context snapshots include `allowed_commands`
 and `monitor_allowed` for the current mode/resource and applicable recovery policy;
 these are UI eligibility, not a reservation or instrument-state authorization.
 A terminal snapshot includes `context_availability` with the server's current
@@ -259,7 +261,10 @@ The Core result or error details retain progress, last measurement, cutoff,
 Input state and cleanup where applicable. No per-sample or per-step events
 are synthesized. `load_mutation_possible` indicates dispatched non-Dry-run
 operations that may have changed current load settings; it is not proof of a
-specific setting.
+specific setting. A Workflow CSV preparation failure with explicit
+`workflow_execution_started: false` occurred before execution; initial UNKNOWN
+is not a new Input observation, and this failure alone does not invalidate
+load evidence or stop an otherwise trusted Monitor.
 
 `load_safety` has `state` (null, off_unconfirmed, session_untrusted) and
 monotonic `revision`. Unresolved load cleanup evidence is retained independently

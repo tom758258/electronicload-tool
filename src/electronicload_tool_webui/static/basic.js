@@ -75,6 +75,9 @@ export function createBasicControls({ state, el, t, submit, available, notify })
     const result = job.status === "completed" ? job.result :
       longCommands.has(job.command) ? job.error?.details : job.error?.details?.partial;
     const details = job.error?.details;
+    // A failed CSV preparation has no new Input observation or load mutation.
+    if (longCommands.has(job.command) && job.load_mutation_possible === false &&
+        details?.workflow_execution_started === false) return;
     const inputUnknown = liveTrustLost(job) || (longCommands.has(job.command) && ["failed", "cancelled"].includes(job.status) &&
       (details?.input_state === "UNKNOWN" || (job.load_mutation_possible && !["ON", "OFF"].includes(details?.input_state)))) ||
       (job.status === "failed" &&

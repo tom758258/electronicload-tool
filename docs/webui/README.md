@@ -166,7 +166,9 @@ operator, threshold, interval and timeout. Neither changes Input; LIVE sampling
 requires initial Input OFF. Timed Load and Discharge Test require initial OFF,
 explicit confirmation and the Core's applicable OFF cleanup. LIVE powered
 settings are restricted to the existing bounded Core policy, displayed in the
-workspace. Discharge calculates capacity from actual samples; an initial
+workspace. Before each powered LIVE run, confirm the dedicated 5 V source
+limited to 0.8 A and an independent hardware cutoff that limits actual loading
+to at most 10 seconds. Discharge calculates capacity from actual samples; an initial
 voltage at or below the cutoff prevents enabling the load.
 
 Stop cooperatively signals the active job and waits for I/O and cleanup. It

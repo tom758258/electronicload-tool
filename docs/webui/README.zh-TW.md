@@ -143,7 +143,9 @@ Sequence Editor 使用 Version 1 JSON 與個別步驟卡片。Load、Save、Vali
 Measure Log 選擇 Count 或 Duration；Measure Until 選擇量測項目、運算子、門檻、
 間隔及逾時。兩者不改變 Input，LIVE 取樣需初始 Input OFF。Timed Load、Discharge Test
 須初始 OFF、明確確認與適用 Core OFF 清理。LIVE 有載設定限既有 Core 受限政策，
-工作區顯示適用設定。放電依實際樣本計算容量；初始電壓低於或等於截止電壓時不啟用負載。
+工作區顯示適用設定。每次 LIVE 有載執行前，須確認專用 5 V 電源、0.8 A 限流，
+以及將實際負載時間限制在最多 10 秒的獨立硬體截止措施。
+放電依實際樣本計算容量；初始電壓低於或等於截止電壓時不啟用負載。
 
 Stop 合作式通知活動工作，等待 I/O 與清理結束，不是緊急斷載，且 Stop 或關閉 Session
 不代表 Input OFF。結果呈現實際終態摘要與部分證據，不虛構逐步或逐樣本進度。

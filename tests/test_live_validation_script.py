@@ -591,6 +591,7 @@ def test_default_usb_and_explicit_asrl_full_plan_share_the_matrix(run_script):
     asrl = run_script(['-Connection', 'asrl', '-Modes', 'full', '-PlanOnly'], resource=ASRL)
     reports = []
     for result, connection, resource in ((usb, 'usb', RESOURCE), (asrl, 'asrl', ASRL)):
+        assert_selected_modes_plan(result, 'full', connection, resource, True)
         assert result.returncode == 0, result.stdout + result.stderr
         path = Path(re.findall(r'Report: (.+?/shareable/report\.json)', result.stdout)[-1])
         report_text = path.read_text(encoding='utf-8-sig')
@@ -2863,7 +2864,6 @@ def test_system_query_focused_plan(run_script):
     ('trace,transient-cw', 'asrl', ASRL, True),
     ('list-cc,auxiliary-controls', 'asrl', ASRL, True),
     ('workflow,auxiliary-controls,list-cc,measurement-extensions', 'asrl', ASRL, False),
-    ('full', 'usb', RESOURCE, True),
 ])
 def test_selected_modes_never_use_simulation(run_script, mode, connection, resource, plan_only):
     flags = ['-Modes', mode, '-Connection', connection]
@@ -2871,6 +2871,10 @@ def test_selected_modes_never_use_simulation(run_script, mode, connection, resou
     if slot != 1:
         flags += ['-ListScratchSlot', str(slot)]
     result = run_script([*flags, *(['-PlanOnly'] if plan_only else [])], resource=resource)
+    assert_selected_modes_plan(result, mode, connection, resource, plan_only, slot)
+
+
+def assert_selected_modes_plan(result, mode, connection, resource, plan_only, slot=1):
     assert result.returncode == (0 if plan_only else 2), result.stdout + result.stderr
     path = Path(re.findall(r'Report: (.+?/shareable/report\.json)', result.stdout)[-1])
     report_text = path.read_text(encoding='utf-8-sig')

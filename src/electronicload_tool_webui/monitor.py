@@ -79,7 +79,7 @@ class Monitor:
 
     @staticmethod
     def unsafe_live_error(error):
-        if not error:
+        if not error or commands.pre_execution_csv_failure(error):
             return False
         details = error.get("details") or {}
         cleanup = details.get("cleanup") or {}
@@ -114,6 +114,8 @@ class Monitor:
                 require_trusted_session(self.simulator)
             except LoadError:
                 return True
+        if commands.pre_execution_csv_failure(error):
+            return False
         return (error.get("code") in {"execution_failed", "cleanup_failed", "trace_session_untrusted",
                                       "sequence_cleanup_unconfirmed", "workflow_cleanup_unconfirmed"}
                 or details.get("input_state") == "UNKNOWN"

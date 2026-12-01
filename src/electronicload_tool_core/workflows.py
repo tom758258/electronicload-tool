@@ -42,6 +42,8 @@ CONTRIBUTOR_INTERVAL = Decimal("0.5")
 CONTRIBUTOR_TIMED_SECONDS = 5
 CONTRIBUTOR_DISCHARGE_SECONDS = 6
 CONTRIBUTOR_MAX_ON_SECONDS = 10
+CONTRIBUTOR_SOURCE_VOLTAGE_V = 5
+CONTRIBUTOR_SOURCE_CURRENT_LIMIT_A = Decimal("0.8")
 CONTRIBUTOR_IO_TIMEOUT_MS = 500
 # The contributor accepts sampled current evidence, not a continuous external trace.
 CURRENT_TOLERANCE = Decimal("0.01")
@@ -112,12 +114,22 @@ def product_cc_settings(command):
     return expected
 
 
+def product_cc_confirmation():
+    """Physical prerequisites of the existing bounded powered LIVE policy."""
+    return {"source_voltage_v": CONTRIBUTOR_SOURCE_VOLTAGE_V,
+            "source_current_limit_a": CONTRIBUTOR_SOURCE_CURRENT_LIMIT_A,
+            "independent_cutoff_s": CONTRIBUTOR_MAX_ON_SECONDS}
+
+
 def _validate_contributor_cc(command, settings, mode):
     expected = product_cc_settings(command)
     if "csv" in settings or any(settings.get(key) != value for key, value in expected.items()):
         raise LoadError("unsupported_live_scope", "Use the physically validated bounded CC settings.")
     if mode == "live" and not settings.get("confirm_input_on"):
-        raise LoadError("confirmation_required", "Confirm the 5 V, 0.8 A limited source and independent 10 s cutoff.")
+        raise LoadError("confirmation_required",
+                        f"Confirm the {CONTRIBUTOR_SOURCE_VOLTAGE_V} V, "
+                        f"{CONTRIBUTOR_SOURCE_CURRENT_LIMIT_A} A limited source and independent "
+                        f"{CONTRIBUTOR_MAX_ON_SECONDS} s cutoff.")
 
 
 def _number(value, field):
@@ -575,7 +587,11 @@ def execute(command, *, mode="live", arguments, model_id=MODEL_ID, backend="syst
     if command == "cc-discharge":
         result["capacity_ah"] = 0.0
 
+    execution_started = False
+
     def run(record_row):
+        nonlocal execution_started
+        execution_started = True
         if mode == "simulate":
             session = simulator if simulator is not None else ControlSimulator()
             _run(session, command, settings, stop, result, quantities, record_row)
@@ -642,6 +658,9 @@ def execute(command, *, mode="live", arguments, model_id=MODEL_ID, backend="syst
         reason = {"workflow_timeout": "timeout", "stopping": "stopped", "interrupted": "interrupted"}
         result["stop_reason"] = result["stop_reason"] or reason.get(cause.get("code", error.code), "error")
         error.details.update(result, elapsed_s=monotonic() - started)
+        if not execution_started and error.code in {"workflow_csv_exists", "workflow_csv_failed"}:
+            # The initial UNKNOWN placeholder is not a lost instrument observation.
+            error.details["workflow_execution_started"] = False
         if csv_created:
             error.details["csv_incomplete"] = True
         if error is exc:

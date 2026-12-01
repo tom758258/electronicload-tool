@@ -70,6 +70,9 @@ def test_metadata_offline_default_and_assets(client):
     assert by_id["list-editor"]["capabilities"]["max_steps"] == 84
     assert by_id["list-editor"]["capabilities"]["software_sources"]["live"] == ["BUS"]
     assert by_id["transient-setup"]["capabilities"]["software_sources"]["live"] == ["HOLD"]
+    for workspace in ("timed-load", "discharge-test"):
+        assert by_id[workspace]["capabilities"]["live_confirmation"] == {
+            "source_voltage_v": "5", "source_current_limit_a": "0.8", "independent_cutoff_s": "10"}
     assert len(groups) == 9
     workspaces = [item for group in groups for item in group["workspaces"]]
     assert len(workspaces) == len({item["id"] for item in workspaces}) == 24
@@ -1152,6 +1155,31 @@ def test_sequence_workflows_use_shared_simulator_and_csv(client, tmp_path):
     assert discharge["result"]["sample_count"] == 0 and discharge["result"]["cleanup"]["off_confirmed"]
     assert discharge["csv_artifact"]["status"] == "complete"
     assert terminal(client, "input-state", sim)["result"]["input_state"] == "OFF"
+    generation = {"context_generation": sim["context_generation"]}
+    started = client.post("/api/monitor/start", json=generation)
+    assert started.status_code == 200
+    monitor_id = started.json()["monitor_id"]
+    try:
+        snapshot = wait_monitor(client, lambda s: s["samples"])
+        sequence_number = snapshot["samples"][-1]["sequence"]
+        discharge_file = tmp_path / "runs" / "discharge.csv"
+        original = discharge_file.read_bytes()
+        duplicate = terminal(client, "cc-discharge", sim, {"current": 0.2, "cutoff_voltage": 1,
+                             "timeout_s": 1, "confirm_input_on": True,
+                             "csv_output": {**output, "filename": "discharge.csv"}})
+        assert duplicate["status"] == "failed" and duplicate["error"]["code"] == "workflow_csv_exists"
+        assert duplicate["error"]["details"]["workflow_execution_started"] is False
+        assert duplicate["load_mutation_possible"] is False and not duplicate["live_trust_lost"]
+        assert duplicate["csv_artifact"]["status"] == "not_confirmed"
+        assert discharge_file.read_bytes() == original
+        assert client.get("/api/context").json()["load_safety"]["state"] is None
+        resumed = wait_monitor(client, lambda s: s["active"] and not s["stale"] and s["samples"]
+                               and s["samples"][-1]["sequence"] > sequence_number)
+        assert resumed["monitor_id"] == monitor_id
+        assert resumed["samples"][-1]["input_state"] == "OFF"
+    finally:
+        client.post("/api/monitor/stop", json={**generation, "monitor_id": monitor_id})
+        wait_monitor(client, lambda s: not s["active"])
     dry = select_mode(client, "dry-run")
     plan = terminal(client, "sequence", dry, parameters)
     assert plan["status"] == "completed" and plan["result"]["hardware_access"] is False

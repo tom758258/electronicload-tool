@@ -61,6 +61,15 @@ export function createWorkflowControls({ state, el, t, submit, available, notify
   const context = () => state.context?.context_generation === generation ? state.context : null;
   const locked = () => !context() || state.updatingContext || state.refreshing || state.submitting;
   const activeJob = () => state.history.find(job => job.command === command && active(job));
+  function liveConfirmation() {
+    const cap = capabilities(Object.keys(commands).find(key => commands[key] === command));
+    const conditions = cap?.live_confirmation;
+    if (!conditions || !["source_voltage_v", "source_current_limit_a", "independent_cutoff_s"]
+        .every(key => typeof conditions[key] === "string" && conditions[key].length)) return null;
+    return t("wfLivePhysical") + " " + t("wfSourceVoltage") + ": " + conditions.source_voltage_v + " V · " +
+      t("wfSourceCurrent") + ": " + conditions.source_current_limit_a + " A · " +
+      t("wfIndependentCutoff") + ": " + conditions.independent_cutoff_s + " s.";
+  }
   function sync(workspace) {
     if (workspace !== undefined) command = commands[workspace?.id] ?? null;
     for (const id of ["workflow-editor", "wf-start", "wf-stop"]) el(id).hidden = !command;
@@ -88,7 +97,11 @@ export function createWorkflowControls({ state, el, t, submit, available, notify
     el("wf-live-hint").textContent = mode === "live" ? (powered(command) ?
       t("wfBoundedHint") + (liveSettings ? " · " + Object.entries(liveSettings)
         .map(([key, value]) => t(key) + ": " + value).join(" · ") : "") : t("wfLiveMeasureHint")) : "";
-    el("wf-start").disabled = !available(command);
+    const physical = mode === "live" && powered(command) ? liveConfirmation() : null;
+    if (mode === "live" && powered(command)) {
+      el("wf-live-hint").textContent += " · " + (physical ?? t("validationUnavailable"));
+    }
+    el("wf-start").disabled = !available(command) || (mode === "live" && powered(command) && !physical);
     const job = activeJob();
     el("wf-stop").disabled = !job || !Object.hasOwn(job, "cancel_requested") || job.cancel_requested || stopJob.pending(job);
     el("wf-stop").textContent = t(job?.cancel_requested || stopJob.pending(job) ? "cancelRequested" : "longStop");
@@ -119,7 +132,11 @@ export function createWorkflowControls({ state, el, t, submit, available, notify
       req = workflowRequest(command, drafts[command], el("pc-output-dir").value, context().mode);
       if (!jobBodyFits(context(), command, req.parameters, req.numeric)) throw Error(t("dynRequestTooLarge"));
     } catch (error) { notify("wfInvalid", error.message); return; }
-    if (powered(command) && context().mode !== "dry-run" && !globalThis.confirm(t("longConfirm"))) return;
+    if (powered(command) && context().mode !== "dry-run") {
+      const physical = context().mode === "live" ? liveConfirmation() : "";
+      if (physical === null) { notify("validationUnavailable"); return; }
+      if (!globalThis.confirm(physical ? physical + "\n\n" + t("longConfirm") : t("longConfirm"))) return;
+    }
     return submit(command, req.parameters, req.numeric);
   });
   el("wf-stop").addEventListener("click", () => stopJob.stop(activeJob()));

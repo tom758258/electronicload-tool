@@ -2443,8 +2443,8 @@ async function verifySequenceWorkflows(tempDir) {
   const state = { context, history: [], results: new Map() };
   const submissions = [], validations = [], stops = [];
   const submit = (...args) => submissions.push(args);
-  let confirmed = true;
-  globalThis.confirm = () => confirmed;
+  let confirmed = true, confirmation = "";
+  globalThis.confirm = message => { confirmation = message; return confirmed; };
   globalThis.fetch = async (path, options) => {
     const body = JSON.parse(options.body);
     if (path === "/api/validate-settings") {
@@ -2488,7 +2488,9 @@ async function verifySequenceWorkflows(tempDir) {
   assert.equal(el("seq-steps").children.length, 3);
   state.context = { ...context, context_generation: 2 }; seq.contextChanged(); seq.sync({ id: "sequence-editor" });
   assert.equal(el("seq-steps").children.length, 1);
-  const wf = createWorkflowControls({ state, el, t, submit, available, notify: () => {}, capabilities: () => ({}), stopJob });
+  let liveConfirmation = { source_voltage_v: "5", source_current_limit_a: "0.8", independent_cutoff_s: "10" };
+  const wf = createWorkflowControls({ state, el, t, submit, available, notify: () => {},
+    capabilities: () => ({ live_confirmation: liveConfirmation }), stopJob });
   wf.contextChanged(); wf.sync({ id: "measure-log" });
   function edit(field, value, event = "input") {
     el("wf-" + field).value = value; el("wf-" + field).events[event]();
@@ -2513,16 +2515,31 @@ async function verifySequenceWorkflows(tempDir) {
   assert.equal(el("wf-csv-panel").hidden, true);
   confirmed = false; const before = submissions.length; el("wf-start").events.click(); assert.equal(submissions.length, before);
   confirmed = true; el("wf-start").events.click();
+  assert.equal(confirmation, "longConfirm");
   assert.deepEqual(submissions.at(-1)[1], { current: "0.1", range: "auto", duration_s: "1", confirm_input_on: true });
   state.context = { ...context, context_generation: 3, mode: "live", resource: "ASRL999::INSTR", expected_model_id: "itech-it8812c" };
   wf.contextChanged(); wf.sync({ id: "discharge-test" });
   assert.equal(el("wf-csv").checked, false); assert.equal(el("wf-csv").disabled, true);
   edit("current", "0.1"); edit("cutoff_voltage", "4.5"); edit("timeout_s", "6");
   edit("interval_s", "0.5"); edit("cutoff_capacity_ah", "0.00010");
-  el("wf-start").events.click();
+  const beforeLive = submissions.length;
+  confirmed = false; el("wf-start").events.click();
+  assert.equal(submissions.length, beforeLive);
+  for (const fragment of ["wfSourceVoltage: 5 V", "wfSourceCurrent: 0.8 A",
+    "wfIndependentCutoff: 10 s", "longConfirm"]) assert.ok(confirmation.includes(fragment));
+  confirmed = true; el("wf-start").events.click();
   assert.equal(submissions.at(-1)[0], "cc-discharge");
   assert.equal(submissions.at(-1)[1].cutoff_capacity_ah, "0.00010");
   assert.ok(!Object.hasOwn(submissions.at(-1)[1], "csv_output"));
+  wf.sync({ id: "timed-load" }); edit("current", "0.1"); edit("duration_s", "5");
+  el("wf-start").events.click();
+  assert.equal(submissions.at(-1)[0], "cc-timed-load");
+  assert.ok(confirmation.includes("wfIndependentCutoff: 10 s"));
+  liveConfirmation = null; wf.sync({ id: "timed-load" });
+  assert.equal(el("wf-start").disabled, true);
+  const beforeMissing = submissions.length; el("wf-start").events.click();
+  assert.equal(submissions.length, beforeMissing);
+  wf.sync({ id: "discharge-test" });
   state.history = [{ job_id: "origin", command: "cc-discharge", status: "running",
     context: { ...context, context_generation: 2 }, cancel_requested: false }];
   wf.sync({ id: "discharge-test" });
@@ -2538,6 +2555,18 @@ async function verifySequenceWorkflows(tempDir) {
   basic.recordJob({ command: "measure-log", context: state.context, status: "completed",
     finished_at: "2026-01-01T00:01:00Z", result: { input_state: "OFF" } });
   assert.deepEqual(state.controls.input, observed);
+  const fixed = { value: { function: "CC", current_a: 0.1 }, time: observed.time };
+  state.controls.fixed = fixed;
+  const failed = { command: "cc-discharge", context: state.context, status: "failed",
+    finished_at: "2026-01-01T00:02:00Z", load_mutation_possible: false,
+    error: { code: "workflow_csv_exists", details: { input_state: "UNKNOWN", workflow_execution_started: false } } };
+  basic.recordJob(failed);
+  assert.deepEqual(state.controls.input, observed);
+  assert.deepEqual(state.controls.fixed, fixed);
+  basic.recordJob({ ...failed, load_mutation_possible: true, finished_at: "2026-01-01T00:03:00Z",
+    error: { code: "workflow_cleanup_unconfirmed", details: { input_state: "UNKNOWN" } } });
+  assert.equal(state.controls.input.value, "UNKNOWN");
+  assert.equal(state.controls.fixed.value, null);
 }
 
 mkdirSync(".tmp_tests", { recursive: true });

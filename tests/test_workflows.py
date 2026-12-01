@@ -211,6 +211,7 @@ def test_cc_preconditions_prevent_input_on(clock, tmp_path, scenario):
         assert all(command.endswith("?") for command in load.io)
     if scenario == "csv_exists":
         assert path.read_text(encoding="utf-8") == "original"
+        assert failed.value.details["workflow_execution_started"] is False
         assert not load.io
 
 
