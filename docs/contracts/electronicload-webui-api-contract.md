@@ -274,8 +274,17 @@ Wait is historical; it does not confirm current OFF at Job completion. Actual
 terminal observations retain their original confirmation time. While a
 Sequence or powered Workflow is queued/running (including Stop requested),
 the browser masks potentially outdated current load evidence without
-discarding the last actual observation. It restores or updates evidence
-according to the terminal result, not the Stop acknowledgement.
+discarding the last actual observation. The mask begins at submission,
+including the interval before the first Job snapshot. A non-Dry-run Sequence
+or Workflow's HTTP 202 receipt enables Stop using the admitted Job ID and
+original generation, without manufacturing a History snapshot. A definite
+admission refusal restores the prior evidence. An ambiguous response keeps
+the originating context's evidence masked and foreground actions unavailable;
+Refresh can recover a known Job ID and inspect actual History without
+resubmitting. If the Job cannot be identified, independently make the DUT
+safe and explicitly reselect the context; do not infer that the lost
+response means no execution. The browser restores or updates evidence
+according to terminal evidence, not the Stop acknowledgement.
 A Workflow CSV preparation failure with explicit
 `workflow_execution_started: false` occurred before execution; initial UNKNOWN
 is not a new Input observation, and this failure alone does not invalidate

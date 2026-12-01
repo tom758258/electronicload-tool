@@ -11,7 +11,8 @@ import { createTraceControls } from "./trace.js";
 import { createProtectionControls } from "./protection.js";
 import { createSequenceControls } from "./sequence.js";
 import { createWorkflowControls, createLongStop } from "./workflows.js";
-import { longCommands } from "./state.js";
+import { longCommands, pendingLongSubmission, beginLongSubmission, acceptLongSubmission,
+  rejectLongSubmission, reconcileLongHistory, acceptLongSnapshot } from "./state.js";
 
 const el = id => document.getElementById(id);
 const state = createState();
@@ -55,11 +56,14 @@ function notify(key, detail = "") {
 }
 function renderNotice() {
   el("notice").hidden = !state.notice;
-  text("notice", state.notice ? [t(state.notice.key), state.notice.detail].filter(Boolean).join(" — ") : "");
+  const detail = state.notice?.detail;
+  text("notice", state.notice ? [t(state.notice.key),
+    detail?.translationKey ? t(detail.translationKey) : detail].filter(Boolean).join(" — ") : "");
 }
 function available(command) {
   const context = state.context;
-  if (!context || !command || state.busy || state.updatingContext || state.submitting || state.polling || state.refreshing) return false;
+  if (!context || !command || state.busy || pendingLongSubmission(state) ||
+      state.updatingContext || state.submitting || state.polling || state.refreshing) return false;
   return context.allowed_commands?.includes(command) === true;
 }
 function syncControls() {
@@ -278,6 +282,11 @@ function acceptContext(context) {
   return next;
 }
 function updateJob(job) {
+  // An acknowledged Stop can precede the first full snapshot.
+  if (active(job) && state.history.some(item => item.job_id === job.job_id && item.cancel_requested)) {
+    job = { ...job, cancel_requested: true };
+  }
+  acceptLongSnapshot(state, job);
   const { result, error, ...summary } = job;
   // Enforce the local bound even if the following server history GET fails.
   state.history = retainHistory([summary, ...state.history.filter(item => item.job_id !== job.job_id)], state.limits.history);
@@ -400,6 +409,7 @@ async function reloadHistory(resume = true) {
   if (state.detailId) invalidateDetail();
   const history = await request("/api/jobs");
   state.history = history;
+  reconcileLongHistory(state);
   const ids = new Set(history.map(item => item.job_id));
   pruneResults(state, ids);
   if (state.detailId) {
@@ -414,6 +424,9 @@ async function reloadHistory(resume = true) {
   const recovery = recoverHistoryViews(history, resume);
   if (resume && job && !state.polling) void followJob(job.job_id, recovery);
   await recovery;
+  if (pendingLongSubmission(state) && !state.submitting && !state.polling) {
+    notify("longAdmissionUnconfirmed");
+  }
 }
 async function recoverHistoryViews(history, resume) {
   // Recover current context's recent results after browser reload or interrupted polling.
@@ -441,6 +454,7 @@ async function recoverHistoryViews(history, resume) {
       const slot = result.status === "completed" ? "success" : "error";
       if (!entry[slot] || compareTimestamps(result.finished_at, entry[slot].finished_at) >= 0) entry[slot] = result;
       state.results.set(resultKey(generation, summary.command), entry);
+      acceptLongSnapshot(state, result);
       basic.recordJob(result);
       phase3.recordJob(result);
       dynamic.recordJob(result);
@@ -455,13 +469,17 @@ async function recoverHistoryViews(history, resume) {
 }
 async function submit(command, parameters = {}, numeric = []) {
   if (!available(command)) return;
-  state.submitting = true; state.busy = true; syncControls(); notify(null);
   const context = state.context;
+  const pending = beginLongSubmission(state, command, context);
+  state.submitting = true; state.busy = true; syncControls(); notify(null);
   try {
     const job = await request("/api/jobs", "POST", jobPayload(context, command, parameters), numeric);
+    acceptLongSubmission(state, pending, job);
     state.submitting = false;
     return await followJob(job.job_id);
   } catch (err) {
+    rejectLongSubmission(state, pending, err);
+    state.submitting = false;
     state.busy = false;
     notify("requestError", err.message);
     try { await reloadHistory(); } catch (_) { state.busy = true; }

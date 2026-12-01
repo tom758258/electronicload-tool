@@ -115,7 +115,11 @@ async function verify(tempDir) {
           workspaces: [workspace("transient-setup", "transient-status")] },
         { id: "protection", label: "Protection", label_zh: "保護",
           workspaces: [workspace("protection-setup", "protection-status",
-            ["protection-status", "protection-set", "protection-clear"])] }]);
+            ["protection-status", "protection-set", "protection-clear"])] },
+        { id: "workflows", label: "Workflows", label_zh: "工作流程", workspaces: [
+          workspace("timed-load", "cc-timed-load")] },
+        { id: "sequence", label: "Sequence", label_zh: "序列", workspaces: [
+          workspace("sequence-editor", "sequence")] }]);
     if (path === "/api/context" && options.method === "POST") {
       mutations++;
       const request = JSON.parse(options.body);
@@ -1560,6 +1564,110 @@ async function verify(tempDir) {
     assert.equal(el("basic-off").disabled, false);
     assert.match(el("protection-clear-warning").textContent, /Independently make the DUT safe/);
   }
+  // The full workbench must mask load evidence from POST through admission,
+  // not merely after an active snapshot has populated History.
+  context = { ...context, mode: "simulate", resource: null, trace_safety: null,
+    context_generation: context.context_generation + 1,
+    protection_safety: { required: false, revision: 9 } };
+  const beforeLoad = { ...oldFixed, job_id: "before-load", command: "input-state",
+    context: { ...context }, status: "completed", result: { input_state: "OFF" }, error: null,
+    finished_at: "2026-01-03T00:00:00Z" };
+  boundedHistory = [beforeLoad];
+  await el("refresh").events.click();
+  select(5, 0);
+  el("locale").value = "en"; el("locale").events.change();
+  assert.equal(el("basic-input-value").textContent, "OFF");
+  const originalFetch = globalThis.fetch;
+  let releaseAdmission, releaseFirstEvent, cancelled = 0, admissionFailure = null;
+  const loadId = "admitted-load";
+  globalThis.fetch = async (path, options) => {
+    if (path === "/api/jobs" && options.method === "POST") {
+      if (admissionFailure === "refused") return { ok: false, status: 409,
+        json: async () => ({ error: { code: "busy", message: "Busy" } }) };
+      if (admissionFailure === "lost") throw Error("Admission response lost");
+      const body = JSON.parse(options.body);
+      assert.equal(body.command, "cc-timed-load");
+      assert.equal(body.runtime.context_generation, context.context_generation);
+      await new Promise(resolve => { releaseAdmission = resolve; });
+      return response({ ok: true, job_id: loadId, status: "queued" });
+    }
+    if (path === "/api/jobs/" + loadId + "/events") {
+      await new Promise(resolve => { releaseFirstEvent = resolve; });
+      return { ok: false, status: 503 };
+    }
+    if (path === "/api/jobs/" + loadId + "/cancel") {
+      assert.deepEqual(JSON.parse(options.body), { context_generation: context.context_generation });
+      cancelled++;
+      return response({ ok: true, job_id: loadId, cancel_requested: true });
+    }
+    return originalFetch(path, options);
+  };
+  globalThis.confirm = () => true;
+  el("wf-current").value = "0.1"; el("wf-current").events.input();
+  el("wf-duration_s").value = "5"; el("wf-duration_s").events.input();
+  const submittedLoad = el("wf-start").events.click();
+  await until(() => !!releaseAdmission);
+  assert.equal(el("basic-input-value").textContent, "UNKNOWN");
+  assert.equal(el("live-input-value").textContent, "UNKNOWN");
+  assert.equal(el("wf-stop").disabled, true);
+  releaseAdmission();
+  await until(() => !!releaseFirstEvent);
+  assert.equal(el("basic-input-value").textContent, "UNKNOWN");
+  assert.equal(el("wf-stop").disabled, false);
+  assert.equal(el("history-rows").children.length, 1);
+  await el("wf-stop").events.click();
+  assert.equal(cancelled, 1);
+  assert.equal(el("wf-stop").disabled, true);
+  assert.equal(el("basic-input-value").textContent, "UNKNOWN");
+  boundedHistory = [{ ...beforeLoad, job_id: loadId, command: "cc-timed-load",
+    status: "cancelled", result: null, cancel_requested: true, load_mutation_possible: true,
+    execution_evidence: { started: true, input_observation: { state: "OFF",
+      timestamp: "2026-01-03T00:00:01Z", terminal: true } },
+    finished_at: "2026-01-03T00:00:02Z",
+    error: { code: "stopping", message: "Stopped", details: { input_state: "OFF",
+      cleanup: { required: true, attempted: true, off_confirmed: true } } } }, beforeLoad];
+  releaseFirstEvent(); await submittedLoad;
+  assert.equal(el("basic-input-value").textContent, "OFF");
+  assert.equal(el("wf-stop").disabled, true);
+  admissionFailure = "refused"; await el("wf-start").events.click();
+  assert.equal(el("basic-input-value").textContent, "OFF");
+  assert.equal(el("wf-start").disabled, false);
+
+  // Localized details remain keys until rendering, including locale switches.
+  select(6, 0);
+  el("locale").value = "zh-TW"; el("locale").events.change();
+  el("seq-file").files = [{ size: 2, arrayBuffer: async () => new Uint8Array([0xc3, 0x28]).buffer }];
+  await el("seq-file").events.change();
+  assert.match(el("notice").textContent, /序列檔案不是有效的 UTF-8/);
+  el("locale").value = "en"; el("locale").events.change();
+  assert.match(el("notice").textContent, /Sequence file is not valid UTF-8/);
+  const duplicate = '{"version":1,"version":1,"loop_count":1,"steps":[]}';
+  el("seq-file").files = [{ size: duplicate.length, arrayBuffer: async () => new TextEncoder().encode(duplicate).buffer }];
+  await el("seq-file").events.change();
+  assert.match(el("notice").textContent, /Invalid JSON/);
+  el("locale").value = "zh-TW"; el("locale").events.change();
+  assert.match(el("notice").textContent, /JSON 無效/);
+  select(5, 0);
+  el("wf-current").value = ""; el("wf-current").events.input();
+  el("wf-start").events.click();
+  assert.match(el("notice").textContent, /請輸入有效十進位數值/);
+  el("locale").value = "en"; el("locale").events.change();
+  assert.match(el("notice").textContent, /Enter a valid decimal number/);
+
+  el("wf-current").value = "0.1"; el("wf-current").events.input();
+  admissionFailure = "lost"; await el("wf-start").events.click();
+  assert.equal(el("basic-input-value").textContent, "UNKNOWN");
+  assert.equal(el("wf-start").disabled, true);
+  assert.equal(el("wf-stop").disabled, true);
+  assert.match(el("notice").textContent, /admission is unconfirmed/);
+  await el("refresh").events.click();
+  assert.equal(el("basic-input-value").textContent, "UNKNOWN");
+  assert.equal(el("wf-start").disabled, true);
+  el("mode").value = "dry-run"; await el("mode").events.change();
+  assert.equal(el("wf-start").disabled, false);
+  assert.equal(el("basic-input-value").textContent, "UNKNOWN");
+  globalThis.fetch = originalFetch;
+  delete globalThis.confirm;
 }
 
 
@@ -2446,7 +2554,8 @@ async function verifySequenceWorkflows(tempDir) {
   } };
   const context = { context_generation: 1, mode: "simulate", backend: "system", planning_model_id: "itech-it8812c" };
   const state = { context, history: [], results: new Map() };
-  const submissions = [], validations = [], stops = [];
+  const submissions = [], validations = [], stops = [], notices = [];
+  const notify = (...args) => notices.push(args);
   const submit = (...args) => submissions.push(args);
   let confirmed = true, confirmation = "";
   let deferValidation = false, releaseValidation;
@@ -2470,7 +2579,7 @@ async function verifySequenceWorkflows(tempDir) {
   let translate = key => key;
   const t = key => translate(key);
   const stopJob = createLongStop({ state, notify: () => {}, syncControls: () => {} });
-  const seq = createSequenceControls({ state, el, t, submit, available, notify: () => {}, stopJob });
+  const seq = createSequenceControls({ state, el, t, submit, available, notify, stopJob });
   seq.contextChanged(); seq.sync({ id: "sequence-editor" });
   assert.equal(el("seq-steps").children.length, 1);
   assert.equal(el("seq-run").disabled, true);
@@ -2529,6 +2638,13 @@ async function verifySequenceWorkflows(tempDir) {
   assert.equal(el("seq-steps").children.length, 3);
   assert.equal(picker.value, "");
   const sameFile = file(raw);
+  const validBefore = validations.length;
+  await chooseFile({ size: 2, arrayBuffer: async () => new Uint8Array([0xc3, 0x28]).buffer });
+  assert.equal(notices.at(-1)[0], "seqFileError");
+  assert.equal(notices.at(-1)[1].translationKey, "seqInvalidUtf8");
+  await chooseFile(file(raw.replace('"version":1', '"version":1,"version":1')));
+  assert.equal(notices.at(-1)[1].translationKey, "seqInvalidJson");
+  assert.equal(validations.length, validBefore);
   await chooseFile(sameFile);
   assert.equal(el("seq-steps").children.length, 4);
   assert.equal(el("seq-loop").value, "2");
@@ -2549,9 +2665,20 @@ async function verifySequenceWorkflows(tempDir) {
   assert.equal(downloads.at(-1), "sequence.json");
   assert.equal(submissions.length, priorSubmissions);
   let liveConfirmation = { source_voltage_v: "5", source_current_limit_a: "0.8", independent_cutoff_s: "10" };
-  const wf = createWorkflowControls({ state, el, t, submit, available, notify: () => {},
+  const wf = createWorkflowControls({ state, el, t, submit, available, notify,
     capabilities: () => ({ live_confirmation: liveConfirmation }), stopJob });
-  wf.contextChanged(); wf.sync({ id: "measure-log" });
+  wf.contextChanged();
+  const beforeInvalid = submissions.length;
+  for (const id of ["measure-log", "measure-until", "timed-load", "discharge-test"]) {
+    wf.sync({ id }); el("wf-start").events.click();
+    const [key, error] = notices.at(-1);
+    assert.equal(key, "wfInvalid");
+    assert.equal(error.translationKey, id === "measure-log" ? "seqInvalidInteger" : "seqInvalidDecimal");
+    setLocale("zh-TW"); assert.match(localizedText(error.translationKey), /請輸入有效/);
+    setLocale("en"); assert.match(localizedText(error.translationKey), /Enter a valid/);
+  }
+  assert.equal(submissions.length, beforeInvalid);
+  wf.sync({ id: "measure-log" });
   function edit(field, value, event = "input") {
     el("wf-" + field).value = value; el("wf-" + field).events[event]();
   }
@@ -2607,11 +2734,50 @@ async function verifySequenceWorkflows(tempDir) {
   assert.deepEqual(stops, [{ context_generation: 2 }]);
   assert.equal(state.history[0].cancel_requested, true);
   const { createBasicControls } = await import(pathToFileURL(join(tempDir, "basic.js")).href);
-  const { createControlState } = await import(pathToFileURL(join(tempDir, "state.js")).href);
+  const { createControlState, beginLongSubmission, acceptLongSubmission, rejectLongSubmission,
+    reconcileLongHistory, acceptLongSnapshot, pendingLoadMutation } = await import(pathToFileURL(join(tempDir, "state.js")).href);
   state.controls = createControlState(3);
   const observed = { value: "ON", time: "2026-01-01T00:00:00Z", confirmedTime: "2026-01-01T00:00:00Z" };
   state.controls.input = { ...observed };
   const basic = createBasicControls({ state, el, t, submit, available, notify: () => {} });
+  // All three possibly mutating commands mask prior OFF before receiving SSE.
+  for (const [command, workspace, stop] of [["sequence", "sequence-editor", "seq-stop"],
+    ["cc-timed-load", "timed-load", "wf-stop"], ["cc-discharge", "discharge-test", "wf-stop"]]) {
+    state.history = []; state.controls.input = { ...observed, value: "OFF" };
+    const pending = beginLongSubmission(state, command, state.context);
+    basic.sync({ id: "fixed-mode" });
+    assert.equal(el("basic-input-value").textContent, "UNKNOWN");
+    acceptLongSubmission(state, pending, { job_id: "origin", status: "queued" });
+    if (command === "sequence") seq.sync({ id: workspace }); else wf.sync({ id: workspace });
+    assert.equal(el(stop).disabled, false);
+    assert.equal(state.history.length, 0);
+    await el(stop).events.click();
+    assert.equal(pending.cancel_requested, true);
+    assert.deepEqual(stops.at(-1), { context_generation: 3 });
+    const running = { job_id: "origin", command, context: state.context, status: "running", cancel_requested: false };
+    acceptLongSnapshot(state, running); state.history = [running];
+    assert.equal(running.cancel_requested, true);
+    assert.equal(pendingLoadMutation(state), true);
+    state.history = []; basic.sync({ id: "fixed-mode" });
+    assert.equal(el("basic-input-value").textContent, "OFF");
+  }
+  const pending = beginLongSubmission(state, "cc-timed-load", state.context);
+  acceptLongSubmission(state, pending, { job_id: "known", status: "queued" });
+  state.history = [{ job_id: "known", command: pending.command, context: pending.context,
+    status: "completed" }];
+  reconcileLongHistory(state);
+  assert.equal(pendingLoadMutation(state), true); // summary is not terminal evidence
+  acceptLongSnapshot(state, state.history[0]);
+  assert.equal(pendingLoadMutation(state), false);
+  state.history = [];
+  const refused = beginLongSubmission(state, "cc-timed-load", state.context);
+  rejectLongSubmission(state, refused, { status: 409, code: "busy" });
+  assert.equal(pendingLoadMutation(state), false);
+  assert.equal(beginLongSubmission(state, "cc-timed-load", { ...state.context, mode: "dry-run" }), null);
+  const readOnly = beginLongSubmission(state, "measure-log", state.context);
+  assert.equal(pendingLoadMutation(state), false);
+  rejectLongSubmission(state, readOnly, { status: 400 });
+  state.controls.input = { ...observed };
   const sampling = { command: "measure-log", context: state.context, status: "completed",
     started_at: "2026-01-01T00:00:30Z", finished_at: "2026-01-01T00:01:00Z",
     result: { input_state: "OFF" } };

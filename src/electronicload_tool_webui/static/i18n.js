@@ -1,4 +1,9 @@
 const words = {
+  seqInvalidUtf8: ["Sequence file is not valid UTF-8.", "序列檔案不是有效的 UTF-8 編碼。"],
+  seqFileReadFailed: ["Could not read the Sequence file.", "無法讀取序列檔案。"],
+  seqFileSaveFailed: ["Could not download the Sequence file.", "無法下載序列檔案。"],
+  wfInvalidEnd: ["Select Count or Duration.", "請選擇次數或持續時間。"],
+  longAdmissionUnconfirmed: ["Job admission is unconfirmed. Refresh to inspect History; if the Job cannot be identified, make the DUT safe and explicitly reselect the context. Do not resubmit blindly.", "工作受理狀態未確認。請重新整理檢查歷程；若仍無法識別工作，請先確保 DUT 安全，再明確重新選擇操作環境。勿盲目重新提交。"],
   "seqInvalidCount": ["Invalid Sequence loop or step count.","序列循環次數或步驟數無效。"],
   "seqInvalidInteger": ["Enter a valid integer.","請輸入有效整數。"],
   "seqInvalidDecimal": ["Enter a valid decimal number.","請輸入有效十進位數值。"],

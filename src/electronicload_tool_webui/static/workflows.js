@@ -1,7 +1,7 @@
 import { decimalToken, request, jobBodyFits } from "./api.js";
 import { integerToken } from "./dynamic-settings.js";
 import { active } from "./jobs.js";
-import { resultKey } from "./state.js";
+import { resultKey, activeLongJob } from "./state.js";
 
 const commands = { "measure-log": "measure-log", "measure-until": "measure-until",
   "timed-load": "cc-timed-load", "discharge-test": "cc-discharge" };
@@ -17,17 +17,22 @@ const allFields = [...new Set(Object.values(fields).flat())];
 const defaults = () => ({ interval_s: "1", end: "count", count: "", duration_s: "",
   metric: "voltage", operator: "le", threshold: "", timeout_s: "", current: "", range: "auto",
   cutoff_voltage: "", cutoff_capacity_ah: "", csv: true, filename: "" });
+const localError = translationKey => Object.assign(new Error(translationKey), { translationKey });
+function numberToken(value, integer = false) {
+  try { return integer ? integerToken(value) : decimalToken(value); }
+  catch (_) { throw localError(integer ? "seqInvalidInteger" : "seqInvalidDecimal"); }
+}
 export function workflowRequest(command, draft, root, mode) {
-  if (!Object.hasOwn(fields, command)) throw Error("Invalid Workflow command.");
+  if (!Object.hasOwn(fields, command)) throw localError("wfInvalid");
   const parameters = {}, numeric = [];
   for (const field of fields[command]) {
     if (field === "end" || (command === "measure-log" && ["count", "duration_s"].includes(field) && field !== draft.end)) continue;
     if (field === "cutoff_capacity_ah" && !draft[field].trim()) continue;
-    if (field === "count") parameters[field] = integerToken(draft[field]);
+    if (field === "count") parameters[field] = numberToken(draft[field], true);
     else if (["metric", "operator", "range"].includes(field)) parameters[field] = draft[field];
-    else { parameters[field] = decimalToken(draft[field]); numeric.push(field); }
+    else { parameters[field] = numberToken(draft[field]); numeric.push(field); }
   }
-  if (command === "measure-log" && !["count", "duration_s"].includes(draft.end)) throw Error("Invalid stop condition.");
+  if (command === "measure-log" && !["count", "duration_s"].includes(draft.end)) throw localError("wfInvalidEnd");
   if (csvSupported(command) && draft.csv && !(mode === "live" && powered(command))) {
     parameters.csv_output = { pc_output_dir: root, filename: draft.filename };
   }
@@ -46,6 +51,8 @@ export function createLongStop({ state, notify, syncControls }) {
           { context_generation: job.context.context_generation });
         const current = state.history.find(item => item.job_id === job.job_id && active(item));
         if (current) current.cancel_requested = true;
+        const receipt = state.pendingLong;
+        if (receipt?.job_id === job.job_id && active(receipt)) receipt.cancel_requested = true;
       } catch (error) { notify("requestError", error.message); }
       finally { pendingId = null; syncControls(); }
     },
@@ -60,7 +67,7 @@ export function createWorkflowControls({ state, el, t, submit, available, notify
   }
   const context = () => state.context?.context_generation === generation ? state.context : null;
   const locked = () => !context() || state.updatingContext || state.refreshing || state.submitting;
-  const activeJob = () => state.history.find(job => job.command === command && active(job));
+  const activeJob = () => activeLongJob(state, command);
   function liveConfirmation() {
     const cap = capabilities(Object.keys(commands).find(key => commands[key] === command));
     const conditions = cap?.live_confirmation;
@@ -130,8 +137,8 @@ export function createWorkflowControls({ state, el, t, submit, available, notify
     let req;
     try {
       req = workflowRequest(command, drafts[command], el("pc-output-dir").value, context().mode);
-      if (!jobBodyFits(context(), command, req.parameters, req.numeric)) throw Error(t("dynRequestTooLarge"));
-    } catch (error) { notify("wfInvalid", error.message); return; }
+      if (!jobBodyFits(context(), command, req.parameters, req.numeric)) throw localError("dynRequestTooLarge");
+    } catch (error) { notify("wfInvalid", error.translationKey ? error : ""); return; }
     if (powered(command) && context().mode !== "dry-run") {
       const physical = context().mode === "live" ? liveConfirmation() : "";
       if (physical === null) { notify("validationUnavailable"); return; }

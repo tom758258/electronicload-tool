@@ -1,6 +1,6 @@
 import { decimalToken, encodeParameters, jobBodyFits, request } from "./api.js";
 import { parseExactJson, NumberToken, exactKeys, integerToken, LIST_FILE_LIMIT } from "./dynamic-settings.js";
-import { active } from "./jobs.js";
+import { activeLongJob } from "./state.js";
 
 const specs = {
   "set-cc": ["current", "range"], "set-cv": ["voltage", "range"],
@@ -88,7 +88,7 @@ export function createSequenceControls({ state, el, t, submit, available, notify
   const context = () => state.context?.context_generation === generation ? state.context : null;
   const displayError = error => error.translationKey ? t(error.translationKey) : error.message;
   const locked = () => !context() || state.updatingContext || state.refreshing || state.submitting;
-  const job = () => state.history.find(item => item.command === "sequence" && active(item));
+  const job = () => activeLongJob(state, "sequence");
   const change = (structural = false) => {
     revision++; validated = null; pending = false; message = ""; retry = false;
     if (structural) cards = null;
@@ -229,14 +229,19 @@ export function createSequenceControls({ state, el, t, submit, available, notify
     const fresh = () => read === fileRead && version === revision && gen === generation && !locked() && selected;
     try {
       if (file.size > LIST_FILE_LIMIT) throw sequenceError("dynRequestTooLarge");
-      const next = parseSequenceJson(new TextDecoder("utf-8", { fatal: true }).decode(await file.arrayBuffer()));
+      let bytes, source;
+      try { bytes = await file.arrayBuffer(); }
+      catch (_) { throw sequenceError("seqFileReadFailed"); }
+      try { source = new TextDecoder("utf-8", { fatal: true }).decode(bytes); }
+      catch (_) { throw sequenceError("seqInvalidUtf8"); }
+      const next = parseSequenceJson(source);
       const doc = sequenceRequest(next);
       if (!fresh()) return;
       const preview = await validateDoc(doc, gen);
       if (!fresh()) return;
       draft = next; cards = null; revision++; validated = { doc, preview }; pending = false; message = ""; retry = false;
       sync(); notify("seqLoaded");
-    } catch (error) { if (fresh()) notify("seqFileError", displayError(error)); }
+    } catch (error) { if (fresh()) notify("seqFileError", error.translationKey ? error : error.message); }
   });
   el("seq-save").addEventListener("click", async () => {
     if (locked() || !validated || pending || !selected) return;
@@ -245,10 +250,14 @@ export function createSequenceControls({ state, el, t, submit, available, notify
       const json = saveSequenceJson(draft);
       await validateDoc(doc, gen);
       if (locked() || gen !== generation || version !== revision || !selected) return;
-      const url = URL.createObjectURL(new Blob([json], { type: "application/json" }));
-      try { const link = node("a"); link.href = url; link.download = "sequence.json"; link.click(); }
-      finally { setTimeout(() => URL.revokeObjectURL(url), 1000); }
-    } catch (error) { if (gen === generation && version === revision && context()) notify("seqFileError", displayError(error)); }
+      try {
+        const url = URL.createObjectURL(new Blob([json], { type: "application/json" }));
+        try { const link = node("a"); link.href = url; link.download = "sequence.json"; link.click(); }
+        finally { setTimeout(() => URL.revokeObjectURL(url), 1000); }
+      } catch (_) { throw sequenceError("seqFileSaveFailed"); }
+    } catch (error) {
+      if (gen === generation && version === revision && context()) notify("seqFileError", error.translationKey ? error : error.message);
+    }
   });
   return { contextChanged, sync };
 }
