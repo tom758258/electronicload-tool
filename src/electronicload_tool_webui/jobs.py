@@ -321,8 +321,7 @@ class JobManager:
             except (ValueError, LoadError, DecimalException, OverflowError) as exc:
                 raise invalid(str(exc)) from exc
             job_id = uuid4().hex
-            job_context = deepcopy(self._context)
-            job_context["protection_safety"] = self._protection_snapshot(job_context)
+            job_context = self._context_snapshot()
             job = {"job_id": job_id, "command": command, "context": job_context,
                    "status": "queued", "created_at": timestamp(), "started_at": None,
                    "finished_at": None, "result": None, "error": None}
