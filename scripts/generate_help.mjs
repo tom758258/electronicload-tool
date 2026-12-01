@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { resolve, dirname } from "node:path";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const SOURCES = [
+const WEBUI_SOURCES = [
   [
     "docs/webui/USER_GUIDE.md",
     "webui.html",
@@ -26,6 +26,11 @@ const SOURCES = [
     "supported-models.zh-TW.html",
     "zh-TW"
   ]
+];
+const CLI_SOURCES = [
+  ["docs/cli/USER_GUIDE.md", "cli.html", "en"],
+  ["docs/cli/USER_GUIDE.zh-TW.md", "cli.zh-TW.html", "zh-TW"],
+  ...WEBUI_SOURCES.slice(2)
 ];
 function generatePages(sources, read, template) {
   const targets = new Map(sources.map(([source, output]) => [source, output]));
@@ -121,7 +126,7 @@ function generatePages(sources, read, template) {
       }
     }
     const zh = lang === "zh-TW";
-    const guide = zh ? "webui.zh-TW.html" : "webui.html";
+    const guide = sources[0][1].startsWith("cli") ? (zh ? "cli.zh-TW.html" : "cli.html") : (zh ? "webui.zh-TW.html" : "webui.html");
     const model = zh ? "supported-models.zh-TW.html" : "supported-models.html";
     const nav = [`      <a href="${output === guide ? model : guide}">${output === guide ? (zh ? "支援型號" : "Supported Models") : (zh ? "使用者指南" : "User Guide")}</a>`,
       ...headings.map(([id, label, level]) => `      <a href="#${esc(id)}"${level === 3 ? ' class="level-3"' : ""}>${esc(label)}</a>`)].join("\n");
@@ -150,14 +155,21 @@ if (args.length && !check && !(args.length === 2 && args[0] === "--output-dir"))
   throw Error("Usage: node scripts/generate_help.mjs [--check | --output-dir PATH]");
 }
 const read = path => readFileSync(resolve(ROOT, path), "utf8").replace(/\r\n/g, "\n");
-const assets = generatePages(SOURCES, read, read("docs/help/template.html"));
-assets["help.css"] = read("docs/help/help.css");
-const output = check ? resolve(ROOT, "src/electronicload_tool_webui/static/help") : resolve(args[1] ?? resolve(ROOT, ".tmp_tests/generated_help"));
-if (!check) mkdirSync(output, { recursive: true });
-for (const [name, content] of Object.entries(assets)) {
-  const target = resolve(output, name);
-  if (check) {
-    if (readFileSync(target, "utf8").replace(/\r\n/g, "\n") !== content) throw Error("Outdated Help asset: " + name);
-  } else writeFileSync(target, content, "utf8");
+const bundles = [
+  ["webui", WEBUI_SOURCES, "src/electronicload_tool_webui/static/help"],
+  ["cli", CLI_SOURCES, "src/electronicload_tool_cli/help"]
+];
+for (const [surface, sources, runtime] of bundles) {
+  const assets = generatePages(sources, read, read("docs/help/template.html"));
+  assets["help.css"] = read("docs/help/help.css");
+  if (surface === "cli") assets["help.js"] = read("src/electronicload_tool_webui/static/help/help.js");
+  const output = check ? resolve(ROOT, runtime) : resolve(args[1] ?? resolve(ROOT, ".tmp_tests/generated_help"), surface);
+  if (!check) mkdirSync(output, { recursive: true });
+  for (const [name, content] of Object.entries(assets)) {
+    const target = resolve(output, name);
+    if (check) {
+      if (readFileSync(target, "utf8").replace(/\r\n/g, "\n") !== content) throw Error("Outdated Help asset: " + target);
+    } else writeFileSync(target, content, "utf8");
+  }
 }
-console.log(check ? "PASS: generated Help assets and local links are synchronized." : "Generated WebUI Help: " + output);
+console.log(check ? "PASS: CLI and WebUI Help assets and local links are synchronized." : "Generated CLI and WebUI Help.");

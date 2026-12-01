@@ -1,4 +1,4 @@
-import { fillResultValue, resultLabel, renderResultPairs } from "./presentation.js";
+import { fillResultValue, resultLabel, renderResultPairs, errorText } from "./presentation.js";
 import { request, jobPayload, configureRequestLimit } from "./api.js";
 import { t, localized, setLocale } from "./i18n.js";
 import { active, followJobStream } from "./jobs.js";
@@ -22,7 +22,7 @@ const basic = createBasicControls({ state, el, t, submit, available, notify });
 const phase3 = createPhase3Controls({ state, el, t, submit, available, notify });
 const capabilities = id => state.groups.flatMap(group => group.workspaces).find(w => w.id === id)?.capabilities;
 const dynamic = createDynamicControls({ state, el, t, submit, available, notify, capabilities, goTrigger: () => {
-  state.category = "trigger"; state.workspace = "trigger-setup"; renderCatalog();
+  state.category = state.groups.find(group => group.workspaces.some(w => w.id === "trigger-setup"))?.id ?? state.category; state.workspace = "trigger-setup"; renderCatalog();
 }});
 const trace = createTraceControls({ state, el, t, submit, available, notify, syncControls });
 const protection = createProtectionControls({ state, el, t, submit, available, notify, capabilities,
@@ -53,6 +53,7 @@ const live = createLiveData({ state, el, t, notify,
 initializePcOutput(el, notify, () => { trace.sync(selected()); workflows.sync(selected()); });
 function make(tag, value) { const node = document.createElement(tag); node.textContent = value; return node; }
 function selected() { return state.groups.find(g => g.id === state.category)?.workspaces.find(w => w.id === state.workspace); }
+function errorNotice(error) { return error?.code ? { translationKey: "err." + error.code } : error.message; }
 function notify(key, detail = "") {
   state.notice = key ? { key, detail } : null;
   renderNotice();
@@ -62,7 +63,7 @@ function renderNotice() {
   el("notice").hidden = !state.notice;
   const detail = state.notice?.detail;
   text("notice", state.notice ? [t(state.notice.key),
-    detail?.translationKey ? t(detail.translationKey) : detail].filter(Boolean).join(" — ") : "");
+    detail?.translationKey ? (detail.translationKey.startsWith("err.") ? errorText({ code: detail.translationKey.slice(4) }, t) : t(detail.translationKey)) : detail].filter(Boolean).join(" — ") : "");
 }
 function available(command) {
   const context = state.context;
@@ -153,6 +154,7 @@ function renderWorkspace() {
   const workspace = selected();
   if (!workspace) return;
   text("workspace-title", localized(workspace));
+  el("input-result-current").hidden = workspace.id !== "input-control";
   const description = t("desc." + workspace.id);
   text("workspace-reason", description === "desc." + workspace.id ? t("workspaceDescription") : description);
   const long = longCommands.has(workspace.command);
@@ -161,6 +163,7 @@ function renderWorkspace() {
   el("long-result-detail").replaceChildren();
   if (!state.context) {
     text("workspace-availability", t(workspace.implemented ? "contextUnavailable" : "notImplemented"));
+    text("workspace-update", t("workspaceUpdated") + ": —");
     text("workspace-message", t("noResult"));
     el("result-fields").replaceChildren();
     text("workspace-error", "");
@@ -174,16 +177,24 @@ function renderWorkspace() {
   const latest = key => entries.map(item => item[key]).filter(Boolean)
     .sort((a, b) => compareTimestamps(b.finished_at, a.finished_at))[0];
   const entry = { success: latest("success"), error: latest("error") };
+  // Preserve the last explicit input operation result; current Input evidence is shown separately.
+  if (workspace.id === "input-control") {
+    const actions = entries.map(item => item.success).filter(job => ["input-on", "input-off"].includes(job?.command));
+    actions.sort((a,b) => compareTimestamps(b.finished_at, a.finished_at));
+    if (actions.length) entry.success = actions[0];
+  }
+  const updated = [latest("success"), latest("error")].filter(Boolean).sort((a,b) => compareTimestamps(b.finished_at, a.finished_at))[0];
+  text("workspace-update", t("workspaceUpdated") + ": " + (updated ? new Date(updated.finished_at).toLocaleString() : "—"));
   if (entry.success && entry.error && compareTimestamps(entry.success.finished_at, entry.error.finished_at) >= 0) entry.error = null;
   const partial = long ? entry.error?.error?.details : entry.error?.error?.details?.partial;
   const result = entry.success?.result || (partial && Object.keys(partial).length ? partial : null);
   const resultMode = (entry.success || entry.error)?.context.mode;
   text("workspace-message", !result ? t("noResult") : !entry.success ? t("partialResult")
-    : t(resultMode === "dry-run" ? "plan" : resultMode === "live" ? "physicalResult" : "simulated"));
+    : t(resultMode === "dry-run" ? "plan" : resultMode === "live" ? "physicalResult" : "simulated") + (workspace.id === "input-control" && ["input-on","input-off"].includes(entry.success?.command) ? " · " + t("lastInputAction") : ""));
   el("result-fields").replaceChildren();
   if (result) {
     for (const [key, value] of Object.entries(result)) {
-      if (workspace.id === "trace-capture" && key === "samples") continue;
+      if ((workspace.id === "trace-capture" && key === "samples") || ["timestamp","read_timestamp_utc_plus_8","created_at","started_at","finished_at"].includes(key)) continue;
       const label = ["measure-log", "measure-until"].includes(workspace.command) && key === "input_state"
         ? t("initialInputState") : resultLabel(key);
       const dd = make("dd", "");
@@ -191,7 +202,7 @@ function renderWorkspace() {
       el("result-fields").append(make("dt", label), dd);
     }
   }
-  text("workspace-error", entry.error ? `${t(entry.error.status)}: ${entry.error.error?.code ?? ""} — ${entry.error.error?.message ?? ""}` : "");
+  text("workspace-error", entry.error ? `${t(entry.error.status)}: ${errorText(entry.error.error, t)}` : "");
   if (long && entry.success && entry.error?.error?.details) {
     const panel = el("long-result-detail"), details = make("details", "");
     const evidence = make("dl", ""); evidence.className = "result-pairs";
@@ -268,7 +279,7 @@ async function loadDetail(id) {
       renderDetail();
       notify("missingDetail", err.message);
     } else {
-      notify("requestError", err.message);
+      notify("requestError", errorNotice(err));
     }
   }
 }
@@ -518,7 +529,7 @@ async function recoverHistoryViews(history, resume) {
       let result;
       try { result = await request(`/api/jobs/${encodeURIComponent(summary.job_id)}`); }
       catch (err) {
-        if (err.status !== 404) notify("requestError", err.message);
+        if (err.status !== 404) notify("requestError", errorNotice(err));
         // Do not release a busy reconciliation on missing load/trust evidence.
         if (longCommands.has(summary.command) || summary.live_trust_lost ||
             ["input-on", "input-off", "input-state"].includes(summary.command)) recovered = false;
@@ -562,7 +573,7 @@ async function submitOnce(command, parameters = {}, numeric = []) {
     state.submitting = false;
     state.busy = busy;
     syncControls();
-    notify("requestError", err.message);
+    notify("requestError", errorNotice(err));
     try { await reloadHistory(); } catch (_) { state.busy = true; }
   } finally { state.submitting = false; syncControls(); }
 }
@@ -582,9 +593,10 @@ function previewAllowed(origin) {
     state.supported.some(model => model.model_id === context.detected_model_id &&
       model.webui_live && model.backend === context.backend);
 }
-async function refreshLivePreview(origin, observedCommand) {
-  for (const command of ["input-state", "measure"]) {
-    if (command === observedCommand) continue;
+async function refreshLivePreview(origin, observedCommand, result = null, initial = false) {
+  for (const command of ["input-state", "measure", ...(initial ? ["average-status"] : [])]) {
+    if (command === observedCommand || (command === "input-state" && ["ON","OFF"].includes(result?.input_state))) continue;
+    if (command === "average-status" && !available(command)) continue;
     if (!previewAllowed(origin)) return;
     const job = await submitOnce(command);
     if (job?.status !== "completed" || job.live_trust_lost) return;
@@ -596,7 +608,7 @@ async function submit(command, parameters = {}, numeric = []) {
   // its own cadence. Never append a read after failure or uncertain admission.
   if (job?.status === "completed" && !job.live_trust_lost &&
       command !== "list-resources" && command !== "trace-start" && !longCommands.has(command)) {
-    await refreshLivePreview(job.context, command);
+    await refreshLivePreview(job.context, command, job.result, command === "identify");
   }
   return job;
 }
@@ -618,7 +630,7 @@ async function changeContext(identifySelection = false) {
         confirmed = context;
         return context;
       } catch (err) {
-        notify("requestError", err.message);
+        notify("requestError", errorNotice(err));
         try { return await request("/api/context"); } catch (_) { return null; }
       }
     });
@@ -635,7 +647,7 @@ async function changeContext(identifySelection = false) {
   } else if (confirmed && state.context?.context_generation === confirmed.context_generation &&
       ((identifySelection && mode === "live" && !!confirmed.resource) ||
        (mode === "simulate" && confirmed.context_generation !== payload.context_generation))) {
-    await refreshLivePreview(state.context);
+    await refreshLivePreview(state.context, null, null, true);
   }
 }
 function renderResourceOptions() {
@@ -826,7 +838,7 @@ el("refresh").addEventListener("click", async () => {
     dynamic.retryValidation(); trace.retryValidation();
     await Promise.all([reloadHistory(), live.refresh()]);
   }
-  catch (err) { notify("requestError", err.message); }
+  catch (err) { notify("requestError", errorNotice(err)); }
   finally { state.refreshing = false; syncControls(); }
 });
 el("clear").addEventListener("click", async () => {
@@ -847,7 +859,7 @@ el("clear").addEventListener("click", async () => {
     renderHistory(); renderWorkspace();
     await reloadHistory();
   }
-  catch (err) { notify("requestError", err.message); }
+  catch (err) { notify("requestError", errorNotice(err)); }
   finally { state.refreshing = false; syncControls(); }
 });
 el("copy").addEventListener("click", async () => {
@@ -866,7 +878,7 @@ async function initialize() {
     state.category = groups[0].id; state.workspace = groups[0].workspaces[0].id;
     el("model").replaceChildren(...models.map(model => { const option = make("option", model.canonical_model); option.value = model.model_id; return option; }));
     text("version", `v${health.version}`); renderContext(); renderAll(); await Promise.all([reloadHistory(), live.refresh()]);
-  } catch (err) { state.context = null; renderContext(); renderWorkspace(); notify("requestError", err.message); }
+  } catch (err) { state.context = null; renderContext(); renderWorkspace(); notify("requestError", errorNotice(err)); }
   finally { state.refreshing = false; syncControls(); }
 }
 void initialize();

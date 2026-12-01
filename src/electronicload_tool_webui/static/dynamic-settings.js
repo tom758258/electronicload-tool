@@ -7,7 +7,7 @@ export const stepFields = ["current_a", "slew_a_per_us", "width_s"];
 export const units = { CC: "A", CV: "V", CR: "Ω", CW: "W" };
 const suffix = { CC: "a", CV: "v", CR: "ohm", CW: "w" };
 const widths = { continuous: ["width_a", "width_b"], pulse: ["pulse_width"], toggle: [] };
-const sources = ["MANUAL", "BUS", "HOLD", "TIMER", "EXTERNAL"];
+const sources = ["BUS", "HOLD", "TIMER", "EXTERNAL"];
 
 export function initialTransient() {
   return { function: "CC", range: "auto", transient_mode: "continuous", level_a: "", level_b: "",

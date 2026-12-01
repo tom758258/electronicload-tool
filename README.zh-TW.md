@@ -4,6 +4,8 @@
 
 # Electronic Load Tool
 
+[CLI 使用者指南](docs/cli/USER_GUIDE.zh-TW.md) · [WebUI 使用者指南](docs/webui/USER_GUIDE.zh-TW.md)
+
 Electronic Load Tool 是電子負載的儀器控制及自動化工具。
 透過共用 Core、獨立 CLI、隨附的 Common v3 Worker 及本機 WebUI
 提供身分識別、診斷、量測、負載設定與工作流程。初始支援型號為 ITECH IT8812C（`itech-it8812c`）。

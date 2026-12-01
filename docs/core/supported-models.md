@@ -73,7 +73,7 @@ write it. See [Fixed modes](../cli/README.md#fixed-modes-and-input-control),
 | Input Timer | Integer 1–60000 s |
 | Transient CC/CV/CR/CW | Continuous, Pulse, Toggle; widths 0.00002–3600 s, CC width step 0.000001 s |
 | Native LIST CC | 2–84 steps, width 0.00002–3600 s, repeat 1–65536 (65536 means infinite), Save/Recall slots 1–7 |
-| Trigger Setup | MANUAL, BUS, HOLD, TIMER, EXTERNAL; TIMER interval 0.01–999.99 s |
+| Trigger Setup | BUS, HOLD, TIMER, EXTERNAL; TIMER interval 0.01–999.99 s |
 | TRACE | VOLT/CURR/TWO, 2–1000 points, even count for TWO; interval 0.001–3600 s, capture time at most 86400 s |
 | Protection | Software Current 0–60 A, Software Power 0–260 W, delays 0–60 s; ordinary Hardware Power writes 0–250 W |
 
@@ -86,7 +86,7 @@ parameter combinations, resolution, interlocks and command behavior.
 
 Unknown or mismatched models, other transports/backends, unvalidated feature
 combinations and Contributor-only trial/observation commands remain refused.
-Powered MANUAL Trigger, native CV/CR/CW LIST and native OCP/OPP/Battery tests
+Front-panel powered triggering, native CV/CR/CW LIST and native OCP/OPP/Battery tests
 are not opened. CR-LED and Short setup evidence applies with Input OFF.
 Finite CC LIST uses the validated Trigger combinations. Sequence slew
 combinations and unbounded powered Workflow settings are unsupported.
@@ -95,7 +95,7 @@ CR-LED exit in standalone Fixed setup requires confirmed LED OFF.
 WebUI exposes System Information, Configuration Readback, SCPI Error Queue,
 Input Control, Fixed Mode, VON, Short, CR-LED, Current Slow Rise, Input Timer,
 Measurement, Min/Max, Discharge Readback, Average, Transient Setup, LIST Editor,
-Trigger Setup, TRACE Capture, Protection Setup, Sequence Editor, Measure Log,
+Trigger Setup, TRACE Capture, Protection Setup, Clear Protection, Sequence Editor, Measure Log,
 Measure Until, Timed Load, Discharge Test and Live Data. Desktop is not implemented.
 There is no separate physical validation requirement by entry point.
 

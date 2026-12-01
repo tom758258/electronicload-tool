@@ -31,6 +31,16 @@ function fixedEvidence(result) {
 }
 
 export function createBasicControls({ state, el, t, submit, available, notify }) {
+  const evidenceJobs = new WeakMap();
+  let observationJob = null, measurementFailure = null;
+  function orderedAfter(previous) {
+    const old = previous && evidenceJobs.get(previous), current = observationJob;
+    if (!old?.job_id || !current?.job_id || old.job_id === current.job_id) return null;
+    const newerIndex = (state.history || []).findIndex(j => j.job_id === current.job_id);
+    const olderIndex = (state.history || []).findIndex(j => j.job_id === old.job_id);
+    return newerIndex >= 0 && olderIndex >= 0 ? newerIndex < olderIndex : null;
+  }
+  function assignInput(data, value) { data.input = value; if (observationJob) evidenceJobs.set(value, observationJob); }
   const showTime = value => value ? new Date(value).toLocaleString() : "—";
   const write = (id, value) => { el(id).textContent = String(value); };
   const confirmed = () => state.context && state.controls.generation === state.context.context_generation
@@ -43,8 +53,12 @@ export function createBasicControls({ state, el, t, submit, available, notify })
     if (["ON", "OFF"].includes(result?.input_state)) {
       const data = confirmed();
       if (!data) return;
-      if (later(time, data.input?.time)) {
-        data.input = { value: result.input_state, time, confirmedTime: time };
+      const equal = data.input?.time && compareTimestamps(time, data.input.time) === 0;
+      const ordered = equal ? orderedAfter(data.input) : null;
+      if (later(time, data.input?.time) || (equal && ordered === true)) {
+        assignInput(data, { value: result.input_state, time, confirmedTime: time });
+      } else if (equal && ordered === null && data.input.value !== "UNKNOWN" && data.input.value !== result.input_state) {
+        assignInput(data, { value: "UNKNOWN", time, confirmedTime: time });
       } else if (later(time, data.input.confirmedTime)) {
         // An older observation can restore the last confirmation time without
         // replacing a newer UNKNOWN state (history is recovered newest first).
@@ -55,24 +69,33 @@ export function createBasicControls({ state, el, t, submit, available, notify })
   function measurementEvidence(result, time) {
     if (Object.keys(metrics).every(key => typeof result?.[key] === "number" && Number.isFinite(result[key]))) {
       update("measured", Object.fromEntries(Object.keys(metrics).map(key => [key, result[key]])), time);
+      if (measurementFailure && later(time, measurementFailure)) measurementFailure = null;
     }
   }
   function unknownInput(time, includeEqual = false) {
     const data = confirmed();
-    if (data && (later(time, data.input?.time) || (includeEqual && data.input && compareTimestamps(time, data.input.time) === 0))) data.input = {
+    if (!data) return;
+    const equal = data.input?.time && compareTimestamps(time, data.input.time) === 0;
+    if (later(time, data.input?.time) || (includeEqual && equal && orderedAfter(data.input) !== false)) assignInput(data, {
       value: "UNKNOWN", time, confirmedTime: data.input?.confirmedTime,
-    };
+    });
   }
   function recordTrustLoss(time, preserveFixed = false) {
     if (!confirmed()) return;
-    unknownInput(time);
+    unknownInput(time, true);
+    if (!measurementFailure || later(time, measurementFailure)) measurementFailure = time;
     if (!preserveFixed) update("fixed", null, time);
     renderValues();
   }
   function recordJob(job) {
+    observationJob = job;
+    try { return recordObservation(job); } finally { observationJob = null; }
+  }
+  function recordObservation(job) {
     if (!confirmed() || job.context.context_generation !== state.controls.generation ||
         !["live", "simulate"].includes(job.context.mode) || !job.finished_at) return;
     const time = job.finished_at;
+    if (job.status === "failed" && ["measure", "input-state"].includes(job.command) && (!measurementFailure || later(time, measurementFailure))) measurementFailure = time;
     const result = job.status === "completed" ? job.result :
       longCommands.has(job.command) ? job.error?.details : job.error?.details?.partial;
     const details = job.error?.details;
@@ -108,7 +131,7 @@ export function createBasicControls({ state, el, t, submit, available, notify })
         } else if (job.context.mode === "live" && longCommands.has(job.command) &&
                    result.input_state === "OFF") {
           // No terminal observation was established for this long operation.
-          unknownInput(time);
+          unknownInput(time, true);
         } else inputEvidence(result, time);
       }
       // LIVE sampling proves OFF at entry, not at completion. Invalidate
@@ -152,7 +175,7 @@ export function createBasicControls({ state, el, t, submit, available, notify })
       // query. Other untrusted replies do not confirm the current setpoint.
       recordTrustLoss(time, job.command === "fixed-status" && result?.active_mode === "fixed" && !!fixedEvidence(result));
     } else {
-      if (inputUnknown) unknownInput(time);
+      if (inputUnknown) unknownInput(time, true);
       renderValues();
     }
   }
@@ -165,6 +188,7 @@ export function createBasicControls({ state, el, t, submit, available, notify })
   function contextChanged() {
     const context = state.context;
     if (context && context.context_generation !== state.controls.generation) {
+      measurementFailure = null;
       state.controls = createControlState(context.context_generation);
       renderDraft();
     }
@@ -217,8 +241,10 @@ export function createBasicControls({ state, el, t, submit, available, notify })
       for (const prefix of ["live", "measure"]) write(prefix + "-" + name,
         (data?.measured?.value?.[key] ?? "—") + " " + unit);
     }
-    const measurementTime = showTime(data?.measured?.time) + (pending && data?.measured?.value ? " · " + t("stale") : "");
+    const measurementTime = showTime(data?.measured?.time) + ((pending || (measurementFailure && (!data?.measured?.time || compareTimestamps(measurementFailure, data.measured.time) >= 0))) && data?.measured?.value ? " · " + t("stale") : "");
     write("live-last-update", measurementTime);
+    write("workspace-input-current", data ? currentInputValue(state) : "UNKNOWN");
+    write("measure-stale", measurementTime.includes(t("stale")) ? t("staleState") : "");
     write("measure-time", measurementTime);
     renderFixed("fixed-current-fields", pending ? null : data?.fixed, data ? currentInputValue(state) : "UNKNOWN");
     write("fixed-current-time", showTime(data?.fixed?.time) + (pending ? " · " + t("stale") : ""));

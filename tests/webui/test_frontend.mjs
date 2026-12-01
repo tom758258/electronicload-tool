@@ -876,7 +876,7 @@ async function verify(tempDir) {
   await el("refresh").events.click();
   el("categories").children.find(button => button.dataset.catalogId === fixtureCatalog[1].id).events.click();
   assert.equal(el("result-fields").children[1].textContent, "0.2");
-  assert.match(el("workspace-error").textContent, /later_error/);
+  assert.match(el("workspace-error").textContent, /operation could not be completed/i);
   const newestFixed = { ...oldFixed, job_id: "newest-fixed", finished_at: "2026-01-05T00:00:01Z",
     result: { current_a: 0.3 } };
   boundedHistory = [newestFixed, failedFixed, newFixed, oldFixed];
@@ -892,7 +892,7 @@ async function verify(tempDir) {
   el("categories").children.find(button => button.dataset.catalogId === fixtureCatalog[0].id).events.click();
   el("workspaces").children[1].events.click();
   assert.equal(el("result-fields").children[1].textContent, "ON");
-  assert.match(el("workspace-error").textContent, /later_error/);
+  assert.match(el("workspace-error").textContent, /operation could not be completed/i);
   el("mode").value = "dry-run";
   await el("mode").events.change();
   assert.equal(el("monitor-toggle").disabled, true);
@@ -1047,12 +1047,15 @@ async function verify(tempDir) {
   assert.equal(submitted.at(-1).command, "measure-discharge");
   select(0, 4);
   el("phase-count").value = "8";
+  el("phase-count").events.input();
+  assert.equal(el("basic-average-count").value, "8");
   await el("phase-apply").events.click();
   assert.deepEqual(submitted.at(-1).parameters, { count: 8 });
   await el("read").events.click();
   assert.equal(el("phase-count").value, "8");
   el("phase-use-readback").events.click();
   assert.equal(el("phase-count").value, "2");
+  assert.equal(el("basic-average-count").value, "2");
   const countBeforeContext = submitted.length;
   el("mode").value = "dry-run";
   await el("mode").events.change();
@@ -1406,9 +1409,9 @@ async function verify(tempDir) {
     .filter((_, i) => i % 2 === 0).map((node, i) => [node.textContent,
       el("protection-current").children[i * 2 + 1].textContent]));
   const currentProtection = protectionValues();
-  assert.match(currentProtection["Current Limit (A)"], /^2 ·/);
-  assert.match(currentProtection["Software Power Limit (W)"], /^20 ·/);
-  assert.match(currentProtection["Power Delay (s)"], /^2 ·/);
+  assert.match(currentProtection["Current Limit (A)"], /^2$/);
+  assert.match(currentProtection["Software Power Limit (W)"], /^20$/);
+  assert.match(currentProtection["Power Delay (s)"], /^2$/);
   assert.match(currentProtection["Hardware Power Limit (W)"], /UNKNOWN/);
   assert.match(el("protection-event-value").textContent, /Register value \(decimal\): 1/);
   assert.equal(el("protection-input").textContent, "OFF");
@@ -1895,11 +1898,11 @@ async function verify(tempDir) {
     if (path === "/api/jobs" && options.method === "POST") {
       const body = JSON.parse(options.body);
       previewCommands.push(body.command);
-      if (["input-state","measure"].includes(body.command)) {
+      if (["input-state","measure","average-status"].includes(body.command)) {
         job = { job_id: "A", command: body.command, context: { ...context }, status: rejectPreview ? "failed" : "completed",
           created_at: "2026-02-01T00:00:00Z", started_at: "2026-02-01T00:00:00Z",
           finished_at: new Date(Date.UTC(2026,1,1,0,0,previewCommands.length)).toISOString(),
-          result: rejectPreview ? null : body.command === "input-state" ? { input_state: "OFF" } : { voltage_v: 12, current_a: 0, power_w: 0 },
+          result: rejectPreview ? null : body.command === "input-state" ? { input_state: "OFF" } : body.command === "average-status" ? { average_count: 2 } : { voltage_v: 12, current_a: 0, power_w: 0 },
           error: rejectPreview ? { code: "read_failed", message: "Synthetic failure" } : null };
         return response({ job_id: "A", status: "queued", status_url: "/api/jobs/A" });
       }
@@ -1907,7 +1910,8 @@ async function verify(tempDir) {
     return previewFetch(path, options);
   };
   el("mode").value = "simulate"; await el("mode").events.change();
-  assert.deepEqual(previewCommands, ["input-state", "measure"]);
+  assert.deepEqual(previewCommands, ["input-state", "measure", "average-status"]);
+  assert.equal(el("basic-average-current").textContent, "2");
   assert.equal(el("live-input-value").textContent, "OFF");
   assert.equal(el("live-voltage").textContent, "12 V");
   assert.equal(el("sample-count").textContent, "0 / 5000");
@@ -1930,6 +1934,7 @@ async function verify(tempDir) {
   before = previewCommands.length;
   await el("read").events.click();
   assert.deepEqual(previewCommands.slice(before), ["system-information","input-state"]);
+  assert.match(el("live-last-update").textContent, /stale/i);
   rejectPreview = false;
   await el("monitor-toggle").events.click();
   assert.equal(el("statistics-summary").attributes["aria-disabled"], "false");
@@ -1947,7 +1952,7 @@ async function verify(tempDir) {
   before = previewCommands.length;
   el("resource").value = "ASRL997::INSTR";
   await el("resource").events.keydown({ key: "Enter", preventDefault() {} });
-  assert.deepEqual(previewCommands.slice(before), ["identify","input-state","measure"]);
+  assert.deepEqual(previewCommands.slice(before), ["identify","input-state","measure","average-status"]);
   assert.equal(el("live-input-value").textContent, "OFF");
   assert.equal(el("live-voltage").textContent, "12 V");
   assert.equal(el("sample-count").textContent, "0 / 5000");
@@ -2305,10 +2310,8 @@ async function verifyDynamic(tempDir) {
   assert.equal(navigations, 1);
   assert.equal(el("dyn-trigger-interval_s-field").hidden, false);
   assert.equal(el("dyn-trigger-interval_s").disabled, true);
-  assert.equal(el("basic-trigger-interval_s").disabled, true);
   const beforeHold = submitted.length;
   assert.equal(el("dyn-trigger-source").value, "HOLD");
-  assert.equal(el("basic-trigger-source").value, "HOLD");
   await waitValidation();
   assert.equal(el("dynamic-apply").disabled, false);
   assert.equal(submitted.length, beforeHold);
@@ -2316,18 +2319,14 @@ async function verifyDynamic(tempDir) {
   el("dynamic-apply").events.click();
   assert.deepEqual(submitted.at(-1).parameters, { source: "HOLD" });
   assert.equal(submitted.at(-1).command, "trigger-configure");
-  change("basic-trigger-source", "TIMER", "change");
+  change("dyn-trigger-source", "TIMER", "change");
   assert.equal(el("dyn-trigger-source").value, "TIMER");
-  assert.equal(el("basic-trigger-interval_s").disabled, false);
-  change("basic-trigger-interval_s", "0.125");
+  change("dyn-trigger-interval_s", "0.125");
   assert.equal(el("dyn-trigger-interval_s").value, "0.125");
   await waitValidation();
-  assert.equal(el("basic-trigger-apply").disabled, false);
-  el("basic-trigger-apply").events.click();
+  el("dynamic-apply").events.click();
   assert.equal(submitted.at(-1).command, "trigger-configure");
   assert.equal(submitted.at(-1).parameters.interval_s, "0.125");
-  el("basic-trigger-read").events.click();
-  assert.equal(submitted.at(-1).command, "trigger-status");
   change("dyn-trigger-source", "BUS", "change");
   await waitValidation();
   el("dynamic-apply").events.click();
@@ -2900,11 +2899,11 @@ async function verifySequenceWorkflows(tempDir) {
   el("seq-add").events.click();
   assert.equal(el("seq-run").disabled, true);
   let head = el("seq-steps").children[0].children[0];
-  head.children[2].children[0].value = "wait"; head.children[2].children[0].events.change();
-  let input = el("seq-steps").children[0].children[1].children[0].children[1];
+  let action = el("seq-steps").children[0].children[1].children[0].children[1]; action.value = "wait"; action.events.change();
+  let input = el("seq-steps").children[0].children[1].children[1].children[1];
   input.value = "0.0001"; input.events.input();
   head = el("seq-steps").children[0].children[0];
-  head.children[5].events.click();
+  head.children[3].events.click();
   assert.equal(el("seq-steps").children.length, 3);
   head = el("seq-steps").children[0].children[0]; head.children[0].events.click();
   assert.equal(el("seq-steps").children[0].children[1].hidden, true);
@@ -3130,6 +3129,12 @@ async function verifySequenceWorkflows(tempDir) {
   assert.deepEqual(state.controls.input, newerObservation);
   // Newest-first history recovery retains older confirmation time without reviving the old state.
   state.controls.input = null;
+  const sameOn = { job_id: "equal-on", command: "input-on", status: "completed", context: state.context, finished_at: observed.time, result: { input_state: "ON" } };
+  const sameOff = { ...sameOn, job_id: "equal-off", command: "input-off", result: { input_state: "OFF" } };
+  state.history = [sameOff, sameOn];
+  basic.recordJob(sameOn); basic.recordJob(sameOff); basic.recordJob(sameOn);
+  assert.equal(state.controls.input.value, "OFF");
+  state.history = []; state.controls.input = null;
   basic.recordJob(sampling);
   basic.recordJob({ command: "input-state", context: state.context, status: "completed",
     finished_at: observed.time, result: { input_state: "ON" } });

@@ -45,3 +45,10 @@ export function renderResultPairs(target, value, empty = "—", translate = t) {
     target.append(node("dt", resultLabel(key, translate)), dd);
   }
 }
+
+// Localized operator presentation; API errors and raw Result Detail remain intact.
+export function errorText(error, translate = t) {
+  const key = "err." + (error?.code || "generic");
+  const localized = translate(key);
+  return localized !== key ? localized : translate("err.generic");
+}

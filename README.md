@@ -2,6 +2,8 @@
 
 # Electronic Load Tool
 
+[CLI User Guide](docs/cli/USER_GUIDE.md) · [WebUI User Guide](docs/webui/USER_GUIDE.md)
+
 Electronic Load Tool is an instrument-control and automation tool for electronic
 loads. It provides identification, diagnostics, measurements, load configuration
 and workflows through a shared Core, standalone CLI and bundled Common v3

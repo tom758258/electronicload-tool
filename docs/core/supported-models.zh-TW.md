@@ -75,7 +75,7 @@ CR 不強制十進位步階。選用 CC Slew 程式設定與較大的讀回限�
 | Input Timer | 整數 1–60000 s |
 | Transient CC/CV/CR/CW | Continuous、Pulse、Toggle；Width 0.00002–3600 s，CC Width 步階 0.000001 s |
 | 原生 LIST CC | 2–84 Step，Width 0.00002–3600 s，Repeat 1–65536（65536 表示無限），Save/Recall Slot 1–7 |
-| Trigger Setup | MANUAL、BUS、HOLD、TIMER、EXTERNAL；TIMER Interval 0.01–999.99 s |
+| Trigger Setup | BUS、HOLD、TIMER、EXTERNAL；TIMER Interval 0.01–999.99 s |
 | TRACE | VOLT/CURR/TWO，2–1000 點，TWO 需偶數；Interval 0.001–3600 s，擷取時間最多 86400 s |
 | Protection | Software Current 0–60 A、Software Power 0–260 W、Delay 0–60 s；一般 Hardware Power 寫入 0–250 W |
 
@@ -88,14 +88,14 @@ Hardware Power 讀回最大值 260 W，及獨立範圍的儀器 MAX Defaults／�
 ## 不支援範圍
 
 未知型號、不符身分、其他傳輸或 Backend、未驗證功能組合及驗證專用試驗仍拒絕。
-不開放 powered MANUAL Trigger、原生 CV/CR/CW LIST、原生 OCP/OPP/Battery。
+不提供面板有載觸發、原生 CV/CR/CW LIST、原生 OCP/OPP/Battery。
 CR-LED 與 Short 設定限 Input OFF，LIST 限有限且已驗證 Trigger 組合；
 Sequence Slew 混合與無界限 powered Workflow 設定不支援。
 一般 CR→CC 交接仍拒絕，包含 Sequence 與 powered Workflow。
 獨立 Fixed 設定離開 CR-LED 需確認 LED OFF。WebUI 提供 System Information、
 Configuration Readback、SCPI Error Queue、Input Control、Fixed Mode、VON、Short、
 CR-LED、Current Slow Rise、Input Timer、Measurement、Min/Max、Discharge Readback、
-Average、Transient Setup、LIST Editor、Trigger Setup、TRACE Capture、Protection Setup、
+Average、Transient Setup、LIST Editor、Trigger Setup、TRACE Capture、Protection Setup、Clear Protection、
 Sequence Editor、Measure Log、Measure Until、Timed Load、Discharge Test 及 Live Data。Desktop 尚未實作。不要求各入口分別實機驗證。
 
 <a id="current-implementation"></a>

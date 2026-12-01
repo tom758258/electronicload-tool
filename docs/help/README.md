@@ -1,6 +1,6 @@
 # Offline Help maintenance
 
-The WebUI Help sources are [English User Guide](../webui/USER_GUIDE.md),
+The CLI Help sources are [English CLI User Guide](../cli/USER_GUIDE.md) and [Traditional Chinese CLI User Guide](../cli/USER_GUIDE.zh-TW.md). The WebUI Help sources are [English User Guide](../webui/USER_GUIDE.md),
 [Traditional Chinese User Guide](../webui/USER_GUIDE.zh-TW.md),
 [Supported Models](../core/supported-models.md) and
 [Traditional Chinese Supported Models](../core/supported-models.zh-TW.md).
@@ -20,12 +20,12 @@ From the repository root with Node:
 
 ```powershell
 node scripts/generate_help.mjs
-Copy-Item .tmp_tests/generated_help/* src/electronicload_tool_webui/static/help/
+Copy-Item .tmp_tests/generated_help/webui/* src/electronicload_tool_webui/static/help/
+Copy-Item .tmp_tests/generated_help/cli/* src/electronicload_tool_cli/help/
 node scripts/generate_help.mjs --check
 ```
 
 The generator validates local page/anchor links, and the existing frontend
 runner checks synchronization. Commit generated pages and stylesheet together
 with their sources. The local theme script is maintained directly in
-`src/electronicload_tool_webui/static/help/help.js`. The existing static mount
-serves these files; the installed WebUI smoke verifies their presence.
+`src/electronicload_tool_webui/static/help/help.js`. The existing static mount serves WebUI Help. CLI opens its own bundled local file via `user-guide --lang en` or `--lang zh-TW`, without VISA or a server. CLI assets include the generated shared CSS and theme script; the CLI and WebUI runtime bundles have separate navigation and model pages.

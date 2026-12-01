@@ -145,9 +145,9 @@ export function createSequenceControls({ state, el, t, submit, available, notify
     cards = draft.steps; locale = lang; lastContext = hasContext;
     el("seq-steps").replaceChildren(...draft.steps.map((step, index) => {
       const card = node("div"); card.className = "control-panel sequence-card";
-      const head = node("div"); head.className = "actions";
+      const head = node("div"); head.className = "sequence-step-header";
       const toggle = button(step.collapsed ? "+" : "−", !hasContext, () => { step.collapsed = !step.collapsed; cards = null; sync(); });
-      toggle.className = "utility-icon-button";
+      toggle.className = "secondary sequence-step-toggle";
       toggle.setAttribute("aria-expanded", String(!step.collapsed)); toggle.setAttribute("aria-label", t("seqToggle"));
       const action = node("select"); action.disabled = !hasContext; action.setAttribute("aria-label", t("seqAction"));
       options(action, Object.keys(specs), key => t("seq_" + key)); action.value = step.action;
@@ -160,8 +160,10 @@ export function createSequenceControls({ state, el, t, submit, available, notify
       };
       const actionField = node("label"); actionField.className = "sequence-action-field";
       const actionHelp = node("small", t("field.seqAction")); actionHelp.className = "field-help";
-      actionField.append(action, actionHelp);
-      head.append(toggle, node("strong", lang + " " + (index + 1)), actionField,
+      actionField.append(node("span", t("seqAction")), action, actionHelp);
+      const updateSummary = () => { toggle.textContent = (step.collapsed ? "+ " : "− ") + t("dynStep") + " " + (index + 1) + ": " + t("seq_" + step.action) + Object.entries(step.arguments).filter(([,value]) => value !== "").map(([key,value], i) => (i === 0 ? " — " : ", ") + t(fields[key] || key) + ": " + value).join(""); };
+      updateSummary();
+      head.append(toggle,
         button(t("dynUp"), !hasContext || index === 0, () => move(index - 1)),
         button(t("dynDown"), !hasContext || index === draft.steps.length - 1, () => move(index + 1)),
         button(t("dynDuplicate"), !hasContext || draft.steps.length >= maxSteps, () => {
@@ -171,6 +173,7 @@ export function createSequenceControls({ state, el, t, submit, available, notify
           draft.steps.splice(index, 1); change(true);
         }, "danger"));
       const body = node("div"); body.className = "editor-fields"; body.hidden = step.collapsed;
+      body.append(actionField);
       action.setAttribute("title", t("field.seqAction"));
       for (const key of [...specs[step.action], ...(step.action === "set-cc" ? ["rise_slew", "fall_slew"] : [])]) {
         const label = node("label"), input = node(key === "range" ? "select" : "input");
@@ -178,7 +181,7 @@ export function createSequenceControls({ state, el, t, submit, available, notify
         if (key === "range") options(input, ranges, t); else { input.inputMode = "decimal"; input.autocomplete = "off"; }
         input.value = step.arguments[key] ?? "";
         input.addEventListener(key === "range" ? "change" : "input", () => {
-          if (locked()) return; step.arguments[key] = input.value; change();
+          if (locked()) return; step.arguments[key] = input.value; updateSummary(); change();
         });
         const helpKey = { current: "current", voltage: "seqVoltage", resistance: "seqResistance", power: "seqPower", seconds: "seqSeconds", range: "range", rise_slew: "riseSlew", fall_slew: "fallSlew" }[key];
         const help = node("small", t("field." + helpKey)); help.className = "field-help";

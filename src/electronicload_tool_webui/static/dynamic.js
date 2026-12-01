@@ -1,4 +1,4 @@
-import { renderResultPairs, resultText } from "./presentation.js";
+import { renderResultPairs, resultText, errorText } from "./presentation.js";
 import { request, jobBodyFits, validationFailure } from "./api.js";
 import { compareTimestamps, uncertainDynamicMutation, uncertainFixedMutation, dynamicModeMutations, liveTrustLost, pendingLoadMutation, currentInputValue } from "./state.js";
 import { initialTransient, initialList, blankStep, integerToken, transientFields, transientRequest,
@@ -8,9 +8,9 @@ import { initialTransient, initialList, blankStep, integerToken, transientFields
 const ids = { "transient-setup": "transient", "list-editor": "list", "trigger-setup": "trigger" };
 const readers = { transient: "transient-status", list: "list-status", trigger: "trigger-status" };
 const builders = { transient: transientRequest, list: listRequest, trigger: triggerRequest };
-const fromReadback = { transient: transientDraft, list: listDraft, trigger: triggerDraft };
+const fromReadback = { transient: transientDraft, list: listDraft, trigger: value => value?.source === "MANUAL" ? null : triggerDraft(value) };
 const fixedCommands = new Set(["set-cc", "set-cv", "set-cr", "set-cw", "set-cr-led"]);
-const sourceHints = { MANUAL: "dynManual", BUS: "dynBus", HOLD: "dynHold", TIMER: "dynTimer", EXTERNAL: "dynExternal" };
+const sourceHints = { BUS: "dynBus", HOLD: "dynHold", TIMER: "dynTimer", EXTERNAL: "dynExternal" };
 const timeText = time => time ? new Date(time).toLocaleString() : "—";
 const latest = (time, entry) => !entry || compareTimestamps(time, entry.time) > 0;
 
@@ -277,28 +277,10 @@ export function createDynamicControls({ state, el, t, submit, available, notify,
         Object.assign(revision, { status: "valid", req, preview });
       } catch (error) {
         if (!sameDraft(id, revision, gen)) return;
-        Object.assign(revision, { status: validationFailure(error), message: error.message });
+        Object.assign(revision, { status: validationFailure(error), message: error.message, errorCode: error.code });
       }
       refresh();
     }, 150);
-  }
-  function renderBasicTrigger() {
-    const draft = drafts.trigger, hasContext = !!context();
-    for (const field of ["source","interval_s"]) {
-      const input = el("basic-trigger-" + field);
-      if (input.value !== draft[field]) input.value = draft[field];
-      input.disabled = !hasContext || (field === "interval_s" && draft.source !== "TIMER");
-    }
-    const source = shownSource();
-    const value = context() ? evidence.trigger.current?.value : null;
-    text("basic-trigger-current", source || t("dynUnknown"));
-    text("basic-trigger-current-interval", source === "TIMER" && value?.interval_s != null ? " · " + value.interval_s + " s" : "");
-    el("basic-trigger-use-readback").disabled = !context() || !fromReadback.trigger(evidence.trigger.readback?.value);
-    text("basic-trigger-description", t(sourceHints[draft.source]));
-    const v = validation.trigger;
-    el("basic-trigger-read").disabled = !available("trigger-status");
-    el("basic-trigger-apply").disabled = !hasContext || v.status !== "valid" || !available(v.req?.command);
-    text("basic-trigger-validation", v.status === "pending" ? t("dynValidating") : v.status === "invalid" || v.status === "unavailable" ? t(v.status === "invalid" ? "dynInvalid" : "validationUnavailable") : "");
   }
   function renderForms() {
     if (!selected) return;
@@ -329,7 +311,7 @@ export function createDynamicControls({ state, el, t, submit, available, notify,
     } else {
       el("dyn-trigger-interval_s-field").hidden = false;
       el("dyn-trigger-interval_s").disabled = !hasContext || d.source !== "TIMER";
-      text("dyn-trigger-description", t(sourceHints[d.source]));
+      text("dyn-trigger-description", sourceHints[d.source] ? t(sourceHints[d.source]) : t("selectValue"));
     }
   }
   function make(tag, value = "") {
@@ -433,32 +415,31 @@ export function createDynamicControls({ state, el, t, submit, available, notify,
     renderResultPairs(el("dyn-readback"), e.readback?.value, "—", t); text("dyn-readback-time", timeText(e.readback?.time));
     renderResultPairs(el("dyn-applied"), e.applied?.value, "—", t); text("dyn-applied-time", timeText(e.applied?.time));
     const failure = e.failure && (!e.current?.value || compareTimestamps(e.failure.time, e.current.time) >= 0);
-    text("dyn-failure", failure ? t("dynLastError") + ": " + e.failure.value.code + " — " + e.failure.value.message : "");
+    text("dyn-failure", failure ? t("dynLastError") + ": " + errorText(e.failure.value, t) : "");
     text("dyn-active", context() && !pending ? resultText(evidence.active?.value ?? "UNKNOWN", "active_mode", t) : "UNKNOWN");
     text("dyn-active-time", context() && evidence.active?.value ? timeText(evidence.active.time) : "—");
     const input = context() && state.controls.generation === generation ? state.controls.input : null;
     text("dyn-input", context() && state.controls.generation === generation ? currentInputValue(state) : "UNKNOWN"); text("dyn-input-time", timeText(input?.confirmedTime));
     el("dyn-dispatch-panel").hidden = selected === "trigger";
-    text("dyn-dispatch", e.dispatch?.value ? timeText(e.dispatch.value.time) : "—");
+    text("dyn-dispatch", e.dispatch?.value ? t("dynDispatched") : "—");
     text("dyn-slot-target", selected === "list" && e.slotAction?.value
-      ? t("dynSlotTarget") + ": " + e.slotAction.value.slot + " · " + e.slotAction.value.command + " · " + timeText(e.slotAction.time) : "");
+      ? t("dynSlotTarget") + ": " + e.slotAction.value.slot + " · " + e.slotAction.value.command : "");
     el("dyn-use-readback").disabled = !context() || !fromReadback[selected](e.readback?.value);
     if (selected !== "trigger") {
       const prefix = "dyn-" + selected, source = shownSource();
       text(prefix + "-source", source ?? "UNKNOWN");
       text(prefix + "-source-time", source ? timeText(evidence.trigger.current?.time) : "—");
       const allowed = softwareSourceAvailable(source, allowedSources(selected));
-      text(prefix + "-source-hint", !source ? t("dynSourceUnknown") : !allowed ? t("dynSourceUnavailable") : t(sourceHints[source]));
+      text(prefix + "-source-hint", !source ? t("dynSourceUnknown") : !allowed ? t("dynSourceUnavailable") : t(sourceHints[source] || "dynSourceUnavailable"));
       el(prefix + "-trigger").disabled = !available(selected + "-trigger") || !allowed;
     }
   }
   function refresh() {
-    renderBasicTrigger();
     if (!selected) return;
     renderForms();
     const v = validation[selected], req = v.req, hasContext = !!context();
     text("dyn-validation", v.status === "valid" ? t("dynValid") : v.status === "pending" ? t("dynValidating")
-      : t(v.status === "unavailable" ? "validationUnavailable" : "dynInvalid") + (v.message ? ": " + v.message : ""));
+      : t(v.status === "unavailable" ? "validationUnavailable" : "dynInvalid") + (v.message ? ": " + (v.errorCode ? errorText({code: v.errorCode}, t) : v.message) : ""));
     const infiniteLive = selected === "list" && state.context?.mode === "live" && v.preview?.live_eligible !== true;
     el("dynamic-apply").disabled = !hasContext || v.status !== "valid" || !available(req?.command) || infiniteLive;
     if (selected !== "trigger") renderPreview(selected);
@@ -507,26 +488,6 @@ export function createDynamicControls({ state, el, t, submit, available, notify,
       });
     }
   }
-  for (const field of ["source","interval_s"]) {
-    const input = el("basic-trigger-" + field);
-    input.addEventListener(field === "source" ? "change" : "input", () => {
-      if (!context() || input.disabled) return;
-      drafts.trigger[field] = input.value; edited("trigger");
-    });
-  }
-  el("basic-trigger-read").addEventListener("click", () => {
-    if (available("trigger-status")) return submit("trigger-status");
-  });
-  el("basic-trigger-use-readback").addEventListener("click", () => {
-    if (!context()) return;
-    const draft = fromReadback.trigger(evidence.trigger.readback?.value);
-    if (draft) replaceDraft("trigger", draft);
-  });
-  el("basic-trigger-apply").addEventListener("click", () => {
-    const v = validation.trigger;
-    if (!context() || v.status !== "valid" || !available(v.req?.command)) return;
-    return submit(v.req.command, v.req.parameters, v.req.numeric);
-  });
   el("dynamic-apply").addEventListener("click", () => {
     if (!selected || !context()) return;
     const v = validation[selected], req = v.req;

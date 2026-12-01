@@ -65,6 +65,7 @@ export function createPhase3Controls({ state, el, t, submit, available, notify }
     if (!state.context || generation === state.context.context_generation) return;
     generation = state.context.context_generation;
     entries = {};
+    el("basic-average-count").value = "";
     for (const spec of Object.values(specs)) {
       for (const [id, , , , initial] of spec.inputs || []) el(id).value = initial;
       if (spec.metric) el(spec.metric).value = "";
@@ -74,6 +75,7 @@ export function createPhase3Controls({ state, el, t, submit, available, notify }
   function recordTrustLoss(time) {
     if (state.context && generation === state.context.context_generation) {
       record("cr-led-setup", "failure", {}, time);
+      record("average-setup", "failure", {}, time);
     }
   }
   function recordJob(job) {
@@ -178,7 +180,7 @@ export function createPhase3Controls({ state, el, t, submit, available, notify }
       : value?.limit_reached === true ? "queueLimit" : "queueUnknown";
     const count = value?.read_count ?? (value?.error_code != null ? 1 : null);
     text("phase-queue-state", [t(reason), count == null ? "" : t("read_count") + ": " + count,
-      entry?.queue ? timeText(entry.queue.time) : ""].filter(Boolean).join(" · "));
+      ""].filter(Boolean).join(" · "));
   }
   function renderMetrics(spec, value) {
     el("phase-metrics").replaceChildren(...Object.entries(spec.metrics).map(([key, unit]) => {
@@ -188,12 +190,44 @@ export function createPhase3Controls({ state, el, t, submit, available, notify }
     }));
   }
 
+  function averageEntry() { return state.context && generation === state.context.context_generation ? entries["average-setup"] : null; }
+  function syncAverage() {
+    const entry = averageEntry(), draft = el("phase-count").value;
+    if (el("basic-average-count").value !== draft) el("basic-average-count").value = draft;
+    const stale = entry?.failure && (!entry.current || compareTimestamps(entry.failure.time, entry.current.time) >= 0);
+    text("basic-average-current", String(entry?.current?.value?.average_count ?? "—"));
+    text("basic-average-warning", stale ? t("staleState") : "");
+    const valid = /^\d+$/.test(draft.trim()) && Number(draft) >= 2 && Number(draft) <= 16;
+    el("basic-average-count").disabled = !state.context;
+    el("basic-average-read").disabled = !available("average-status");
+    el("basic-average-apply").disabled = !valid || !available("set-average") ||
+      (state.context?.mode !== "dry-run" && state.controls?.input?.value === "ON");
+    el("basic-average-use-readback").disabled = !canUseReadback(specs["average-setup"], entry) || !state.context;
+    if (selectedId === "average-setup") el("phase-apply").disabled = el("basic-average-apply").disabled;
+  }
+  for (const id of ["basic-average-count", "phase-count"]) el(id).addEventListener("input", () => {
+    const other = id === "phase-count" ? "basic-average-count" : "phase-count";
+    el(other).value = el(id).value;
+    syncAverage();
+  });
+  el("basic-average-read").addEventListener("click", () => { if (available("average-status")) return submit("average-status"); });
+  el("basic-average-use-readback").addEventListener("click", () => {
+    const entry = averageEntry();
+    if (!canUseReadback(specs["average-setup"], entry)) return;
+    el("phase-count").value = String(entry.readback.value.average_count); syncAverage();
+  });
+  el("basic-average-apply").addEventListener("click", () => {
+    if (el("basic-average-apply").disabled) return;
+    const req = phase3Parameters(specs["average-setup"], id => el(id).value);
+    return submit("set-average", req.parameters, req.numeric);
+  });
   function sync(workspace) {
+    syncAverage();
     selectedId = workspace?.id || null;
     const spec = specs[selectedId];
     el("phase-editor").hidden = !spec;
     el("phase-apply").hidden = !spec?.apply;
-    el("phase-apply").disabled = !spec?.apply || !available(spec.apply);
+    el("phase-apply").disabled = !spec?.apply || !available(spec.apply) || (selectedId === "average-setup" && el("basic-average-apply").disabled);
     el("phase-error-all").hidden = selectedId !== "scpi-error-queue";
     el("phase-error-all").disabled = selectedId !== "scpi-error-queue" || !available("error");
     el("read").dataset.i18n = selectedId === "scpi-error-queue" ? "readNext" : "read";
@@ -259,7 +293,7 @@ export function createPhase3Controls({ state, el, t, submit, available, notify }
   }
   el("phase-apply").addEventListener("click", () => {
     const spec = specs[selectedId];
-    if (!spec?.apply || !available(spec.apply)) return;
+    if (!spec?.apply || !available(spec.apply) || (selectedId === "average-setup" && el("basic-average-apply").disabled)) return;
     let request;
     try { request = phase3Parameters(spec, id => el(id).value); }
     catch (_) { notify("invalidAuxDraft"); return; }
@@ -277,6 +311,7 @@ export function createPhase3Controls({ state, el, t, submit, available, notify }
     const spec = specs[selectedId], entry = state.context ? entries[selectedId] : null;
     if (!canUseReadback(spec, entry)) return;
     for (const [id, , key] of spec.inputs) el(id).value = String(entry.readback.value[key]);
+    syncAverage();
   });
   return { contextChanged, recordJob, recordTrustLoss, read, sync };
 }

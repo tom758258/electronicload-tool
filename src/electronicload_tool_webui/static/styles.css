@@ -279,3 +279,17 @@ details[open] > summary::after { content:"−"; }
 .csv-toggle input[type="checkbox"] { width:16px; height:16px; min-width:16px; min-height:16px; padding:0; margin:0; accent-color:var(--accent); }
 .csv-toggle .field-help { grid-column:1 / -1; }
 .pc-output-note-box { margin:10px 0; padding:10px 12px; border:1px solid var(--line-strong); border-radius:var(--radius-sm); background:var(--selected); color:var(--ink); overflow-wrap:anywhere; }
+
+/* Shared Basic and editor layout: no fixed panel height. */
+.basic-grid { grid-template-columns:minmax(0,2fr) minmax(0,1fr); align-items:stretch; }
+.basic-fixed-panel .editor-fields { grid-template-columns:repeat(3,minmax(0,1fr)); }
+.basic-grid > * { min-width:0; }
+.basic-right .workspace-head { justify-content:space-between; }
+.basic-average-panel .editor-fields { margin:6px 0; }
+.basic-average-panel > p { margin:4px 0; }
+.quarter-actions { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:8px; }
+.quarter-actions button { min-width:0; white-space:normal; }
+.sequence-step-header { display:flex; gap:6px; flex-wrap:wrap; align-items:stretch; }
+.sequence-step-toggle { flex:1 1 200px; text-align:left; white-space:normal; min-width:0; }
+@media(max-width:900px) { .basic-grid { grid-template-columns:1fr; } }
+@media(max-width:560px) { .basic-fixed-panel .editor-fields { grid-template-columns:1fr; } .quarter-actions { grid-template-columns:repeat(2,minmax(0,1fr)); } }

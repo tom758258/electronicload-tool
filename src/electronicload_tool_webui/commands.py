@@ -37,13 +37,14 @@ GROUPS = (
         ("average-setup", "Average Setup", "平均設定", "average-status"),
         ("trace-capture", "TRACE Capture", "TRACE 擷取", "trace-status"),
     )),
-    ("transient", "Transient", "動態模式", (
+    ("dynamic-load", "Dynamic Load", "動態負載", (
         ("transient-setup", "Transient Setup", "動態模式設定", "transient-status"),
+        ("list-editor", "LIST Editor", "LIST 編輯器", "list-status"),
+        ("trigger-setup", "Trigger Setup", "觸發設定", "trigger-status"),
     )),
-    ("list", "LIST", "LIST", (("list-editor", "LIST Editor", "LIST 編輯器", "list-status"),)),
-    ("trigger", "Trigger", "觸發", (("trigger-setup", "Trigger Setup", "觸發設定", "trigger-status"),)),
     ("protection", "Protection", "保護", (
         ("protection-setup", "Protection Setup", "保護設定", "protection-status"),
+        ("clear-protection", "Clear Protection", "清除保護", "protection-status"),
     )),
     ("sequence", "Sequence", "序列", (
         ("sequence-editor", "Sequence Editor", "序列編輯器", "sequence"),
@@ -77,7 +78,8 @@ DYNAMIC_COMMANDS = frozenset({*control.TRANSIENT_COMMANDS, *control.LIST_COMMAND
                               *control.TRIGGER_COMMANDS})
 WORKSPACE_COMMANDS = {
     "trace-capture": ("trace-status", "trace-configure", "trace-start"),
-    "protection-setup": protection.COMMANDS,
+    "protection-setup": ("protection-status", "protection-set"),
+    "clear-protection": ("protection-status", "protection-clear"),
     "transient-setup": ("transient-status", *control.TRANSIENT_SETUP_COMMANDS,
                         "transient-enable", "transient-disable", "transient-trigger"),
     "list-editor": ("list-status", "set-list-cc", "list-save", "list-recall", "list-trigger", "list-exit"),
