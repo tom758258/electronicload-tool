@@ -1,4 +1,4 @@
-import { compareTimestamps, uncertainFixedMutation, uncertainDynamicMutation, dynamicModeMutations, dynamicModeEvidence, liveTrustLost } from "./state.js";
+import { compareTimestamps, uncertainFixedMutation, uncertainDynamicMutation, dynamicModeMutations, dynamicModeEvidence, liveTrustLost, pendingLoadMutation } from "./state.js";
 import { decimalToken } from "./api.js";
 
 // Presentation only. Core owns validation, safety, and instrument state.
@@ -78,10 +78,11 @@ export function createPhase3Controls({ state, el, t, submit, available, notify }
   function recordJob(job) {
     if (!state.context || generation !== job.context.context_generation ||
         !["simulate", "live"].includes(job.context.mode) || !job.finished_at ||
-        !["completed", "failed"].includes(job.status)) return;
+        !["completed", "failed", "cancelled"].includes(job.status)) return;
     const id = workspaceFor(job.command);
     const time = job.finished_at;
     const ok = job.status === "completed";
+    if (job.load_mutation_possible) record("cr-led-setup", "failure", {}, time);
     const value = ok ? job.result : job.error?.details?.partial;
     if (id) {
       const spec = specs[id];
@@ -205,7 +206,8 @@ export function createPhase3Controls({ state, el, t, submit, available, notify }
     if (!spec) return;
     const entry = state.context && generation === state.context.context_generation ? entries[selectedId] : null;
     const value = entry?.current?.value;
-    const stale = entry?.failure && newer(entry.failure.time, entry.current);
+    const stale = (pendingLoadMutation(state) && (selectedId === "cr-led-setup" || !!spec.metrics)) ||
+      (entry?.failure && newer(entry.failure.time, entry.current));
     const partial = selectedId === "system-information" && !!entry?.failure &&
       entry.failure.time === entry.current?.time;
     const queue = selectedId === "scpi-error-queue";

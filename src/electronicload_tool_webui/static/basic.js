@@ -1,4 +1,4 @@
-import { compareTimestamps, createControlState, uncertainFixedMutation, uncertainDynamicMutation, dynamicModeMutations, dynamicModeEvidence, liveTrustLost } from "./state.js";
+import { compareTimestamps, createControlState, uncertainFixedMutation, uncertainDynamicMutation, dynamicModeMutations, dynamicModeEvidence, liveTrustLost, longCommands, pendingLoadMutation, currentInputValue } from "./state.js";
 import { decimalToken } from "./api.js";
 
 const modes = { CC: ["current", "current_a", "A"], CV: ["voltage", "voltage_v", "V"],
@@ -72,9 +72,16 @@ export function createBasicControls({ state, el, t, submit, available, notify })
     if (!confirmed() || job.context.context_generation !== state.controls.generation ||
         !["live", "simulate"].includes(job.context.mode) || !job.finished_at) return;
     const time = job.finished_at;
-    const result = job.status === "completed" ? job.result : job.error?.details?.partial;
+    const result = job.status === "completed" ? job.result :
+      longCommands.has(job.command) ? job.error?.details : job.error?.details?.partial;
     const details = job.error?.details;
-    const inputUnknown = liveTrustLost(job) || (job.status === "failed" &&
+    // A proven pre-execution Stop or CSV preparation failure has no new Input observation.
+    if (longCommands.has(job.command) && job.load_mutation_possible === false &&
+        (details?.workflow_execution_started === false ||
+         (job.status === "cancelled" && job.execution_evidence?.started === false))) return;
+    const inputUnknown = liveTrustLost(job) || (longCommands.has(job.command) && ["failed", "cancelled"].includes(job.status) &&
+      (details?.input_state === "UNKNOWN" || (job.load_mutation_possible && !["ON", "OFF"].includes(details?.input_state)))) ||
+      (job.status === "failed" &&
       (details?.input_state === "UNKNOWN" ||
         (job.error?.code === "input_not_off" &&
           ["trace-configure", "protection-set", "protection-clear"].includes(job.command) &&
@@ -88,7 +95,26 @@ export function createBasicControls({ state, el, t, submit, available, notify })
     }
     if (result) {
       // A partial reply must not override a loss of trust at the same timestamp.
-      if (!inputUnknown) inputEvidence(result, time);
+      const initialSamplingState = ["measure-log", "measure-until"].includes(job.command)
+        && job.error?.code !== "input_not_off";
+      if (!inputUnknown && !initialSamplingState) {
+        const observation = job.execution_evidence?.input_observation;
+        if (observation && observation.state === result.input_state && observation.timestamp) {
+          inputEvidence(result, observation.timestamp);
+          // A LIVE observation before a later step/Wait is historical, not a
+          // new confirmation at Job completion. Keep its actual timestamp.
+          if (job.context.mode === "live" && !observation.terminal) unknownInput(time);
+        } else if (job.context.mode === "live" && longCommands.has(job.command) &&
+                   result.input_state === "OFF") {
+          // No terminal observation was established for this long operation.
+          unknownInput(time);
+        } else inputEvidence(result, time);
+      }
+      // LIVE sampling proves OFF at entry, not at completion. Invalidate
+      // older current-state evidence at the start boundary, preserving its
+      // confirmation time and any newer observation during history replay.
+      if (!inputUnknown && initialSamplingState && job.context.mode === "live" &&
+          result.input_state === "OFF" && job.started_at) unknownInput(job.started_at);
       if (job.command === "measure") measurementEvidence(result, time);
       const fixedApply = ["set-cc", "set-cv", "set-cr", "set-cw", "set-cr-led"].includes(job.command);
       if (job.command === "readback" && !liveTrustLost(job)) {
@@ -108,6 +134,10 @@ export function createBasicControls({ state, el, t, submit, available, notify })
           update("fixed", null, time);
         }
       }
+    }
+    if (job.load_mutation_possible) {
+      update("fixed", null, time);
+      update("measured", null, time);
     }
     if (dynamicModeEvidence(job) || (dynamicModeMutations.has(job.command) && uncertainDynamicMutation(job))) {
       update("fixed", null, time);
@@ -175,24 +205,26 @@ export function createBasicControls({ state, el, t, submit, available, notify })
     }
   }
   function renderValues() {
-    const data = confirmed();
+    const data = confirmed(), pending = pendingLoadMutation(state);
     for (const prefix of ["basic", "workspace", "live"]) {
-      write(prefix + "-input-value", data?.input?.value ?? "UNKNOWN");
+      write(prefix + "-input-value", data ? currentInputValue(state) : "UNKNOWN");
       write(prefix + "-input-time", showTime(data?.input?.confirmedTime));
     }
     for (const [key, [name, unit]] of Object.entries(metrics)) {
       for (const prefix of ["live", "measure"]) write(prefix + "-" + name,
-        (data?.measured?.value[key] ?? "—") + " " + unit);
+        (data?.measured?.value?.[key] ?? "—") + " " + unit);
     }
-    write("live-last-update", showTime(data?.measured?.time));
-    write("measure-time", showTime(data?.measured?.time));
-    renderFixed("fixed-current-fields", data?.fixed, data?.input?.value);
-    write("fixed-current-time", showTime(data?.fixed?.time));
+    const measurementTime = showTime(data?.measured?.time) + (pending && data?.measured?.value ? " · " + t("stale") : "");
+    write("live-last-update", measurementTime);
+    write("measure-time", measurementTime);
+    renderFixed("fixed-current-fields", pending ? null : data?.fixed, data ? currentInputValue(state) : "UNKNOWN");
+    write("fixed-current-time", showTime(data?.fixed?.time) + (pending ? " · " + t("stale") : ""));
     write("fixed-applied-time", showTime(data?.applied?.time));
     write("fixed-readback-time", showTime(data?.readback?.time));
     renderFixed("fixed-applied-fields", data?.applied);
   }
   function sync(workspace) {
+    renderValues();
     const fixed = workspace?.id === "fixed-mode";
     el("fixed-editor").hidden = !fixed;
     el("workspace-apply").hidden = !fixed;

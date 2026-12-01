@@ -80,10 +80,10 @@ export function triggerDraft(value) {
 // Parse only JSON grammar, preserving number lexemes and rejecting duplicate
 // decoded property names before ordinary objects are constructed. Limit depth
 // and file length: LIST documents are shallow and the HTTP body is bounded.
-class NumberToken {
+export class NumberToken {
   constructor(raw) { this.raw = raw; }
 }
-export function parseListJson(source) {
+export function parseExactJson(source) {
   if (typeof source !== "string" || source.length > LIST_FILE_LIMIT) throw Error("Invalid LIST JSON size.");
   let i = 0;
   function ws() { while (i < source.length && /[ \t\r\n]/.test(source[i])) i++; }
@@ -128,14 +128,19 @@ export function parseListJson(source) {
     throw Error("Invalid JSON value.");
   }
   const obj = read(); ws();
-  const exact = (value, keys) => value && typeof value === "object" && !Array.isArray(value)
-    && Object.keys(value).length === keys.length && keys.every(key => Object.hasOwn(value, key));
-  if (i !== source.length || !exact(obj, ["range", "repeat_count", "steps"])
+  if (i !== source.length) throw Error("Invalid JSON.");
+  return obj;
+}
+export const exactKeys = (value, keys) => value && typeof value === "object" && !Array.isArray(value)
+  && Object.keys(value).length === keys.length && keys.every(key => Object.hasOwn(value, key));
+export function parseListJson(source) {
+  const obj = parseExactJson(source);
+  if (!exactKeys(obj, ["range", "repeat_count", "steps"])
       || !["auto", "low", "high"].includes(obj.range) || !(obj.repeat_count instanceof NumberToken)
       || !Array.isArray(obj.steps)) throw Error("Invalid LIST schema.");
   integerToken(obj.repeat_count.raw);
   const steps = obj.steps.map(step => {
-    if (!exact(step, stepFields) || !stepFields.every(key => step[key] instanceof NumberToken)) throw Error("Invalid LIST step.");
+    if (!exactKeys(step, stepFields) || !stepFields.every(key => step[key] instanceof NumberToken)) throw Error("Invalid LIST step.");
     return Object.fromEntries(stepFields.map(key => [key, step[key].raw]));
   });
   return { range: obj.range, repeat_count: obj.repeat_count.raw, steps };

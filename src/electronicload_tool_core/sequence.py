@@ -1,5 +1,6 @@
 """Version 1 Software Sequence preflight and serial execution."""
 
+from datetime import datetime, timezone
 from decimal import Decimal
 from threading import Event
 
@@ -116,10 +117,13 @@ def _check_stop(stop):
 
 
 class _Execution:
-    def __init__(self, loops, live, stop, *, product_live=False):
+    def __init__(self, loops, live, stop, *, product_live=False, execution_evidence=None):
         self.live = live
         self.product_live = product_live
         self.stop = stop
+        self.evidence = execution_evidence
+        if self.evidence is not None:
+            self.evidence["started"] = False
         self.identified = False
         self.initial_off_confirmed = False
         self.result = {"loop_count": loops, "completed_loops": 0, "completed_steps": 0,
@@ -134,8 +138,13 @@ class _Execution:
         self.remote_attempted = True
         self.result["input_state"] = "UNKNOWN"
 
-    def _observe_input(self, state):
+    def _observe_input(self, state, *, terminal=False):
         self.result["input_state"] = state
+        if self.evidence is not None and state in {"ON", "OFF"}:
+            self.evidence["input_observation"] = {
+                "state": state, "timestamp": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+                "terminal": terminal,
+            }
 
     def _input_on_attempt(self):
         self.remote_attempted = False
@@ -145,10 +154,13 @@ class _Execution:
 
     def _run(self, session, steps):
         _check_stop(self.stop)
+        if self.evidence is not None:
+            self.evidence["started"] = True
         require_trusted_session(session)
         parse_identity(control._query(session, "*IDN?"))
         self.identified = True
-        self.result["input_state"] = read_measurement(session, "input-state")["input_state"]
+        initial_state = read_measurement(session, "input-state")["input_state"]
+        self._observe_input(initial_state, terminal=initial_state != "OFF")
         if self.result["input_state"] != "OFF":
             raise LoadError("input_not_off", "Sequence requires confirmed Input OFF before the first step.")
         self.initial_off_confirmed = True
@@ -158,6 +170,9 @@ class _Execution:
             for index, (action, arguments) in enumerate(steps, 1):
                 self.step = {"loop_index": loop, "step_index": index, "action": action}
                 _check_stop(self.stop)
+                # A later step (especially Wait) makes the previous observation historical.
+                if self.evidence is not None and "input_observation" in self.evidence:
+                    self.evidence["input_observation"]["terminal"] = False
                 if action in SETPOINT_FIELDS:
                     sequence_fixed_setup(session, action, arguments, self.stop,
                                          on_remote_attempt=self._remote_attempt,
@@ -168,31 +183,32 @@ class _Execution:
                     sequence_input_on(session, setup, self.stop, on_attempt=self._input_on_attempt,
                                       on_remote_attempt=self._remote_attempt,
                                       on_input_state=self._observe_input)
-                    self.result["input_state"] = "ON"
+                    self._observe_input("ON")
                 elif action == "input-off":
                     self.explicit_off_attempted = True
                     control._turn_input_off(session)
                     self.explicit_off_attempted = self.owns_input = False
-                    self.result["input_state"] = "OFF"
+                    self._observe_input("OFF", terminal=True)
                 elif action == "wait":
                     if self.stop.wait(float(arguments["seconds"])):
                         _check_stop(self.stop)
                 else:
                     reading = read_measurement(session, action)
                     if action == "input-state":
-                        self.result["input_state"] = reading["input_state"]
+                        self._observe_input(reading["input_state"], terminal=True)
                     key = "measurements" if action == "measure" else "input_states"
                     self.result[key].append({**self.step, **reading})
                 self.result["completed_steps"] += 1
             self.step = None
             _check_stop(self.stop)
-            self.result["input_state"] = read_measurement(session, "input-state")["input_state"]
+            self._observe_input(read_measurement(session, "input-state")["input_state"], terminal=True)
             if self.result["input_state"] != "OFF":
                 raise LoadError("input_not_off", "Sequence loop did not finish with Input OFF.", 3,
                                 loop_index=loop)
             self.result["cleanup"]["off_confirmed"] = True
             self.result["completed_loops"] += 1
-        _check_stop(self.stop)
+        # All loops and the final OFF observation are complete. A late Stop
+        # cannot undo that result; session close still has to succeed.
 
     def _cleanup(self, session, error):
         cleanup = self.result["cleanup"]
@@ -216,7 +232,7 @@ class _Execution:
                 cleanup["error"] = (exc.as_dict() if isinstance(exc, LoadError)
                                     else {"code": "interrupted", "message": "OFF cleanup was interrupted."})
             else:
-                self.result["input_state"] = "OFF"
+                self._observe_input("OFF", terminal=True)
         if self.initial_off_confirmed and self.result["input_state"] == "ON":
             cleanup["reason"] = "input_not_off"
         elif self.remote_attempted and self.result["input_state"] == "UNKNOWN":
@@ -251,9 +267,15 @@ class _Execution:
         return self.result
 
 
+def validate_product_steps(steps):
+    """Check the existing Product LIVE categorical restriction without I/O."""
+    if any(SLEW_FIELDS & settings.keys() for _, settings in steps):
+        raise LoadError("unsupported_live_scope", "Sequence LIVE does not yet support combined slew setup.")
+
+
 def execute(document, *, mode="live", model_id=MODEL_ID, backend="system", resource=None,
             confirmed=False, simulator=None, stop=None, hardware_validation=None,
-            asrl=None):
+            asrl=None, execution_evidence=None):
     loops, steps, contains_on = validate_document(document)
     if mode not in {"dry-run", "simulate", "live"} or type(confirmed) is not bool:
         raise LoadError("argument_error", "Invalid Sequence mode or Input ON confirmation.")
@@ -261,9 +283,8 @@ def execute(document, *, mode="live", model_id=MODEL_ID, backend="system", resou
         raise LoadError("unsupported_model", "The requested model profile is not registered.")
     if hardware_validation is not None and (hardware_validation != COMMAND or mode == "simulate"):
         raise LoadError("argument_error", "Sequence hardware validation requires live or dry-run.")
-    if mode == "live" and hardware_validation is None and any(
-            SLEW_FIELDS & settings.keys() for _, settings in steps):
-        raise LoadError("unsupported_live_scope", "Sequence LIVE does not yet support combined slew setup.")
+    if mode == "live" and hardware_validation is None:
+        validate_product_steps(steps)
     if hardware_validation is None and asrl is not None:
         raise LoadError("unsupported_live_scope", "Explicit Contributor serial options require a Contributor scope.")
     if hardware_validation is None and asrl is None:
@@ -283,7 +304,8 @@ def execute(document, *, mode="live", model_id=MODEL_ID, backend="system", resou
         raise LoadError("confirmation_required", "Sequence Input ON requires explicit run confirmation.")
 
     execution = _Execution(loops, mode == "live", stop if stop is not None else Event(),
-                           product_live=mode == "live" and hardware_validation is None)
+                           product_live=mode == "live" and hardware_validation is None,
+                           execution_evidence=execution_evidence)
     if mode == "simulate":
         return execution.run(simulator if simulator is not None else ControlSimulator(), steps)
     _check_stop(execution.stop)

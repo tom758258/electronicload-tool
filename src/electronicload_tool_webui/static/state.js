@@ -45,6 +45,77 @@ export function dynamicModeEvidence(job) {
       ["LIST", "TRAN"].includes(job.result?.function_mode)));
 }
 
+export const longCommands = new Set(["sequence", "measure-log", "measure-until", "cc-timed-load", "cc-discharge"]);
+const activeStatus = job => ["queued", "running"].includes(job.status);
+const sameOrigin = (job, context) => !!context &&
+  job.context.context_generation === context.context_generation && job.context.mode === context.mode;
+
+// The admission receipt is not a full Job snapshot. Keep it outside History.
+export function pendingLongSubmission(state) {
+  return state.pendingLong && sameOrigin(state.pendingLong, state.context) ? state.pendingLong : null;
+}
+// A busy refusal establishes that another foreground job owns the slot,
+// not that the earlier load observation is still current.
+export function pendingBusyRecovery(state) {
+  return state.busyRecovery && sameOrigin(state.busyRecovery, state.context) ? state.busyRecovery : null;
+}
+export function activeLongJob(state, command) {
+  const job = state.history.find(item => item.command === command && activeStatus(item));
+  const pending = state.pendingLong;
+  return job || (pending?.command === command && pending.job_id && activeStatus(pending) &&
+    !state.history.some(item => item.job_id === pending.job_id) ? pending : null);
+}
+export function beginLongSubmission(state, command, context) {
+  if (!longCommands.has(command) || context.mode === "dry-run") return null;
+  return state.pendingLong = { command, context };
+}
+export function acceptLongSubmission(state, pending, receipt) {
+  if (!pending || state.pendingLong !== pending) return;
+  if (typeof receipt.job_id !== "string" || !receipt.job_id || !activeStatus(receipt)) {
+    throw Error("Invalid job admission response.");
+  }
+  Object.assign(pending, { job_id: receipt.job_id, status: receipt.status, cancel_requested: false });
+}
+export function rejectLongSubmission(state, pending, error) {
+  // Only a definite refusal establishes that this request was not admitted.
+  if (pending && state.pendingLong === pending && !pending.job_id &&
+      ((error.status >= 400 && error.status < 500 && ![408, 429].includes(error.status)) ||
+       (error.status === 503 && ["unavailable", "shutting_down"].includes(error.code)))) {
+    state.pendingLong = null;
+  }
+}
+export function reconcileLongHistory(state) {
+  const pending = state.pendingLong;
+  if (!pending?.job_id || state.submitting) return;
+  const job = state.history.find(item => item.job_id === pending.job_id);
+  if (!job) return;
+  if (activeStatus(job)) {
+    if (pending.cancel_requested) job.cancel_requested = true;
+    state.pendingLong = null; // the real active snapshot now owns the mask
+  } else if (sameOrigin(pending, state.context)) {
+    pending.status = job.status; // keep masking until full terminal evidence is read
+  } else state.pendingLong = null;
+}
+export function acceptLongSnapshot(state, job) {
+  const pending = state.pendingLong;
+  if (pending?.job_id && pending.job_id === job.job_id) {
+    if (activeStatus(job) && pending.cancel_requested) job.cancel_requested = true;
+    state.pendingLong = null;
+  }
+}
+// Active or unconfirmed load work can change the last observation. Preserve
+// actual observations and times rather than fabricating ON or OFF.
+export function pendingLoadMutation(state) {
+  const changesLoad = job => ["sequence", "cc-timed-load", "cc-discharge"].includes(job.command);
+  const pending = pendingLongSubmission(state);
+  return !!state.context && state.context.mode !== "dry-run" &&
+    (!!pendingBusyRecovery(state) || !!state.context.load_safety?.state ||
+      !!pending && changesLoad(pending) || (state.history || []).some(job =>
+        sameOrigin(job, state.context) && activeStatus(job) && changesLoad(job)));
+}
+export function currentInputValue(state) {
+  return pendingLoadMutation(state) ? "UNKNOWN" : state.controls.input?.value ?? "UNKNOWN";
+}
 export function createDraft() {
   return { function: "CC", setpoint: "", range: "auto", rise: "", fall: "" };
 }
@@ -56,7 +127,7 @@ export function createState() {
   return { controls: createControlState(), context: null, groups: [], models: [], supported: [], history: [], results: new Map(),
     limits: { history: 0, monitor_samples: 0 },
     category: null, workspace: null, detail: null, detailId: null, detailRequest: 0, busy: false,
-    updatingContext: false, polling: false, submitting: false, refreshing: false, notice: null };
+    updatingContext: false, polling: false, submitting: false, refreshing: false, notice: null, pendingLong: null, busyRecovery: null };
 }
 export function retainHistory(history, limit) {
   let finished = 0;

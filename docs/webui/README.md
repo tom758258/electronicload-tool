@@ -7,7 +7,8 @@ Short, CR-LED, Current Slow Rise, Input Timer, Measurement, Min/Max, Discharge
 Measurement, Average, Transient Setup, LIST Editor, Trigger Setup, TRACE Capture and Protection Setup support
 Live, Simulate and Dry-run within the shared Core policy. Live Data monitoring
 supports Live and Simulate. Discovery is explicit passive enumeration.
-Sequence and Workflows workspaces are not implemented. Simulator values are not physical measurements.
+Sequence Editor, Measure Log, Measure Until, Timed Load and Discharge Test
+also use the shared Core policy. Simulator values are not physical measurements.
 
 ## Documentation Set
 
@@ -151,6 +152,39 @@ Empty events do not establish absence of a current fault. Failed or partial
 operations preserve confirmed, unconfirmed and not-attempted evidence. Do not
 infer Input OFF from a failed Clear or shutdown.
 
+### Sequence and Workflows
+
+Sequence Editor uses version 1 JSON files and individual step cards. Load,
+Save and Validate work on the PC draft without executing it. Run uses the
+validated document; each real or simulated run containing Input ON requires
+explicit confirmation. Every loop begins with Input OFF and requires a new
+Fixed setup before each ON and OFF before the loop ends. LIVE combined slew
+setup is not supported. Core checks the actual device state at execution.
+
+Measure Log accepts Count or Duration; Measure Until accepts a quantity,
+operator, threshold, interval and timeout. Neither changes Input; LIVE sampling
+requires initial Input OFF. The initial observation is not proof of final OFF;
+older shared Input state becomes UNKNOWN until a newer confirmation.
+Timed Load and Discharge Test require initial OFF,
+explicit confirmation and the Core's applicable OFF cleanup. LIVE powered
+settings are restricted to the existing bounded Core policy, displayed in the
+workspace. Before each powered LIVE run, confirm the dedicated 5 V source
+limited to 0.8 A and an independent hardware cutoff that limits actual loading
+to at most 10 seconds. Discharge calculates capacity from actual samples; an initial
+voltage at or below the cutoff prevents enabling the load.
+
+Stop cooperatively signals the active job and waits for I/O and cleanup. It
+is not an emergency cutoff, and Stop or closing a session does not confirm
+Input OFF. Results show actual terminal summaries and partial evidence, not
+synthetic per-step or per-sample progress. Measure Log, Measure Until and
+Discharge Test use optional CSV output and the shared folder; powered LIVE
+CSV and Timed Load CSV are unavailable. The existing Core CSV format is used.
+
+If load cleanup is unconfirmed, independently make the DUT safe. Trusted
+recovery permits explicit Input State and Input OFF on the original resource;
+untrusted communication blocks further operation. No automatic OFF retry or
+reconnection is performed. A new server session is not proof of safe OFF.
+
 The PC output folder is a browser-session setting; blank means `data`.
 Type the path or use Select Folder on Windows. Cancel leaves the setting
 unchanged. Open Folder explicitly creates a missing directory and opens it in
@@ -166,10 +200,11 @@ or implicit file output.
 
 Use the launcher's Quit control to stop monitoring, drain the active job and stop the server.
 A shutdown timeout is reported rather than terminating an active Core call.
-An unresolved TRACE cleanup or CSV close failure during Quit reports
-Shutdown incomplete and leaves the launcher and server available. Use the
-existing TRACE recovery steps before retrying Quit, or inspect a CSV-only
-failure before retrying. Lost communication requires independent manual
+An unresolved TRACE, Sequence or Workflow cleanup, VISA cleanup failure or
+CSV close failure of the job drained during Quit reports Shutdown incomplete
+and leaves the launcher and server available. Use the applicable recovery
+steps before retrying Quit, or inspect a CSV-only or VISA close failure and
+independently make the DUT safe if needed. Lost communication requires independent manual
 safety action; no recovery override is provided. An already-exiting
 standalone server reports cleanup failure rather than claiming successful
 shutdown. Closing the browser tab does not stop the server or turn an

@@ -3,6 +3,7 @@
 import csv
 import json
 from contextlib import contextmanager
+from pathlib import Path
 from threading import TIMEOUT_MAX, Event
 
 import pytest
@@ -211,6 +212,7 @@ def test_cc_preconditions_prevent_input_on(clock, tmp_path, scenario):
         assert all(command.endswith("?") for command in load.io)
     if scenario == "csv_exists":
         assert path.read_text(encoding="utf-8") == "original"
+        assert failed.value.details["workflow_execution_started"] is False
         assert not load.io
 
 
@@ -304,8 +306,11 @@ def test_cc_discharge_stops_when_capacity_exactly_reaches_cutoff(clock):
     assert result["cleanup"]["off_confirmed"] and not load.input_on
 
 
-@pytest.mark.parametrize(("reason", "off_at"), [("voltage_cutoff", 1), ("timeout", 1.5), ("stopped", 1)])
-def test_discharge_finishes_off_cleanup_before_slow_csv_rows(clock, tmp_path, monkeypatch, reason, off_at):
+@pytest.mark.parametrize(("reason", "off_at", "close_failure"), [
+    ("voltage_cutoff", 1, False), ("timeout", 1.5, False), ("stopped", 1, False),
+    ("voltage_cutoff", 1, True), ("stopped", 1, True),
+])
+def test_discharge_finishes_off_cleanup_before_slow_csv_rows(clock, tmp_path, monkeypatch, reason, off_at, close_failure):
     class TimedLoad(RecordingLoad):
         def query(self, command):
             reply = super().query(command)
@@ -330,15 +335,47 @@ def test_discharge_finishes_off_cleanup_before_slow_csv_rows(clock, tmp_path, mo
     monkeypatch.setattr(csv.DictWriter, "writerows", slow_write)
     path = tmp_path / "discharge.csv"
     arguments = dict(current=0.5, cutoff_voltage=3, timeout_s=1.5, confirm_input_on=True, csv=str(path))
-    if reason == "voltage_cutoff":
+    if close_failure:
+        original_open = Path.open
+
+        class FailingClose:
+            def __init__(self, file):
+                self.file = file
+
+            def __getattr__(self, name):
+                return getattr(self.file, name)
+
+            def __enter__(self):
+                self.file.__enter__()
+                return self
+
+            def __exit__(self, *exc):
+                try:
+                    self.file.__exit__(*exc)
+                finally:
+                    assert not load.input_on
+                    raise OSError("CSV close failed")
+
+        def open_with_failure(target, mode="r", *args, **kwargs):
+            file = original_open(target, mode, *args, **kwargs)
+            return FailingClose(file) if target == path and mode == "x" else file
+
+        monkeypatch.setattr(Path, "open", open_with_failure)
+    if reason == "voltage_cutoff" and not close_failure:
         result = run("cc-discharge", load, clock, **arguments)
         assert result["csv_written"]
     else:
         with pytest.raises(LoadError) as failed:
             run("cc-discharge", load, clock, **arguments)
         result = failed.value.details
-        assert result["csv_incomplete"]
+        assert result["csv_incomplete"] and "csv_written" not in result
+        if close_failure:
+            assert failed.value.code == ("workflow_csv_failed" if reason == "voltage_cutoff" else "stopping")
+            assert result["csv_close_error"] == "OSError"
+        else:
+            assert "csv_close_error" not in result
     assert result["stop_reason"] == reason and result["cleanup"]["off_confirmed"]
+    assert result["input_state"] == "OFF" and not load.input_on
     assert result["elapsed_s"] == off_at + 4
     with path.open(encoding="utf-8", newline="") as file:
         rows = list(csv.DictReader(file))
@@ -351,8 +388,48 @@ def test_discharge_finishes_off_cleanup_before_slow_csv_rows(clock, tmp_path, mo
         assert float(rows[-1]["power_w"]) == result["last_measurement"]["power_w"]
 
 
-@pytest.mark.parametrize("scenario", ["untrusted", "off_unconfirmed", "csv_write_failed"])
-def test_discharge_failure_reports_safe_state_and_retains_csv(clock, tmp_path, monkeypatch, scenario):
+@pytest.fixture
+def csv_fault(monkeypatch):
+    original_open = Path.open
+
+    def inject(path, *, header=False, row=False, close=False):
+        class FaultyFile:
+            def __init__(self, file):
+                self.file = file
+
+            def __enter__(self):
+                self.file.__enter__()
+                return self
+
+            def __exit__(self, *exc):
+                self.file.__exit__(*exc)
+                if close:
+                    raise OSError("CSV close failed")
+
+            def write(self, text):
+                if row and not text.startswith("sample_index"):
+                    raise csv.Error("CSV row write failed")
+                return self.file.write(text)
+
+            def flush(self):
+                if header:
+                    raise OSError("CSV header flush failed")
+                return self.file.flush()
+
+        def open_with_fault(target, mode="r", *args, **kwargs):
+            file = original_open(target, mode, *args, **kwargs)
+            return FaultyFile(file) if target == path and mode == "x" else file
+
+        monkeypatch.setattr(Path, "open", open_with_fault)
+
+    return inject
+
+
+@pytest.mark.parametrize("scenario", [
+    "untrusted", "off_unconfirmed", "csv_write_failed", "csv_write_close_failed",
+    "header_flush_failed", "header_flush_close_failed",
+])
+def test_discharge_failure_reports_safe_state_and_retains_csv(clock, tmp_path, monkeypatch, csv_fault, scenario):
     class FaultyLoad(RecordingLoad):
         def write(self, command):
             if command == "INP OFF" and scenario == "off_unconfirmed":
@@ -361,7 +438,7 @@ def test_discharge_failure_reports_safe_state_and_retains_csv(clock, tmp_path, m
             super().write(command)
 
     def fail_write(self, rows):
-        assert scenario == "csv_write_failed", "Skip row export when OFF is unconfirmed"
+        assert scenario in {"csv_write_failed", "csv_write_close_failed"}, "Skip row export when OFF is unconfirmed"
         assert rows
         raise OSError("Unwritable file")
 
@@ -370,13 +447,23 @@ def test_discharge_failure_reports_safe_state_and_retains_csv(clock, tmp_path, m
     voltage = OSError("No reply") if scenario == "untrusted" else "3"
     load = FaultyLoad({"MEAS:VOLT?": ["12", "4", voltage]})
     path = tmp_path / "fault.csv"
+    header_failure = scenario.startswith("header_flush")
+    close_failure = scenario.endswith("_close_failed")
+    if header_failure or close_failure:
+        csv_fault(path, header=header_failure, close=close_failure)
     with pytest.raises(LoadError) as failed:
         run("cc-discharge", load, clock, current=0.5, cutoff_voltage=3, timeout_s=2,
             confirm_input_on=True, csv=str(path))
     error = failed.value
     assert path.is_file() and error.details["csv_incomplete"] is True
-    if scenario == "csv_write_failed":
+    assert error.details.get("csv_close_error") == ("OSError" if close_failure else None)
+    if header_failure:
         assert error.code == "workflow_csv_failed"
+        assert error.details["workflow_execution_started"] is False
+        assert error.details["sample_count"] == 0 and not load.io and not load.input_on
+    elif scenario in {"csv_write_failed", "csv_write_close_failed"}:
+        assert error.code == "workflow_csv_failed"
+        assert error.details["input_state"] == "OFF"
         assert error.details["cleanup"]["off_confirmed"] and not load.input_on
     else:
         assert error.code == "workflow_cleanup_unconfirmed"
@@ -394,25 +481,37 @@ def test_discharge_failure_reports_safe_state_and_retains_csv(clock, tmp_path, m
             assert load.io.count("INP OFF") == 1
 
 
-def test_measure_stop_keeps_partial_results_and_does_not_write_input(clock, tmp_path):
+@pytest.mark.parametrize("scenario", ["stop", "write_failed", "write_close_failed"])
+def test_measure_stop_keeps_partial_results_and_does_not_write_input(clock, tmp_path, csv_fault, scenario):
     class StopAfterSample(RecordingLoad):
         def query(self, command):
             reply = super().query(command)
-            if command == "FETC:POW?":
+            if command == "FETC:POW?" and scenario == "stop":
                 clock.set()
             return reply
 
     load = StopAfterSample()
     load.input_on = True
     path = tmp_path / "partial.csv"
+    if scenario != "stop":
+        csv_fault(path, row=True, close=scenario == "write_close_failed")
     with pytest.raises(LoadError) as failed:
         run("measure-log", load, clock, interval_s=1, count=5, csv=str(path))
-    assert failed.value.code == "stopping" and failed.value.details["sample_count"] == 1
-    assert failed.value.details["stop_reason"] == "stopped"
-    assert failed.value.details["csv_incomplete"] and load.input_on
+    error = failed.value
+    assert error.details["sample_count"] == 1
+    assert error.details["last_measurement"] is not None
+    assert error.details["csv_incomplete"] and load.input_on
     assert all(command.endswith("?") for command in load.io)
+    if scenario == "stop":
+        assert error.code == "stopping" and error.details["stop_reason"] == "stopped"
+        assert "csv_close_error" not in error.details
+    else:
+        assert error.code == "workflow_csv_failed" and error.details["stop_reason"] == "error"
+        assert error.details["exception_type"] == "Error"
+        assert error.details.get("csv_close_error") == ("OSError" if scenario == "write_close_failed" else None)
+        assert "workflow_execution_started" not in error.details
     with path.open(encoding="utf-8", newline="") as file:
-        assert len(list(csv.DictReader(file))) == 1
+        assert len(list(csv.DictReader(file))) == (1 if scenario == "stop" else 0)
 
 
 @pytest.mark.parametrize(

@@ -4,7 +4,8 @@ This local browser interface is separate from the CLI JSONL and Common v3
 Worker contracts. Core continues to own instrument behavior. WebUI supports
 System Information, Configuration Readback, SCPI Error Queue, Fixed Mode,
 Input Control, auxiliary settings/controls, Measurement, Min/Max, Discharge
-Measurement, Average Setup, Transient Setup, LIST Editor and Trigger Setup, TRACE Capture and Protection Setup in
+Measurement, Average Setup, Transient Setup, LIST Editor and Trigger Setup, TRACE Capture, Protection Setup,
+Sequence Editor and the four basic Workflows in
 `simulate`, `dry-run` or `live` within the shared Core policy, and
 monitoring in `simulate` or `live`. LIVE uses the shared Core policy for
 implemented commands and an explicit USB/ASRL INSTR resource.
@@ -36,7 +37,7 @@ The session is not a hardware authorization and expires on server restart.
 | GET | `/api/jobs` | Most recent finished jobs and any active job, summaries |
 | GET | `/api/jobs/{job_id}` | Full job status, snapshot, result/error |
 | GET | `/api/jobs/{job_id}/events` | Session-protected foreground job SSE snapshots |
-| POST | `/api/jobs/{job_id}/cancel` | Cooperatively request cancellation of an active TRACE capture |
+| POST | `/api/jobs/{job_id}/cancel` | Cooperatively request Stop/Cancel of an eligible active job |
 | DELETE | `/api/jobs/completed` | Remove only finished jobs |
 | GET | `/api/monitor` | Monitor state and retained samples |
 | POST | `/api/monitor/start` | Explicitly start Live or Simulate monitoring |
@@ -72,14 +73,16 @@ LIVE jobs instead use `expected_model_id` and `resource` in runtime, matching
 current context. `list-resources` is LIVE-only and permits a null resource;
 it lists supported resource forms without probing or choosing a device.
 The generation must equal the current server context. The catalog lists the
-primary Read command and the `commands` available in each workspace. Workspace
+primary command and the `commands` available in each workspace. Workspace
 `capabilities` projects applicable Core LIST limits, software-source eligibility
-and Protection write/readback limits. Context snapshots include `allowed_commands`
-and `monitor_allowed` for the current mode/resource and TRACE recovery policy;
+Protection write/readback limits, and bounded LIVE CC Workflow settings and
+`live_confirmation` physical prerequisites (source voltage, source current limit,
+and independent cutoff, in V/A/s respectively). Context snapshots include `allowed_commands`
+and `monitor_allowed` for the current mode/resource and applicable recovery policy;
 these are UI eligibility, not a reservation or instrument-state authorization.
 A terminal snapshot includes `context_availability` with the server's current
 generation, these eligibility fields, `trace_safety` (or null) and
-`protection_safety`. This projection is separate from the immutable admitted
+`protection_safety` and `load_safety`. This projection is separate from the immutable admitted
 Job context and its origin safety evidence. Context and terminal projections
 include `trace_safety_revision`, which increases when TRACE recovery state
 changes. The browser applies safety and eligibility only to the matching
@@ -97,6 +100,11 @@ for the browser to use the same HTTP and retention limits as the server.
 | `set-cr` | `resistance`, `range` |
 | `set-cw` | `power` |
 | `input-on` | `{"confirmed": true}` |
+| `sequence` | `document` (version 1), optional boolean `confirm_input_on` |
+| `measure-log` | `interval_s`, exactly one of `count` or `duration_s`, optional `csv_output` |
+| `measure-until` | `interval_s`, `metric`, `operator`, `threshold`, `timeout_s`, optional `csv_output` |
+| `cc-timed-load` | `current`, `duration_s`, optional `range`, `confirm_input_on` |
+| `cc-discharge` | `current`, `cutoff_voltage`, `timeout_s`, optional `range`, `interval_s`, `cutoff_capacity_ah`, `confirm_input_on`, `csv_output` |
 | `system-information`, `scpi-version`, `display-mode`, `readback` | `{}` |
 | `error` | Optional `all` (boolean, default false) |
 | `set-von` | `voltage`, `latch` (`on` or `off`) |
@@ -174,17 +182,19 @@ LIVE LIST Apply/Trigger can return a configuration and function mode rather
 than the full status schema; LIST Exit does not establish a Fixed setpoint.
 LIVE Transient Apply may change the Trigger Source to HOLD (CC TIMER is
 preserved). Software trigger dispatch and simulated acceptance are not
-physical completion. Cancel is available only for TRACE; no Current Step or LIST progress is added.
+physical completion. No Current Step or LIST progress is added.
 PC JSON load/save is a browser draft operation, separate from instrument slots.
 
 `POST /api/validate-settings` accepts exactly `command`, `parameters` and
 integer `context_generation`. Commands are the four `set-transient-*`
-commands, `set-list-cc`, `trigger-configure` and `trace-configure`, using the same
+commands, `set-list-cc`, `trigger-configure`, `trace-configure` and `sequence`, using the same
 parameter schema as jobs. Dynamic settings validate through the existing Core
 dry-run path. TRACE uses Core configuration validation directly and adds
 `preview: {"sample_count": N, "estimated_duration_s": seconds}` to the
 HTTP 200 response. LIST adds `preview: {"infinite": boolean, "live_eligible": boolean}`
 using the Core finite-repeat policy, while remaining valid as an offline draft.
+Sequence validation returns the Core dry-run plan in `preview`, including
+`input_on_requires_confirmation` and categorical `live_eligible`.
 Other valid drafts retain `{"ok": true, "context_generation": N}`.
 Validation checks offline settings; the LIST preview indicates only categorical
 finite-repeat eligibility, not physical state or general LIVE authorization. It rejects invalid schema/domain (400), stale
@@ -200,7 +210,7 @@ Job admission and Core execution still independently validate every request.
 
 HTTP 202 returns `ok`, `job_id`, `status`, `status_url` and `events_url`, meaning only
 admission. Status progresses through `queued`, `running`, `completed`,
-`failed` or `cancelled` (TRACE only). Subscribe to the events URL for
+`failed` or `cancelled` (eligible cooperative Stop/Cancel only). Subscribe to the events URL for
 snapshots; the status URL remains available for recovery. The full job contains
 `command`, `context`, creation/start/finish timestamps, `result` and `error`.
 A Core `live_access` field describes Core policy, not WebUI permission.
@@ -222,7 +232,88 @@ backlog. Finished results are retained in memory up to 100 jobs. Clear does
 not remove an active job. Server shutdown stops admission and drains owned
 work; browser disconnect alone does not stop a job or change hardware state.
 
-## Foreground SSE and TRACE cancellation
+## Sequence and basic Workflows
+
+The version 1 Sequence document and Workflow argument schemas are the existing
+Core schemas described in the [CLI guide](../cli/README.md#software-sequence)
+and [Worker contract](electronicload-worker-contract.md#basic-workflows).
+WebUI accepts the document directly, not an arbitrary server-side JSON file path.
+Strict number tokens, loop/step limits, fresh setup, initial OFF and loop OFF
+are validated by Core. A run containing Input ON or a powered CC Workflow
+requires explicit `confirm_input_on: true` in Simulate and LIVE; missing
+confirmation is HTTP 409. Dry-run only returns a plan. LIVE rejects unsupported
+categorical combinations and bounded CC settings (403) before admission;
+Core still checks actual identity, interlocks and instrument state.
+
+Sampling workflows accept optional `csv_output` with exactly `pc_output_dir`
+and `filename`; arbitrary `csv` paths and TRACE format/time options are rejected.
+Timed Load does not support CSV and powered LIVE CSV is forbidden. Admission
+fixes the path using the existing root and filename safeguards; Core owns
+exclusive creation and partial export. Artifact status is complete only for
+confirmed export, incomplete when Core reports it, otherwise not_confirmed.
+No CSV is created in Dry-run.
+
+Sequence and Workflow jobs use the same SSE and foreground slot. The Core
+`stopping` error with an actual Stop request and no unconfirmed cleanup or CSV
+failure is cancelled; normal completion or other failure can win the race.
+Once all Sequence loops and their final OFF check complete, or a read-only
+sampling workflow records its final required sample, a late Stop cannot
+replace that completion; subsequent cleanup or CSV errors still fail the Job.
+No Job is resubmitted or hardware I/O performed by the Cancel handler.
+The Core result or error details retain progress, last measurement, cutoff,
+Input state and cleanup where applicable. No per-sample or per-step events
+are synthesized. `load_mutation_possible` indicates dispatched non-Dry-run
+operations that may have changed current load settings; it is not proof of a
+specific setting. For Sequence and Workflow jobs, optional `execution_evidence`
+records Core's execution boundary (`started`) and, where applicable, an actual
+`input_observation` with state, UTC timestamp and `terminal` flag. A clean
+Stop with explicit `started: false` before the first instrument or simulator
+command preserves prior Input, load settings and identity evidence. A cleanup failure
+is not a clean Stop. An earlier LIVE Input observation before a later step or
+Wait is historical; it does not confirm current OFF at Job completion. Actual
+terminal observations retain their original confirmation time. While a
+Sequence or powered Workflow is queued/running (including Stop requested),
+the browser masks potentially outdated current load evidence without
+discarding the last actual observation. The mask begins at submission,
+including the interval before the first Job snapshot. A non-Dry-run Sequence
+or Workflow's HTTP 202 receipt enables Stop using the admitted Job ID and
+original generation, without manufacturing a History snapshot. A definite
+admission refusal restores the prior evidence except that a busy refusal
+keeps current load evidence masked until actual History and applicable Job
+evidence reconcile the other foreground work. An ambiguous response keeps
+the originating context's evidence masked and foreground actions unavailable;
+Refresh can recover a known Job ID and inspect actual History without
+resubmitting. If the Job cannot be identified, independently make the DUT
+safe and explicitly reselect the context; do not infer that the lost
+response means no execution. The browser restores or updates evidence
+according to terminal evidence, not the Stop acknowledgement. While the
+server reports unresolved load safety, the shared current load evidence
+remains unconfirmed even if a terminal detail is unavailable or History is
+cleared. Historical observations and their times remain visible as history;
+an explicit recovery result is not replaced by a synthetic one. The
+authoritative safety revision in Context or a retained terminal summary
+governs the mask until recovery clears it.
+A Workflow CSV preparation failure with explicit
+`workflow_execution_started: false` occurred before execution; initial UNKNOWN
+is not a new Input observation, and this failure alone does not invalidate
+load evidence or stop an otherwise trusted Monitor. LIVE measurement workflow
+Input state is an initial observation, not a terminal confirmation. The shared
+current-state display invalidates older evidence at the job start boundary,
+preserving the last confirmation time and any newer observation.
+
+`load_safety` has `state` (null, off_unconfirmed, session_untrusted) and
+monotonic `revision`. Unresolved load cleanup evidence is retained independently
+of Job History, scoped by mode and canonical resource. Trusted OFF-unconfirmed
+recovery permits only explicit input-state and input-off on that resource,
+until confirmed OFF. Combined unconfirmed OFF and VISA close failure is
+untrusted cleanup, not trusted recovery. Untrusted cleanup blocks further operation and requires
+independent manual safety action. Neither warning is cleared by context
+switching or clearing history. Monitor is not allowed during recovery and
+does not auto-resume after unsafe cleanup. The original Job context and the
+current context projection remain separate. Worker/CLI lifecycle contracts
+are unchanged.
+
+## Foreground SSE and cooperative Stop/Cancel
 
 The foreground SSE route uses the same local Host/Origin/session boundary as
 status reads. It starts with the current retained snapshot, sends snapshots
@@ -237,27 +328,29 @@ submits, cancels, or changes hardware. The server stores no event log.
 
 Cancel accepts exactly an integer `context_generation` of the original job,
 not a replacement device context. It returns HTTP 202 with `ok`, `job_id`
-and `cancel_requested: true` when the identified active trace-start has been
-signalled. Missing jobs return 404; terminal, other commands or mismatched
+and `cancel_requested: true` when the identified eligible active job has been
+signalled. TRACE and the five Sequence/Workflow commands share this endpoint;
+Sequence and Workflow Dry-run jobs are not cancellable. Missing jobs return 404; terminal, other commands or mismatched
 generation return 409. Repeated requests while active are idempotent. The
 snapshot may report `cancel_requested` while queued or running. Cancellation
 uses Core's Event, does not perform VISA I/O in the handler, and does not
 release ownership until the in-flight Monitor pair, Core and cleanup finish.
 Completion or failure can win the race. A clean `trace_cancelled` becomes
 `cancelled`; a cleanup failure or unconfirmed stop remains failed. Neither
-cancellation nor closing VISA confirms Input OFF. A CSV close error attached
-to cancellation is failed, retains incomplete artifact evidence and does not
-by itself establish instrument communication loss.
+cancellation nor closing VISA confirms Input OFF. A CSV close error during
+normal completion or cancellation is failed, retains incomplete artifact
+evidence and does not by itself establish instrument communication loss.
 
-Shutdown signals an active TRACE and drains it; no forced termination or
-implicit Input OFF. An unresolved TRACE recovery restriction or CSV close
-failure during the shutdown attempt reports Shutdown incomplete. Launcher Quit
+Shutdown signals an eligible active job and drains all owned work; no forced
+termination or implicit Input OFF. An unresolved TRACE or load recovery
+restriction, VISA cleanup failure or CSV close failure of the job drained
+during the shutdown attempt reports Shutdown incomplete. Launcher Quit
 keeps the owned server available; after the failed attempt, the existing
-context and TRACE recovery gates remain authoritative and permit only their
+context and recovery gates remain authoritative and permit only their
 already-supported recovery operations in the affected mode. Retry Quit after
-successful recovery, or after inspecting a CSV-only failure. Communication
-loss requires independent manual safety action; no new recovery or exit
-override is provided. A standalone server whose exit is already initiated
+successful recovery, or after inspecting a CSV-only or VISA close failure
+and independently making the DUT safe if needed. Communication loss requires
+independent manual safety action; no new recovery or exit override is provided. A standalone server whose exit is already initiated
 drains owned work, reports terminal cleanup failure and exits unsuccessfully
 rather than indefinitely retrying cleanup. Neither exit nor retry confirms OFF.
 

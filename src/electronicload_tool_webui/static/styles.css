@@ -108,3 +108,6 @@ dialog::backdrop { background:#0006; }
 .dynamic-preview text { font:11px system-ui,sans-serif; fill:var(--muted); }
 .dynamic-preview .wave { stroke:var(--accent); fill:none; stroke-width:2; }
 .dynamic-preview .axis { stroke:var(--line-strong); fill:none; }
+
+.sequence-card { margin:8px 0; }
+.sequence-card .actions strong { min-width:70px; }

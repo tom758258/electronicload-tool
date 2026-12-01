@@ -79,10 +79,17 @@ class Monitor:
 
     @staticmethod
     def unsafe_live_error(error):
-        if not error:
+        if not error or commands.pre_execution_csv_failure(error):
             return False
         details = error.get("details") or {}
-        return (error.get("code") in {"query_failed", "write_failed", "invalid_response",
+        cleanup = details.get("cleanup") or {}
+        original = details.get("original_error") or {}
+        cleanup = cleanup if isinstance(cleanup, dict) else {}
+        original = original if isinstance(original, dict) else {}
+        return (cleanup.get("reason") == "session_untrusted"
+                or original.get("code") in {"query_failed", "write_failed", "invalid_response",
+                                            "invalid_range_readback", "cleanup_failed", "trace_session_untrusted"}
+                or error.get("code") in {"query_failed", "write_failed", "invalid_response",
                                       "invalid_identity", "identity_mismatch", "visa_manager_failed",
                                       "visa_open_failed", "visa_configure_failed", "cleanup_failed",
                                       "execution_failed", "trace_session_untrusted"}
@@ -107,7 +114,10 @@ class Monitor:
                 require_trusted_session(self.simulator)
             except LoadError:
                 return True
-        return (error.get("code") in {"execution_failed", "cleanup_failed", "trace_session_untrusted"}
+        if commands.pre_execution_csv_failure(error):
+            return False
+        return (error.get("code") in {"execution_failed", "cleanup_failed", "trace_session_untrusted",
+                                      "sequence_cleanup_unconfirmed", "workflow_cleanup_unconfirmed"}
                 or details.get("input_state") == "UNKNOWN"
                 or details.get("feed_stop_unconfirmed") is True
                 or details.get("cleanup_failed") is True

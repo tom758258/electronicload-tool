@@ -3,13 +3,14 @@
 from decimal import Decimal
 from pathlib import Path
 
-from electronicload_tool_core import control, discovery, protection, readback, readonly, trace, trigger
+from electronicload_tool_core import (control, discovery, protection, readback, readonly,
+                                      sequence, trace, trigger, workflows)
 from electronicload_tool_core.errors import LoadError
 from electronicload_tool_core.identity import MODEL_ID, MODEL_TOKEN
 from electronicload_tool_core.visa import (PRODUCT_BACKEND, PRODUCT_TRANSPORTS,
                                           product_serial_options, validate_connection)
 
-from .desktop import trace_csv_path
+from .desktop import csv_path, trace_csv_path
 
 MODES = ("live", "simulate", "dry-run")
 OFFLINE_MODES = ("simulate", "dry-run")
@@ -45,15 +46,18 @@ GROUPS = (
         ("protection-setup", "Protection Setup", "保護設定", "protection-status"),
     )),
     ("sequence", "Sequence", "序列", (
-        ("sequence-editor", "Sequence Editor", "序列編輯器", None),
+        ("sequence-editor", "Sequence Editor", "序列編輯器", "sequence"),
     )),
     ("workflows", "Workflows", "工作流程", (
-        ("measure-log", "Measure Log", "量測記錄", None),
-        ("measure-until", "Measure Until", "條件量測", None),
-        ("timed-load", "Timed Load", "定時負載", None),
-        ("discharge-test", "Discharge Test", "放電測試", None),
+        ("measure-log", "Measure Log", "量測記錄", "measure-log"),
+        ("measure-until", "Measure Until", "條件量測", "measure-until"),
+        ("timed-load", "Timed Load", "定時負載", "cc-timed-load"),
+        ("discharge-test", "Discharge Test", "放電測試", "cc-discharge"),
     )),
 )
+LONG_COMMANDS = frozenset({sequence.COMMAND, *workflows.COMMANDS})
+CANCELLABLE_COMMANDS = LONG_COMMANDS | {"trace-start"}
+WORKFLOW_CSV_COMMANDS = frozenset({*workflows.MEASUREMENT_COMMANDS, "cc-discharge"})
 FIXED_COMMANDS = {"set-cc": "current", "set-cv": "voltage", "set-cr": "resistance", "set-cw": "power"}
 SYSTEM_INFORMATION_COMMANDS = ("identify", "scpi-version", "display-mode")
 SYSTEM_QUERY_JOBS = frozenset({"system-information", *readonly.SYSTEM_QUERIES})
@@ -97,7 +101,7 @@ COMMANDS = frozenset(
 LIVE_COMMANDS = COMMANDS & (
     readonly.PRODUCT_LIVE_COMMANDS | control.PRODUCT_LIVE_COMMANDS
     | set(readback.COMMANDS) | set(trace.TRACE_COMMANDS) | set(protection.COMMANDS)
-    | {"list-resources"}
+    | LONG_COMMANDS | {"list-resources"}
 )
 if set(SYSTEM_INFORMATION_COMMANDS) <= LIVE_COMMANDS:
     LIVE_COMMANDS |= {"system-information"}
@@ -134,6 +138,10 @@ def workspace_capabilities(workspace):
     if workspace == "protection-setup":
         return {"hardware_power_write_max": str(protection.LIMITS["hardware_power_limit"]),
                 "hardware_power_readback_max": str(protection.HARDWARE_POWER_READBACK_MAX)}
+    if workspace in {"timed-load", "discharge-test"}:
+        command = "cc-timed-load" if workspace == "timed-load" else "cc-discharge"
+        return {"live_settings": {key: str(value) for key, value in workflows.product_cc_settings(command).items()},
+                "live_confirmation": {key: str(value) for key, value in workflows.product_cc_confirmation().items()}}
     return {}
 
 
@@ -241,6 +249,56 @@ def trace_arguments(command, parameters):
     return args
 
 
+def long_arguments(command, parameters, *, mode):
+    """Prepare only the supported adapter fields; leave domain policy in Core."""
+    if not isinstance(parameters, dict):
+        raise ValueError("Parameters must be an object.")
+    if command == sequence.COMMAND:
+        if "document" not in parameters or parameters.keys() - {"document", "confirm_input_on"}:
+            raise ValueError("Sequence requires a document and optional run confirmation.")
+        document = parameters["document"]
+        _, steps, contains_on = sequence.validate_document(document)
+        confirmed = parameters.get("confirm_input_on", False)
+        if type(confirmed) is not bool:
+            raise ValueError("Run confirmation must be a boolean.")
+        if mode == "live":
+            sequence.validate_product_steps(steps)
+        if mode != "dry-run" and contains_on and not confirmed:
+            raise LoadError("confirmation_required", "Sequence Input ON requires explicit run confirmation.")
+        return {"document": document, "confirmed": confirmed}
+    args = dict(parameters)
+    if "csv" in args:
+        raise ValueError("Use the WebUI CSV output options, not an arbitrary path.")
+    if "csv_output" in args:
+        output = args.pop("csv_output")
+        if (command not in WORKFLOW_CSV_COMMANDS or not isinstance(output, dict)
+                or output.keys() != {"pc_output_dir", "filename"}):
+            raise ValueError("Invalid Workflow CSV options.")
+        args["csv"] = str(csv_path(output["pc_output_dir"], output["filename"], prefix=command))
+    workflows.validate_product_arguments(command, args, mode=mode)
+    return {"arguments": args}
+
+
+def pre_execution_csv_failure(error):
+    """Only explicit evidence of a Workflow CSV failure before execution is safe."""
+    error = error or {}
+    return (error.get("code") in {"workflow_csv_exists", "workflow_csv_failed", "workflow_csv_path_changed"}
+            and (error.get("details") or {}).get("workflow_execution_started") is False)
+
+
+def sequence_preview(parameters, model_id):
+    args = long_arguments(sequence.COMMAND, parameters, mode="dry-run")
+    plan = sequence.execute(mode="dry-run", model_id=model_id, **args)
+    _, steps, _ = sequence.validate_document(args["document"])
+    try:
+        sequence.validate_product_steps(steps)
+    except LoadError:
+        plan["live_eligible"] = False
+    else:
+        plan["live_eligible"] = True
+    return plan
+
+
 def control_arguments(command, parameters):
     """Validate the adapter schema; Core alone validates numeric domain limits."""
     if not isinstance(parameters, dict):
@@ -320,7 +378,9 @@ def control_arguments(command, parameters):
     return {}
 
 
-def validate_parameters(command, parameters, model_id):
+def validate_parameters(command, parameters, model_id, *, mode="dry-run"):
+    if command in LONG_COMMANDS:
+        return long_arguments(command, parameters, mode=mode)
     args = control_arguments(command, parameters)
     if (command in FIXED_COMMANDS or command in AUXILIARY_SETUP_FIELDS
             or command in DYNAMIC_SETUP_COMMANDS or command in {"list-save", "list-recall"}):
@@ -352,16 +412,34 @@ def _system_information(common, system_query_simulator):
     return {"hardware_access": False, "plans": plans} if common["mode"] == "dry-run" else result
 
 
+def _verify_csv_target(filename, *, workflow):
+    """Recheck the admitted path without treating filesystem failure as instrument I/O."""
+    path = Path(filename)
+    code = "workflow_csv_path_changed" if workflow else "trace_csv_path_changed"
+    details = {"workflow_execution_started": False} if workflow else {}
+    try:
+        changed = path.resolve() != path
+    except (OSError, RuntimeError) as exc:
+        raise LoadError(code, "Could not verify CSV output path before execution.", 3, **details) from exc
+    if changed:
+        raise LoadError(code, "CSV output path changed before execution.", **details)
+
+
 def execute(command: str, context: dict, simulator, parameters=None, *,
-            system_query_simulator=None, trace_args=None, cancel=None) -> dict:
+            system_query_simulator=None, trace_args=None, cancel=None, long_args=None,
+            execution_evidence=None) -> dict:
     """Call Core directly with the immutable admitted context."""
     mode = context["mode"]
     if command not in COMMANDS or mode not in MODES or (
             mode == "live" and command not in LIVE_COMMANDS
             or mode != "live" and command == "list-resources"):
         raise ValueError("Command is not available in this WebUI execution mode.")
-    args = (trace_args if command == "trace-start" and trace_args is not None
-            else control_arguments(command, {} if parameters is None else parameters))
+    if command in LONG_COMMANDS:
+        args = long_args if long_args is not None else long_arguments(
+            command, {} if parameters is None else parameters, mode=mode)
+    else:
+        args = (trace_args if command == "trace-start" and trace_args is not None
+                else control_arguments(command, {} if parameters is None else parameters))
     if command == "list-resources":
         return available_resources()
     if mode == "live":
@@ -371,11 +449,15 @@ def execute(command: str, context: dict, simulator, parameters=None, *,
               "resource": context.get("resource") if mode == "live" else None,
               "backend": "system",
               "simulator": simulator if mode == "simulate" else None}
+    if command in LONG_COMMANDS:
+        if command == sequence.COMMAND:
+            return sequence.execute(**common, **args, stop=cancel, execution_evidence=execution_evidence)
+        if args["arguments"].get("csv"):
+            _verify_csv_target(args["arguments"]["csv"], workflow=True)
+        return workflows.execute(command, **common, **args, stop=cancel, execution_evidence=execution_evidence)
     if command in trace.TRACE_COMMANDS:
         if command == "trace-start" and args["arguments"].get("csv"):
-            path = Path(args["arguments"]["csv"])
-            if path.resolve() != path:
-                raise LoadError("trace_csv_path_changed", "CSV output path changed before execution.")
+            _verify_csv_target(args["arguments"]["csv"], workflow=False)
         return trace.execute(command, **common, **args, cancel=cancel)
     if command in protection.COMMANDS:
         return protection.execute(command, **common, **args)

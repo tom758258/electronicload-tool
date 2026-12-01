@@ -1,5 +1,5 @@
 import { request, jobBodyFits, validationFailure } from "./api.js";
-import { compareTimestamps, uncertainDynamicMutation, uncertainFixedMutation, dynamicModeMutations, liveTrustLost } from "./state.js";
+import { compareTimestamps, uncertainDynamicMutation, uncertainFixedMutation, dynamicModeMutations, liveTrustLost, pendingLoadMutation, currentInputValue } from "./state.js";
 import { initialTransient, initialList, blankStep, integerToken, transientFields, transientRequest,
   listRequest, triggerRequest, transientDraft, listDraft, triggerDraft, parseListJson, saveListJson,
   previewSeries, stepFields, units, LIST_FILE_LIMIT } from "./dynamic-settings.js";
@@ -62,8 +62,13 @@ export function recordDynamicTrustLoss(evidence, time) {
 }
 export function recordDynamicEvidence(evidence, job) {
   if (!job.finished_at || !["simulate", "live"].includes(job.context.mode)
-      || !["completed", "failed"].includes(job.status)) return;
+      || !["completed", "failed", "cancelled"].includes(job.status)) return;
   const { command, finished_at: time } = job;
+  if (job.load_mutation_possible) {
+    activeEvidence(evidence, null, time);
+    setEvidence(evidence.transient, "current", null, time);
+    setEvidence(evidence.list, "current", null, time);
+  }
   const kind = owner(command), ok = job.status === "completed";
   const result = ok ? job.result : job.error?.details?.partial;
   const mode = job.context.mode;
@@ -401,17 +406,18 @@ export function createDynamicControls({ state, el, t, submit, available, notify,
   function syncEvidence() {
     if (!selected) return;
     const e = context() ? evidence[selected] : {};
+    const pending = pendingLoadMutation(state), pendingSettings = pending && selected !== "trigger";
     const display = entry => entry?.value == null ? "—" : JSON.stringify(entry.value, null, 2);
-    text("dyn-current", e.current?.value == null ? t("dynUnknown") : display(e.current));
+    text("dyn-current", pendingSettings || e.current?.value == null ? t("dynUnknown") : display(e.current));
     text("dyn-current-time", t("lastConfirmed") + ": " + (e.current?.value != null ? timeText(e.current.time) : "—"));
     text("dyn-readback", display(e.readback)); text("dyn-readback-time", timeText(e.readback?.time));
     text("dyn-applied", display(e.applied)); text("dyn-applied-time", timeText(e.applied?.time));
     const failure = e.failure && (!e.current?.value || compareTimestamps(e.failure.time, e.current.time) >= 0);
     text("dyn-failure", failure ? t("dynLastError") + ": " + e.failure.value.code + " — " + e.failure.value.message : "");
-    text("dyn-active", context() ? evidence.active?.value ?? "UNKNOWN" : "UNKNOWN");
+    text("dyn-active", context() && !pending ? evidence.active?.value ?? "UNKNOWN" : "UNKNOWN");
     text("dyn-active-time", context() && evidence.active?.value ? timeText(evidence.active.time) : "—");
     const input = context() && state.controls.generation === generation ? state.controls.input : null;
-    text("dyn-input", input?.value ?? "UNKNOWN"); text("dyn-input-time", timeText(input?.confirmedTime));
+    text("dyn-input", context() && state.controls.generation === generation ? currentInputValue(state) : "UNKNOWN"); text("dyn-input-time", timeText(input?.confirmedTime));
     el("dyn-dispatch-panel").hidden = selected === "trigger";
     text("dyn-dispatch", e.dispatch?.value ? timeText(e.dispatch.value.time) : "—");
     text("dyn-slot-target", selected === "list" && e.slotAction?.value
