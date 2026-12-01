@@ -223,8 +223,21 @@ uses Core's Event, does not perform VISA I/O in the handler, and does not
 release ownership until the in-flight Monitor pair, Core and cleanup finish.
 Completion or failure can win the race. A clean `trace_cancelled` becomes
 `cancelled`; a cleanup failure or unconfirmed stop remains failed. Neither
-cancellation nor closing VISA confirms Input OFF. Shutdown signals an active
-TRACE and drains it; no forced termination or implicit Input OFF.
+cancellation nor closing VISA confirms Input OFF. A CSV close error attached
+to cancellation is failed, retains incomplete artifact evidence and does not
+by itself establish instrument communication loss.
+
+Shutdown signals an active TRACE and drains it; no forced termination or
+implicit Input OFF. An unresolved TRACE recovery restriction or CSV close
+failure during the shutdown attempt reports Shutdown incomplete. Launcher Quit
+keeps the owned server available; after the failed attempt, the existing
+context and TRACE recovery gates remain authoritative and permit only their
+already-supported recovery operations in the affected mode. Retry Quit after
+successful recovery, or after inspecting a CSV-only failure. Communication
+loss requires independent manual safety action; no new recovery or exit
+override is provided. A standalone server whose exit is already initiated
+drains owned work, reports terminal cleanup failure and exits unsuccessfully
+rather than indefinitely retrying cleanup. Neither exit nor retry confirms OFF.
 
 TRACE uses Core's validated settings and native full batch. CSV is omitted
 entirely when disabled. Optional `csv_output` is an object with exactly

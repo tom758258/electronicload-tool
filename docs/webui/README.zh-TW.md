@@ -142,7 +142,11 @@ Clear History 只清除已結束的工作。重新啟動 Server 將清除工作�
 沒有持久化歷程或隱式檔案輸出。
 
 請使用 Launcher 的 Quit 停止監控、等待活動工作結束後停止 Server。關閉逾時會顯示錯誤，
-而不是強制中止 Core 呼叫。關閉瀏覽器頁籤不會停止 Server，也不代表儀器 Input OFF。
+而不是強制中止 Core 呼叫。TRACE 清理未確認或 Quit 期間 CSV 關檔失敗會顯示
+Shutdown incomplete，保留 Launcher 與 Server。依既有 TRACE 復原步驟成功復原後再
+按 Quit；若僅 CSV 關檔失敗，檢查檔案後可重試。通訊失信須人工獨立處置安全，
+不提供復原 override。已進入退出流程的獨立 Server 會回報清理失敗，不宣稱成功關閉。
+關閉瀏覽器頁籤不會停止 Server，也不代表儀器 Input OFF。
 
 維護者與整合邊界請參考 [WebUI Change Rules](web-ui-change-rules.md) 及
 [WebUI API contract](../contracts/electronicload-webui-api-contract.md)。

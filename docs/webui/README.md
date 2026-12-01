@@ -164,7 +164,14 @@ or implicit file output.
 
 Use the launcher's Quit control to stop monitoring, drain the active job and stop the server.
 A shutdown timeout is reported rather than terminating an active Core call.
-Closing the browser tab does not stop the server or turn an instrument OFF.
+An unresolved TRACE cleanup or CSV close failure during Quit reports
+Shutdown incomplete and leaves the launcher and server available. Use the
+existing TRACE recovery steps before retrying Quit, or inspect a CSV-only
+failure before retrying. Lost communication requires independent manual
+safety action; no recovery override is provided. An already-exiting
+standalone server reports cleanup failure rather than claiming successful
+shutdown. Closing the browser tab does not stop the server or turn an
+instrument OFF.
 
 See [WebUI Change Rules](web-ui-change-rules.md) and the
 [WebUI API contract](../contracts/electronicload-webui-api-contract.md) for

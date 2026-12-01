@@ -82,10 +82,9 @@ def create_app(port: int, *, instance_id: str | None = None, manager: JobManager
     @asynccontextmanager
     async def lifespan(app):
         yield
-        # Direct server shutdown must also drain the executor. Never kill a Core call.
-        while not await asyncio.to_thread(jobs.shutdown):
-            import logging
-            logging.getLogger(__name__).error("Shutdown incomplete; waiting for offline job.")
+        # An externally initiated exit still drains work, but a terminal cleanup
+        # fault is reported rather than retried forever.
+        await asyncio.to_thread(jobs.shutdown_for_exit)
 
     app = FastAPI(title="Electronic Load Tool WebUI", docs_url=None, redoc_url=None,
                   openapi_url=None, lifespan=lifespan)

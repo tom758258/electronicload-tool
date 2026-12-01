@@ -6,6 +6,7 @@ from copy import deepcopy
 from datetime import datetime, timezone
 from decimal import DecimalException
 import json
+import logging
 from pathlib import Path
 from threading import Condition, Event
 from time import monotonic
@@ -26,6 +27,10 @@ class RequestError(Exception):
         super().__init__(message)
         self.status = status
         self.code = code
+
+
+class ShutdownIncomplete(RuntimeError):
+    """Owned work drained, but its cleanup is not confirmed."""
 
 
 def invalid(message):
@@ -54,6 +59,7 @@ class JobManager:
         self._cancel_event = None
         self._trace_safety = {}
         self._closing = False
+        self._shutdown_capture = None
         self._monitor = Monitor(self._cv, self._simulator, lambda: self._active is not None,
                                 self._invalidate_identity)
         self._context = {
@@ -296,6 +302,7 @@ class JobManager:
             status = "completed"
         except LoadError as exc:
             if (exc.code == "trace_cancelled" and not exc.details.get("cleanup_errors")
+                    and not exc.details.get("csv_close_error")
                     and not exc.details.get("feed_stop_unconfirmed")
                     and not exc.details.get("communication_untrusted")
                     and exc.details.get("input_state") != "UNKNOWN"):
@@ -423,18 +430,51 @@ class JobManager:
         with self._cv:
             return self._monitor.snapshot(self._context["context_generation"], after)
 
-    def shutdown(self, timeout=10.0):
+    def shutdown(self, timeout=10.0, *, keep_open=True):
+        """Drain owned work; distinguish a timeout from failed TRACE cleanup."""
         deadline = monotonic() + timeout
         with self._cv:
             self._closing = True
             self._monitor.stop()
             if self._cancel_event is not None:
-                self._jobs[self._active]["cancel_requested"] = True
+                # Retain the outcome across a timeout or completed-history clear.
+                self._shutdown_capture = self._jobs[self._active]
+                self._shutdown_capture["cancel_requested"] = True
                 self._cancel_event.set()
             while self._active is not None or self._monitor.running:
                 remaining = deadline - monotonic()
                 if remaining <= 0:
                     return False
                 self._cv.wait(remaining)
+            error = (self._shutdown_capture or {}).get("error") or {}
+            self._shutdown_capture = None
+            message = None
+            if self._trace_safety:
+                if any(safety["state"] == "session_untrusted" for safety in self._trace_safety.values()):
+                    message = ("TRACE communication or cleanup is untrusted. "
+                               "For LIVE, independently make the DUT safe; no automatic recovery.")
+                else:
+                    message = ("TRACE Feed stop is unconfirmed. Use the original context, "
+                               "confirm Input OFF and configure TRACE before retrying Quit.")
+            elif (error.get("details") or {}).get("csv_close_error"):
+                message = "TRACE CSV close failed. Inspect the incomplete file before retrying Quit."
+            if message and keep_open:
+                # The shutdown attempt ended unsuccessfully. The existing TRACE
+                # recovery gate, not a permanent shutdown gate, controls admission.
+                self._closing = False
+                raise ShutdownIncomplete(message)
         self._executor.shutdown(wait=True)
+        if message:
+            raise ShutdownIncomplete(message)
+        return True
+
+    def shutdown_for_exit(self):
+        """Drain a server already exiting; never spin on a terminal cleanup fault."""
+        logger = logging.getLogger(__name__)
+        try:
+            while not self.shutdown(keep_open=False):
+                logger.error("Shutdown incomplete; waiting for owned work.")
+        except ShutdownIncomplete as exc:
+            logger.error("Shutdown incomplete: %s", exc)
+            return False
         return True

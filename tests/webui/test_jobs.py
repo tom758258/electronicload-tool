@@ -8,14 +8,16 @@ import pytest
 
 from electronicload_tool_core.errors import LoadError
 from electronicload_tool_webui import commands
-from electronicload_tool_webui.jobs import JobManager, RequestError
+from electronicload_tool_webui.jobs import JobManager, RequestError, ShutdownIncomplete
 
 
 @pytest.fixture
 def manager():
     instance = JobManager()
     yield instance
-    assert instance.shutdown()
+    # Tests may deliberately leave TRACE recovery unresolved. Dispose the
+    # offline test executor without treating that as a successful Quit.
+    instance.shutdown_for_exit()
 
 
 def context(manager, mode):
@@ -329,7 +331,8 @@ def test_system_query_simulator_is_persistent_and_separate(monkeypatch):
     finally:
         assert manager.shutdown()
 
-def test_trace_cancel_waits_for_cleanup_and_retained_terminal(manager, monkeypatch):
+@pytest.mark.parametrize("csv_close_error", [False, True])
+def test_trace_cancel_waits_for_cleanup_and_retained_terminal(manager, monkeypatch, tmp_path, csv_close_error):
     current = context(manager, "simulate")
     entered, stopping, release = Event(), Event(), Event()
 
@@ -339,10 +342,21 @@ def test_trace_cancel_waits_for_cleanup_and_retained_terminal(manager, monkeypat
         assert cancel.wait(3)
         stopping.set()
         assert release.wait(3)
-        raise LoadError("trace_cancelled", "Cancelled.", 3, feed="NEVER")
+        details = {"feed": "NEVER"}
+        if csv_close_error:
+            details.update(csv_incomplete=True, csv_close_error="OSError")
+        raise LoadError("trace_cancelled", "Cancelled.", 3, **details)
 
     monkeypatch.setattr(commands, "execute", execute)
-    admitted = submit(manager, current, "trace-start")
+    admitted = manager.submit({
+        "command": "trace-start", "parameters": {"csv_output": {
+            "pc_output_dir": str(tmp_path), "filename": "capture.csv",
+            "format": "data", "time_columns": "",
+        }} if csv_close_error else {},
+        "runtime": {"mode": "simulate", "backend": "system",
+                    "planning_model_id": current["planning_model_id"],
+                    "context_generation": current["context_generation"]},
+    })
     job_id = admitted["job_id"]
     try:
         assert entered.wait(1)
@@ -363,11 +377,71 @@ def test_trace_cancel_waits_for_cleanup_and_retained_terminal(manager, monkeypat
     finally:
         release.set()
     final = finish(manager, job_id)
-    assert final["status"] == "cancelled"
+    assert final["status"] == ("failed" if csv_close_error else "cancelled")
+    if csv_close_error:
+        assert final["error"]["details"]["csv_close_error"] == "OSError"
+        assert final["csv_artifact"] == {"filename": "capture.csv", "status": "incomplete"}
+        assert "trace_safety" not in manager.context()
     manager.clear()
     assert manager.stream_snapshot(ref, after)[1] == final
     with pytest.raises(RequestError):
         manager.get(job_id)
+    if csv_close_error:
+        with pytest.raises(ShutdownIncomplete, match="CSV close failed"):
+            manager.shutdown()
+    assert manager.shutdown()
+
+
+@pytest.mark.parametrize("untrusted", [False, True])
+def test_shutdown_trace_cleanup_failure_preserves_recovery(manager, monkeypatch, untrusted):
+    current = context(manager, "simulate")
+    entered = Event()
+
+    def execute(command, snapshot, simulator, parameters=None, **kwargs):
+        if command == "trace-start":
+            entered.set()
+            assert kwargs["cancel"].wait(3)
+            if untrusted:
+                raise LoadError("trace_session_untrusted", "Lost.", 3, input_state="UNKNOWN")
+            raise LoadError("trace_cancel_feed_unconfirmed", "Feed active.", 3,
+                            feed="NEXT", feed_stop_unconfirmed=True)
+        if command == "input-state":
+            return {"input_state": "OFF"}
+        assert command == "trace-configure"
+        return {"source": "VOLT"}
+
+    monkeypatch.setattr(commands, "execute", execute)
+    job_id = submit(manager, current, "trace-start")["job_id"]
+    assert entered.wait(1)
+    with pytest.raises(ShutdownIncomplete, match="TRACE"):
+        manager.shutdown()
+    final = finish(manager, job_id)
+    assert final["status"] == "failed" and final["cancel_requested"]
+    assert not manager.monitor_snapshot()["active"]
+    manager.clear()
+    context(manager, "dry-run")
+    current = context(manager, "simulate")
+    with pytest.raises(ShutdownIncomplete, match="TRACE"):
+        manager.shutdown()
+    with pytest.raises(RequestError) as refused:
+        submit(manager, current, "measure")
+    assert refused.value.status == 409
+    if untrusted:
+        with pytest.raises(RequestError):
+            submit(manager, current, "input-state")
+        # The standalone process's already-initiated exit must report failure
+        # rather than loop forever or attempt further instrument operations.
+        assert not manager.shutdown_for_exit()
+        return
+    assert finish(manager, submit(manager, current, "input-state")["job_id"])["status"] == "completed"
+    configured = manager.submit({"command": "trace-configure",
+        "parameters": {"source": "VOLT", "points": 2, "interval_s": 1},
+        "runtime": {"mode": "simulate", "backend": "system",
+                    "planning_model_id": current["planning_model_id"],
+                    "context_generation": current["context_generation"]}})
+    assert finish(manager, configured["job_id"])["status"] == "completed"
+    assert "trace_safety" not in manager.context()
+    assert manager.shutdown()
 
 
 @pytest.mark.parametrize("untrusted", [False, True])

@@ -2,7 +2,6 @@
 
 import argparse
 import asyncio
-import logging
 from dataclasses import dataclass
 import json
 import socket
@@ -82,10 +81,13 @@ def create_runtime(sock):
     config = uvicorn.Config(app, host=HOST, port=port, access_log=False,
                             proxy_headers=False, lifespan="on", ws="none")
     class OwnedServer(uvicorn.Server):
+        shutdown_incomplete = False
+
         async def shutdown(self, sockets=None):
             # Close monitor streams and drain I/O before Uvicorn waits for clients.
-            while not await asyncio.to_thread(app.state.jobs.shutdown):
-                logging.getLogger(__name__).error("Shutdown incomplete; waiting for offline work.")
+            # Once Uvicorn is already exiting, report a terminal cleanup fault
+            # without retrying instrument operations or claiming a successful exit.
+            self.shutdown_incomplete = not await asyncio.to_thread(app.state.jobs.shutdown_for_exit)
             await super().shutdown(sockets=sockets)
 
     return Runtime(sock, OwnedServer(config), app.state.jobs, instance_id, port)
@@ -100,7 +102,7 @@ def main(argv=None):
         with bind_local_socket(args.port) as sock:
             runtime = create_runtime(sock)
             runtime.run()
-            return 0 if runtime.server.started else 1
+            return 0 if runtime.server.started and not runtime.server.shutdown_incomplete else 1
     except (OSError, RuntimeError) as exc:
         parser.exit(1, f"Cannot start WebUI: {exc}\n")
 

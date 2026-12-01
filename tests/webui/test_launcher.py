@@ -20,7 +20,13 @@ def test_default_and_port_conflict():
                 assert available.getsockname()[1] != port
 
 
-def test_readiness_and_shutdown():
+@pytest.mark.parametrize("cleanup_failed", [False, True])
+def test_readiness_and_shutdown(monkeypatch, cleanup_failed):
+    from threading import Event
+
+    from electronicload_tool_core.errors import LoadError
+    from electronicload_tool_webui import commands
+
     with bind_local_socket(0) as sock:
         runtime = create_runtime(sock)
         thread = Thread(target=runtime.run)
@@ -35,14 +41,36 @@ def test_readiness_and_shutdown():
             assert not runtime.ready()
             runtime.instance_id = instance_id
             context = runtime.manager.update_context({"mode": "simulate", "context_generation": 0})
-            runtime.manager.start_monitor({"context_generation": context["context_generation"]})
+            if cleanup_failed:
+                entered = Event()
+
+                def execute(command, snapshot, simulator, parameters, *, trace_args, cancel):
+                    assert command == "trace-start"
+                    entered.set()
+                    assert cancel.wait(3)
+                    raise LoadError("trace_cancel_feed_unconfirmed", "Feed active.", 3,
+                                    feed="NEXT", feed_stop_unconfirmed=True)
+
+                monkeypatch.setattr(commands, "execute", execute)
+                job = runtime.manager.submit({"command": "trace-start", "parameters": {},
+                    "runtime": {"mode": "simulate", "backend": "system",
+                                "planning_model_id": context["planning_model_id"],
+                                "context_generation": context["context_generation"]}})
+                assert entered.wait(1)
+            else:
+                runtime.manager.start_monitor({"context_generation": context["context_generation"]})
         finally:
-            # Direct Uvicorn shutdown must stop a monitor before waiting for clients.
+            # Direct Uvicorn shutdown must drain before waiting for clients.
             runtime.server.should_exit = True
             thread.join(5)
-            assert runtime.manager.shutdown()
         assert not thread.is_alive()
+        assert runtime.server.shutdown_incomplete is cleanup_failed
         assert not runtime.manager.monitor_snapshot()["active"]
+        if cleanup_failed:
+            assert runtime.manager.get(job["job_id"])["status"] == "failed"
+            assert runtime.manager.context()["trace_safety"]["state"] == "restricted_recovery"
+        else:
+            assert runtime.manager.shutdown()
 
 
 def test_launcher_auto_start_and_explicit_default_port(monkeypatch):
@@ -110,17 +138,33 @@ def test_failed_startup_cleans_owned_server_before_retry(monkeypatch):
 
 
 
-def test_shutdown_timeout_keeps_quit_retry_and_ignores_late_server_events(monkeypatch):
+@pytest.mark.parametrize("cleanup_failed", [False, True])
+def test_shutdown_incomplete_keeps_quit_retry_and_ignores_late_server_events(monkeypatch, cleanup_failed):
     from queue import Queue
     from types import SimpleNamespace
 
     from electronicload_tool_webui import launcher
+    from electronicload_tool_webui.jobs import ShutdownIncomplete
 
     calls = []
+    attempts = []
+
+    def shutdown(timeout):
+        attempts.append(timeout)
+        if len(attempts) == 1:
+            if cleanup_failed:
+                raise ShutdownIncomplete("TRACE cleanup unconfirmed")
+            return False
+        calls.append("drain")
+        return True
+
     instance = launcher.Launcher.__new__(launcher.Launcher)
-    runtime = SimpleNamespace(url="http://127.0.0.1:8450")
+    runtime = SimpleNamespace(url="http://127.0.0.1:8450",
+                              manager=SimpleNamespace(shutdown=shutdown),
+                              server=SimpleNamespace(should_exit=False))
     instance.runtime = runtime
-    instance.thread = SimpleNamespace(is_alive=lambda: True)
+    instance.thread = SimpleNamespace(join=lambda timeout: None,
+                                      is_alive=lambda: not runtime.server.should_exit)
     instance.closing = True
     instance.shutdown_incomplete = False
     instance.starting = False
@@ -132,20 +176,16 @@ def test_shutdown_timeout_keeps_quit_retry_and_ignores_late_server_events(monkey
     instance.quit_button = SimpleNamespace(configure=lambda **kwargs: None)
     instance.status = SimpleNamespace(set=lambda message: calls.append(message))
 
-    def stop(runtime_arg, thread):
-        assert runtime_arg is runtime
-        calls.append("drain")
-        instance.messages.put(("stopped", runtime))
-
-    instance.stop = stop
     monkeypatch.setattr(launcher, "Thread", lambda target, args, **kwargs:
                         SimpleNamespace(start=lambda: target(*args)))
-    instance.messages.put(("shutdown_failed", (runtime, "timeout")))
+    instance.stop(runtime, instance.thread)
     instance.messages.put(("server_exited", runtime))
     instance.process_messages()
-    assert calls == ["Shutdown incomplete: timeout"]
+    expected = "TRACE cleanup unconfirmed" if cleanup_failed else "Active job has not finished."
+    assert calls == ["Shutdown incomplete: " + expected]
     assert instance.runtime is runtime and instance.shutdown_incomplete
+    assert not runtime.server.should_exit
     instance.quit()
     instance.process_messages()
     assert calls[-2:] == ["drain", "destroy"]
-    assert instance.runtime is None
+    assert instance.runtime is None and runtime.server.should_exit
