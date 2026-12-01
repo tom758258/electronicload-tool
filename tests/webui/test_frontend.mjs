@@ -16,6 +16,11 @@ class Element {
   replaceChildren(...nodes) { this.children = nodes; }
   append(...nodes) { this.children.push(...nodes); }
 }
+const limits = { request_bytes: 65536, history: 100, monitor_samples: 5000 };
+const listCapabilities = { min_steps: 2, max_steps: 84, min_slot: 1, max_slot: 7, infinite_repeat: 65536,
+  software_sources: { live: ["BUS"], simulate: ["HOLD", "BUS"], "dry-run": ["MANUAL", "BUS", "HOLD", "TIMER", "EXTERNAL"] } };
+const transientCapabilities = { software_sources: { ...listCapabilities.software_sources, live: ["HOLD"] } };
+const capabilityFixture = id => id === "list-editor" ? listCapabilities : id === "transient-setup" ? transientCapabilities : {};
 const tick = () => new Promise(resolve => setImmediate(resolve));
 async function until(predicate) {
   for (let i = 0; i < 100; i++) {
@@ -63,16 +68,26 @@ async function verify(tempDir) {
   let fixedReadback = null, fixedReadError = false, auxiliaryFailure = false, systemFailure = false, configurationOverride = null;
   const workspace = (id, command, commands = [command]) => ({
     id, label: id, label_zh: id, command, commands,
-    modes: ["live", "simulate", "dry-run"], implemented: true,
+    modes: ["live", "simulate", "dry-run"], implemented: true, capabilities: capabilityFixture(id),
   });
-  const response = data => ({ ok: true, status: 200, json: async () => JSON.parse(JSON.stringify(data)) });
+  let fixtureCatalog = [];
+  const response = data => ({ ok: true, status: 200, json: async () => {
+    const value = JSON.parse(JSON.stringify(data));
+    if (value?.mode && value.backend && Number.isInteger(value.context_generation)) {
+      value.allowed_commands = value.mode === "live" && !value.resource ? ["list-resources"]
+        : fixtureCatalog.flatMap(group => group.workspaces.flatMap(w => w.commands || [w.command]))
+          .concat(value.mode === "live" ? ["list-resources"] : []);
+      value.monitor_allowed = value.mode === "simulate" || (value.mode === "live" && !!value.resource);
+    }
+    return value;
+  } });
   globalThis.fetch = async (path, options) => {
     if (path === bootstrapFailure) throw Error("Bootstrap temporarily unavailable");
     if (/^\/api\/jobs\/[^/]+\/events$/.test(path)) return { ok: false, status: 503 };
-    if (path === "/api/health") return response({ version: "0.1.0" });
+    if (path === "/api/health") return response({ version: "0.1.0", limits });
     if (path === "/api/models") return response([{ model_id: model, canonical_model: "IT8812C" }]);
     if (path === "/api/supported-devices") return response([{ model_id: model, canonical_model: "IT8812C" }]);
-    if (path === "/api/commands") return response([{ id: "measurement", label: "Measurement",
+    if (path === "/api/commands") return response(fixtureCatalog = [{ id: "measurement", label: "Measurement",
       label_zh: "量測", workspaces: [{ id: "measurement", label: "Measurement",
         label_zh: "量測", command: "measure", modes: ["live", "simulate", "dry-run"], implemented: true },
         { id: "input-control", label: "Input Control", label_zh: "輸入控制",
@@ -709,7 +724,7 @@ async function verify(tempDir) {
   assertDistinctAxes(); // Near-constant voltage still has distinguishable ticks.
   const { retainSamples, statistics } = await import(pathToFileURL(join(tempDir, "live-data.js")).href);
   const many = Array.from({ length: 5001 }, (_, index) => ({ ...sample, sequence: index + 1 }));
-  const retained = retainSamples([], many);
+  const retained = retainSamples([], many, limits.monitor_samples);
   assert.equal(retained.length, 5000);
   assert.equal(retained[0].sequence, 2);
   assert.deepEqual(statistics([{ power_w: 1 }, { power_w: null }, { power_w: NaN }, { power_w: 3 }], "power_w"),
@@ -736,7 +751,7 @@ async function verify(tempDir) {
   const historicalInput = { context: { ...context }, created_at: knownTime, started_at: knownTime };
   boundedHistory = [
     { ...historicalInput, job_id: "unknown-input", command: "input-on", status: "failed",
-      finished_at: unknownTime, result: null, error: { code: "input_on_not_confirmed", details: { input_state: "UNKNOWN" } } },
+      finished_at: unknownTime, result: null, live_trust_lost: true, error: { code: "input_on_not_confirmed", details: { input_state: "UNKNOWN" } } },
     { ...historicalInput, job_id: "known-input", command: "input-state", status: "completed",
       finished_at: knownTime, result: { input_state: "OFF" }, error: null },
   ];
@@ -1042,7 +1057,7 @@ async function verify(tempDir) {
 
   const failedOff = { ...timerOn, context: { ...context }, job_id: "timer-input-off-failed",
     command: "input-off", status: "failed", finished_at: "2026-01-05T00:00:03Z",
-    result: null, error: { code: "input_off_not_confirmed", details: { input_state: "UNKNOWN" } } };
+    result: null, live_trust_lost: true, error: { code: "input_off_not_confirmed", details: { input_state: "UNKNOWN" } } };
   boundedHistory = [failedOff, ...boundedHistory];
   await el("refresh").events.click();
   assertTimer();
@@ -1078,7 +1093,7 @@ async function verify(tempDir) {
     [{ command: "fixed-status", result: ccRead }, "OFF", "—"],
     [{ command: "fixed-status", result: crFixedRead }, "ON", "5"],
     [{ command: "fixed-status", status: "failed", result: null,
-      error: { code: "query_failed", details: { partial: ccRead } } }, "OFF", "—"],
+      live_trust_lost: true, error: { code: "query_failed", details: { partial: ccRead } } }, "OFF", "—"],
     [{ command: "fixed-status", status: "failed", result: null,
       error: { code: "mode_not_fixed", details: { active_mode: "list", function_mode: "LIST", function: "CC" } } }, "OFF", "—"],
   ]) {
@@ -1108,7 +1123,7 @@ async function verify(tempDir) {
   // no completed_steps are guaranteed if the session fails while closing.
   for (const command of ["set-cc", "set-cv", "set-cr", "set-cw"]) {
     const failure = { command, status: "failed", result: null, finished_at: newerTime,
-      error: { code: "cleanup_failed", details: { cleanup_errors: [{ code: "cleanup_failed" }] } } };
+      live_trust_lost: true, error: { code: "cleanup_failed", details: { cleanup_errors: [{ code: "cleanup_failed" }] } } };
     await recover([failure, crApplied]); select(1, 3);
     assert.equal(el("phase-stale").hidden, false);
     assert.equal(el("fixed-current-fields").children.length, 0);
@@ -1349,6 +1364,16 @@ async function verify(tempDir) {
   const confirmedOff = { command: "input-state", finished_at: "2026-01-07T00:00:11Z",
     result: { input_state: "OFF" } };
   const laterOn = { ...confirmedOff, finished_at: "2026-01-07T00:00:12Z", result: { input_state: "ON" } };
+  // Context GET loss must not erase unresolved warning or present old Input as current.
+  failContextGet = true;
+  await el("refresh").events.click();
+  assert.match(el("protection-clear-warning").textContent, /Independently make the DUT safe/);
+  assert.equal(el("protection-input").textContent, "UNKNOWN");
+  assert.equal(el("basic-input-value").textContent, "UNKNOWN");
+  assert.equal(el("protection-clear").disabled, true);
+  failContextGet = false;
+  await el("refresh").events.click();
+  assert.match(el("protection-clear-warning").textContent, /Independently make the DUT safe/);
   // A new page can recover the server warning even when completed Jobs were cleared.
   await recover([]); select(4, 0);
   assert.match(el("protection-clear-warning").textContent, /Independently make the DUT safe/);
@@ -1434,21 +1459,22 @@ async function verifyDynamic(tempDir) {
   const finite = settings.previewSeries(settings.listRequest(draft));
   assert.equal(finite.cycle, 1.5);
   assert.equal(finite.total, 1.5);
-  const infinite = settings.previewSeries(settings.listRequest({ ...draft, repeat_count: "65536" }));
+  const infinite = settings.previewSeries(settings.listRequest({ ...draft, repeat_count: "65536" }), true);
   assert.equal(infinite.infinite, true);
   assert.equal(infinite.total, null);
   for (const source of ["MANUAL", "BUS", "HOLD", "TIMER", "EXTERNAL"]) {
     const req = settings.triggerRequest({ source, interval_s: "0.01000000000000001" });
     assert.equal("interval_s" in req.parameters, source === "TIMER");
-    assert.equal(softwareSourceAvailable("transient", source, "live"), source === "HOLD");
-    assert.equal(softwareSourceAvailable("list", source, "live"), source === "BUS");
-    assert.equal(softwareSourceAvailable("list", source, "simulate"), ["HOLD", "BUS"].includes(source));
+    assert.equal(softwareSourceAvailable(source, transientCapabilities.software_sources.live), source === "HOLD");
+    assert.equal(softwareSourceAvailable(source, listCapabilities.software_sources.live), source === "BUS");
+    assert.equal(softwareSourceAvailable(source, listCapabilities.software_sources.simulate), ["HOLD", "BUS"].includes(source));
   }
 
   // Evidence is ordered by actual host timestamps, not delivery order.
   const gen = 51;
   const ctx = { mode: "live", context_generation: gen };
   const event = (command, time, result, error) => ({ command, context: ctx,
+    live_trust_lost: ["query_failed", "cleanup_failed", "monitor_untrusted"].includes(error?.code),
     finished_at: "2026-01-02T00:00:00." + time + "Z", status: error ? "failed" : "completed", result, error });
   const listRead = event("list-status", "000001", { selected: true, slot: null,
     configuration: { range: "low", repeat_count: 1, steps: draft.steps }, last_trigger: null });
@@ -1672,19 +1698,23 @@ async function verifyDynamic(tempDir) {
   const state = { context: { ...ctx, mode: "simulate", backend: "system", planning_model_id: "itech-it8812c" },
     controls: createControlState(gen), updatingContext: false };
   const submitted = [], validations = [], notices = [];
-  let release, defer = false, busy = false, navigations = 0;
+  let release, defer = false, busy = false, navigations = 0, failDynamicValidation = false;
+  let forceListIneligible = false;
   globalThis.fetch = async (path, options) => {
     assert.equal(path, "/api/validate-settings");
     assert.equal(options.headers["X-WebUI-Session"], "test-session");
     const body = JSON.parse(options.body);
     validations.push({ ...body, raw: options.body });
+    if (failDynamicValidation) { failDynamicValidation = false; throw new TypeError("Temporary validation failure"); }
     if (defer) { defer = false; await new Promise(resolve => { release = resolve; }); }
     const invalid = body.parameters.steps?.some(step => step.current_a > 60);
     return { ok: !invalid, status: invalid ? 400 : 200, json: async () => invalid
       ? { error: { code: "invalid_request", message: "Invalid test draft" } }
-      : { ok: true, context_generation: body.context_generation } };
+      : { ok: true, context_generation: body.context_generation,
+          ...(body.command === "set-list-cc" ? { preview: { infinite: body.parameters.repeat_count === listCapabilities.infinite_repeat,
+            live_eligible: !forceListIneligible && body.parameters.repeat_count !== listCapabilities.infinite_repeat } } : {}) } };
   };
-  const editor = createDynamicControls({ state, el, t: key => key,
+  const editor = createDynamicControls({ state, el, t: key => key, capabilities: capabilityFixture,
     submit: (command, parameters = {}, numeric = []) => { submitted.push({ command, parameters, numeric }); },
     available: command => !!command && !busy && !state.updatingContext, notify: (...args) => notices.push(args),
     goTrigger: () => { navigations++; editor.sync({ id: "trigger-setup" }); } });
@@ -1859,6 +1889,25 @@ async function verifyDynamic(tempDir) {
       assert.equal(el("dynamic-apply").disabled, false);
     }
   }
+  // All three editors use explicit Refresh recovery for temporary validation failures.
+  for (const [id, field, value, type] of [
+    ["transient-setup", "dyn-transient-level_a", "0.3", "input"],
+    ["list-editor", "dyn-list-repeat_count", "5", "input"],
+    ["trigger-setup", "dyn-trigger-source", "HOLD", "change"],
+  ]) {
+    select(id);
+    failDynamicValidation = true;
+    change(field, value, type);
+    await waitValidation();
+    assert.match(el("dyn-validation").textContent, /validationUnavailable/);
+    assert.equal(el("dynamic-apply").disabled, true);
+    const prior = validations.length, jobs = submitted.length;
+    editor.retryValidation();
+    await waitValidation();
+    assert.equal(el("dynamic-apply").disabled, false);
+    assert.equal(validations.length, prior + 1);
+    assert.equal(submitted.length, jobs);
+  }
   select("list-editor");
   // Late validation cannot turn a different context's blank draft into a plan.
   release = null; defer = true;
@@ -1884,6 +1933,28 @@ async function verifyDynamic(tempDir) {
   await new Promise(resolve => setTimeout(resolve, 180));
   assert.equal(validations.length, beforeNavigation);
   assert.equal(submitted.length, beforeJobs);
+  // Eligibility comes from the validation response, not from a locally inferred repeat count.
+  forceListIneligible = true;
+  el("dyn-list-file").files = [file(raw)];
+  await el("dyn-list-file").events.change();
+  assert.equal(el("dynamic-apply").disabled, true);
+  assert.equal(el("dyn-list-save-json").disabled, false);
+  forceListIneligible = false;
+  change("dyn-list-repeat_count", "2");
+  await waitValidation();
+  assert.equal(el("dynamic-apply").disabled, false);
+  // Projected capabilities determine actual editor controls and option lists.
+  Object.assign(listCapabilities, { min_steps: 3, max_steps: 4, min_slot: 4, max_slot: 5 });
+  state.context = { ...state.context, context_generation: gen + 2 };
+  editor.contextChanged(); select("list-editor");
+  assert.equal(rows().length, 3);
+  assert.deepEqual(el("dyn-list-slot").children.map(option => option.value), ["4", "5"]);
+  assert.equal(action(0, 3).disabled, true);
+  el("dyn-list-add").events.click();
+  assert.equal(rows().length, 4);
+  assert.equal(el("dyn-list-add").disabled, true);
+  assert.equal(action(0, 2).disabled, true);
+  Object.assign(listCapabilities, { min_steps: 2, max_steps: 84, min_slot: 1, max_slot: 7 });
 }
 
 async function verifyJobSseAndNewEditors(tempDir) {
@@ -1960,13 +2031,14 @@ async function verifyJobSseAndNewEditors(tempDir) {
   };
   const common = { state, el, t: key => key, submit, available: () => true, notify: () => {} };
   const validations = [];
-  let deferredValidation = false, releaseValidation;
+  let deferredValidation = false, releaseValidation, failValidation = false;
   globalThis.fetch = async (path, options) => {
     assert.equal(path, "/api/validate-settings");
     const body = JSON.parse(options.body);
     assert.equal(body.command, "trace-configure");
     const raw = /"interval_s":([^,}]+)/.exec(options.body)[1];
     validations.push({ ...body, raw });
+    if (failValidation) { failValidation = false; throw new TypeError("Temporary validation failure"); }
     if (deferredValidation) {
       deferredValidation = false;
       await new Promise(resolve => { releaseValidation = resolve; });
@@ -1994,8 +2066,22 @@ async function verifyJobSseAndNewEditors(tempDir) {
   assert.equal(el("trace-apply").disabled, true);
   el("trace-points").value = "4"; el("trace-points").events.input();
   await settled();
+  // Native blur/change before click must keep an identical validated draft ready.
+  const beforeBlur = validations.length;
+  el("trace-points").events.change();
+  assert.equal(el("trace-apply").disabled, false);
   await el("trace-apply").events.click();
   assert.deepEqual(submissions.at(-1).parameters, { source: "TWO", points: 4, interval_s: "1" });
+  assert.equal(validations.length, beforeBlur);
+  failValidation = true;
+  el("trace-interval").value = "0.002"; el("trace-interval").events.input();
+  await settled();
+  assert.equal(el("trace-preview").textContent, "validationUnavailable");
+  assert.equal(el("trace-apply").disabled, true);
+  trace.retryValidation();
+  await settled();
+  assert.equal(el("trace-apply").disabled, false);
+  assert.equal(validations.at(-1).raw, "0.002");
   // Exact Core duration and interval bounds, including the binary rounding counterexample.
   el("trace-source").value = "VOLT"; el("trace-points").value = "43";
   for (const [token, valid] of [["2057.14285714285713", true], ["2057.14285714285715", false],
@@ -2103,6 +2189,12 @@ async function verifyJobSseAndNewEditors(tempDir) {
   submitResponse = null;
   await el("protection-apply").events.click();
   assert.deepEqual(submissions.at(-1).parameters, { software_current_limit: "4", confirm: true });
+  // Frontend preserves exact tokens; only Core admission decides domain bounds.
+  edit("hardware_power_limit", "250.00000000000000001");
+  submitResponse = { status: "failed", error: { code: "protection_out_of_range" } };
+  await el("protection-apply").events.click();
+  assert.equal(submissions.at(-1).parameters.hardware_power_limit, "250.00000000000000001");
+  submitResponse = null;
   await el("protection-default-hardware").events.click();
   assert.deepEqual(submissions.at(-1).parameters, { restore_defaults: "hardware-power", confirm: true });
   await el("protection-events").events.click();

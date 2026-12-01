@@ -77,7 +77,8 @@ Transient Setup 支援 CC/CV/CR/CW 與 Continuous/Pulse/Toggle。Input OFF 且
 Transient 停用時套用完整設定；Enable、Input ON、軟體 Trigger、Input OFF、
 Disable 均為獨立操作。切換至 Transient 前須明確退出 LIST。CC 需要成對升降斜率，
 CC/CV/CR 使用同一檔位，CW 無檔位；只提交適用 Width。概念波形依已驗證的草稿
-呈現，不代表實測時序、觸發活動或波形完成。
+呈現，不代表實測時序、觸發活動或波形完成。LIST 限制與軟體觸發適用性由 Core 提供；
+草稿驗證不操作硬體。若暫時無法驗證，Refresh 可重試草稿。
 
 LIST Editor 支援原生 CC、2–84 步驟、各步驟 Current/Slew/Width，以及 1–65536
 重複次數（65536 為無限）。在 PC 草稿新增、刪除、移動或複製步驟。

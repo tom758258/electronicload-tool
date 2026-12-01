@@ -76,7 +76,9 @@ software Trigger, Input OFF and Disable are separate actions. Exit LIST
 explicitly before selecting Transient. CC requires paired rise/fall slew,
 CC/CV/CR use one range, and CW has no range. Only the applicable widths are
 submitted. Conceptual previews are based on validated drafts; they do not
-measure physical timing, trigger activity or waveform completion.
+measure physical timing, trigger activity or waveform completion. LIST limits and
+software-trigger eligibility come from Core; draft validation does not operate
+hardware. If validation is temporarily unavailable, Refresh retries the draft.
 
 LIST Editor supports native CC with 2–84 steps, per-step current, slew and
 width, and repeat count 1–65536 (65536 denotes infinite). Add, delete, move

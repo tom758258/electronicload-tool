@@ -1,17 +1,16 @@
 import { monitorStream, request } from "./api.js";
 import { compareTimestamps } from "./state.js";
 
-export const SAMPLE_LIMIT = 5000;
 const quantities = [["voltage_v", "voltage", "V"], ["current_a", "current", "A"], ["power_w", "power", "W"]];
 const finite = value => typeof value === "number" && Number.isFinite(value);
-export function retainSamples(previous, incoming) {
+export function retainSamples(previous, incoming, limit) {
   const samples = new Map(previous.map(sample => [sample.sequence, sample]));
   for (const sample of incoming) {
     if (Number.isSafeInteger(sample.sequence) && Number.isFinite(Date.parse(sample.timestamp))) {
       samples.set(sample.sequence, sample);
     }
   }
-  return [...samples.values()].sort((a, b) => a.sequence - b.sequence).slice(-SAMPLE_LIMIT);
+  return limit > 0 ? [...samples.values()].sort((a, b) => a.sequence - b.sequence).slice(-limit) : [];
 }
 export function statistics(samples, key) {
   const values = samples.map(sample => sample[key]).filter(finite);
@@ -79,7 +78,7 @@ export function createLiveData({ state, el, t, notify, onSample, onTrustLoss, on
   function closeStream() { if (stream) stream.abort(); stream = null; }
   function sync() {
     const locked = state.updatingContext || state.refreshing || syncing;
-    el("monitor-start").disabled = !current() || locked || pending || disconnected || !!snapshot?.active || !!state.context?.trace_safety;
+    el("monitor-start").disabled = !current() || locked || pending || disconnected || !!snapshot?.active || !state.context?.monitor_allowed;
     el("monitor-stop").disabled = !current() || locked || pending || !snapshot?.active || snapshot.status === "stopping";
   }
   function render() {
@@ -89,7 +88,7 @@ export function createLiveData({ state, el, t, notify, onSample, onTrustLoss, on
       disconnected ? t("monitorDisconnected") : "", snapshot?.error || ""].filter(Boolean).join(" · ");
     el("monitor-last-update").textContent = snapshot?.last_success ? new Date(snapshot.last_success).toLocaleString() : "—";
     el("chart-empty").hidden = samples.length !== 0;
-    el("sample-count").textContent = samples.length + " / " + SAMPLE_LIMIT;
+    el("sample-count").textContent = samples.length + " / " + (state.limits.monitor_samples || "—");
     drawChart(el("trend-chart"), samples);
     const rows = [];
     for (const [key, name, unit] of quantities) {
@@ -128,7 +127,7 @@ export function createLiveData({ state, el, t, notify, onSample, onTrustLoss, on
     if (snapshot?.monitor_id !== value.monitor_id) samples = [];
     else if (snapshot && value.revision < snapshot.revision) return;
     snapshot = value;
-    samples = retainSamples(samples, value.samples || []);
+    samples = retainSamples(samples, value.samples || [], state.limits.monitor_samples);
     disconnected = false;
     onSafety?.(value.protection_safety, generation);
     if (samples.length) onSample(samples.at(-1));
@@ -168,7 +167,7 @@ export function createLiveData({ state, el, t, notify, onSample, onTrustLoss, on
     }
   }
   async function action(starting) {
-    if (!current() || pending || syncing || state.updatingContext || state.refreshing || (starting ? snapshot?.active || disconnected : !snapshot?.active || snapshot.status === "stopping")) return;
+    if (!current() || pending || syncing || state.updatingContext || state.refreshing || (starting ? snapshot?.active || disconnected || !state.context.monitor_allowed : !snapshot?.active || snapshot.status === "stopping")) return;
     const version = epoch;
     pending = true; sync();
     try {

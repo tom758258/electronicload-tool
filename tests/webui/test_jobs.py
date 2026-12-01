@@ -464,6 +464,10 @@ def test_trace_recovery_survives_context_changes(manager, monkeypatch, untrusted
     assert failure["status"] == "failed"
     expected = "session_untrusted" if untrusted else "restricted_recovery"
     assert manager.context()["trace_safety"]["state"] == expected
+    policy = manager.context()
+    assert policy["allowed_commands"] == ([] if untrusted else ["input-off", "input-state"])
+    assert policy["monitor_allowed"] is False
+    assert failure["context_availability"]["allowed_commands"] == policy["allowed_commands"]
     context(manager, "dry-run")
     current = context(manager, "simulate")
     assert manager.context()["trace_safety"]["state"] == expected
@@ -475,7 +479,9 @@ def test_trace_recovery_survives_context_changes(manager, monkeypatch, untrusted
         with pytest.raises(RequestError):
             submit(manager, current, "input-state")
         return
-    assert finish(manager, submit(manager, current, "input-state")["job_id"])["status"] == "completed"
+    confirmed = finish(manager, submit(manager, current, "input-state")["job_id"])
+    assert confirmed["status"] == "completed"
+    assert confirmed["context_availability"]["allowed_commands"] == ["input-off", "input-state", "trace-configure"]
     admitted = manager.submit({"command": "trace-configure",
         "parameters": {"source": "VOLT", "points": 2, "interval_s": 1},
         "runtime": {"mode": "simulate", "backend": "system",
@@ -483,6 +489,8 @@ def test_trace_recovery_survives_context_changes(manager, monkeypatch, untrusted
                     "context_generation": current["context_generation"]}})
     assert finish(manager, admitted["job_id"])["status"] == "completed"
     assert "trace_safety" not in manager.context()
+    assert manager.context()["monitor_allowed"] is True
+    assert "measure" in manager.context()["allowed_commands"]
 
 
 @pytest.mark.parametrize("origin_mode", ["live", "simulate"])
@@ -553,7 +561,8 @@ def test_trace_failure_does_not_stop_other_mode_monitor(manager, monkeypatch, or
 
 
 def test_protection_warning_survives_history_and_monitor_recovery(manager, monkeypatch):
-    resource = "ASRL999::INSTR"
+    resource = "USB0::0xFFFF::0x0001::SYNTHETIC::INSTR"
+    equivalent = "USB0::65535::1::SYNTHETIC::0::INSTR"
 
     def live(target):
         return manager.update_context({"mode": "live", "resource": target,
@@ -600,10 +609,12 @@ def test_protection_warning_survives_history_and_monitor_recovery(manager, monke
     assert len(manager.history()) == 100
     assert unsafe["job_id"] not in {item["job_id"] for item in manager.history()}
     assert manager.context()["protection_safety"] == warning
+    assert live(equivalent)["protection_safety"] == warning
+    assert not live("USB0::0xFFFF::0x0001::SYNTHETIC::1::INSTR")["protection_safety"]["required"]
     assert not live("ASRL998::INSTR")["protection_safety"]["required"]
     assert not context(manager, "simulate")["protection_safety"]["required"]
     assert not context(manager, "dry-run")["protection_safety"]["required"]
-    current = live(resource)
+    current = live(equivalent)
     assert current["protection_safety"] == warning
 
     monitor_states.extend(["OFF", "ON"])
@@ -617,10 +628,13 @@ def test_protection_warning_survives_history_and_monitor_recovery(manager, monke
     wait_snapshot(manager, lambda value: not value["active"])
     assert not manager.context()["protection_safety"]["required"]
     assert not manager.monitor_snapshot()["protection_safety"]["required"]
+    current = live(resource)
+    assert not current["protection_safety"]["required"]
 
     assert run("protection-clear", {"confirm": True})["protection_safety"]["required"]
     untrusted = True
-    assert run("input-state")["protection_safety"]["required"]
+    failed = run("input-state")
+    assert failed["protection_safety"]["required"] and failed["live_trust_lost"]
     untrusted = False
     input_state = "OFF"
     resolved = run("input-state")["protection_safety"]

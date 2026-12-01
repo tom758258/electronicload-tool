@@ -4,7 +4,7 @@ import { compareTimestamps, liveTrustLost } from "./state.js";
 const fields = ["software_current_enabled", "software_current_limit", "software_current_delay",
   "software_power_limit", "software_power_delay", "hardware_power_limit"];
 const newer = (time, previous) => !previous || compareTimestamps(time, previous.time) >= 0;
-export function createProtectionControls({ state, el, t, submit, available }) {
+export function createProtectionControls({ state, el, t, submit, available, capabilities = () => null }) {
   let generation = null, dirty = new Map(), readback = {}, current = {}, condition = null, events = null;
   let editVersion = 0, safety = { required: false, revision: -1 };
   let selected = false, syncWorkspace = null;
@@ -13,7 +13,7 @@ export function createProtectionControls({ state, el, t, submit, available }) {
     if (generation === next) return;
     generation = next;
     dirty.clear(); readback = {}; current = {}; condition = events = null;
-    safety = { required: false, revision: -1 };
+    if (next !== null) safety = { required: false, revision: -1 };
     for (const field of fields) el("prot-" + field).value = "";
   }
   function put(target, key, value, time) {
@@ -64,10 +64,6 @@ export function createProtectionControls({ state, el, t, submit, available }) {
       } else {
         let token;
         try { token = decimalToken(value); } catch (_) { return null; }
-        const number = Number(token);
-        const max = field.endsWith("delay") || field === "software_current_limit" ? 60 :
-          field === "software_power_limit" ? 260 : 250;
-        if (!(number >= 0 && number <= max)) return null;
         result[field] = token;
         numeric.push(field);
       }
@@ -84,16 +80,20 @@ export function createProtectionControls({ state, el, t, submit, available }) {
   }
   function syncInput() {
     acceptSafety(state.context?.protection_safety, state.context?.context_generation);
-    el("protection-input").textContent = state.controls.input?.value ?? "UNKNOWN";
+    el("protection-input").textContent = (state.context && state.controls.generation === generation ? state.controls.input?.value : null) ?? "UNKNOWN";
     // Context/Job/Monitor snapshots share a server revision. Late snapshots
     // or historical Job evidence cannot resurrect or erase this warning.
-    el("protection-clear-warning").textContent = safety.required ? t("protectionClearUnsafe") : "";
+    el("protection-clear-warning").textContent = safety.required ? t("protectionClearUnsafe") + (state.context ? "" : " " + t("contextUnavailable")) : "";
   }
   function sync(workspace) {
     syncWorkspace = workspace;
     selected = workspace?.id === "protection-setup";
     el("protection-editor").hidden = el("protection-apply").hidden = !selected;
     if (!selected) return;
+    const limits = capabilities("protection-setup");
+    el("protection-max-hint").textContent = limits ? t("protectionMaxHint")
+      .replace("{write}", limits.hardware_power_write_max).replace("{read}", limits.hardware_power_readback_max)
+      : t("protectionCoreHint");
     el("protection-apply").disabled = !parameters() || !available("protection-set");
     el("protection-use-readback").disabled = !Object.keys(readback).length || !state.context;
     el("protection-events").disabled = !available("protection-status");

@@ -1,4 +1,7 @@
 const token = document.querySelector('meta[name="webui-session"]').content;
+let requestLimit = 0;
+export function configureRequestLimit(limit) { requestLimit = limit; }
+export function validationFailure(error) { return error.status === 400 ? "invalid" : "unavailable"; }
 // Preserve decimal input exactly when producing JSON numeric tokens, without
 // converting setpoints to IEEE-754 Numbers or accepting raw JSON injection.
 export function decimalToken(value) {
@@ -47,7 +50,7 @@ function encodeRequest(data, numericFields) {
 }
 
 export function jobBodyFits(context, command, parameters, numericFields = []) {
-  return new TextEncoder().encode(encodeRequest(jobPayload(context, command, parameters), numericFields)).byteLength <= 65536;
+  return new TextEncoder().encode(encodeRequest(jobPayload(context, command, parameters), numericFields)).byteLength <= requestLimit;
 }
 
 export async function request(path, method = "GET", data, numericFields = []) {

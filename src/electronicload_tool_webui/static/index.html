@@ -138,7 +138,7 @@
               <label id="dyn-list-range-field"><span data-i18n="range">range</span><select id="dyn-list-range"><option value="auto" data-i18n="auto">Auto</option><option value="low" data-i18n="low">Low</option><option value="high" data-i18n="high">High</option></select></label>
               <label id="dyn-list-repeat_count-field"><span data-i18n="dynRepeat">Repeat Count</span><input id="dyn-list-repeat_count" inputmode="numeric" autocomplete="off"></label>
             </div>
-            <p id="dyn-list-infinite" class="muted" hidden data-i18n="dynInfinite">Infinite (65536)</p>
+            <p id="dyn-list-infinite" class="muted" hidden>Infinite</p>
             <div class="actions"><h3 data-i18n="dynSteps">LIST Steps</h3><button type="button" id="dyn-list-add" class="secondary" disabled data-i18n="dynAdd">Add Step</button><span id="dyn-list-count" class="muted"></span></div>
             <div class="table-scroll"><table class="dynamic-steps"><thead><tr>
               <th data-i18n="dynStep">Step</th><th data-i18n="dynCurrentA">Current (A)</th><th data-i18n="dynSlew">Slew (A/µs)</th><th data-i18n="dynWidth">Width (s)</th><th data-i18n="dynActions">Actions</th>
@@ -149,7 +149,7 @@
               <div class="actions"><button type="button" id="dyn-list-load" class="secondary" disabled data-i18n="dynLoad">Load JSON</button><button type="button" id="dyn-list-save-json" class="secondary" disabled data-i18n="dynSave">Save JSON</button></div>
             </div>
             <div class="control-panel dynamic-panel"><h3 data-i18n="dynMemory">Instrument Memory Slot</h3><p id="dyn-slot-hint" class="muted" data-i18n="dynSlotHint">Save uses the working buffer, not the draft. Physical slot identity is not inferred. Simulated slots last until server restart.</p>
-              <div class="actions"><label id="dyn-list-slot-field"><span data-i18n="dynSlot">Slot</span><select id="dyn-list-slot"><option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option><option value="5">5</option><option value="6">6</option><option value="7">7</option></select></label><button type="button" id="dyn-list-save" class="secondary" disabled data-i18n="dynSaveSlot">Save Slot</button><button type="button" id="dyn-list-recall" class="secondary" disabled data-i18n="dynRecallSlot">Recall Slot</button></div>
+              <div class="actions"><label id="dyn-list-slot-field"><span data-i18n="dynSlot">Slot</span><select id="dyn-list-slot"></select></label><button type="button" id="dyn-list-save" class="secondary" disabled data-i18n="dynSaveSlot">Save Slot</button><button type="button" id="dyn-list-recall" class="secondary" disabled data-i18n="dynRecallSlot">Recall Slot</button></div>
             </div>
             <p id="dyn-list-hint" class="muted" data-i18n="dynListHint">Native CC LIST only. Input OFF and Exit LIST are independent. Exit does not restore a prior Fixed setpoint.</p>
             <p id="dyn-list-live-hint" class="muted" data-i18n="dynLiveListHint">LIVE Apply and Recall require finite repeats. Powered LIST uses BUS or EXTERNAL; EXTERNAL is not software triggering.</p>
@@ -219,7 +219,7 @@
           <div class="control-panel">
             <div class="actions"><h3 data-i18n="protectionHardwarePower">Hardware Power Protection</h3><button id="protection-default-hardware" class="secondary" disabled data-i18n="protectionDefaults">Restore Defaults</button></div>
             <label><span data-i18n="hardware_power_limit">Power Limit (W)</span><input id="prot-hardware_power_limit" inputmode="decimal"></label>
-            <p class="muted" data-i18n="protectionMaxHint">Ordinary writes are limited to 250 W. MAX readback may be 260 W.</p>
+            <p id="protection-max-hint" class="muted">Core validates ordinary writes; MAX readback may be higher.</p>
           </div>
           <p class="muted" data-i18n="protectionEditHint">Apply submits only edited, nonempty fields. Defaults and Clear are separate confirmed actions.</p>
           <div class="control-panel"><div class="actions"><h3 data-i18n="currentState">Current State</h3><button id="protection-use-readback" class="secondary" disabled data-i18n="useReadback">Use Readback</button></div>

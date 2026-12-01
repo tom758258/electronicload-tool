@@ -15,6 +15,8 @@ from uuid import uuid4
 from electronicload_tool_core.errors import LoadError
 from electronicload_tool_core.identity import MODEL_ID
 from electronicload_tool_core.simulator import ControlSimulator, Simulator
+from electronicload_tool_core.control import list_repeat_is_infinite
+from electronicload_tool_core.visa import resource_identity
 
 from . import commands
 from .monitor import Monitor
@@ -82,11 +84,12 @@ class JobManager:
         if safety:
             context["trace_safety"] = deepcopy(safety)
         context["protection_safety"] = self._protection_snapshot(context)
+        context.update(self._context_availability(context))
         return context
 
     @staticmethod
     def _protection_key(context):
-        return context["mode"], context["resource"]
+        return context["mode"], resource_identity(context["resource"])
 
     def _protection_snapshot(self, context):
         return {"required": self._protection_key(context) in self._protection_warnings,
@@ -131,19 +134,37 @@ class JobManager:
         with self._cv:
             return self._context_snapshot()
 
-    def _check_trace_recovery(self, command, context):
+    def _recovery_commands(self, context):
         safety = self._trace_safety.get(context["mode"])
         if not safety:
+            return None
+        if (safety["state"] == "session_untrusted"
+                or resource_identity(safety["resource"]) != resource_identity(context["resource"])):
+            return set()
+        allowed = {"input-state", "input-off"}
+        if safety["input_state"] == "OFF":
+            allowed.add("trace-configure")
+        return allowed
+
+    def _monitor_context_allowed(self, context):
+        return context["mode"] == "simulate" or (context["mode"] == "live" and bool(context["resource"]))
+
+    def _context_availability(self, context):
+        allowed = commands.context_commands(context)
+        recovery = self._recovery_commands(context)
+        return {"allowed_commands": sorted(allowed if recovery is None else allowed & recovery),
+                "monitor_allowed": self._monitor_context_allowed(context) and recovery is None}
+
+    def _check_trace_recovery(self, command, context):
+        allowed = self._recovery_commands(context)
+        if allowed is None or command in allowed:
             return
-        if safety["state"] == "session_untrusted":
+        if self._trace_safety[context["mode"]]["state"] == "session_untrusted":
             raise RequestError(409, "trace_session_untrusted",
                                "TRACE communication is untrusted; manual safety action is required.")
-        if (safety["resource"] != context["resource"]
-                or command not in {"input-state", "input-off", "trace-configure"}
-                or command == "trace-configure" and safety["input_state"] != "OFF"):
-            raise RequestError(409, "trace_recovery_required",
-                               "TRACE recovery requires the original resource, confirmed Input OFF "
-                               "and successful TRACE configuration.")
+        raise RequestError(409, "trace_recovery_required",
+                           "TRACE recovery requires the original resource, confirmed Input OFF "
+                           "and successful TRACE configuration.")
 
     def _record_trace_safety(self, job, status, result, error):
         context = job["context"]
@@ -246,6 +267,9 @@ class JobManager:
                 preview = commands.trace_configuration_preview(payload["parameters"])
             else:
                 commands.validate_parameters(command, payload["parameters"], model_id)
+                if command == "set-list-cc":
+                    infinite = list_repeat_is_infinite(payload["parameters"]["repeat_count"])
+                    preview = {"infinite": infinite, "live_eligible": not infinite}
         except (ValueError, LoadError, DecimalException, OverflowError) as exc:
             raise invalid(str(exc)) from exc
         with self._cv:
@@ -372,7 +396,10 @@ class JobManager:
             error = {"code": "execution_failed", "message": "Command execution failed."}
         finally:
             with self._cv:
-                job.update(status=status, result=result, error=error, finished_at=timestamp())
+                job.update(status=status, result=result, error=error, finished_at=timestamp(),
+                           live_trust_lost=(status == "failed" and job["context"]["mode"] == "live"
+                                            and (self._monitor.unsafe_live_error(error)
+                                                 or (error or {}).get("code") == "monitor_untrusted")))
                 if "csv_artifact" in job:
                     job["csv_artifact"]["status"] = ("complete" if status == "completed" else
                         "incomplete" if (error or {}).get("details", {}).get("csv_incomplete") else "not_confirmed")
@@ -392,12 +419,17 @@ class JobManager:
                 self._record_protection_safety(job, status, result, error)
                 if had_safety or job["command"].startswith("trace-"):
                     job["trace_safety"] = deepcopy(self._trace_safety.get(job["context"]["mode"]))
+                    if self._context["mode"] == job["context"]["mode"]:
+                        job["context_availability"] = {
+                            "context_generation": self._context["context_generation"],
+                            **self._context_availability(self._context),
+                        }
                 # An old job can finish after a context switch. Only errors
                 # from the same device/simulator affect the new monitor; the
                 # mode-wide TRACE recovery gate above remains authoritative.
                 same_device = (
                     job["context"]["mode"] == self._context["mode"]
-                    and job["context"]["resource"] == self._context["resource"]
+                    and resource_identity(job["context"]["resource"]) == resource_identity(self._context["resource"])
                 )
                 self._monitor.foreground_changed(error if same_device else None)
                 while len(self._jobs) > HISTORY_LIMIT:
@@ -457,8 +489,7 @@ class JobManager:
             self._check_generation(payload["context_generation"])
             if self._closing:
                 raise RequestError(503, "shutting_down", "Server is stopping.")
-            mode = self._context["mode"]
-            if mode == "dry-run" or (mode == "live" and not self._context["resource"]):
+            if not self._monitor_context_allowed(self._context):
                 raise RequestError(403, "monitor_not_authorized",
                                    "Monitor requires Simulate or an explicit LIVE resource.")
             self._check_trace_recovery("monitor", self._context)

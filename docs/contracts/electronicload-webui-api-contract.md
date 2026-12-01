@@ -72,7 +72,16 @@ LIVE jobs instead use `expected_model_id` and `resource` in runtime, matching
 current context. `list-resources` is LIVE-only and permits a null resource;
 it lists supported resource forms without probing or choosing a device.
 The generation must equal the current server context. The catalog lists the
-primary Read command and the `commands` available in each workspace.
+primary Read command and the `commands` available in each workspace. Workspace
+`capabilities` projects applicable Core LIST limits, software-source eligibility
+and Protection write/readback limits. Context snapshots include `allowed_commands`
+and `monitor_allowed` for the current mode/resource and TRACE recovery policy;
+these are UI eligibility, not a reservation or instrument-state authorization.
+A terminal snapshot affecting TRACE recovery includes `context_availability`
+with the current generation and these eligibility fields. Terminal Jobs include
+`live_trust_lost`, the server classification for presentation of trust evidence.
+`/api/health` includes `limits` (`request_bytes`, `history`, `monitor_samples`)
+for the browser to use the same HTTP and retention limits as the server.
 
 | Command | `parameters` |
 | --- | --- |
@@ -168,9 +177,11 @@ commands, `set-list-cc`, `trigger-configure` and `trace-configure`, using the sa
 parameter schema as jobs. Dynamic settings validate through the existing Core
 dry-run path. TRACE uses Core configuration validation directly and adds
 `preview: {"sample_count": N, "estimated_duration_s": seconds}` to the
-HTTP 200 response. Other valid drafts retain `{"ok": true, "context_generation": N}`.
-Validation checks offline settings only, not current physical state or LIVE
-feature eligibility. It rejects invalid schema/domain (400), stale
+HTTP 200 response. LIST adds `preview: {"infinite": boolean, "live_eligible": boolean}`
+using the Core finite-repeat policy, while remaining valid as an offline draft.
+Other valid drafts retain `{"ok": true, "context_generation": N}`.
+Validation checks offline settings; the LIST preview indicates only categorical
+finite-repeat eligibility, not physical state or general LIVE authorization. It rejects invalid schema/domain (400), stale
 context (409), local security refusal (403) or shutdown (503).
 It uses the same strict JSON parser (64 KiB body bound) and session/Origin
 checks, acquires no hardware I/O ownership, and creates no job, simulator
@@ -278,12 +289,15 @@ readback of 260 W.
 
 Context responses, terminal Job snapshots and Monitor snapshots include
 `protection_safety: {"required": boolean, "revision": integer}`. The server
-retains unresolved Clear warnings for the originating mode/resource during its
+retains unresolved Clear warnings for the originating mode/canonical VISA resource identity during its
 lifetime, independently of Job History and Monitor sample retention. A Clear
 failure requiring operator action with OFF unconfirmed sets the warning. A
 later trusted OFF from an explicit job or an accepted Monitor sample clears
 it; a subsequent ON does not resurrect it. Untrusted replies, rejection,
 history deletion/eviction, reload and context navigation do not resolve it.
+Equivalent explicit VISA address spellings share warning identity without changing
+actual I/O addressing. A temporarily unavailable context retains the last known
+unresolved warning while operations remain locked and Input is unknown.
 The revision orders safety snapshots; the browser ignores obsolete generations
 and revisions. This is warning evidence, not a new admission gate, automatic
 OFF, hardware operation, or cross-server persistence.

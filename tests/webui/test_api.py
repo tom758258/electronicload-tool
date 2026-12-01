@@ -59,11 +59,17 @@ def terminal(client, command, context, parameters=None):
 
 
 def test_metadata_offline_default_and_assets(client):
-    assert client.get("/api/health").json()["package"] == "electronicload-tool-webui"
+    health = client.get("/api/health").json()
+    assert health["package"] == "electronicload-tool-webui"
+    assert health["limits"] == {"request_bytes": 65536, "history": 100, "monitor_samples": 5000}
     initial = client.get("/api/context").json()
     assert initial["mode"] == "live" and initial["resource"] is None
     assert initial["hardware_writes"] == "locked" and initial["detected_model_id"] is None
     groups = client.get("/api/commands").json()
+    by_id = {w["id"]: w for group in groups for w in group["workspaces"]}
+    assert by_id["list-editor"]["capabilities"]["max_steps"] == 84
+    assert by_id["list-editor"]["capabilities"]["software_sources"]["live"] == ["BUS"]
+    assert by_id["transient-setup"]["capabilities"]["software_sources"]["live"] == ["HOLD"]
     assert len(groups) == 9
     workspaces = [item for group in groups for item in group["workspaces"]]
     assert len(workspaces) == len({item["id"] for item in workspaces}) == 24
@@ -732,7 +738,10 @@ def test_dynamic_validation_is_pure_and_preserves_exact_nested_numbers(client, f
     def validate(body):
         return client.post("/api/validate-settings", content=body, headers=headers)
 
-    assert validate(request).json() == {"ok": True, "context_generation": sim["context_generation"]}
+    assert validate(request).json() == {"ok": True, "context_generation": sim["context_generation"],
+                                        "preview": {"infinite": False, "live_eligible": True}}
+    infinite = validate(request.replace('"repeat_count": 1', '"repeat_count": 65536'))
+    assert infinite.json()["preview"] == {"infinite": True, "live_eligible": False}
     for bad in (
         request.replace('"repeat_count": 1', '"repeat_count": 1.0'),
         request.replace('"repeat_count": 1', '"repeat_count": 1,"repeat_count": 2'),
@@ -942,6 +951,12 @@ def test_trace_and_protection_invalid_admission(client, tmp_path):
         assert client.post("/api/jobs", json=body).status_code == 400, body
     assert client.get("/api/jobs").json() == []
     assert not (tmp_path / "never").exists()
+    # Preserve exact JSON number lexemes through the WebUI admission boundary.
+    for token in ("250.00000000000000001", "-1e-999"):
+        body = json.dumps(payload(sim, "protection-set")).replace(
+            '"parameters": {}', '"parameters": {"hardware_power_limit": ' + token + ', "confirm": true}')
+        assert client.post("/api/jobs", content=body, headers={"Content-Type": "application/json"}).status_code == 400
+    assert client.get("/api/jobs").json() == []
 
 
 @pytest.mark.parametrize("transport", ["usb", "asrl"])

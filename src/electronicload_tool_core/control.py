@@ -26,6 +26,9 @@ TRANSIENT_COMMANDS = (*TRANSIENT_SETUP_COMMANDS, "transient-enable", "transient-
 LIST_COMMANDS = ("set-list-cc", "list-save", "list-recall", "list-trigger",
                  "list-status", "list-exit")
 LIST_FIELDS = frozenset({"range", "repeat_count", "steps"})
+LIST_MIN_STEPS, LIST_MAX_STEPS = 2, 84
+LIST_MIN_SLOT, LIST_MAX_SLOT = 1, 7
+LIST_INFINITE_REPEAT = 65536
 AUXILIARY_COMMANDS = ("set-von", "von-status", "short-on", "short-off", "short-status")
 INPUT_TIMER_COMMANDS = ("set-input-timer", "input-timer-enable", "input-timer-disable",
                         "input-timer-status")
@@ -208,9 +211,13 @@ def validate_transient_cc(arguments: dict) -> dict:
                     ranges=errors)
 
 
+def list_repeat_is_infinite(repeat_count):
+    return repeat_count == LIST_INFINITE_REPEAT
+
+
 def validate_list_slot(slot: object) -> int:
-    if type(slot) is not int or not 1 <= slot <= 7:
-        raise LoadError("invalid_list_slot", "LIST slot must be an integer from 1 through 7.")
+    if type(slot) is not int or not LIST_MIN_SLOT <= slot <= LIST_MAX_SLOT:
+        raise LoadError("invalid_list_slot", f"LIST slot must be an integer from {LIST_MIN_SLOT} through {LIST_MAX_SLOT}.")
     return slot
 
 
@@ -228,11 +235,11 @@ def validate_list_cc(arguments: dict) -> dict:
     if not isinstance(selected, str) or selected not in {"auto", "low", "high"}:
         raise LoadError("invalid_range", "LIST range must be auto, low or high.")
     repeat = arguments["repeat_count"]
-    if type(repeat) is not int or not 1 <= repeat <= 65536:
-        raise LoadError("invalid_repeat_count", "Repeat count must be an integer from 1 to 65536.")
+    if type(repeat) is not int or not 1 <= repeat <= LIST_INFINITE_REPEAT:
+        raise LoadError("invalid_repeat_count", f"Repeat count must be an integer from 1 to {LIST_INFINITE_REPEAT}.")
     raw_steps = arguments["steps"]
-    if not isinstance(raw_steps, list) or not 2 <= len(raw_steps) <= 84:
-        raise LoadError("invalid_list_steps", "LIST requires 2 through 84 steps.")
+    if not isinstance(raw_steps, list) or not LIST_MIN_STEPS <= len(raw_steps) <= LIST_MAX_STEPS:
+        raise LoadError("invalid_list_steps", f"LIST requires {LIST_MIN_STEPS} through {LIST_MAX_STEPS} steps.")
     fields = {"current_a", "slew_a_per_us", "width_s"}
     steps = []
     minimum_width, maximum_width = LIST_WIDTH_LIMITS

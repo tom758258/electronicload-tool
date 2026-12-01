@@ -1,4 +1,4 @@
-import { request, decimalToken, jobBodyFits } from "./api.js";
+import { request, decimalToken, jobBodyFits, validationFailure } from "./api.js";
 import { active } from "./jobs.js";
 import { compareTimestamps, liveTrustLost } from "./state.js";
 
@@ -84,10 +84,11 @@ export function createTraceControls({ state, el, t, submit, available, notify, s
       return { source, points, interval_s: decimalToken(el("trace-interval").value) };
     } catch (_) { return null; }
   }
-  function edited() {
+  function edited(force = false) {
+    const gen = generation, parameters = draft(), key = JSON.stringify(parameters);
+    if (!force && validation?.key === key && validation.status !== "unavailable") return;
     clearTimeout(validationTimer);
-    const gen = generation, parameters = draft();
-    const revision = { status: "invalid", parameters };
+    const revision = { status: "invalid", parameters, key };
     validation = revision;
     if (!context() || !parameters || !jobBodyFits(context(), "trace-configure", parameters, ["interval_s"])) {
       syncControls(); return;
@@ -107,9 +108,9 @@ export function createTraceControls({ state, el, t, submit, available, notify, s
           throw Error("Invalid validation result.");
         }
         Object.assign(revision, { status: "valid", preview: result.preview });
-      } catch (_) {
+      } catch (error) {
         if (!fresh()) return;
-        revision.status = "invalid";
+        revision.status = validationFailure(error);
       }
       syncControls();
     }, 150);
@@ -151,7 +152,8 @@ export function createTraceControls({ state, el, t, submit, available, notify, s
     el("trace-use-readback").disabled = !readback || !state.context;
     el("trace-preview").textContent = value ? t("sample_count") + ": " + value.sample_count + " · " +
       t("traceEstimated") + ": " + Number(value.estimated_duration_s.toPrecision(12)) + " s" :
-      t(validation?.status === "pending" ? "dynValidating" : "traceInvalid");
+      t(validation?.status === "pending" ? "dynValidating" :
+        validation?.status === "unavailable" ? "validationUnavailable" : "traceInvalid");
     const csv = !!el("trace-csv").checked;
     for (const id of ["trace-filename", "trace-format", "trace-time"]) el(id).disabled = !csv;
     el("trace-output-root").textContent = el("pc-output-dir").value.trim() || "data";
@@ -186,7 +188,7 @@ export function createTraceControls({ state, el, t, submit, available, notify, s
         artifactLabel(failure.csv_artifact) : "";
   }
   for (const id of ["trace-source", "trace-points", "trace-interval"]) {
-    for (const event of ["input", "change"]) el(id).addEventListener(event, edited);
+    for (const event of ["input", "change"]) el(id).addEventListener(event, () => edited());
   }
   for (const id of ["trace-csv", "trace-filename", "trace-format", "trace-time"]) {
     for (const event of ["input", "change"]) el(id).addEventListener(event, () => syncControls());
@@ -223,5 +225,6 @@ export function createTraceControls({ state, el, t, submit, available, notify, s
     } catch (err) { notify("requestError", err.message); }
     finally { pendingCancel = null; syncControls(); }
   });
-  return { contextChanged, recordJob, recordTrustLoss, sync };
+  return { contextChanged, recordJob, recordTrustLoss, sync,
+    retryValidation: () => { if (validation?.status === "unavailable" && context()) edited(true); } };
 }

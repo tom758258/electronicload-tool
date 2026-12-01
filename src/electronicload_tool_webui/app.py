@@ -13,7 +13,10 @@ from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import __version__, commands, desktop
-from .jobs import JobManager, RequestError, exact_fields, invalid
+from .jobs import HISTORY_LIMIT, JobManager, RequestError, exact_fields, invalid
+from .monitor import SAMPLE_LIMIT
+
+REQUEST_LIMIT = 65536
 
 STATIC = Path(__file__).with_name("static")
 SERVICE = "electronicload-tool-webui"
@@ -39,7 +42,7 @@ async def read_object(request):
         body = bytearray()
         async for chunk in request.stream():
             body.extend(chunk)
-            if len(body) > 65536:
+            if len(body) > REQUEST_LIMIT:
                 raise ValueError("Request is too large.")
         result = json.loads(body.decode("utf-8"), object_pairs_hook=unique_fields,
                             parse_float=Decimal, parse_constant=reject_constant)
@@ -133,7 +136,8 @@ def create_app(port: int, *, instance_id: str | None = None, manager: JobManager
     @app.get("/api/health")
     def health():
         return {"status": "ok", "package": SERVICE, "version": __version__,
-                "instance_id": instance_id}
+                "instance_id": instance_id, "limits": {"request_bytes": REQUEST_LIMIT,
+                        "history": HISTORY_LIMIT, "monitor_samples": SAMPLE_LIMIT}}
 
     @app.get("/api/commands")
     def catalog():
@@ -145,9 +149,7 @@ def create_app(port: int, *, instance_id: str | None = None, manager: JobManager
 
     @app.get("/api/supported-devices")
     def supported():
-        return [{**model, "backend": "system", "webui_live": True,
-                 "transports": ["usb", "asrl"], "offline_modes": list(commands.OFFLINE_MODES)}
-                for model in commands.models()]
+        return commands.supported_devices()
 
     @app.get("/api/context")
     def context():

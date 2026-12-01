@@ -1,4 +1,4 @@
-import { request, jobPayload } from "./api.js";
+import { request, jobPayload, configureRequestLimit } from "./api.js";
 import { t, localized, setLocale } from "./i18n.js";
 import { active, followJobStream } from "./jobs.js";
 import { compareTimestamps, createState, recordResult, pruneResults, resultKey, retainHistory } from "./state.js";
@@ -15,12 +15,14 @@ const state = createState();
 const text = (id, value) => { el(id).textContent = value; };
 const basic = createBasicControls({ state, el, t, submit, available, notify });
 const phase3 = createPhase3Controls({ state, el, t, submit, available, notify });
-const dynamic = createDynamicControls({ state, el, t, submit, available, notify, goTrigger: () => {
+const capabilities = id => state.groups.flatMap(group => group.workspaces).find(w => w.id === id)?.capabilities;
+const dynamic = createDynamicControls({ state, el, t, submit, available, notify, capabilities, goTrigger: () => {
   state.category = "trigger"; state.workspace = "trigger-setup"; renderCatalog();
 }});
 const trace = createTraceControls({ state, el, t, submit, available, notify, syncControls });
-const protection = createProtectionControls({ state, el, t, submit, available, notify });
+const protection = createProtectionControls({ state, el, t, submit, available, notify, capabilities });
 let identityRequest = 0, readingContext = false, deferredIdentityGeneration = null;
+let lastTraceSafety = null;
 const live = createLiveData({ state, el, t, notify,
   onSafety: (value, generation) => protection.recordSafety(value, generation),
   onSample: sample => {
@@ -48,15 +50,7 @@ function renderNotice() {
 function available(command) {
   const context = state.context;
   if (!context || !command || state.busy || state.updatingContext || state.submitting || state.polling || state.refreshing) return false;
-  const safety = context.trace_safety;
-  if (safety && (safety.state === "session_untrusted" || safety.resource !== context.resource ||
-      !["input-state", "input-off", "trace-configure"].includes(command) ||
-      (command === "trace-configure" && safety.input_state !== "OFF"))) return false;
-  if (command === "list-resources") return context.mode === "live";
-  const workspace = state.groups.flatMap(g => g.workspaces).find(w => w.commands?.includes(command) || w.command === command);
-  if (!workspace?.implemented || !workspace.modes?.includes(context.mode)) return false;
-  if (context.mode !== "live") return true;
-  return !!context.resource; // Every LIVE request uses Core's identity and safety checks.
+  return context.allowed_commands?.includes(command) === true;
 }
 function syncControls() {
   const context = state.context;
@@ -85,7 +79,8 @@ function renderContext(resetResource = true) {
     text("detected", "—");
     text("hardware-writes", t("locked"));
     text("device-status", t("contextUnavailable"));
-    text("trace-safety-warning", "");
+    text("trace-safety-warning", lastTraceSafety ? t(lastTraceSafety.state === "session_untrusted"
+      ? "traceUntrusted" : "traceRecovery") + " " + t("contextUnavailable") : "");
     syncControls();
     return;
   }
@@ -99,6 +94,7 @@ function renderContext(resetResource = true) {
   text("detected", context.detected_model_id ?? "—");
   text("hardware-writes", t(context.resource && context.mode === "live" ? "coreChecked" : "locked"));
   text("device-status", t(context.mode === "live" ? (context.resource ? "liveReady" : "selectResource") : "offlineReady"));
+  lastTraceSafety = context.trace_safety ?? null;
   text("trace-safety-warning", context.trace_safety ? t(context.trace_safety.state === "session_untrusted" ? "traceUntrusted" : "traceRecovery") : "");
   syncControls();
 }
@@ -212,11 +208,15 @@ async function selectDetail(id) {
 function updateJob(job) {
   const { result, error, ...summary } = job;
   // Enforce the local bound even if the following server history GET fails.
-  state.history = retainHistory([summary, ...state.history.filter(item => item.job_id !== job.job_id)]);
+  state.history = retainHistory([summary, ...state.history.filter(item => item.job_id !== job.job_id)], state.limits.history);
   state.busy = active(job);
   // A terminal safety snapshot protects controls even if the subsequent context GET fails.
   if (!active(job) && Object.hasOwn(job, "trace_safety") && state.context?.mode === job.context.mode) {
-    state.context = { ...state.context, trace_safety: job.trace_safety };
+    const policy = job.context_availability;
+    state.context = { ...state.context, trace_safety: job.trace_safety,
+      ...(policy?.context_generation === state.context.context_generation
+        ? { allowed_commands: policy.allowed_commands, monitor_allowed: policy.monitor_allowed }
+        : { allowed_commands: [], monitor_allowed: false }) };
     if (job.trace_safety && state.context.mode === "live") state.context.detected_model_id = null;
     renderContext(false);
   }
@@ -405,7 +405,7 @@ async function changeContext() {
   await live.refresh();
 }
 function renderSupported() {
-  el("supported-content").replaceChildren(...state.supported.map(model => make("p", `${model.canonical_model} (${model.model_id}) — ${model.webui_live ? "USB / ASRL · System VISA" : t("liveDenied")}`)));
+  el("supported-content").replaceChildren(...state.supported.map(model => make("p", `${model.canonical_model} (${model.model_id}) — ${model.webui_live ? `${model.transports.map(value => value.toUpperCase()).join(" / ")} · ${model.backend === "system" ? "System VISA" : model.backend}` : t("liveDenied")}`)));
 }
 function renderAll() { renderContext(false); renderCatalog(); renderHistory(); renderDetail(); renderSupported(); renderNotice(); basic.renderValues(); live.render(); }
 function getSetting(key, fallback) { try { return localStorage.getItem(key) ?? fallback; } catch (_) { return fallback; } }
@@ -440,6 +440,7 @@ el("refresh").addEventListener("click", async () => {
     }
     renderContext();
     renderWorkspace(); // Context isolation must not depend on a successful history GET.
+    dynamic.retryValidation(); trace.retryValidation();
     await Promise.all([reloadHistory(), live.refresh()]);
   }
   catch (err) { notify("requestError", err.message); }
@@ -475,6 +476,7 @@ async function initialize() {
     const [health, groups, models, supported, context] = await Promise.all([
       request("/api/health"), request("/api/commands"), request("/api/models"), request("/api/supported-devices"), request("/api/context"),
     ]);
+    state.limits = health.limits; configureRequestLimit(health.limits.request_bytes);
     state.groups = groups; state.models = models; state.supported = supported; state.context = context;
     state.category = groups[0].id; state.workspace = groups[0].workspaces[0].id;
     el("model").replaceChildren(...models.map(model => { const option = make("option", model.canonical_model); option.value = model.model_id; return option; }));

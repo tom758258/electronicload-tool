@@ -3,10 +3,11 @@
 from decimal import Decimal
 from pathlib import Path
 
-from electronicload_tool_core import control, discovery, protection, readback, readonly, trace
+from electronicload_tool_core import control, discovery, protection, readback, readonly, trace, trigger
 from electronicload_tool_core.errors import LoadError
 from electronicload_tool_core.identity import MODEL_ID, MODEL_TOKEN
-from electronicload_tool_core.visa import product_serial_options, validate_connection
+from electronicload_tool_core.visa import (PRODUCT_BACKEND, PRODUCT_TRANSPORTS,
+                                          product_serial_options, validate_connection)
 
 from .desktop import trace_csv_path
 
@@ -122,13 +123,40 @@ def available_resources():
     return {**result, "count": len(resources), "resources": resources}
 
 
+def workspace_capabilities(workspace):
+    if workspace == "list-editor":
+        return {"min_steps": control.LIST_MIN_STEPS, "max_steps": control.LIST_MAX_STEPS,
+                "min_slot": control.LIST_MIN_SLOT, "max_slot": control.LIST_MAX_SLOT,
+                "infinite_repeat": control.LIST_INFINITE_REPEAT,
+                "software_sources": {mode: trigger.software_source_options("list", mode) for mode in MODES}}
+    if workspace == "transient-setup":
+        return {"software_sources": {mode: trigger.software_source_options("transient", mode) for mode in MODES}}
+    if workspace == "protection-setup":
+        return {"hardware_power_write_max": str(protection.LIMITS["hardware_power_limit"]),
+                "hardware_power_readback_max": str(protection.HARDWARE_POWER_READBACK_MAX)}
+    return {}
+
+
+def supported_devices():
+    return [{**model, "backend": PRODUCT_BACKEND, "webui_live": bool(LIVE_COMMANDS),
+             "transports": list(PRODUCT_TRANSPORTS), "offline_modes": list(OFFLINE_MODES)}
+            for model in models()]
+
+
+def context_commands(context):
+    mode = context["mode"]
+    if mode == "live":
+        return LIVE_COMMANDS if context["resource"] else {"list-resources"}
+    return COMMANDS - {"list-resources"}
+
+
 def catalog() -> list[dict]:
     return [
         {"id": group_id, "label": en, "label_zh": zh, "workspaces": [
             {"id": wid, "label": title, "label_zh": localized, "command": command,
              "commands": list(WORKSPACE_COMMANDS.get(wid, (command,))) if command else [],
              "modes": list(MODES) if command in LIVE_COMMANDS else list(OFFLINE_MODES) if command else [],
-             "implemented": command is not None}
+             "implemented": command is not None, "capabilities": workspace_capabilities(wid)}
             for wid, title, localized, command in rows
         ]}
         for group_id, en, zh, rows in GROUPS
