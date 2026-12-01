@@ -189,12 +189,12 @@ def _list_configuration(session, *, summary=False, expected_count=None):
         raise LoadError("invalid_range_readback", "LIST range is outside model limits.", 3,
                         query=range_query, observed=str(raw), minimum="0",
                         maximum=str(c.RANGE_LIMITS["high"]))
-    count = _list_integer(session, count_query, 2, 84)
+    count = _list_integer(session, count_query, c.LIST_MIN_STEPS, c.LIST_MAX_STEPS)
     if expected_count is not None and count != expected_count:
         raise LoadError("readback_mismatch", "LIST step count changed during the settings trial.", 3,
                         query=count_query, expected=str(expected_count), observed=str(count),
-                        minimum="2", maximum="84")
-    repeat = _list_integer(session, repeat_query, 1, 65536)
+                        minimum=str(c.LIST_MIN_STEPS), maximum=str(c.LIST_MAX_STEPS))
+    repeat = _list_integer(session, repeat_query, 1, c.LIST_INFINITE_REPEAT)
     ranges = {value: name for name, value in c.RANGE_LIMITS.items()}
     metadata = {"range": ranges.get(raw), "range_readback_a": float(raw),
                 "repeat_count": repeat, "step_count": count}

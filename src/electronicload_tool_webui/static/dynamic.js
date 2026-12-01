@@ -1,8 +1,8 @@
-import { request, jobBodyFits } from "./api.js";
+import { request, jobBodyFits, validationFailure } from "./api.js";
 import { compareTimestamps, uncertainDynamicMutation, uncertainFixedMutation, dynamicModeMutations, liveTrustLost } from "./state.js";
 import { initialTransient, initialList, blankStep, integerToken, transientFields, transientRequest,
   listRequest, triggerRequest, transientDraft, listDraft, triggerDraft, parseListJson, saveListJson,
-  previewSeries, stepFields, units } from "./dynamic-settings.js";
+  previewSeries, stepFields, units, LIST_FILE_LIMIT } from "./dynamic-settings.js";
 
 const ids = { "transient-setup": "transient", "list-editor": "list", "trigger-setup": "trigger" };
 const readers = { transient: "transient-status", list: "list-status", trigger: "trigger-status" };
@@ -188,31 +188,49 @@ export function recordDynamicEvidence(evidence, job) {
   }
 }
 
-export function softwareSourceAvailable(kind, source, mode) {
-  if (mode === "dry-run" || source == null) return true; // Core checks actual state on explicit dispatch.
-  if (mode === "simulate") return source === "HOLD" || source === "BUS";
-  return source === (kind === "transient" ? "HOLD" : "BUS");
+export function softwareSourceAvailable(source, sources) {
+  // Unknown source is not inferred; the explicit Core operation checks actual state.
+  return Array.isArray(sources) && (source == null || sources.includes(source));
 }
 
-export function createDynamicControls({ state, el, t, submit, available, notify, goTrigger }) {
+export function createDynamicControls({ state, el, t, submit, available, notify, goTrigger, capabilities }) {
   let generation = null, selected = null, evidence = createDynamicEvidence(), drafts, validation, timers;
-  let lastRows = null, lastRowsLocale = null, fileReadId = 0;
+  let lastRows = null, lastRowsLocale = null, lastRowsHasContext = null, fileReadId = 0;
   const text = (id, value) => { el(id).textContent = String(value); };
   const context = () => state.context && state.context.context_generation === generation ? state.context : null;
   const sameDraft = (id, revision, gen) => context()?.context_generation === gen && validation[id] === revision;
   const fresh = (id, revision, gen) => sameDraft(id, revision, gen) && !state.updatingContext;
+  const listLimits = () => capabilities("list-editor") || {};
+  const allowedSources = kind => capabilities(kind === "list" ? "list-editor" : "transient-setup")?.software_sources?.[state.context?.mode];
   function reset() {
     if (timers) for (const timer of Object.values(timers)) clearTimeout(timer);
-    drafts = { transient: initialTransient(), list: initialList(), trigger: { source: "HOLD", interval_s: "" } };
+    drafts = { transient: initialTransient(), list: initialList(listLimits().min_steps), trigger: { source: "HOLD", interval_s: "" } };
     validation = { transient: {}, list: {}, trigger: {} };
     timers = {};
     evidence = createDynamicEvidence(); lastRows = null; ++fileReadId;
-    el("dyn-list-slot").value = "1";
+    const { min_slot, max_slot } = listLimits();
+    const slots = Number.isInteger(min_slot) && Number.isInteger(max_slot)
+      ? Array.from({ length: max_slot - min_slot + 1 }, (_, index) => {
+        const option = document.createElement("option");
+        option.value = option.textContent = String(min_slot + index); return option;
+      }) : [];
+    el("dyn-list-slot").replaceChildren(...slots);
+    el("dyn-list-slot").value = slots[0]?.value ?? "";
     el("dyn-list-file").value = "";
   }
   reset();
   function contextChanged() {
-    const next = state.context?.context_generation ?? null;
+    if (!state.context) {
+      // Unavailable is not a new generation. Preserve unsubmitted drafts;
+      // invalidate in-flight pure validation and file reads.
+      for (const id of Object.keys(validation)) {
+        clearTimeout(timers[id]);
+        if (validation[id].status === "pending") validation[id] = { status: "unavailable" };
+      }
+      ++fileReadId;
+      return;
+    }
+    const next = state.context.context_generation;
     if (next === generation) return;
     generation = next;
     reset();
@@ -221,12 +239,15 @@ export function createDynamicControls({ state, el, t, submit, available, notify,
     // A small validation envelope alone does not prove the actual Apply body
     // fits. Reject before marking/importing the draft; never trim Decimal tokens.
     if (!jobBodyFits(context(), req.command, req.parameters, req.numeric)) {
-      throw Error(t("dynRequestTooLarge"));
+      throw Object.assign(Error(t("dynRequestTooLarge")), { status: 400 });
     }
     const response = await request("/api/validate-settings", "POST", {
       command: req.command, parameters: req.parameters, context_generation: gen,
     }, req.numeric);
     if (response.ok !== true || response.context_generation !== gen) throw Error("Stale validation result.");
+    if (req.command === "set-list-cc" && (typeof response.preview?.infinite !== "boolean" ||
+        typeof response.preview?.live_eligible !== "boolean")) throw Error("Invalid LIST validation result.");
+    return response.preview;
   }
   function edited(id) {
     clearTimeout(timers[id]);
@@ -245,12 +266,12 @@ export function createDynamicControls({ state, el, t, submit, available, notify,
       // If the update fails, the same draft can still use its validation.
       if (!sameDraft(id, revision, gen)) return;
       try {
-        await validateRequest(req, gen);
+        const preview = await validateRequest(req, gen);
         if (!sameDraft(id, revision, gen)) return;
-        Object.assign(revision, { status: "valid", req });
+        Object.assign(revision, { status: "valid", req, preview });
       } catch (error) {
         if (!sameDraft(id, revision, gen)) return;
-        Object.assign(revision, { status: "invalid", message: error.message });
+        Object.assign(revision, { status: validationFailure(error), message: error.message });
       }
       refresh();
     }, 150);
@@ -273,12 +294,14 @@ export function createDynamicControls({ state, el, t, submit, available, notify,
       text("dyn-level-a-unit", units[d.function]); text("dyn-level-b-unit", units[d.function]);
       el("dyn-transient-live-hint").hidden = state.context?.mode !== "live";
     } else if (selected === "list") {
-      const repeat = /^\d+$/.test(d.repeat_count.trim()) && Number(d.repeat_count) === 65536;
+      const repeat = /^\d+$/.test(d.repeat_count.trim()) && Number(d.repeat_count) === listLimits().infinite_repeat;
       el("dyn-list-infinite").hidden = !repeat;
+      text("dyn-list-infinite", t("dynInfinite").replace("{repeat}", listLimits().infinite_repeat ?? "—"));
       el("dyn-list-live-infinite").hidden = !(repeat && state.context?.mode === "live");
       el("dyn-list-live-hint").hidden = state.context?.mode !== "live";
-      text("dyn-list-count", d.steps.length + " / 84");
-      if (lastRows !== d.steps || lastRowsLocale !== t("dynAdd")) renderRows();
+      text("dyn-list-count", d.steps.length + " / " + (listLimits().max_steps ?? "—"));
+      // Rebuild from the draft on lock/unlock as well as row or locale changes.
+      if (lastRows !== d.steps || lastRowsLocale !== t("dynAdd") || lastRowsHasContext !== hasContext) renderRows();
     } else {
       el("dyn-trigger-interval_s-field").hidden = d.source !== "TIMER";
       text("dyn-trigger-description", t(sourceHints[d.source]));
@@ -291,7 +314,7 @@ export function createDynamicControls({ state, el, t, submit, available, notify,
   }
   function renderRows() {
     const steps = drafts.list.steps;
-    lastRows = steps; lastRowsLocale = t("dynAdd");
+    lastRows = steps; lastRowsLocale = t("dynAdd"); lastRowsHasContext = !!context();
     const rows = steps.map((step, index) => {
       const row = make("tr");
       row.append(make("td", String(index + 1)));
@@ -324,8 +347,8 @@ export function createDynamicControls({ state, el, t, submit, available, notify,
       };
       action("dynUp", index === 0, next => { [next[index - 1], next[index]] = [next[index], next[index - 1]]; });
       action("dynDown", index === steps.length - 1, next => { [next[index + 1], next[index]] = [next[index], next[index + 1]]; });
-      action("dynDuplicate", steps.length >= 84, next => next.splice(index + 1, 0, { ...step }));
-      action("dynDelete", steps.length <= 2, next => next.splice(index, 1));
+      action("dynDuplicate", steps.length >= (listLimits().max_steps ?? 0), next => next.splice(index + 1, 0, { ...step }));
+      action("dynDelete", steps.length <= (listLimits().min_steps ?? steps.length), next => next.splice(index, 1));
       cell.append(actions); row.append(cell); return row;
     });
     el("dyn-list-rows").replaceChildren(...rows);
@@ -340,7 +363,7 @@ export function createDynamicControls({ state, el, t, submit, available, notify,
   function renderPreview(id) {
     const chart = el("dyn-" + id + "-preview");
     const v = validation[id];
-    const series = context() && v.status === "valid" ? previewSeries(v.req) : null;
+    const series = context() && v.status === "valid" ? previewSeries(v.req, v.preview?.infinite) : null;
     chart.replaceChildren();
     // SVGElement does not reflect the HTML hidden IDL property.
     if (series) chart.removeAttribute("hidden");
@@ -348,7 +371,7 @@ export function createDynamicControls({ state, el, t, submit, available, notify,
     text("dyn-" + id + "-preview-empty", series ? "" : t("dynPreviewWaiting"));
     if (id === "list") text("dyn-list-duration", series
       ? t("dynCycle") + ": ≈ " + approx(series.cycle) + " s · " + t("dynTotal") + ": " +
-        (series.infinite ? t("dynInfinite") : "≈ " + approx(series.total) + " s") : "—");
+        (series.infinite ? t("dynInfinite").replace("{repeat}", listLimits().infinite_repeat ?? "—") : "≈ " + approx(series.total) + " s") : "—");
     if (!series) return;
     const levels = [...series.targets, ...series.points.map(p => p[1])];
     let min = Math.min(...levels), max = Math.max(...levels);
@@ -398,8 +421,7 @@ export function createDynamicControls({ state, el, t, submit, available, notify,
       const prefix = "dyn-" + selected, source = shownSource();
       text(prefix + "-source", source ?? "UNKNOWN");
       text(prefix + "-source-time", source ? timeText(evidence.trigger.current?.time) : "—");
-      const mode = state.context?.mode;
-      const allowed = softwareSourceAvailable(selected, source, mode);
+      const allowed = softwareSourceAvailable(source, allowedSources(selected));
       text(prefix + "-source-hint", !source ? t("dynSourceUnknown") : !allowed ? t("dynSourceUnavailable") : t(sourceHints[source]));
       el(prefix + "-trigger").disabled = !available(selected + "-trigger") || !allowed;
     }
@@ -409,13 +431,13 @@ export function createDynamicControls({ state, el, t, submit, available, notify,
     renderForms();
     const v = validation[selected], req = v.req, hasContext = !!context();
     text("dyn-validation", v.status === "valid" ? t("dynValid") : v.status === "pending" ? t("dynValidating")
-      : t("dynInvalid") + (v.message ? ": " + v.message : ""));
-    const infiniteLive = selected === "list" && req?.parameters.repeat_count === 65536 && state.context?.mode === "live";
+      : t(v.status === "unavailable" ? "validationUnavailable" : "dynInvalid") + (v.message ? ": " + v.message : ""));
+    const infiniteLive = selected === "list" && state.context?.mode === "live" && v.preview?.live_eligible !== true;
     el("dynamic-apply").disabled = !hasContext || v.status !== "valid" || !available(req?.command) || infiniteLive;
     if (selected !== "trigger") renderPreview(selected);
     for (const [id, cmd] of [["dyn-transient-enable", "transient-enable"], ["dyn-transient-disable", "transient-disable"],
       ["dyn-list-save", "list-save"], ["dyn-list-recall", "list-recall"], ["dyn-list-exit", "list-exit"]]) el(id).disabled = !available(cmd);
-    el("dyn-list-add").disabled = !hasContext || drafts.list.steps.length >= 84;
+    el("dyn-list-add").disabled = !hasContext || drafts.list.steps.length >= (listLimits().max_steps ?? 0);
     el("dyn-list-load").disabled = !hasContext;
     el("dyn-list-save-json").disabled = !hasContext || validation.list.status !== "valid";
     el("dyn-list-slot").disabled = !hasContext;
@@ -439,11 +461,11 @@ export function createDynamicControls({ state, el, t, submit, available, notify,
   function recordTrustLoss(time) {
     if (context()) recordDynamicTrustLoss(evidence, time);
   }
-  function replaceDraft(kind, next, validatedRequest = null) {
+  function replaceDraft(kind, next, validatedRequest = null, preview = null) {
     drafts[kind] = next;
     if (validatedRequest) {
       clearTimeout(timers[kind]);
-      validation[kind] = { status: "valid", req: validatedRequest };
+      validation[kind] = { status: "valid", req: validatedRequest, preview };
       refresh();
     } else edited(kind);
   }
@@ -462,7 +484,7 @@ export function createDynamicControls({ state, el, t, submit, available, notify,
     if (!selected || !context()) return;
     const v = validation[selected], req = v.req;
     if (v.status !== "valid" || !available(req.command) ||
-        (selected === "list" && req.parameters.repeat_count === 65536 && state.context.mode === "live")) return;
+        (selected === "list" && state.context.mode === "live" && v.preview?.live_eligible !== true)) return;
     return submit(req.command, req.parameters, req.numeric);
   });
   el("dyn-use-readback").addEventListener("click", () => {
@@ -471,14 +493,14 @@ export function createDynamicControls({ state, el, t, submit, available, notify,
     if (draft) replaceDraft(selected, draft);
   });
   el("dyn-list-add").addEventListener("click", () => {
-    if (selected !== "list" || !context() || drafts.list.steps.length >= 84) return;
+    if (selected !== "list" || !context() || drafts.list.steps.length >= (listLimits().max_steps ?? 0)) return;
     drafts.list.steps = [...drafts.list.steps, blankStep()]; edited("list");
   });
   for (const kind of ["transient", "list"]) {
     el("dyn-" + kind + "-goto").addEventListener("click", () => { if (context()) goTrigger(); });
     el("dyn-" + kind + "-trigger").addEventListener("click", () => {
       if (selected === kind && context() && available(kind + "-trigger") &&
-          softwareSourceAvailable(kind, shownSource(), state.context.mode)) return submit(kind + "-trigger");
+          softwareSourceAvailable(shownSource(), allowedSources(kind))) return submit(kind + "-trigger");
     });
   }
   for (const command of ["transient-enable", "transient-disable", "list-exit"]) {
@@ -491,7 +513,7 @@ export function createDynamicControls({ state, el, t, submit, available, notify,
       if (selected !== "list" || !context() || !available(command)) return;
       let slot;
       try { slot = integerToken(el("dyn-list-slot").value); } catch (_) { return; }
-      if (slot < 1 || slot > 7) return;
+      if (!Number.isInteger(listLimits().min_slot) || slot < listLimits().min_slot || slot > listLimits().max_slot) return;
       const warning = t("dynSlot") + " " + slot + "\n" + t(command === "list-save" ? "dynSlotSaveWarning" : "dynSlotRecallWarning") +
         (state.context.mode === "dry-run" ? "\n" + t("dynSlotPlan") : "");
       if (globalThis.confirm(warning)) return submit(command, { slot });
@@ -507,13 +529,13 @@ export function createDynamicControls({ state, el, t, submit, available, notify,
     const gen = generation, revision = validation.list, readId = ++fileReadId;
     const current = () => readId === fileReadId && fresh("list", revision, gen);
     try {
-      if (file.size > 65536) throw Error("LIST JSON is too large.");
+      if (file.size > LIST_FILE_LIMIT) throw Error("LIST JSON is too large.");
       const raw = new TextDecoder("utf-8", { fatal: true }).decode(await file.arrayBuffer());
       const draft = parseListJson(raw), req = listRequest(draft);
       if (!current()) return;
-      await validateRequest(req, gen);
+      const preview = await validateRequest(req, gen);
       if (!current()) return;
-      replaceDraft("list", draft, req); notify("dynLoaded");
+      replaceDraft("list", draft, req, preview); notify("dynLoaded");
     } catch (error) {
       if (current()) notify("dynFileError", error.message);
     } finally { if (readId === fileReadId) el("dyn-list-file").value = ""; }
@@ -533,5 +555,10 @@ export function createDynamicControls({ state, el, t, submit, available, notify,
       if (fresh("list", revision, gen)) notify("dynFileError", error.message);
     }
   });
-  return { sync, syncEvidence, contextChanged, recordJob, recordTrustLoss };
+  return { sync, syncEvidence, contextChanged, recordJob, recordTrustLoss,
+    retryValidation: () => {
+      if (context()) for (const id of Object.keys(validation)) {
+        if (validation[id].status === "unavailable") edited(id);
+      }
+    } };
 }

@@ -72,35 +72,55 @@ def require_trusted_session(session) -> None:
         raise TraceSessionLost("session")
 
 
+PRODUCT_BACKEND = "system"
+_ASRL_RESOURCE = re.compile(r"ASRL(?P<board>[0-9]+)::INSTR", re.IGNORECASE | re.ASCII)
+_USB_RESOURCE = re.compile(
+    r"USB(?P<board>[0-9]*)::(?P<vendor>0x[0-9a-f]{1,4}|[0-9]{1,5})"
+    r"::(?P<product>0x[0-9a-f]{1,4}|[0-9]{1,5})"
+    r"::(?P<serial>[A-Za-z0-9_.-]+)(?:::(?P<interface>[0-9]+))?::INSTR",
+    re.IGNORECASE,
+)
+PRODUCT_TRANSPORTS = ("usb", "asrl")
+
+
+def _resource_number(value):
+    return int(value, 16 if value.lower().startswith("0x") else 10)
+
+
 def validate_connection(resource: str | None, backend: str, *, required: bool,
                         asrl: bool = False) -> None:
-    if backend != "system":
+    if backend != PRODUCT_BACKEND:
         raise LoadError("unsupported_backend", "Only --backend system (IVI) is permitted.")
     if resource is None:
         if required:
             raise LoadError("missing_resource", "LIVE requests require an explicit --resource.")
         return
     if asrl:
-        if not re.fullmatch(r"ASRL[0-9]+::INSTR", resource, re.IGNORECASE | re.ASCII):
+        if not _ASRL_RESOURCE.fullmatch(resource):
             raise LoadError("invalid_resource", "An explicit ASRL INSTR VISA resource is required.")
         return
-    match = re.fullmatch(
-        r"USB[0-9]*::(0x[0-9a-f]{1,4}|[0-9]{1,5})::(0x[0-9a-f]{1,4}|[0-9]{1,5})"
-        r"::[A-Za-z0-9_.-]+(?:::[0-9]+)?::INSTR",
-        resource,
-        re.IGNORECASE,
-    )
-    if not match or any(
-        int(value, 16 if value.lower().startswith("0x") else 10) > 65535
-        for value in match.groups()
-    ):
+    match = _USB_RESOURCE.fullmatch(resource)
+    if not match or any(_resource_number(match[field]) > 65535 for field in ("vendor", "product")):
         raise LoadError("invalid_resource", "An explicit USB INSTR VISA resource is required.")
+
+
+def resource_identity(resource):
+    """Identity of a validated explicit VISA address, without probing or opening it."""
+    if resource is None:
+        return None
+    serial = _ASRL_RESOURCE.fullmatch(resource)
+    validate_connection(resource, PRODUCT_BACKEND, required=True, asrl=serial is not None)
+    if serial:
+        return ("asrl", serial["board"].lstrip("0") or "0")
+    match = _USB_RESOURCE.fullmatch(resource)
+    return ("usb", match["board"].lstrip("0") or "0", _resource_number(match["vendor"]),
+            _resource_number(match["product"]), match["serial"],
+            (match["interface"] or "0").lstrip("0") or "0")
 
 
 def product_serial_options(resource, mode):
     """Choose the validated ASRL defaults only for an explicit ASRL INSTR resource."""
-    if mode != "simulate" and isinstance(resource, str) and re.fullmatch(
-            r"ASRL[0-9]+::INSTR", resource, re.IGNORECASE | re.ASCII):
+    if mode != "simulate" and isinstance(resource, str) and _ASRL_RESOURCE.fullmatch(resource):
         return SerialOptions()
     return None
 

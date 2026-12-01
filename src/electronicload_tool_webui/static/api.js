@@ -1,4 +1,7 @@
 const token = document.querySelector('meta[name="webui-session"]').content;
+let requestLimit = 0;
+export function configureRequestLimit(limit) { requestLimit = limit; }
+export function validationFailure(error) { return error.status === 400 ? "invalid" : "unavailable"; }
 // Preserve decimal input exactly when producing JSON numeric tokens, without
 // converting setpoints to IEEE-754 Numbers or accepting raw JSON injection.
 export function decimalToken(value) {
@@ -47,7 +50,7 @@ function encodeRequest(data, numericFields) {
 }
 
 export function jobBodyFits(context, command, parameters, numericFields = []) {
-  return new TextEncoder().encode(encodeRequest(jobPayload(context, command, parameters), numericFields)).byteLength <= 65536;
+  return new TextEncoder().encode(encodeRequest(jobPayload(context, command, parameters), numericFields)).byteLength <= requestLimit;
 }
 
 export async function request(path, method = "GET", data, numericFields = []) {
@@ -68,12 +71,12 @@ export async function request(path, method = "GET", data, numericFields = []) {
   return payload;
 }
 
-export async function monitorStream(id, signal, onSnapshot) {
-  const response = await fetch("/api/monitor/" + encodeURIComponent(id) + "/events", {
+export async function snapshotStream(path, signal, onSnapshot) {
+  const response = await fetch(path, {
     headers: { "X-WebUI-Session": token }, cache: "no-store", credentials: "same-origin",
     redirect: "error", signal,
   });
-  if (!response.ok || !response.body) throw new Error("Monitor stream unavailable.");
+  if (!response.ok || !response.body) throw new Error("Event stream unavailable.");
   const reader = response.body.getReader(), decoder = new TextDecoder();
   let buffer = "";
   try {
@@ -90,4 +93,8 @@ export async function monitorStream(id, signal, onSnapshot) {
       }
     }
   } finally { reader.releaseLock(); }
+}
+
+export function monitorStream(id, signal, onSnapshot) {
+  return snapshotStream("/api/monitor/" + encodeURIComponent(id) + "/events", signal, onSnapshot);
 }

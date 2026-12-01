@@ -588,7 +588,7 @@ def _validation_list(session, command, configuration, trigger, writes, stop):
 
 def _finite_list(configuration):
     settings = c.validate_list_cc(configuration)
-    if settings["repeat_count"] == 65536:
+    if c.list_repeat_is_infinite(settings["repeat_count"]):
         raise LoadError("argument_error", "Trigger validation requires finite LIST repeats.")
     return settings
 

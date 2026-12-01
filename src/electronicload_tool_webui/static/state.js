@@ -21,13 +21,7 @@ export function uncertainFixedMutation(job) {
 // Match the server's LIVE loss-of-trust classification, including a job
 // refused after the Monitor lost trust before dispatch.
 export function liveTrustLost(job) {
-  if (job.status !== "failed" || job.context.mode !== "live") return false;
-  const details = job.error?.details;
-  return !!(details?.communication_untrusted === true || details?.input_state === "UNKNOWN" ||
-    details?.cleanup_errors?.length ||
-    ["query_failed", "write_failed", "invalid_response", "invalid_identity", "identity_mismatch",
-      "visa_manager_failed", "visa_open_failed", "visa_configure_failed", "cleanup_failed",
-      "execution_failed", "trace_session_untrusted", "monitor_untrusted"].includes(job.error?.code));
+  return job.context.mode === "live" && job.live_trust_lost === true;
 }
 
 export const dynamicMutations = new Set(["set-transient-cc", "set-transient-cv", "set-transient-cr",
@@ -60,17 +54,17 @@ export function createControlState(generation = null) {
 }
 export function createState() {
   return { controls: createControlState(), context: null, groups: [], models: [], supported: [], history: [], results: new Map(),
+    limits: { history: 0, monitor_samples: 0 },
     category: null, workspace: null, detail: null, detailId: null, detailRequest: 0, busy: false,
     updatingContext: false, polling: false, submitting: false, refreshing: false, notice: null };
 }
-const HISTORY_LIMIT = 100;
-export function retainHistory(history) {
+export function retainHistory(history, limit) {
   let finished = 0;
-  return history.filter(job => !["completed", "failed"].includes(job.status) || ++finished <= HISTORY_LIMIT);
+  return history.filter(job => !["completed", "failed", "cancelled"].includes(job.status) || ++finished <= limit);
 }
 export function resultKey(generation, command) { return `${generation}:${command}`; }
 export function recordResult(state, job) {
-  if (!["completed", "failed"].includes(job.status)) return;
+  if (!["completed", "failed", "cancelled"].includes(job.status)) return;
   const key = resultKey(job.context.context_generation, job.command);
   const entry = state.results.get(key) || {};
   if (job.status === "completed") { entry.success = job; entry.error = null; }

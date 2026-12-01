@@ -1,32 +1,46 @@
-import { request, jobPayload } from "./api.js";
+import { request, jobPayload, configureRequestLimit } from "./api.js";
 import { t, localized, setLocale } from "./i18n.js";
-import { active, pollJob } from "./jobs.js";
+import { active, followJobStream } from "./jobs.js";
 import { compareTimestamps, createState, recordResult, pruneResults, resultKey, retainHistory } from "./state.js";
 import { createBasicControls } from "./basic.js";
 import { createPhase3Controls } from "./phase3.js";
 import { createDynamicControls } from "./dynamic.js";
 import { createLiveData } from "./live-data.js";
 import { initializePcOutput } from "./pc-output.js";
+import { createTraceControls } from "./trace.js";
+import { createProtectionControls } from "./protection.js";
 
 const el = id => document.getElementById(id);
 const state = createState();
 const text = (id, value) => { el(id).textContent = value; };
 const basic = createBasicControls({ state, el, t, submit, available, notify });
 const phase3 = createPhase3Controls({ state, el, t, submit, available, notify });
-const dynamic = createDynamicControls({ state, el, t, submit, available, notify, goTrigger: () => {
+const capabilities = id => state.groups.flatMap(group => group.workspaces).find(w => w.id === id)?.capabilities;
+const dynamic = createDynamicControls({ state, el, t, submit, available, notify, capabilities, goTrigger: () => {
   state.category = "trigger"; state.workspace = "trigger-setup"; renderCatalog();
 }});
+const trace = createTraceControls({ state, el, t, submit, available, notify, syncControls });
+const protection = createProtectionControls({ state, el, t, submit, available, notify, capabilities,
+  unavailableSafety: () => latestAvailability?.protection_safety });
 let identityRequest = 0, readingContext = false, deferredIdentityGeneration = null;
+let latestAvailability = null;
 const live = createLiveData({ state, el, t, notify,
-  onSample: sample => { basic.recordMonitor(sample); dynamic.syncEvidence(); },
+  onSafety: (value, generation) => {
+    if (value) rememberAvailability({ context_generation: generation, protection_safety: value });
+    protection.recordSafety(value, generation);
+  },
+  onSample: sample => {
+    basic.recordMonitor(sample); dynamic.syncEvidence(); protection.syncInput();
+  },
   onTrustLoss: time => {
     basic.recordTrustLoss(time); phase3.recordTrustLoss(time); dynamic.recordTrustLoss(time);
+    trace.recordTrustLoss(time); protection.recordTrustLoss(time);
     syncControls();
     // This is a server-context GET, not a VISA Identify or foreground job.
     void syncLiveIdentity();
   },
 });
-initializePcOutput(el, notify);
+initializePcOutput(el, notify, () => trace.sync(selected()));
 function make(tag, value) { const node = document.createElement(tag); node.textContent = value; return node; }
 function selected() { return state.groups.find(g => g.id === state.category)?.workspaces.find(w => w.id === state.workspace); }
 function notify(key, detail = "") {
@@ -40,11 +54,7 @@ function renderNotice() {
 function available(command) {
   const context = state.context;
   if (!context || !command || state.busy || state.updatingContext || state.submitting || state.polling || state.refreshing) return false;
-  if (command === "list-resources") return context.mode === "live";
-  const workspace = state.groups.flatMap(g => g.workspaces).find(w => w.commands?.includes(command) || w.command === command);
-  if (!workspace?.implemented || !workspace.modes?.includes(context.mode)) return false;
-  if (context.mode !== "live") return true;
-  return !!context.resource; // Every LIVE request uses Core's identity and safety checks.
+  return context.allowed_commands?.includes(command) === true;
 }
 function syncControls() {
   const context = state.context;
@@ -58,10 +68,12 @@ function syncControls() {
   el("read").disabled = !available(selected()?.command);
   el("refresh").disabled = contextLocked || state.polling;
   el("clear").disabled = !context || contextLocked || state.polling;
-  basic.sync(selected()); phase3.sync(selected()); dynamic.sync(selected()); live.sync();
+  basic.sync(selected()); phase3.sync(selected()); dynamic.sync(selected());
+  trace.sync(selected()); protection.sync(selected()); live.sync();
 }
 function renderContext(resetResource = true) {
-  basic.contextChanged(); phase3.contextChanged(); dynamic.contextChanged(); live.setContext();
+  basic.contextChanged(); phase3.contextChanged(); dynamic.contextChanged();
+  trace.contextChanged(); protection.contextChanged(); live.setContext();
   if (!state.context) {
     el("mode").value = "";
     el("resource").value = "";
@@ -71,6 +83,9 @@ function renderContext(resetResource = true) {
     text("detected", "—");
     text("hardware-writes", t("locked"));
     text("device-status", t("contextUnavailable"));
+    const safety = latestAvailability?.trace_safety;
+    text("trace-safety-warning", safety ? t(safety.state === "session_untrusted"
+      ? "traceUntrusted" : "traceRecovery") + " " + t("contextUnavailable") : "");
     syncControls();
     return;
   }
@@ -84,6 +99,7 @@ function renderContext(resetResource = true) {
   text("detected", context.detected_model_id ?? "—");
   text("hardware-writes", t(context.resource && context.mode === "live" ? "coreChecked" : "locked"));
   text("device-status", t(context.mode === "live" ? (context.resource ? "liveReady" : "selectResource") : "offlineReady"));
+  text("trace-safety-warning", context.trace_safety ? t(context.trace_safety.state === "session_untrusted" ? "traceUntrusted" : "traceRecovery") : "");
   syncControls();
 }
 function navButton(item, selectedId, action) {
@@ -132,10 +148,11 @@ function renderWorkspace() {
   el("result-fields").replaceChildren();
   if (result) {
     for (const [key, value] of Object.entries(result)) {
+      if (workspace.id === "trace-capture" && key === "samples") continue;
       el("result-fields").append(make("dt", t(key)), make("dd", typeof value === "string" ? value : JSON.stringify(value, null, 2)));
     }
   }
-  text("workspace-error", entry.error ? `${t("failed")}: ${entry.error.error?.code ?? ""} — ${entry.error.error?.message ?? ""}` : "");
+  text("workspace-error", entry.error ? `${t(entry.error.status)}: ${entry.error.error?.code ?? ""} — ${entry.error.error?.message ?? ""}` : "");
   syncControls();
 }
 function renderHistory() {
@@ -144,7 +161,7 @@ function renderHistory() {
     const end = job.finished_at && job.started_at ? (Date.parse(job.finished_at) - Date.parse(job.started_at)) / 1000 : null;
     const contextLabel = [job.context.resource ?? job.context.planning_model_id,
       `${t("generation")} ${job.context.context_generation}`].filter(Boolean).join(" · ");
-    for (const value of [job.command, job.context.mode, contextLabel, t(job.status), new Date(job.created_at).toLocaleString(), end === null ? "—" : `${end.toFixed(3)} s`]) row.append(make("td", value));
+    for (const value of [job.command, job.context.mode, contextLabel, t(job.cancel_requested && active(job) ? "cancelRequested" : job.status), new Date(job.created_at).toLocaleString(), end === null ? "—" : `${end.toFixed(3)} s`]) row.append(make("td", value));
     const cell = make("td", "");
     const button = make("button", t("detail"));
     button.className = "secondary";
@@ -192,15 +209,66 @@ async function selectDetail(id) {
   el("detail-panel").open = true;
   await loadDetail(id);
 }
+// A terminal projects the context at completion, not its immutable job origin.
+// Independently order both safety revisions within the matching generation.
+function mergeAvailability(context, policy) {
+  if (!context || context.context_generation !== policy?.context_generation) return context;
+  let next = context;
+  if (Number.isSafeInteger(policy.trace_safety_revision) &&
+      policy.trace_safety_revision > (context.trace_safety_revision ?? -1)) {
+    next = { ...next, trace_safety_revision: policy.trace_safety_revision,
+      trace_safety: policy.trace_safety ?? null, allowed_commands: policy.allowed_commands,
+      monitor_allowed: policy.monitor_allowed };
+    if (next.trace_safety && next.mode === "live") next.detected_model_id = null;
+  }
+  if (Number.isSafeInteger(policy.protection_safety?.revision) &&
+      policy.protection_safety.revision > (context.protection_safety?.revision ?? -1)) {
+    next = { ...next, protection_safety: policy.protection_safety };
+  }
+  return next;
+}
+function rememberAvailability(policy) {
+  if (!policy || !Number.isSafeInteger(policy.context_generation)) return;
+  if (!latestAvailability || policy.context_generation > latestAvailability.context_generation) {
+    latestAvailability = policy;
+  } else {
+    latestAvailability = mergeAvailability(latestAvailability, policy);
+  }
+}
+function obsoleteContext(context) {
+  return !!context && !!latestAvailability && context.context_generation < latestAvailability.context_generation;
+}
+function acceptContext(context) {
+  // A safety projection proves a generation exists, not its complete device
+  // context. Never make an older context operable or synthesize a new one.
+  if (obsoleteContext(context)) return null;
+  const next = mergeAvailability(context, latestAvailability);
+  rememberAvailability(next);
+  return next;
+}
 function updateJob(job) {
   const { result, error, ...summary } = job;
   // Enforce the local bound even if the following server history GET fails.
-  state.history = retainHistory([summary, ...state.history.filter(item => item.job_id !== job.job_id)]);
+  state.history = retainHistory([summary, ...state.history.filter(item => item.job_id !== job.job_id)], state.limits.history);
   state.busy = active(job);
+  if (!active(job)) {
+    rememberAvailability(job.context_availability);
+    const context = acceptContext(state.context);
+    if (context !== state.context || !context) {
+      state.context = context;
+      renderContext(false);
+    }
+  }
   recordResult(state, job);
   basic.recordJob(job);
   phase3.recordJob(job);
   dynamic.recordJob(job);
+  trace.recordJob(job); protection.recordJob(job);
+  if (!active(job)) {
+    protection.recordSafety(job.protection_safety, job.context.context_generation);
+    const policy = job.context_availability;
+    protection.recordSafety(policy?.protection_safety, policy?.context_generation);
+  }
   if (job.status === "completed" && job.command === "list-resources" &&
       job.context.context_generation === state.context?.context_generation) {
     el("resource-options").replaceChildren(...(job.result?.resources ?? []).map(item => {
@@ -226,19 +294,22 @@ async function replaceContext(read) {
   readingContext = true;
   try {
     let context = await read();
-    while (context?.mode === "live" && deferredIdentityGeneration === context.context_generation) {
+    while (context && (deferredIdentityGeneration !== null || obsoleteContext(context))) {
       deferredIdentityGeneration = null;
       try { context = await request("/api/context"); }
-      catch (_) { context = { ...context, detected_model_id: null }; }
+      catch (_) { context = obsoleteContext(context) ? null : { ...context, detected_model_id: null }; }
+      // If even the follow-up response is obsolete, require explicit Refresh
+      // rather than publishing it or repeatedly requesting Context.
+      if (obsoleteContext(context)) context = null;
     }
-    state.context = context;
+    state.context = acceptContext(context);
   } finally {
     deferredIdentityGeneration = null;
     readingContext = false;
   }
 }
-async function syncLiveIdentity() {
-  if (state.context?.mode !== "live") return false;
+async function syncLiveIdentity(force = false) {
+  if (!state.context || (state.context.mode !== "live" && !force)) return false;
   const generation = state.context.context_generation;
   if (readingContext) {
     deferredIdentityGeneration = generation;
@@ -249,9 +320,18 @@ async function syncLiveIdentity() {
     !readingContext;
   try {
     const context = await request("/api/context");
-    if (current() && context.context_generation === generation) {
-      state.context = context; renderContext(false);
-      return true;
+    if (current()) {
+      if (context.context_generation === generation) {
+        state.context = acceptContext(context); renderContext(false);
+        return !!state.context;
+      }
+      // An identity-only GET may discover another client's newer context.
+      // Preserve its safety evidence, but require a full Context refresh.
+      if (context.context_generation > generation) {
+        rememberAvailability(context);
+        state.context = null;
+        renderContext(); renderWorkspace();
+      }
     }
   } catch (_) {
     if (current()) {
@@ -264,12 +344,16 @@ async function syncLiveIdentity() {
 async function followJob(jobId, recovery = null) {
   if (state.polling) return;
   state.polling = true; syncControls();
-  let terminal = false;
+  let terminal = false, finalJob;
   try {
-    await pollJob(jobId, updateJob);
+    const job = await followJobStream(jobId, updateJob);
+    finalJob = job;
     terminal = true;
     // Synchronize server-owned identification and write lock after explicit LIVE work.
-    if (await syncLiveIdentity()) await live.refresh();
+    if (await syncLiveIdentity(job.command.startsWith("trace-") || job.command.startsWith("protection-") ||
+        !!state.context?.trace_safety || (!!job.protection_safety &&
+        job.context.context_generation !== state.context?.context_generation &&
+        job.context.mode === state.context?.mode))) await live.refresh();
     // Status updates are independent of view recovery. Only reconcile the final
     // history snapshot after that recovery settles, to avoid competing snapshots.
     if (recovery) await recovery;
@@ -279,6 +363,7 @@ async function followJob(jobId, recovery = null) {
     notify(terminal ? "historySyncError" : "pollingError", err.message);
   }
   finally { state.polling = false; syncControls(); }
+  return finalJob;
 }
 async function reloadHistory(resume = true) {
   if (state.detailId) invalidateDetail();
@@ -307,7 +392,10 @@ async function recoverHistoryViews(history, resume) {
     for (const summary of history) {
       if (summary.context.context_generation !== generation || active(summary)) continue;
       const key = `${summary.command}:${summary.status}`;
-      if (found.has(key)) continue;
+      // Protection evidence is per field and event consumption is independent
+      // of ordinary reads. Older retained failures can also carry trust loss.
+      const replayEvidence = summary.command.startsWith("protection-") || summary.status === "failed";
+      if (!replayEvidence && found.has(key)) continue;
       found.add(key);
       let result;
       try { result = await request(`/api/jobs/${encodeURIComponent(summary.job_id)}`); }
@@ -325,6 +413,7 @@ async function recoverHistoryViews(history, resume) {
       basic.recordJob(result);
       phase3.recordJob(result);
       dynamic.recordJob(result);
+      trace.recordJob(result); protection.recordJob(result);
     }
     for (const entry of state.results.values()) {
       if (entry.success && entry.error && compareTimestamps(entry.success.finished_at, entry.error.finished_at) >= 0) delete entry.error;
@@ -340,7 +429,7 @@ async function submit(command, parameters = {}, numeric = []) {
   try {
     const job = await request("/api/jobs", "POST", jobPayload(context, command, parameters), numeric);
     state.submitting = false;
-    await followJob(job.job_id);
+    return await followJob(job.job_id);
   } catch (err) {
     state.busy = false;
     notify("requestError", err.message);
@@ -371,7 +460,7 @@ async function changeContext() {
   await live.refresh();
 }
 function renderSupported() {
-  el("supported-content").replaceChildren(...state.supported.map(model => make("p", `${model.canonical_model} (${model.model_id}) — ${model.webui_live ? "USB / ASRL · System VISA" : t("liveDenied")}`)));
+  el("supported-content").replaceChildren(...state.supported.map(model => make("p", `${model.canonical_model} (${model.model_id}) — ${model.webui_live ? `${model.transports.map(value => value.toUpperCase()).join(" / ")} · ${model.backend === "system" ? "System VISA" : model.backend}` : t("liveDenied")}`)));
 }
 function renderAll() { renderContext(false); renderCatalog(); renderHistory(); renderDetail(); renderSupported(); renderNotice(); basic.renderValues(); live.render(); }
 function getSetting(key, fallback) { try { return localStorage.getItem(key) ?? fallback; } catch (_) { return fallback; } }
@@ -406,6 +495,7 @@ el("refresh").addEventListener("click", async () => {
     }
     renderContext();
     renderWorkspace(); // Context isolation must not depend on a successful history GET.
+    dynamic.retryValidation(); trace.retryValidation();
     await Promise.all([reloadHistory(), live.refresh()]);
   }
   catch (err) { notify("requestError", err.message); }
@@ -441,7 +531,8 @@ async function initialize() {
     const [health, groups, models, supported, context] = await Promise.all([
       request("/api/health"), request("/api/commands"), request("/api/models"), request("/api/supported-devices"), request("/api/context"),
     ]);
-    state.groups = groups; state.models = models; state.supported = supported; state.context = context;
+    state.limits = health.limits; configureRequestLimit(health.limits.request_bytes);
+    state.groups = groups; state.models = models; state.supported = supported; state.context = acceptContext(context);
     state.category = groups[0].id; state.workspace = groups[0].workspaces[0].id;
     el("model").replaceChildren(...models.map(model => { const option = make("option", model.canonical_model); option.value = model.model_id; return option; }));
     text("version", `v${health.version}`); renderContext(); renderAll(); await Promise.all([reloadHistory(), live.refresh()]);

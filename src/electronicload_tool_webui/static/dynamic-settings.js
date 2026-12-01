@@ -1,6 +1,8 @@
 import { decimalToken, encodeParameters } from "./api.js";
 
 export const listNumeric = ["steps.*.current_a", "steps.*.slew_a_per_us", "steps.*.width_s"];
+// Independent browser file/parser resource limit, not an instrument setting.
+export const LIST_FILE_LIMIT = 65536;
 export const stepFields = ["current_a", "slew_a_per_us", "width_s"];
 export const units = { CC: "A", CV: "V", CR: "Ω", CW: "W" };
 const suffix = { CC: "a", CV: "v", CR: "ohm", CW: "w" };
@@ -11,8 +13,8 @@ export function initialTransient() {
   return { function: "CC", range: "auto", transient_mode: "continuous", level_a: "", level_b: "",
     rise_slew: "", fall_slew: "", width_a: "", width_b: "", pulse_width: "" };
 }
-export function initialList() {
-  return { range: "auto", repeat_count: "1", steps: [blankStep(), blankStep()] };
+export function initialList(minSteps) {
+  return { range: "auto", repeat_count: "1", steps: Array.from({ length: minSteps ?? 0 }, blankStep) };
 }
 export function blankStep() {
   return Object.fromEntries(stepFields.map(field => [field, ""]));
@@ -82,7 +84,7 @@ class NumberToken {
   constructor(raw) { this.raw = raw; }
 }
 export function parseListJson(source) {
-  if (typeof source !== "string" || source.length > 65536) throw Error("Invalid LIST JSON size.");
+  if (typeof source !== "string" || source.length > LIST_FILE_LIMIT) throw Error("Invalid LIST JSON size.");
   let i = 0;
   function ws() { while (i < source.length && /[ \t\r\n]/.test(source[i])) i++; }
   function take(ch) { ws(); if (source[i] !== ch) throw Error("Invalid JSON."); i++; }
@@ -145,7 +147,7 @@ export function saveListJson(draft) {
 
 // Preview arithmetic is presentation only; never write these Numbers back
 // into a draft. Horizontal times are nominal, not measured timing.
-export function previewSeries(request) {
+export function previewSeries(request, infinite = false) {
   const p = request.parameters;
   const list = request.command === "set-list-cc";
   const mode = p.transient_mode;
@@ -154,7 +156,7 @@ export function previewSeries(request) {
     segments = p.steps.map(step => ({ level: Number(step.current_a), width: Number(step.width_s),
       rise: Number(step.slew_a_per_us), fall: Number(step.slew_a_per_us) }));
     cycle = segments.reduce((sum, item) => sum + item.width, 0);
-    total = p.repeat_count === 65536 ? null : cycle * p.repeat_count;
+    total = infinite ? null : cycle * p.repeat_count;
   } else {
     unit = units[request.command.slice(-2).toUpperCase()];
     const levelA = Number(p.level_a), levelB = Number(p.level_b);
@@ -190,6 +192,6 @@ export function previewSeries(request) {
     x += segment.width;
     points.push([x, y]);
   }
-  return { points, duration: x, cycle, total, infinite: list && p.repeat_count === 65536,
+  return { points, duration: x, cycle, total, infinite: list && infinite,
     unit, schematic, mode, targets: segments.map(s => s.level) };
 }

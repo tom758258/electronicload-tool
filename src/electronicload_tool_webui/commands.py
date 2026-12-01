@@ -1,11 +1,15 @@
 """Presentation catalog and explicit Core dispatch for implemented workspaces."""
 
 from decimal import Decimal
+from pathlib import Path
 
-from electronicload_tool_core import control, discovery, readback, readonly
+from electronicload_tool_core import control, discovery, protection, readback, readonly, trace, trigger
 from electronicload_tool_core.errors import LoadError
 from electronicload_tool_core.identity import MODEL_ID, MODEL_TOKEN
-from electronicload_tool_core.visa import product_serial_options, validate_connection
+from electronicload_tool_core.visa import (PRODUCT_BACKEND, PRODUCT_TRANSPORTS,
+                                          product_serial_options, validate_connection)
+
+from .desktop import trace_csv_path
 
 MODES = ("live", "simulate", "dry-run")
 OFFLINE_MODES = ("simulate", "dry-run")
@@ -30,7 +34,7 @@ GROUPS = (
         ("min-max", "Min / Max", "最小 / 最大值", "measure-min-max"),
         ("discharge-measurement", "Discharge Measurement", "放電量測", "measure-discharge"),
         ("average-setup", "Average Setup", "平均設定", "average-status"),
-        ("trace-capture", "TRACE Capture", "TRACE 擷取", None),
+        ("trace-capture", "TRACE Capture", "TRACE 擷取", "trace-status"),
     )),
     ("transient", "Transient", "動態模式", (
         ("transient-setup", "Transient Setup", "動態模式設定", "transient-status"),
@@ -38,7 +42,7 @@ GROUPS = (
     ("list", "LIST", "LIST", (("list-editor", "LIST Editor", "LIST 編輯器", "list-status"),)),
     ("trigger", "Trigger", "觸發", (("trigger-setup", "Trigger Setup", "觸發設定", "trigger-status"),)),
     ("protection", "Protection", "保護", (
-        ("protection-setup", "Protection Setup", "保護設定", None),
+        ("protection-setup", "Protection Setup", "保護設定", "protection-status"),
     )),
     ("sequence", "Sequence", "序列", (
         ("sequence-editor", "Sequence Editor", "序列編輯器", None),
@@ -68,6 +72,8 @@ DYNAMIC_SETUP_COMMANDS = frozenset({*control.TRANSIENT_SETUP_COMMANDS, "set-list
 DYNAMIC_COMMANDS = frozenset({*control.TRANSIENT_COMMANDS, *control.LIST_COMMANDS,
                               *control.TRIGGER_COMMANDS})
 WORKSPACE_COMMANDS = {
+    "trace-capture": ("trace-status", "trace-configure", "trace-start"),
+    "protection-setup": protection.COMMANDS,
     "transient-setup": ("transient-status", *control.TRANSIENT_SETUP_COMMANDS,
                         "transient-enable", "transient-disable", "transient-trigger"),
     "list-editor": ("list-status", "set-list-cc", "list-save", "list-recall", "list-trigger", "list-exit"),
@@ -90,7 +96,8 @@ COMMANDS = frozenset(
 ) | {"list-resources"}
 LIVE_COMMANDS = COMMANDS & (
     readonly.PRODUCT_LIVE_COMMANDS | control.PRODUCT_LIVE_COMMANDS
-    | set(readback.COMMANDS) | {"list-resources"}
+    | set(readback.COMMANDS) | set(trace.TRACE_COMMANDS) | set(protection.COMMANDS)
+    | {"list-resources"}
 )
 if set(SYSTEM_INFORMATION_COMMANDS) <= LIVE_COMMANDS:
     LIVE_COMMANDS |= {"system-information"}
@@ -116,13 +123,40 @@ def available_resources():
     return {**result, "count": len(resources), "resources": resources}
 
 
+def workspace_capabilities(workspace):
+    if workspace == "list-editor":
+        return {"min_steps": control.LIST_MIN_STEPS, "max_steps": control.LIST_MAX_STEPS,
+                "min_slot": control.LIST_MIN_SLOT, "max_slot": control.LIST_MAX_SLOT,
+                "infinite_repeat": control.LIST_INFINITE_REPEAT,
+                "software_sources": {mode: trigger.software_source_options("list", mode) for mode in MODES}}
+    if workspace == "transient-setup":
+        return {"software_sources": {mode: trigger.software_source_options("transient", mode) for mode in MODES}}
+    if workspace == "protection-setup":
+        return {"hardware_power_write_max": str(protection.LIMITS["hardware_power_limit"]),
+                "hardware_power_readback_max": str(protection.HARDWARE_POWER_READBACK_MAX)}
+    return {}
+
+
+def supported_devices():
+    return [{**model, "backend": PRODUCT_BACKEND, "webui_live": bool(LIVE_COMMANDS),
+             "transports": list(PRODUCT_TRANSPORTS), "offline_modes": list(OFFLINE_MODES)}
+            for model in models()]
+
+
+def context_commands(context):
+    mode = context["mode"]
+    if mode == "live":
+        return LIVE_COMMANDS if context["resource"] else {"list-resources"}
+    return COMMANDS - {"list-resources"}
+
+
 def catalog() -> list[dict]:
     return [
         {"id": group_id, "label": en, "label_zh": zh, "workspaces": [
             {"id": wid, "label": title, "label_zh": localized, "command": command,
              "commands": list(WORKSPACE_COMMANDS.get(wid, (command,))) if command else [],
              "modes": list(MODES) if command in LIVE_COMMANDS else list(OFFLINE_MODES) if command else [],
-             "implemented": command is not None}
+             "implemented": command is not None, "capabilities": workspace_capabilities(wid)}
             for wid, title, localized, command in rows
         ]}
         for group_id, en, zh, rows in GROUPS
@@ -175,10 +209,47 @@ def dynamic_arguments(command, parameters):
     return {}
 
 
+def trace_configuration_preview(parameters):
+    if not isinstance(parameters, dict) or parameters.keys() != trace.CONFIG_FIELDS:
+        raise ValueError("Expected TRACE source, points and interval_s.")
+    finite_number(parameters["interval_s"])
+    configuration, duration = trace.validate_configuration(**parameters)
+    return {"sample_count": configuration["sample_count"], "estimated_duration_s": duration}
+
+
+def trace_arguments(command, parameters):
+    if command == "trace-configure":
+        trace_configuration_preview(parameters)
+        return parameters
+    if command == "trace-status":
+        if parameters:
+            raise ValueError("TRACE status requires empty parameters.")
+        return {}
+    if not parameters:
+        return {}
+    if parameters.keys() != {"csv_output"}:
+        raise ValueError("TRACE start accepts only csv_output.")
+    output = parameters["csv_output"]
+    if not isinstance(output, dict) or output.keys() != {
+        "pc_output_dir", "filename", "format", "time_columns"
+    }:
+        raise ValueError("Invalid TRACE CSV options.")
+    path = trace_csv_path(output["pc_output_dir"], output["filename"])
+    args = {"csv": str(path), "csv_format": output["format"],
+            "csv_time_columns": output["time_columns"]}
+    trace.validate_csv(args)
+    return args
+
+
 def control_arguments(command, parameters):
     """Validate the adapter schema; Core alone validates numeric domain limits."""
     if not isinstance(parameters, dict):
         raise ValueError("Parameters must be an object.")
+    if command in trace.TRACE_COMMANDS:
+        return {"arguments": trace_arguments(command, parameters)}
+    if command in protection.COMMANDS:
+        protection.validate_arguments(command, parameters, json_numbers=True)
+        return {"arguments": parameters}
     if command in DYNAMIC_COMMANDS:
         return dynamic_arguments(command, parameters)
     if command in FIXED_COMMANDS:
@@ -255,6 +326,7 @@ def validate_parameters(command, parameters, model_id):
             or command in DYNAMIC_SETUP_COMMANDS or command in {"list-save", "list-recall"}):
         # A Core dry-run validates exact values without reading/mutating the simulator.
         control.execute(command, mode="dry-run", model_id=model_id, **args)
+    return args
 
 
 def _system_information(common, system_query_simulator):
@@ -281,14 +353,15 @@ def _system_information(common, system_query_simulator):
 
 
 def execute(command: str, context: dict, simulator, parameters=None, *,
-            system_query_simulator=None) -> dict:
+            system_query_simulator=None, trace_args=None, cancel=None) -> dict:
     """Call Core directly with the immutable admitted context."""
     mode = context["mode"]
     if command not in COMMANDS or mode not in MODES or (
             mode == "live" and command not in LIVE_COMMANDS
             or mode != "live" and command == "list-resources"):
         raise ValueError("Command is not available in this WebUI execution mode.")
-    args = control_arguments(command, {} if parameters is None else parameters)
+    args = (trace_args if command == "trace-start" and trace_args is not None
+            else control_arguments(command, {} if parameters is None else parameters))
     if command == "list-resources":
         return available_resources()
     if mode == "live":
@@ -298,6 +371,14 @@ def execute(command: str, context: dict, simulator, parameters=None, *,
               "resource": context.get("resource") if mode == "live" else None,
               "backend": "system",
               "simulator": simulator if mode == "simulate" else None}
+    if command in trace.TRACE_COMMANDS:
+        if command == "trace-start" and args["arguments"].get("csv"):
+            path = Path(args["arguments"]["csv"])
+            if path.resolve() != path:
+                raise LoadError("trace_csv_path_changed", "CSV output path changed before execution.")
+        return trace.execute(command, **common, **args, cancel=cancel)
+    if command in protection.COMMANDS:
+        return protection.execute(command, **common, **args)
     if command == "system-information":
         return _system_information(common, system_query_simulator)
     if command in {"transient-status", "list-status"}:

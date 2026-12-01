@@ -7,7 +7,8 @@ from .contributor_settings import _guard, _list_settings, _slew, _slew_writes, _
 from .errors import LoadError
 from .identity import parse_identity
 from .simulator import transient_settings
-from .trigger import SOURCE_TOKENS, software_trigger, validate_setup
+from .trigger import (PRODUCT_LIST_SOURCES, PRODUCT_TRANSIENT_SOURCES, SOURCE_TOKENS,
+                      software_trigger, validate_setup)
 from .visa import open_request_session, require_trusted_session
 
 
@@ -31,12 +32,12 @@ def _dynamic(session, selection):
     # Contributor evidence: HOLD across all four Transient functions; TIMER
     # for CC; BUS/EXTERNAL with finite CC LIST. Do not infer other combinations.
     if selection["active_mode"] == "list":
-        if function != "CC" or source not in {"BUS", "EXTERNAL"}:
+        if function != "CC" or source not in PRODUCT_LIST_SOURCES:
             raise LoadError("unsupported_live_scope", "Selected LIST Trigger combination is not supported.")
         configuration = native._finite_list(_list_settings(session))
         native._list_snapshot(session, configuration)
         return configuration, trigger
-    if source != "HOLD" and not (function == "CC" and source == "TIMER"):
+    if source not in PRODUCT_TRANSIENT_SOURCES and not (function == "CC" and source == "TIMER"):
         raise LoadError("unsupported_live_scope", "Selected powered Transient Trigger combination is not supported.")
     scope = "transient-" + function.lower()
     snapshot = native._snapshot(session, scope, require_hold=False)

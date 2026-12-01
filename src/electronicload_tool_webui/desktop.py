@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
 import os
 from pathlib import Path, PureWindowsPath
 import sys
 import threading
+from uuid import uuid4
 
 
 class FolderSelectionUnavailable(RuntimeError):
@@ -92,6 +94,32 @@ def output_directory(value) -> Path:
         if any(PureWindowsPath(part).is_reserved() for part in parts):
             raise ValueError("Invalid PC output folder path.")
     return Path(normalized)
+
+
+def trace_csv_path(directory, filename) -> Path:
+    """Resolve an explicitly chosen root and accept only a single CSV filename."""
+    if not isinstance(filename, str) or len(filename) > 200:
+        raise ValueError("CSV filename must be a valid filename.")
+    if filename == "":
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+        filename = f"trace-{stamp}-{uuid4().hex[:8]}.csv"
+    if (filename != filename.strip() or filename.endswith(".")
+            or any(ch in filename for ch in '<>:"/\\|?*')
+            or any(ord(ch) < 32 for ch in filename)
+            or PureWindowsPath(filename).is_reserved()
+            or not filename.lower().endswith(".csv") or filename.lower() == ".csv"):
+        raise ValueError("Use a single valid .csv filename.")
+    try:
+        filename.encode("utf-8")
+        root = output_directory(directory).resolve()
+        path = root / filename
+        if path.resolve() != path:
+            raise ValueError("CSV target must not redirect outside the selected root.")
+        if root.exists() and not root.is_dir():
+            raise ValueError("PC output path is not a directory.")
+    except (OSError, RuntimeError) as exc:
+        raise ValueError("Invalid CSV output path.") from exc
+    return path
 
 
 def open_directory_in_shell(folder: Path) -> Path:

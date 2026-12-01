@@ -66,7 +66,7 @@ The single Python distribution and its dependencies are defined in
 The WebUI supports System Information, Configuration Readback, SCPI Error Queue,
 Fixed Mode, Input Control, VON, Short, CR-LED, Current Slow Rise, Input Timer,
 Measurement, Min/Max, Discharge Measurement, Average, Transient Setup, LIST Editor,
-Trigger Setup and Live Data monitoring
+Trigger Setup, TRACE Capture, Protection Setup and Live Data monitoring
 using the shared Core LIVE policy and applicable offline modes. Discovery is
 explicit and passive. No Desktop component is implemented.
 

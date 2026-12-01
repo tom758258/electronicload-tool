@@ -16,6 +16,11 @@ class Element {
   replaceChildren(...nodes) { this.children = nodes; }
   append(...nodes) { this.children.push(...nodes); }
 }
+const limits = { request_bytes: 65536, history: 100, monitor_samples: 5000 };
+const listCapabilities = { min_steps: 2, max_steps: 84, min_slot: 1, max_slot: 7, infinite_repeat: 65536,
+  software_sources: { live: ["BUS"], simulate: ["HOLD", "BUS"], "dry-run": ["MANUAL", "BUS", "HOLD", "TIMER", "EXTERNAL"] } };
+const transientCapabilities = { software_sources: { ...listCapabilities.software_sources, live: ["HOLD"] } };
+const capabilityFixture = id => id === "list-editor" ? listCapabilities : id === "transient-setup" ? transientCapabilities : {};
 const tick = () => new Promise(resolve => setImmediate(resolve));
 async function until(predicate) {
   for (let i = 0; i < 100; i++) {
@@ -53,6 +58,7 @@ async function verify(tempDir) {
   let contextReads = 0;
   let bootstrapFailure = "/api/health", allowSubmission = false, submittedGets = 0;
   let failContextPost = false, applyFailedContextPost = false, failContextGet = false;
+  let deferContextPost = false, releaseContextPost;
   let failHistory = false, deferDetailFailure = false, releaseDetailFailure, completedGets = 0;
   let missingDetail = false;
   let activeJob = null, otherJob = null, releaseHistorical, releaseActive;
@@ -63,15 +69,31 @@ async function verify(tempDir) {
   let fixedReadback = null, fixedReadError = false, auxiliaryFailure = false, systemFailure = false, configurationOverride = null;
   const workspace = (id, command, commands = [command]) => ({
     id, label: id, label_zh: id, command, commands,
-    modes: ["live", "simulate", "dry-run"], implemented: true,
+    modes: ["live", "simulate", "dry-run"], implemented: true, capabilities: capabilityFixture(id),
   });
-  const response = data => ({ ok: true, status: 200, json: async () => JSON.parse(JSON.stringify(data)) });
+  let fixtureCatalog = [];
+  const response = data => ({ ok: true, status: 200, json: async () => {
+    const value = JSON.parse(JSON.stringify(data));
+    if (value?.mode && value.backend && Number.isInteger(value.context_generation)) {
+      value.allowed_commands = value.mode === "live" && !value.resource ? ["list-resources"]
+        : fixtureCatalog.flatMap(group => group.workspaces.flatMap(w => w.commands || [w.command]))
+          .concat(value.mode === "live" ? ["list-resources"] : []);
+      value.monitor_allowed = value.mode === "simulate" || (value.mode === "live" && !!value.resource);
+      if (value.trace_safety) {
+        value.allowed_commands = value.trace_safety.state === "session_untrusted" ? []
+          : ["input-off", "input-state", ...(value.trace_safety.input_state === "OFF" ? ["trace-configure"] : [])];
+        value.monitor_allowed = false;
+      }
+    }
+    return value;
+  } });
   globalThis.fetch = async (path, options) => {
     if (path === bootstrapFailure) throw Error("Bootstrap temporarily unavailable");
-    if (path === "/api/health") return response({ version: "0.1.0" });
+    if (/^\/api\/jobs\/[^/]+\/events$/.test(path)) return { ok: false, status: 503 };
+    if (path === "/api/health") return response({ version: "0.1.0", limits });
     if (path === "/api/models") return response([{ model_id: model, canonical_model: "IT8812C" }]);
     if (path === "/api/supported-devices") return response([{ model_id: model, canonical_model: "IT8812C" }]);
-    if (path === "/api/commands") return response([{ id: "measurement", label: "Measurement",
+    if (path === "/api/commands") return response(fixtureCatalog = [{ id: "measurement", label: "Measurement",
       label_zh: "量測", workspaces: [{ id: "measurement", label: "Measurement",
         label_zh: "量測", command: "measure", modes: ["live", "simulate", "dry-run"], implemented: true },
         { id: "input-control", label: "Input Control", label_zh: "輸入控制",
@@ -90,7 +112,10 @@ async function verify(tempDir) {
             command: "system-information", commands: ["system-information", "identify", "scpi-version", "display-mode"], modes: ["live", "simulate", "dry-run"], implemented: true },
           workspace("configuration-readback", "readback"), workspace("scpi-error-queue", "error")] },
         { id: "transient", label: "Transient", label_zh: "Transient",
-          workspaces: [workspace("transient-setup", "transient-status")] }]);
+          workspaces: [workspace("transient-setup", "transient-status")] },
+        { id: "protection", label: "Protection", label_zh: "保護",
+          workspaces: [workspace("protection-setup", "protection-status",
+            ["protection-status", "protection-set", "protection-clear"])] }]);
     if (path === "/api/context" && options.method === "POST") {
       mutations++;
       const request = JSON.parse(options.body);
@@ -100,7 +125,9 @@ async function verify(tempDir) {
           context_generation: context.context_generation + 1 };
       }
       if (failContextPost) throw Error("Context update response unavailable");
-      return response(context);
+      const snapshot = { ...context };
+      if (deferContextPost) await new Promise(resolve => { releaseContextPost = resolve; });
+      return response(snapshot);
     }
     if (path === "/api/context") {
       contextReads++;
@@ -229,7 +256,10 @@ async function verify(tempDir) {
         await new Promise(resolve => { releaseHistorical = resolve; });
         if (failHistorical) throw Error("Historical result transport unavailable");
       }
-      if (failPoll) { failPoll = false; throw Error("Interrupted polling"); }
+      if (failPoll) {
+        failPoll = false;
+        return { ok: false, status: 403, json: async () => ({ error: { message: "Invalid session" } }) };
+      }
       if (missingDetail) {
         return { ok: false, status: 404, json: async () => ({ error: { message: "Job is not available." } }) };
       }
@@ -702,7 +732,7 @@ async function verify(tempDir) {
   assertDistinctAxes(); // Near-constant voltage still has distinguishable ticks.
   const { retainSamples, statistics } = await import(pathToFileURL(join(tempDir, "live-data.js")).href);
   const many = Array.from({ length: 5001 }, (_, index) => ({ ...sample, sequence: index + 1 }));
-  const retained = retainSamples([], many);
+  const retained = retainSamples([], many, limits.monitor_samples);
   assert.equal(retained.length, 5000);
   assert.equal(retained[0].sequence, 2);
   assert.deepEqual(statistics([{ power_w: 1 }, { power_w: null }, { power_w: NaN }, { power_w: 3 }], "power_w"),
@@ -729,7 +759,7 @@ async function verify(tempDir) {
   const historicalInput = { context: { ...context }, created_at: knownTime, started_at: knownTime };
   boundedHistory = [
     { ...historicalInput, job_id: "unknown-input", command: "input-on", status: "failed",
-      finished_at: unknownTime, result: null, error: { code: "input_on_not_confirmed", details: { input_state: "UNKNOWN" } } },
+      finished_at: unknownTime, result: null, live_trust_lost: true, error: { code: "input_on_not_confirmed", details: { input_state: "UNKNOWN" } } },
     { ...historicalInput, job_id: "known-input", command: "input-state", status: "completed",
       finished_at: knownTime, result: { input_state: "OFF" }, error: null },
   ];
@@ -1035,7 +1065,7 @@ async function verify(tempDir) {
 
   const failedOff = { ...timerOn, context: { ...context }, job_id: "timer-input-off-failed",
     command: "input-off", status: "failed", finished_at: "2026-01-05T00:00:03Z",
-    result: null, error: { code: "input_off_not_confirmed", details: { input_state: "UNKNOWN" } } };
+    result: null, live_trust_lost: true, error: { code: "input_off_not_confirmed", details: { input_state: "UNKNOWN" } } };
   boundedHistory = [failedOff, ...boundedHistory];
   await el("refresh").events.click();
   assertTimer();
@@ -1071,7 +1101,7 @@ async function verify(tempDir) {
     [{ command: "fixed-status", result: ccRead }, "OFF", "—"],
     [{ command: "fixed-status", result: crFixedRead }, "ON", "5"],
     [{ command: "fixed-status", status: "failed", result: null,
-      error: { code: "query_failed", details: { partial: ccRead } } }, "OFF", "—"],
+      live_trust_lost: true, error: { code: "query_failed", details: { partial: ccRead } } }, "OFF", "—"],
     [{ command: "fixed-status", status: "failed", result: null,
       error: { code: "mode_not_fixed", details: { active_mode: "list", function_mode: "LIST", function: "CC" } } }, "OFF", "—"],
   ]) {
@@ -1101,7 +1131,7 @@ async function verify(tempDir) {
   // no completed_steps are guaranteed if the session fails while closing.
   for (const command of ["set-cc", "set-cv", "set-cr", "set-cw"]) {
     const failure = { command, status: "failed", result: null, finished_at: newerTime,
-      error: { code: "cleanup_failed", details: { cleanup_errors: [{ code: "cleanup_failed" }] } } };
+      live_trust_lost: true, error: { code: "cleanup_failed", details: { cleanup_errors: [{ code: "cleanup_failed" }] } } };
     await recover([failure, crApplied]); select(1, 3);
     assert.equal(el("phase-stale").hidden, false);
     assert.equal(el("fixed-current-fields").children.length, 0);
@@ -1273,6 +1303,263 @@ async function verify(tempDir) {
   assert.equal(context.context_generation, originalGeneration + 1);
   assert.equal(el("detected").textContent, "—");
   assert.equal(submitted.length, beforeSnapshots);
+
+  // Rebuild per-field Protection evidence and consumed events from retained
+  // jobs, without repeating any of the original hardware commands.
+  const protectionRead = { command: "protection-status",
+    finished_at: "2026-01-07T00:00:01Z",
+    result: { settings: { software_current_limit: "1", software_power_limit: "10",
+      hardware_power_limit: "100" }, condition: { raw: 0, flags: [] }, input_state: "OFF" } };
+  const protectionEvents = { ...protectionRead, finished_at: "2026-01-07T00:00:02Z",
+    events_requested: true, result: { ...protectionRead.result, events: { raw: 1, flags: [] } } };
+  const protectionOrdinary = { ...protectionRead, finished_at: "2026-01-07T00:00:03Z" };
+  const setProtection = (second, applied) => ({ command: "protection-set",
+    finished_at: "2026-01-07T00:00:0" + second + "Z", result: { applied, input_state: "OFF" } });
+  const partialProtection = { command: "protection-set", status: "failed", result: null,
+    finished_at: "2026-01-07T00:00:07Z", error: { code: "readback_mismatch",
+      details: { confirmed: { software_power_delay: "2" }, unconfirmed: ["hardware_power_limit"],
+        not_attempted: ["software_current_limit"] } } };
+  const protectionHistory = [partialProtection, setProtection(6, { hardware_power_limit: "200" }),
+    setProtection(5, { software_power_limit: "20" }), setProtection(4, { software_current_limit: "2" }),
+    protectionOrdinary, protectionEvents, protectionRead];
+  await recover(protectionHistory); select(4, 0);
+  const protectionValues = () => Object.fromEntries(el("protection-current").children
+    .filter((_, i) => i % 2 === 0).map((node, i) => [node.textContent,
+      el("protection-current").children[i * 2 + 1].textContent]));
+  const currentProtection = protectionValues();
+  assert.match(currentProtection["Current Limit (A)"], /^2 ·/);
+  assert.match(currentProtection["Software Power Limit (W)"], /^20 ·/);
+  assert.match(currentProtection["Power Delay (s)"], /^2 ·/);
+  assert.match(currentProtection["Hardware Power Limit (W)"], /UNKNOWN/);
+  assert.match(el("protection-event-value").textContent, /"raw":1/);
+  assert.equal(el("protection-input").textContent, "OFF");
+  streamRead = null;
+  await el("monitor-start").events.click();
+  await until(() => !!streamRead);
+  for (const [sequence, input_state] of [[1, "ON"], [2, "OFF"]]) {
+    const observation = { ...sample, sequence, input_state,
+      timestamp: "2026-01-07T00:00:" + (10 + sequence) + "Z" };
+    monitor = { ...monitor, revision: sequence + 1, last_success: observation.timestamp, samples: [observation] };
+    release = streamRead; streamRead = null;
+    release({ done: false, value: new TextEncoder().encode("data: " + JSON.stringify(monitor) + "\n\n") });
+    await until(() => el("protection-input").textContent === input_state && !!streamRead);
+    assert.equal(el("basic-input-value").textContent, input_state);
+  }
+  await el("monitor-stop").events.click();
+  for (const command of ["trace-configure", "protection-set", "protection-clear"]) {
+    const refusal = { command, status: "failed", result: null,
+      finished_at: "2026-01-07T00:00:08Z", error: { code: "input_not_off" } };
+    await recover([refusal, ...protectionHistory]); select(4, 0);
+    assert.equal(el("protection-input").textContent, "UNKNOWN");
+    assert.equal(el("basic-input-value").textContent, "UNKNOWN");
+    const confirmation = { command: "input-state", finished_at: "2026-01-07T00:00:09Z",
+      result: { input_state: "ON" } };
+    await recover([confirmation, refusal, ...protectionHistory]); select(4, 0);
+    assert.equal(el("protection-input").textContent, "ON");
+  }
+  const unsafeClear = { command: "protection-clear", status: "failed", result: null,
+    finished_at: "2026-01-07T00:00:09Z", error: { code: "protection_clear_unexpected_on",
+      details: { clear_attempted: true, off_attempted: true, input_state: "ON", operator_action_required: true } } };
+  context = { ...context, protection_safety: { required: true, revision: 1 } };
+  await recover([unsafeClear, ...protectionHistory]); select(4, 0);
+  assert.equal(el("protection-input").textContent, "ON");
+  assert.match(el("protection-clear-warning").textContent, /Independently make the DUT safe/);
+  const rejectedClear = { command: "protection-clear", status: "failed", result: null,
+    finished_at: "2026-01-07T00:00:10Z", error: { code: "input_not_off" } };
+  await recover([rejectedClear, unsafeClear, ...protectionHistory]); select(4, 0);
+  assert.equal(el("protection-input").textContent, "UNKNOWN");
+  assert.match(el("protection-clear-warning").textContent, /Independently make the DUT safe/);
+  const confirmedOff = { command: "input-state", finished_at: "2026-01-07T00:00:11Z",
+    result: { input_state: "OFF" } };
+  const laterOn = { ...confirmedOff, finished_at: "2026-01-07T00:00:12Z", result: { input_state: "ON" } };
+  // Context GET loss must not erase unresolved warning or present old Input as current.
+  failContextGet = true;
+  await el("refresh").events.click();
+  assert.match(el("protection-clear-warning").textContent, /Independently make the DUT safe/);
+  assert.equal(el("protection-input").textContent, "UNKNOWN");
+  assert.equal(el("basic-input-value").textContent, "UNKNOWN");
+  assert.equal(el("protection-clear").disabled, true);
+  failContextGet = false;
+  await el("refresh").events.click();
+  assert.match(el("protection-clear-warning").textContent, /Independently make the DUT safe/);
+  // A new page can recover the server warning even when completed Jobs were cleared.
+  await recover([]); select(4, 0);
+  assert.match(el("protection-clear-warning").textContent, /Independently make the DUT safe/);
+  context = { ...context, protection_safety: { required: false, revision: 2 } };
+  await recover([laterOn, confirmedOff, rejectedClear, unsafeClear, ...protectionHistory]); select(4, 0);
+  assert.equal(el("protection-input").textContent, "ON");
+  assert.equal(el("protection-clear-warning").textContent, "");
+  await recover([confirmedOff, rejectedClear, unsafeClear, ...protectionHistory]); select(4, 0);
+  assert.equal(el("protection-input").textContent, "OFF");
+  assert.equal(el("protection-clear-warning").textContent, "");
+  // A newer Monitor safety snapshot overrides the context snapshot; a later
+  // stale context read cannot restore the old warning.
+  await recover([unsafeClear]); select(4, 0);
+  context = { ...context, protection_safety: { required: true, revision: 3 } };
+  await el("refresh").events.click();
+  assert.match(el("protection-clear-warning").textContent, /Independently make the DUT safe/);
+  streamRead = null;
+  await el("monitor-start").events.click();
+  await until(() => !!streamRead);
+  const monitorOff = { ...sample, sequence: 1, input_state: "OFF", timestamp: "2026-01-07T00:00:13Z" };
+  const monitorOn = { ...monitorOff, sequence: 2, input_state: "ON", timestamp: "2026-01-07T00:00:14Z" };
+  monitor = { ...monitor, revision: 2, last_success: monitorOn.timestamp, samples: [monitorOff, monitorOn],
+    protection_safety: { required: false, revision: 4 } };
+  release = streamRead; streamRead = null;
+  release({ done: false, value: new TextEncoder().encode("data: " + JSON.stringify(monitor) + "\n\n") });
+  await until(() => el("protection-input").textContent === "ON" && !!streamRead);
+  assert.equal(el("protection-clear-warning").textContent, "");
+  await el("monitor-stop").events.click();
+  context = { ...context, protection_safety: { required: false, revision: 4 } };
+  await el("refresh").events.click();
+  assert.equal(el("protection-clear-warning").textContent, "");
+  assert.equal(el("protection-input").textContent, "ON");
+  assert.equal(submitted.length, beforeSnapshots);
+  // A current-context projection carries an unresolved warning after an old
+  // Clear finishes, even when the subsequent Context GET is unavailable.
+  const usb = "USB0::0xFFFF::0x0001::SYNTHETIC::INSTR";
+  const equivalent = "USB0::65535::1::SYNTHETIC::0::INSTR";
+  const distinct = "USB0::65535::1::SYNTHETIC::1::INSTR";
+  for (const [target, required] of [[equivalent, true], [distinct, false]]) {
+    context = { ...context, resource: usb, context_generation: context.context_generation + 1,
+      protection_safety: { required: false, revision: 4 }, trace_safety: null, trace_safety_revision: 0 };
+    const activeClear = { ...oldFixed, ...unsafeClear, job_id: "bounded-active", context: { ...context },
+      status: "running", finished_at: null };
+    boundedHistory = [activeClear]; deferActive = true; releaseActive = null;
+    await el("refresh").events.click();
+    await until(() => !!releaseActive);
+    select(4, 0);
+    el("resource").value = target; await el("resource").events.change();
+    context = { ...context, protection_safety: { required, revision: 5 } };
+    boundedHistory = [{ ...activeClear, ...unsafeClear, status: "failed", job_id: "bounded-active",
+      protection_safety: { required: true, revision: 5 }, context_availability: {
+        context_generation: context.context_generation, trace_safety_revision: 0, trace_safety: null,
+        allowed_commands: ["protection-status", "protection-clear", "protection-set"], monitor_allowed: true,
+        protection_safety: context.protection_safety } }];
+    failContextGet = true;
+    releaseActive();
+    await until(() => !el("refresh").disabled);
+    assert.equal(/Independently make the DUT safe/.test(el("protection-clear-warning").textContent), required);
+    failContextGet = false;
+  }
+
+  // Neither an older generation nor an older revision may erase a newer
+  // TRACE restriction, including when Context synchronization fails.
+  const restriction = { state: "restricted_recovery", input_state: "UNKNOWN", resource: usb };
+  for (const oldGeneration of [true, false]) {
+    context = { ...context, resource: usb, context_generation: context.context_generation + 1,
+      trace_safety: restriction, trace_safety_revision: 8 };
+    const origin = { ...context, context_generation: context.context_generation - (oldGeneration ? 1 : 0) };
+    const stale = { ...oldFixed, job_id: "bounded-active", command: "trace-status", context: origin,
+      status: "running", finished_at: null };
+    boundedHistory = [stale]; deferActive = true; releaseActive = null;
+    await el("refresh").events.click();
+    await until(() => !!releaseActive);
+    assert.match(el("trace-safety-warning").textContent, /TRACE/);
+    boundedHistory = [{ ...stale, status: "completed", finished_at: newerTime, result: { source: "VOLT" },
+      trace_safety: null, context_availability: { context_generation: origin.context_generation,
+        trace_safety_revision: 7, trace_safety: null, allowed_commands: ["measure"], monitor_allowed: true } }];
+    failContextGet = true;
+    releaseActive();
+    await until(() => !el("refresh").disabled);
+    assert.match(el("trace-safety-warning").textContent, /TRACE/);
+    assert.equal(el("basic-off").disabled, false);
+    assert.equal(el("basic-on").disabled, true);
+    failContextGet = false;
+  }
+  const recovery = { ...oldFixed, job_id: "bounded-active", command: "trace-configure",
+    context: { ...context }, status: "running", finished_at: null };
+  boundedHistory = [recovery]; deferActive = true; releaseActive = null;
+  await el("refresh").events.click(); await until(() => !!releaseActive);
+  boundedHistory = [{ ...recovery, status: "completed", finished_at: newerTime, result: { source: "VOLT" },
+    trace_safety: null, context_availability: { context_generation: context.context_generation,
+      trace_safety_revision: 9, trace_safety: null, allowed_commands: ["input-on", "input-off"], monitor_allowed: true } }];
+  failContextGet = true; releaseActive();
+  await until(() => !el("refresh").disabled);
+  assert.equal(el("trace-safety-warning").textContent, "");
+  assert.equal(el("basic-on").disabled, false);
+  failContextGet = false;
+
+  // A terminal received while Context itself is unavailable must still
+  // present new TRACE safety evidence, with no command eligibility.
+  for (const safetyState of ["restricted_recovery", "session_untrusted"]) {
+    context = { ...context, mode: "live", resource: usb, context_generation: context.context_generation + 1,
+      trace_safety: null, trace_safety_revision: 10, protection_safety: { required: false, revision: 6 } };
+    const pending = { ...oldFixed, job_id: "bounded-active", command: "trace-start",
+      context: { ...context }, status: "running", finished_at: null };
+    boundedHistory = [pending]; deferActive = true; releaseActive = null;
+    await el("refresh").events.click();
+    await until(() => !!releaseActive);
+    assert.equal(el("trace-safety-warning").textContent, "");
+    failContextPost = failContextGet = true; applyFailedContextPost = false;
+    el("resource").value = equivalent; await el("resource").events.change();
+    assert.equal(el("mode").value, "");
+    assert.equal(el("basic-off").disabled, true);
+    const safety = { ...restriction, state: safetyState };
+    context = { ...context, trace_safety: safety, trace_safety_revision: 11 };
+    boundedHistory = [{ ...pending, status: "failed", finished_at: newerTime,
+      error: { code: safetyState === "session_untrusted" ? "trace_session_untrusted" : "trace_feed_stop_unconfirmed" },
+      context_availability: { context_generation: context.context_generation, trace_safety: safety,
+        trace_safety_revision: 11, allowed_commands: safetyState === "session_untrusted" ? [] : ["input-off", "input-state"],
+        monitor_allowed: false, protection_safety: context.protection_safety } }];
+    const priorJobs = submitted.length;
+    releaseActive(); await until(() => !el("refresh").disabled);
+    assert.match(el("trace-safety-warning").textContent, /TRACE/);
+    assert.match(el("trace-safety-warning").textContent, /context is unconfirmed/);
+    assert.equal(el("basic-off").disabled, true);
+    assert.equal(el("basic-input-value").textContent, "UNKNOWN");
+    await el("basic-off").events.click();
+    assert.equal(submitted.length, priorJobs);
+    failContextPost = failContextGet = false;
+    await el("refresh").events.click();
+    assert.equal(el("resource").value, usb);
+    assert.match(el("trace-safety-warning").textContent, /TRACE/);
+    assert.equal(el("basic-off").disabled, safetyState === "session_untrusted");
+  }
+
+  // A second client can advance the generation again before a delayed
+  // Context POST reply. A terminal proves the newer generation and warning;
+  // a failed follow-up GET must not publish the obsolete actionable context.
+  for (const failGet of [true, false]) {
+    context = { ...context, resource: usb, context_generation: context.context_generation + 1,
+      trace_safety: null, trace_safety_revision: 12, protection_safety: { required: false, revision: 7 } };
+    const pending = { ...oldFixed, ...unsafeClear, job_id: "bounded-active", context: { ...context },
+      status: "running", finished_at: null };
+    boundedHistory = [pending]; deferActive = true; releaseActive = null;
+    await el("refresh").events.click(); await until(() => !!releaseActive);
+    select(4, 0);
+    deferContextPost = true; releaseContextPost = null;
+    el("resource").value = equivalent;
+    const delayed = el("resource").events.change();
+    await until(() => !!releaseContextPost);
+    context = { ...context, resource: "USB::65535::1::SYNTHETIC::0::INSTR",
+      context_generation: context.context_generation + 1, protection_safety: { required: true, revision: 8 } };
+    boundedHistory = [{ ...pending, ...unsafeClear, job_id: "bounded-active", status: "failed",
+      protection_safety: context.protection_safety, context_availability: {
+        context_generation: context.context_generation, trace_safety: null, trace_safety_revision: 12,
+        allowed_commands: ["input-off", "input-state"], monitor_allowed: true,
+        protection_safety: context.protection_safety } }];
+    failContextGet = failGet;
+    releaseActive();
+    await until(() => el("history-rows").children[0].children[3].textContent === "Failed");
+    assert.match(el("protection-clear-warning").textContent, /Independently make the DUT safe/);
+    deferContextPost = false; releaseContextPost(); await delayed;
+    await until(() => !el("refresh").disabled);
+    if (failGet) {
+      assertUnknownContext();
+      assert.equal(el("basic-off").disabled, true);
+      assert.equal(el("protection-input").textContent, "UNKNOWN");
+      assert.match(el("protection-clear-warning").textContent, /Independently make the DUT safe/);
+      const priorJobs = submitted.length;
+      await el("basic-off").events.click();
+      assert.equal(submitted.length, priorJobs);
+      failContextGet = false;
+      await el("refresh").events.click();
+    }
+    assert.equal(el("resource").value, context.resource);
+    assert.equal(el("basic-off").disabled, false);
+    assert.match(el("protection-clear-warning").textContent, /Independently make the DUT safe/);
+  }
 }
 
 
@@ -1325,21 +1612,22 @@ async function verifyDynamic(tempDir) {
   const finite = settings.previewSeries(settings.listRequest(draft));
   assert.equal(finite.cycle, 1.5);
   assert.equal(finite.total, 1.5);
-  const infinite = settings.previewSeries(settings.listRequest({ ...draft, repeat_count: "65536" }));
+  const infinite = settings.previewSeries(settings.listRequest({ ...draft, repeat_count: "65536" }), true);
   assert.equal(infinite.infinite, true);
   assert.equal(infinite.total, null);
   for (const source of ["MANUAL", "BUS", "HOLD", "TIMER", "EXTERNAL"]) {
     const req = settings.triggerRequest({ source, interval_s: "0.01000000000000001" });
     assert.equal("interval_s" in req.parameters, source === "TIMER");
-    assert.equal(softwareSourceAvailable("transient", source, "live"), source === "HOLD");
-    assert.equal(softwareSourceAvailable("list", source, "live"), source === "BUS");
-    assert.equal(softwareSourceAvailable("list", source, "simulate"), ["HOLD", "BUS"].includes(source));
+    assert.equal(softwareSourceAvailable(source, transientCapabilities.software_sources.live), source === "HOLD");
+    assert.equal(softwareSourceAvailable(source, listCapabilities.software_sources.live), source === "BUS");
+    assert.equal(softwareSourceAvailable(source, listCapabilities.software_sources.simulate), ["HOLD", "BUS"].includes(source));
   }
 
   // Evidence is ordered by actual host timestamps, not delivery order.
   const gen = 51;
   const ctx = { mode: "live", context_generation: gen };
   const event = (command, time, result, error) => ({ command, context: ctx,
+    live_trust_lost: ["query_failed", "cleanup_failed", "monitor_untrusted"].includes(error?.code),
     finished_at: "2026-01-02T00:00:00." + time + "Z", status: error ? "failed" : "completed", result, error });
   const listRead = event("list-status", "000001", { selected: true, slot: null,
     configuration: { range: "low", repeat_count: 1, steps: draft.steps }, last_trigger: null });
@@ -1563,19 +1851,23 @@ async function verifyDynamic(tempDir) {
   const state = { context: { ...ctx, mode: "simulate", backend: "system", planning_model_id: "itech-it8812c" },
     controls: createControlState(gen), updatingContext: false };
   const submitted = [], validations = [], notices = [];
-  let release, defer = false, busy = false, navigations = 0;
+  let release, defer = false, busy = false, navigations = 0, failDynamicValidation = false;
+  let forceListIneligible = false;
   globalThis.fetch = async (path, options) => {
     assert.equal(path, "/api/validate-settings");
     assert.equal(options.headers["X-WebUI-Session"], "test-session");
     const body = JSON.parse(options.body);
     validations.push({ ...body, raw: options.body });
+    if (failDynamicValidation) { failDynamicValidation = false; throw new TypeError("Temporary validation failure"); }
     if (defer) { defer = false; await new Promise(resolve => { release = resolve; }); }
     const invalid = body.parameters.steps?.some(step => step.current_a > 60);
     return { ok: !invalid, status: invalid ? 400 : 200, json: async () => invalid
       ? { error: { code: "invalid_request", message: "Invalid test draft" } }
-      : { ok: true, context_generation: body.context_generation } };
+      : { ok: true, context_generation: body.context_generation,
+          ...(body.command === "set-list-cc" ? { preview: { infinite: body.parameters.repeat_count === listCapabilities.infinite_repeat,
+            live_eligible: !forceListIneligible && body.parameters.repeat_count !== listCapabilities.infinite_repeat } } : {}) } };
   };
-  const editor = createDynamicControls({ state, el, t: key => key,
+  const editor = createDynamicControls({ state, el, t: key => key, capabilities: capabilityFixture,
     submit: (command, parameters = {}, numeric = []) => { submitted.push({ command, parameters, numeric }); },
     available: command => !!command && !busy && !state.updatingContext, notify: (...args) => notices.push(args),
     goTrigger: () => { navigations++; editor.sync({ id: "trigger-setup" }); } });
@@ -1750,7 +2042,62 @@ async function verifyDynamic(tempDir) {
       assert.equal(el("dynamic-apply").disabled, false);
     }
   }
+  // All three editors use explicit Refresh recovery for temporary validation failures.
+  for (const [id, field, value, type] of [
+    ["transient-setup", "dyn-transient-level_a", "0.3", "input"],
+    ["list-editor", "dyn-list-repeat_count", "5", "input"],
+    ["trigger-setup", "dyn-trigger-source", "HOLD", "change"],
+  ]) {
+    select(id);
+    failDynamicValidation = true;
+    change(field, value, type);
+    await waitValidation();
+    assert.match(el("dyn-validation").textContent, /validationUnavailable/);
+    assert.equal(el("dynamic-apply").disabled, true);
+    const prior = validations.length, jobs = submitted.length;
+    const savedContext = state.context;
+    state.context = null; editor.contextChanged(); select(id);
+    assert.equal(el(field).value, value);
+    assert.equal(el("dynamic-apply").disabled, true);
+    state.context = savedContext; editor.contextChanged(); select(id);
+    editor.retryValidation();
+    await waitValidation();
+    assert.equal(el("dynamic-apply").disabled, false);
+    assert.equal(validations.length, prior + 1);
+    assert.equal(submitted.length, jobs);
+  }
   select("list-editor");
+  // Already-rendered row inputs/actions must follow Context availability;
+  // re-enabling the same generation restores the exact validated draft.
+  const saved = state.context;
+  const previousStep = [1, 2, 3].map(column => field(0, column).value);
+  const previousRows = rows().length, previousValidations = validations.length, previousJobs = submitted.length;
+  state.context = null; editor.contextChanged(); select("list-editor");
+  for (let index = 0; index < previousRows; index++) {
+    for (const column of [1, 2, 3]) assert.equal(field(index, column).disabled, true);
+    for (const button of [0, 1, 2, 3]) assert.equal(action(index, button).disabled, true);
+  }
+  // Even a programmatic event during unavailability must not mutate the draft.
+  field(0, 1).value = "2"; field(0, 1).events.input();
+  action(0, 2).events.click(); el("dynamic-apply").events.click();
+  assert.equal(rows().length, previousRows);
+  assert.equal(validations.length, previousValidations);
+  assert.equal(submitted.length, previousJobs);
+  state.context = saved; editor.contextChanged(); select("list-editor");
+  editor.retryValidation();
+  assert.deepEqual([1, 2, 3].map(column => field(0, column).value), previousStep);
+  for (const column of [1, 2, 3]) assert.equal(field(0, column).disabled, false);
+  assert.equal(action(0, 0).disabled, true);
+  assert.equal(action(0, 2).disabled, false);
+  assert.equal(el("dynamic-apply").disabled, false);
+  el("dynamic-apply").events.click();
+  assert.equal(submitted.at(-1).command, "set-list-cc");
+  assert.deepEqual(Object.values(submitted.at(-1).parameters.steps[0]), previousStep);
+  field(0, 1).value = "2"; field(0, 1).events.input();
+  await waitValidation();
+  el("dynamic-apply").events.click();
+  assert.equal(submitted.at(-1).parameters.steps[0].current_a, "2");
+  assert.equal(submitted.at(-1).parameters.steps[0].slew_a_per_us, previousStep[1]);
   // Late validation cannot turn a different context's blank draft into a plan.
   release = null; defer = true;
   change("dyn-list-repeat_count", "2");
@@ -1775,6 +2122,303 @@ async function verifyDynamic(tempDir) {
   await new Promise(resolve => setTimeout(resolve, 180));
   assert.equal(validations.length, beforeNavigation);
   assert.equal(submitted.length, beforeJobs);
+  // Eligibility comes from the validation response, not from a locally inferred repeat count.
+  forceListIneligible = true;
+  el("dyn-list-file").files = [file(raw)];
+  await el("dyn-list-file").events.change();
+  assert.equal(el("dynamic-apply").disabled, true);
+  assert.equal(el("dyn-list-save-json").disabled, false);
+  forceListIneligible = false;
+  change("dyn-list-repeat_count", "2");
+  await waitValidation();
+  assert.equal(el("dynamic-apply").disabled, false);
+  // Projected capabilities determine actual editor controls and option lists.
+  Object.assign(listCapabilities, { min_steps: 3, max_steps: 4, min_slot: 4, max_slot: 5 });
+  state.context = { ...state.context, context_generation: gen + 2 };
+  editor.contextChanged(); select("list-editor");
+  assert.equal(rows().length, 3);
+  assert.deepEqual(el("dyn-list-slot").children.map(option => option.value), ["4", "5"]);
+  assert.equal(action(0, 3).disabled, true);
+  el("dyn-list-add").events.click();
+  assert.equal(rows().length, 4);
+  assert.equal(el("dyn-list-add").disabled, true);
+  assert.equal(action(0, 2).disabled, true);
+  Object.assign(listCapabilities, { min_steps: 2, max_steps: 84, min_slot: 1, max_slot: 7 });
+}
+
+async function verifyJobSseAndNewEditors(tempDir) {
+  const { followJobStream } = await import(pathToFileURL(join(tempDir, "jobs.js")).href);
+  const { createTraceControls } = await import(pathToFileURL(join(tempDir, "trace.js")).href);
+  const { createProtectionControls } = await import(pathToFileURL(join(tempDir, "protection.js")).href);
+  const { createControlState } = await import(pathToFileURL(join(tempDir, "state.js")).href);
+  const nodes = new Map(), el = id => {
+    if (!nodes.has(id)) nodes.set(id, new Element());
+    return nodes.get(id);
+  };
+  globalThis.document = { createElement: () => new Element(), createElementNS: () => new Element() };
+  const context = { context_generation: 1, mode: "simulate", resource: null };
+  const running = { job_id: "S", status: "running", context, command: "trace-start" };
+  const terminal = { ...running, status: "completed", finished_at: "2026-01-01T00:00:01Z" };
+  let gets = 0;
+  function stream(snapshots) {
+    const bytes = new TextEncoder().encode(snapshots.map(s => "data: " + JSON.stringify(s) + "\n\n").join(""));
+    const chunks = [bytes.slice(0, 7), bytes.slice(7)];
+    return { ok: true, body: { getReader: () => ({
+      read: async () => chunks.length ? { done: false, value: chunks.shift() } : { done: true },
+      releaseLock() {},
+    }) } };
+  }
+  globalThis.fetch = async (path, options) => {
+    assert.equal(options.headers["X-WebUI-Session"], "test-session");
+    if (path.endsWith("/events")) return stream([running, running, terminal]);
+    gets++; return { ok: true, json: async () => terminal };
+  };
+  const received = [];
+  assert.equal((await followJobStream("S", value => received.push(value.status))).status, "completed");
+  assert.deepEqual(received, ["running", "completed"]);
+  assert.equal(gets, 0);
+  globalThis.fetch = async path => {
+    if (path.endsWith("/events")) return stream([running]);
+    gets++; return { ok: true, json: async () => terminal };
+  };
+  received.length = 0;
+  assert.equal((await followJobStream("S", value => received.push(value.status))).status, "completed");
+  assert.deepEqual(received, ["running", "completed"]);
+  assert.equal(gets, 1);
+
+  // The first GET can fail during the same outage as SSE. Recovery must
+  // continue with a bounded delay, without replaying the submission.
+  let subscriptions = 0, recoveryGets = 0;
+  const cancelling = { ...running, cancel_requested: true };
+  const cancelled = { ...terminal, status: "cancelled", cancel_requested: true };
+  globalThis.fetch = async (path, options) => {
+    assert.ok(!options.method || options.method === "GET");
+    if (path.endsWith("/events")) {
+      subscriptions++;
+      return stream(subscriptions === 1 ? [cancelling] : [cancelling, cancelled]);
+    }
+    recoveryGets++;
+    throw new TypeError("Temporary network failure");
+  };
+  received.length = 0;
+  assert.equal((await followJobStream("S", value => received.push(value.status))).status, "cancelled");
+  assert.deepEqual(received, ["running", "cancelled"]);
+  assert.equal(subscriptions, 2);
+  assert.equal(recoveryGets, 1);
+  for (const status of [403, 404]) {
+    globalThis.fetch = async path => path.endsWith("/events") ? { ok: false, status } :
+      { ok: false, status, json: async () => ({ error: { message: "Unavailable" } }) };
+    await assert.rejects(followJobStream("S", () => {}), error => error.status === status);
+  }
+
+  const state = { context, controls: createControlState(1), history: [], results: new Map() };
+  const submissions = [];
+  let submitResponse = null;
+  const submit = async (command, parameters, numeric) => {
+    submissions.push({ command, parameters, numeric });
+    return submitResponse ?? { status: "completed", result: { applied: parameters } };
+  };
+  const common = { state, el, t: key => key, submit, available: () => true, notify: () => {} };
+  const validations = [];
+  let deferredValidation = false, releaseValidation, failValidation = false;
+  globalThis.fetch = async (path, options) => {
+    assert.equal(path, "/api/validate-settings");
+    const body = JSON.parse(options.body);
+    assert.equal(body.command, "trace-configure");
+    const raw = /"interval_s":([^,}]+)/.exec(options.body)[1];
+    validations.push({ ...body, raw });
+    if (failValidation) { failValidation = false; throw new TypeError("Temporary validation failure"); }
+    if (deferredValidation) {
+      deferredValidation = false;
+      await new Promise(resolve => { releaseValidation = resolve; });
+    }
+    const { source, points, interval_s } = body.parameters;
+    const invalid = (source === "TWO" && points === 3) ||
+      ["2057.14285714285715", "0.00099999999999999999999",
+        "1e999999999999999999999", "3600.00000000000000001"].includes(raw);
+    const count = source === "TWO" ? points / 2 : points;
+    return { ok: !invalid, status: invalid ? 400 : 200, json: async () => invalid
+      ? { error: { message: "Core rejected draft" } }
+      : { ok: true, context_generation: body.context_generation,
+        preview: { sample_count: count, estimated_duration_s: (count - 1) * interval_s } } };
+  };
+  let trace;
+  trace = createTraceControls({ ...common, syncControls: () => trace.sync({ id: "trace-capture" }) });
+  const settled = async () => {
+    await new Promise(resolve => setTimeout(resolve, 180));
+    await until(() => el("trace-preview").textContent !== "dynValidating");
+  };
+  trace.contextChanged(); trace.sync({ id: "trace-capture" });
+  el("trace-points").value = "3"; el("trace-points").events.input();
+  assert.equal(el("trace-apply").disabled, true);
+  await settled();
+  assert.equal(el("trace-apply").disabled, true);
+  el("trace-points").value = "4"; el("trace-points").events.input();
+  await settled();
+  // Native blur/change before click must keep an identical validated draft ready.
+  const beforeBlur = validations.length;
+  el("trace-points").events.change();
+  assert.equal(el("trace-apply").disabled, false);
+  await el("trace-apply").events.click();
+  assert.deepEqual(submissions.at(-1).parameters, { source: "TWO", points: 4, interval_s: "1" });
+  assert.equal(validations.length, beforeBlur);
+  failValidation = true;
+  el("trace-interval").value = "0.002"; el("trace-interval").events.input();
+  await settled();
+  assert.equal(el("trace-preview").textContent, "validationUnavailable");
+  assert.equal(el("trace-apply").disabled, true);
+  const traceContext = state.context;
+  state.context = null; trace.contextChanged(); trace.sync({ id: "trace-capture" });
+  assert.equal(el("trace-points").value, "4");
+  assert.equal(el("trace-interval").value, "0.002");
+  assert.equal(el("trace-apply").disabled, true);
+  state.context = traceContext; trace.contextChanged(); trace.sync({ id: "trace-capture" });
+  trace.retryValidation();
+  await settled();
+  assert.equal(el("trace-apply").disabled, false);
+  assert.equal(validations.at(-1).raw, "0.002");
+  // Exact Core duration and interval bounds, including the binary rounding counterexample.
+  el("trace-source").value = "VOLT"; el("trace-points").value = "43";
+  for (const [token, valid] of [["2057.14285714285713", true], ["2057.14285714285715", false],
+    ["1e-3", true], ["0.00099999999999999999999", false], ["1e999999999999999999999", false]]) {
+    el("trace-interval").value = token; el("trace-interval").events.input();
+    await settled();
+    assert.equal(el("trace-apply").disabled, !valid, token);
+  }
+  el("trace-interval").value = "2057.14285714285713"; el("trace-interval").events.input();
+  await settled();
+  assert.equal(validations.at(-1).raw, "2057.14285714285713");
+  assert.match(el("trace-preview").textContent, /43.*86400 s/);
+  await el("trace-apply").events.click();
+  assert.deepEqual(submissions.at(-1).parameters, { source: "VOLT", points: 43, interval_s: "2057.14285714285713" });
+  el("trace-points").value = "25";
+  for (const [token, valid] of [["3600", true], ["3600.00000000000000001", false], ["3.6e3", true]]) {
+    el("trace-interval").value = token; el("trace-interval").events.input();
+    await settled();
+    assert.equal(el("trace-apply").disabled, !valid, token);
+  }
+  el("trace-source").value = "TWO"; el("trace-points").value = "2";
+  el("trace-interval").value = "3600"; el("trace-interval").events.input();
+  await settled();
+  assert.equal(el("trace-apply").disabled, false);
+  assert.match(el("trace-preview").textContent, /1.*0 s/);
+  // An obsolete valid response cannot enable a newer invalid draft.
+  deferredValidation = true;
+  el("trace-points").value = "4"; el("trace-points").events.input();
+  await new Promise(resolve => setTimeout(resolve, 180));
+  await until(() => !!releaseValidation);
+  el("trace-points").value = "3"; el("trace-points").events.input();
+  await settled();
+  releaseValidation(); await tick();
+  assert.equal(el("trace-apply").disabled, true);
+  el("pc-output-dir").value = "capture";
+  el("trace-filename").value = "a.csv";
+  await el("trace-start").events.click();
+  assert.equal(submissions.at(-1).parameters.csv_output.pc_output_dir, "capture");
+  el("trace-csv").checked = false; el("trace-csv").events.change();
+  await el("trace-start").events.click();
+  assert.deepEqual(submissions.at(-1).parameters, {});
+  const capture = { ...terminal, csv_artifact: { filename: "a.csv", status: "complete" },
+    result: { source: "TWO", points: 4, interval_s: "1", sample_count: 2,
+      read_timestamp_utc_plus_8: "2026-01-01T08:00:01+08:00",
+      samples: [{ sample_index: 1, voltage_v: 1, current_a: 0 }, { sample_index: 2, voltage_v: 2, current_a: 1 }] } };
+  trace.recordJob(capture);
+  state.results.set("1:trace-start", { success: capture });
+  trace.sync({ id: "trace-capture" });
+  assert.equal(el("trace-sample-rows").children.length, 2);
+  assert.equal(el("trace-chart").hasAttribute("hidden"), false);
+  assert.match(el("trace-artifact").textContent, /a\.csv.*csv_complete/);
+  for (const [status, csv_artifact] of [["failed", { filename: "b.csv", status: "incomplete" }],
+    ["failed", undefined], ["cancelled", { filename: "c.csv", status: "incomplete" }]]) {
+    const failure = { ...terminal, status, job_id: "later", finished_at: "2026-01-01T00:00:02Z", csv_artifact };
+    trace.recordJob(failure);
+    state.results.set("1:trace-start", { success: capture, error: failure });
+    trace.sync({ id: "trace-capture" });
+    assert.equal(el("trace-sample-rows").children.length, 2);
+    assert.match(el("trace-artifact").textContent, /a\.csv.*csv_complete/);
+    assert.match(el("trace-failure-artifact").textContent, new RegExp(csv_artifact?.filename || "traceNoCsv"));
+    assert.match(el("trace-failure-artifact").textContent, new RegExp(status));
+    assert.doesNotMatch(el("trace-failure-artifact").textContent, /a\.csv/);
+  }
+  state.results.clear();
+  trace.sync({ id: "trace-capture" });
+  assert.match(el("trace-artifact").textContent, /a\.csv/);
+  assert.equal(el("trace-failure-artifact").textContent, "");
+
+  const protection = createProtectionControls(common);
+  protection.contextChanged(); protection.sync({ id: "protection-setup" });
+  protection.recordJob({ ...terminal, command: "protection-status", result: {
+    settings: { software_current_limit: "60", hardware_power_limit: "260" },
+    condition: { raw: 0, flags: [] }, input_state: "OFF" } });
+  protection.sync({ id: "protection-setup" });
+  assert.equal(el("prot-software_current_limit").value, "");
+  el("protection-use-readback").events.click();
+  assert.equal(el("protection-apply").disabled, true);
+  el("prot-software_current_limit").value = "2.5";
+  el("prot-software_current_limit").events.input();
+  globalThis.confirm = () => true;
+  await el("protection-apply").events.click();
+  assert.deepEqual(submissions.at(-1).parameters, { software_current_limit: "2.5", confirm: true });
+  const edit = (field, value) => { el("prot-" + field).value = value; el("prot-" + field).events.input(); };
+  edit("software_current_limit", "3.5"); edit("software_power_limit", "0.5"); edit("hardware_power_limit", "200");
+  submitResponse = { status: "failed", error: { code: "readback_mismatch", details: {
+    confirmed: { software_current_limit: "3.5" }, unconfirmed: ["software_power_limit"],
+    not_attempted: ["hardware_power_limit"] } } };
+  await el("protection-apply").events.click();
+  assert.deepEqual(submissions.at(-1).parameters, { software_current_limit: "3.5",
+    software_power_limit: "0.5", hardware_power_limit: "200", confirm: true });
+  edit("software_power_limit", "0.6");
+  submitResponse = null;
+  await el("protection-apply").events.click();
+  assert.deepEqual(submissions.at(-1).parameters, { software_power_limit: "0.6", hardware_power_limit: "200", confirm: true });
+  assert.equal(el("protection-apply").disabled, true);
+  // Even a same-value edit made while a job is running remains an explicit edit.
+  edit("software_current_limit", "4");
+  let finishApply;
+  submitResponse = new Promise(resolve => { finishApply = resolve; });
+  const pendingApply = el("protection-apply").events.click();
+  edit("software_current_limit", "4");
+  finishApply({ status: "completed", result: { applied: { software_current_limit: "4" } } });
+  await pendingApply;
+  assert.equal(el("protection-apply").disabled, false);
+  submitResponse = null;
+  await el("protection-apply").events.click();
+  assert.deepEqual(submissions.at(-1).parameters, { software_current_limit: "4", confirm: true });
+  // Frontend preserves exact tokens; only Core admission decides domain bounds.
+  edit("hardware_power_limit", "250.00000000000000001");
+  submitResponse = { status: "failed", error: { code: "protection_out_of_range" } };
+  await el("protection-apply").events.click();
+  assert.equal(submissions.at(-1).parameters.hardware_power_limit, "250.00000000000000001");
+  submitResponse = null;
+  await el("protection-default-hardware").events.click();
+  assert.deepEqual(submissions.at(-1).parameters, { restore_defaults: "hardware-power", confirm: true });
+  await el("protection-events").events.click();
+  assert.deepEqual(submissions.at(-1).parameters, { events: true });
+  globalThis.confirm = () => false;
+  const count = submissions.length;
+  await el("protection-clear").events.click();
+  assert.equal(submissions.length, count);
+  // The old generation's delayed validation cannot validate the new draft.
+  deferredValidation = true; releaseValidation = null;
+  el("trace-points").value = "4"; el("trace-points").events.input();
+  await new Promise(resolve => setTimeout(resolve, 180));
+  await until(() => !!releaseValidation);
+  state.context = { ...context, context_generation: 2 };
+  state.controls = createControlState(2);
+  trace.contextChanged(); trace.sync({ id: "trace-capture" });
+  el("trace-points").value = "3"; el("trace-points").events.input();
+  await settled();
+  releaseValidation(); await tick();
+  assert.equal(el("trace-apply").disabled, true);
+  assert.equal(validations.at(-1).context_generation, 2);
+  const { setLocale } = await import(pathToFileURL(join(tempDir, "i18n.js")).href);
+  const options = ["traceData", "traceFull"].map(i18n => Object.assign(new Element(), { dataset: { i18n } }));
+  options[0].value = "data"; options[1].value = "full";
+  document.documentElement = new Element(); document.querySelectorAll = () => options;
+  setLocale("zh-TW");
+  assert.deepEqual(options.map(option => [option.value, option.textContent]), [["data", "資料"], ["full", "完整"]]);
+  setLocale("en");
+  assert.deepEqual(options.map(option => [option.value, option.textContent]), [["data", "Data"], ["full", "Full"]]);
 }
 
 mkdirSync(".tmp_tests", { recursive: true });
@@ -1789,6 +2433,7 @@ try {
   writeFileSync(join(tempDir, "package.json"), '{"type":"module"}');
   await verify(tempDir);
   await verifyDynamic(tempDir);
+  await verifyJobSseAndNewEditors(tempDir);
   console.log("PASS: bootstrap and refresh recovery, explicit Read, context isolation, selected detail, bounded history and Copy JSON (including independent active-job recovery and eviction), Fixed/Input, Monitor SSE, statistics and PC folder interactions.");
 } finally {
   rmSync(tempDir, { recursive: true, force: true });

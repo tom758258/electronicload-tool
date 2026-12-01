@@ -4,7 +4,7 @@ This local browser interface is separate from the CLI JSONL and Common v3
 Worker contracts. Core continues to own instrument behavior. WebUI supports
 System Information, Configuration Readback, SCPI Error Queue, Fixed Mode,
 Input Control, auxiliary settings/controls, Measurement, Min/Max, Discharge
-Measurement, Average Setup, Transient Setup, LIST Editor and Trigger Setup in
+Measurement, Average Setup, Transient Setup, LIST Editor and Trigger Setup, TRACE Capture and Protection Setup in
 `simulate`, `dry-run` or `live` within the shared Core policy, and
 monitoring in `simulate` or `live`. LIVE uses the shared Core policy for
 implemented commands and an explicit USB/ASRL INSTR resource.
@@ -31,10 +31,12 @@ The session is not a hardware authorization and expires on server restart.
 | GET | `/api/supported-devices` | WebUI support metadata, not hardware discovery |
 | GET | `/api/context` | Current device context |
 | POST | `/api/context` | Validate and update context |
-| POST | `/api/validate-settings` | Pure dynamic settings validation, no job or I/O |
+| POST | `/api/validate-settings` | Pure settings validation, no job or I/O |
 | POST | `/api/jobs` | Atomically admit a foreground job |
 | GET | `/api/jobs` | Most recent finished jobs and any active job, summaries |
 | GET | `/api/jobs/{job_id}` | Full job status, snapshot, result/error |
+| GET | `/api/jobs/{job_id}/events` | Session-protected foreground job SSE snapshots |
+| POST | `/api/jobs/{job_id}/cancel` | Cooperatively request cancellation of an active TRACE capture |
 | DELETE | `/api/jobs/completed` | Remove only finished jobs |
 | GET | `/api/monitor` | Monitor state and retained samples |
 | POST | `/api/monitor/start` | Explicitly start Live or Simulate monitoring |
@@ -70,7 +72,22 @@ LIVE jobs instead use `expected_model_id` and `resource` in runtime, matching
 current context. `list-resources` is LIVE-only and permits a null resource;
 it lists supported resource forms without probing or choosing a device.
 The generation must equal the current server context. The catalog lists the
-primary Read command and the `commands` available in each workspace.
+primary Read command and the `commands` available in each workspace. Workspace
+`capabilities` projects applicable Core LIST limits, software-source eligibility
+and Protection write/readback limits. Context snapshots include `allowed_commands`
+and `monitor_allowed` for the current mode/resource and TRACE recovery policy;
+these are UI eligibility, not a reservation or instrument-state authorization.
+A terminal snapshot includes `context_availability` with the server's current
+generation, these eligibility fields, `trace_safety` (or null) and
+`protection_safety`. This projection is separate from the immutable admitted
+Job context and its origin safety evidence. Context and terminal projections
+include `trace_safety_revision`, which increases when TRACE recovery state
+changes. The browser applies safety and eligibility only to the matching
+generation and does not replace a newer revision with an older terminal or
+GET snapshot. Terminal Jobs include `live_trust_lost`, the server
+classification for presentation of trust evidence.
+`/api/health` includes `limits` (`request_bytes`, `history`, `monitor_samples`)
+for the browser to use the same HTTP and retention limits as the server.
 
 | Command | `parameters` |
 | --- | --- |
@@ -100,6 +117,12 @@ primary Read command and the `commands` available in each workspace.
 | `list-status`, `list-trigger`, `list-exit` | `{}` |
 | `trigger-configure` | `source` (`MANUAL`, `BUS`, `HOLD`, `TIMER`, `EXTERNAL`), `interval_s` only for TIMER |
 | `trigger-status` | `{}` |
+| `trace-status` | `{}` |
+| `trace-configure` | `source`, integer `points`, finite numeric `interval_s` |
+| `trace-start` | `{}` or `csv_output` (see below) |
+| `protection-status` | `{}` or `events` boolean |
+| `protection-set` | `confirm: true` and explicitly selected Core settings or one `restore_defaults` group |
+| `protection-clear` | `confirm: true` |
 
 Setpoints and slew rates are finite JSON numbers, not strings or booleans.
 Ranges are `auto`, `low` or `high`. Numeric validation uses Core dry-run before
@@ -151,26 +174,34 @@ LIVE LIST Apply/Trigger can return a configuration and function mode rather
 than the full status schema; LIST Exit does not establish a Fixed setpoint.
 LIVE Transient Apply may change the Trigger Source to HOLD (CC TIMER is
 preserved). Software trigger dispatch and simulated acceptance are not
-physical completion. No general cancel, Current Step or LIST progress is added.
+physical completion. Cancel is available only for TRACE; no Current Step or LIST progress is added.
 PC JSON load/save is a browser draft operation, separate from instrument slots.
 
 `POST /api/validate-settings` accepts exactly `command`, `parameters` and
 integer `context_generation`. Commands are the four `set-transient-*`
-commands, `set-list-cc` and `trigger-configure`, using the same parameter
-schema as jobs. It validates through the existing Core dry-run path and
-returns HTTP 200 with `{"ok": true, "context_generation": N}` for a valid
-draft. It validates offline settings only, not current physical state or
-LIVE feature eligibility. It rejects invalid schema/domain (400), stale
+commands, `set-list-cc`, `trigger-configure` and `trace-configure`, using the same
+parameter schema as jobs. Dynamic settings validate through the existing Core
+dry-run path. TRACE uses Core configuration validation directly and adds
+`preview: {"sample_count": N, "estimated_duration_s": seconds}` to the
+HTTP 200 response. LIST adds `preview: {"infinite": boolean, "live_eligible": boolean}`
+using the Core finite-repeat policy, while remaining valid as an offline draft.
+Other valid drafts retain `{"ok": true, "context_generation": N}`.
+Validation checks offline settings; the LIST preview indicates only categorical
+finite-repeat eligibility, not physical state or general LIVE authorization. It rejects invalid schema/domain (400), stale
 context (409), local security refusal (403) or shutdown (503).
 It uses the same strict JSON parser (64 KiB body bound) and session/Origin
 checks, acquires no hardware I/O ownership, and creates no job, simulator
 mutation, VISA access or file. It may be used while a foreground job is active.
-The browser discards results from an obsolete context or draft revision;
-job admission and Core execution still independently validate every request.
+The browser discards results from an obsolete context or draft revision.
+If Context is temporarily unavailable, operations remain locked and unsubmitted
+drafts are retained; an explicit successful Refresh in the same generation
+can retry unavailable validation. A confirmed new generation resets drafts.
+Job admission and Core execution still independently validate every request.
 
-HTTP 202 returns `ok`, `job_id`, `status` and `status_url`, meaning only
-admission. Status progresses through `queued`, `running`, `completed` or
-`failed`. Poll the status URL for terminal status. The full job contains
+HTTP 202 returns `ok`, `job_id`, `status`, `status_url` and `events_url`, meaning only
+admission. Status progresses through `queued`, `running`, `completed`,
+`failed` or `cancelled` (TRACE only). Subscribe to the events URL for
+snapshots; the status URL remains available for recovery. The full job contains
 `command`, `context`, creation/start/finish timestamps, `result` and `error`.
 A Core `live_access` field describes Core policy, not WebUI permission.
 Failures preserve structured Core errors where serializable; unexpected
@@ -191,6 +222,95 @@ backlog. Finished results are retained in memory up to 100 jobs. Clear does
 not remove an active job. Server shutdown stops admission and drains owned
 work; browser disconnect alone does not stop a job or change hardware state.
 
+## Foreground SSE and TRACE cancellation
+
+The foreground SSE route uses the same local Host/Origin/session boundary as
+status reads. It starts with the current retained snapshot, sends snapshots
+when status or cancellation request changes, and ends after terminal status;
+heartbeat comments may appear. A late subscription receives the retained
+terminal. Existing subscribers retain their bounded reference until disconnect,
+including if another client clears completed history. At most four Job and
+Monitor SSE responses may be concurrent; excess subscriptions return 503.
+A client reconciles an interrupted stream with the status GET and retries
+subscription with a bounded delay. Neither GET nor subscribing or disconnecting
+submits, cancels, or changes hardware. The server stores no event log.
+
+Cancel accepts exactly an integer `context_generation` of the original job,
+not a replacement device context. It returns HTTP 202 with `ok`, `job_id`
+and `cancel_requested: true` when the identified active trace-start has been
+signalled. Missing jobs return 404; terminal, other commands or mismatched
+generation return 409. Repeated requests while active are idempotent. The
+snapshot may report `cancel_requested` while queued or running. Cancellation
+uses Core's Event, does not perform VISA I/O in the handler, and does not
+release ownership until the in-flight Monitor pair, Core and cleanup finish.
+Completion or failure can win the race. A clean `trace_cancelled` becomes
+`cancelled`; a cleanup failure or unconfirmed stop remains failed. Neither
+cancellation nor closing VISA confirms Input OFF. A CSV close error attached
+to cancellation is failed, retains incomplete artifact evidence and does not
+by itself establish instrument communication loss.
+
+Shutdown signals an active TRACE and drains it; no forced termination or
+implicit Input OFF. An unresolved TRACE recovery restriction or CSV close
+failure during the shutdown attempt reports Shutdown incomplete. Launcher Quit
+keeps the owned server available; after the failed attempt, the existing
+context and TRACE recovery gates remain authoritative and permit only their
+already-supported recovery operations in the affected mode. Retry Quit after
+successful recovery, or after inspecting a CSV-only failure. Communication
+loss requires independent manual safety action; no new recovery or exit
+override is provided. A standalone server whose exit is already initiated
+drains owned work, reports terminal cleanup failure and exits unsuccessfully
+rather than indefinitely retrying cleanup. Neither exit nor retry confirms OFF.
+
+TRACE uses Core's validated settings and native full batch. CSV is omitted
+entirely when disabled. Optional `csv_output` is an object with exactly
+`pc_output_dir`, `filename`, `format` (data/full) and `time_columns`
+(empty, elapsed, delta or elapsed,delta). A blank root uses data; a blank
+filename generates a timestamped name. Only a single valid .csv filename
+is allowed. The server resolves the chosen root and target at admission,
+rejects path traversal and invalid/redirected targets, and passes only the
+fixed path to Core. Core exclusively creates the file; dry-run creates no
+files. The job's optional `csv_artifact` has filename and status pending,
+complete, incomplete or not_confirmed; incomplete evidence remains in
+Core error details. It does not include an absolute path or grant arbitrary
+file access.
+
+Unconfirmed Feed stop sets `trace_safety.state: restricted_recovery` in the
+applicable server context; only explicit input-state/input-off on the original
+resource and, after confirmed OFF, trace-configure may run until successful
+configuration. Loss of communication or uncertain cleanup sets
+`session_untrusted` and rejects domain commands and Monitor for that mode.
+These restrictions survive context switches and history clear in the current
+server; they are separate for LIVE and Simulate. A terminal snapshot may
+include `trace_safety` (null when cleared). No automatic reconnection,
+automatic Input OFF, or retry is performed. Restart is not physical recovery.
+Use independent manual/hardware safety action when communication is untrusted.
+
+Protection settings are the Core fields software_current_enabled (boolean),
+software_current_limit, software_current_delay, software_power_limit,
+software_power_delay and hardware_power_limit (finite JSON numbers).
+Set and Clear require explicit `confirm: true`; restore_defaults is either
+software-power or hardware-power and cannot be mixed with ordinary settings.
+Status only consumes Events with explicit `events: true`; the job indicates
+`events_requested` for that operation. Ordinary reads never consume them.
+Preserve the Core result, partial confirmations, unknown Input and cleanup
+details; a numeric Hardware Power write cannot exceed 250 W despite a MAX
+readback of 260 W.
+
+Context responses, terminal Job snapshots and Monitor snapshots include
+`protection_safety: {"required": boolean, "revision": integer}`. The server
+retains unresolved Clear warnings for the originating mode/canonical VISA resource identity during its
+lifetime, independently of Job History and Monitor sample retention. A Clear
+failure requiring operator action with OFF unconfirmed sets the warning. A
+later trusted OFF from an explicit job or an accepted Monitor sample clears
+it; a subsequent ON does not resurrect it. Untrusted replies, rejection,
+history deletion/eviction, reload and context navigation do not resolve it.
+Equivalent explicit VISA address spellings share warning identity without changing
+actual I/O addressing. A temporarily unavailable context retains the last known
+unresolved warning while operations remain locked and Input is unknown.
+The revision orders safety snapshots; the browser ignores obsolete generations
+and revisions. This is warning evidence, not a new admission gate, automatic
+OFF, hardware operation, or cross-server persistence.
+
 ## Monitor
 
 Start accepts only `{"context_generation": n}`; Stop accepts
@@ -204,8 +324,10 @@ are queued. Simulate reads share the same simulator; LIVE reads use the
 admitted resource and Core identity checks. An unsafe LIVE read stops monitoring,
 invalidates detection and fails a foreground job waiting on the read pair with
 `monitor_untrusted` before dispatch. Explicit Stop during a failed pair does
-not suppress this protection. No job is automatically retried; a fresh explicit
-request follows Core checks. Neither monitor Stop nor this failure means Input OFF.
+not suppress this protection. A pending LIVE job on an equivalent explicit
+VISA address is subject to the same loss check even if its context generation
+changed; another device or mode remains isolated. No job is automatically
+retried; a fresh explicit request follows Core checks. Neither monitor Stop nor this failure means Input OFF.
 
 Snapshots include `monitor_id`, `context_generation`, `active`, `status`,
 `stale`, `error`, `revision`, `last_success`, `last_trust_loss` and `samples`.

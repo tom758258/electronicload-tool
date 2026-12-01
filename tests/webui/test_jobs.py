@@ -8,14 +8,16 @@ import pytest
 
 from electronicload_tool_core.errors import LoadError
 from electronicload_tool_webui import commands
-from electronicload_tool_webui.jobs import JobManager, RequestError
+from electronicload_tool_webui.jobs import JobManager, RequestError, ShutdownIncomplete
 
 
 @pytest.fixture
 def manager():
     instance = JobManager()
     yield instance
-    assert instance.shutdown()
+    # Tests may deliberately leave TRACE recovery unresolved. Dispose the
+    # offline test executor without treating that as a successful Quit.
+    instance.shutdown_for_exit()
 
 
 def context(manager, mode):
@@ -34,7 +36,7 @@ def finish(manager, job_id):
     deadline = monotonic() + 3
     while monotonic() < deadline:
         job = manager.get(job_id)
-        if job["status"] in {"completed", "failed"}:
+        if job["status"] in {"completed", "failed", "cancelled"}:
             return job
         sleep(0.002)
     pytest.fail("Job did not finish.")
@@ -157,20 +159,27 @@ def test_monitor_yields_io_to_foreground_and_stops_cooperatively(manager, monkey
     ("test_error", {"input_state": "UNKNOWN"}, True),
     ("execution_failed", {}, True),
     ("trace_session_untrusted", {}, True),
+    ("trace_cancel_feed_unconfirmed", {"feed_stop_unconfirmed": True}, True),
+    ("protection_clear_unexpected_on", {
+        "off_attempted": True, "input_state": "ON", "operator_action_required": True,
+    }, True),
+    ("protection_clear_unexpected_on", {
+        "off_attempted": True, "input_state": "OFF", "operator_action_required": False,
+    }, False),
 ])
 def test_monitor_resumes_only_after_safe_foreground(manager, monkeypatch, code, details, stopped):
     current = context(manager, "simulate")
     reading, release = Event(), Event()
     reads = []
 
-    def execute(command, snapshot, simulator):
+    def execute(command, snapshot, simulator, parameters=None):
         if command == "measure":
             reads.append(command)
             if len(reads) == 1:
                 reading.set()
                 assert release.wait(3)
             return {"voltage_v": 5, "current_a": 0, "power_w": 0}
-        if command == "identify":
+        if command in {"identify", "protection-clear"}:
             if code:
                 raise LoadError(code, "Foreground failed", **details)
             return {"model": "test"}
@@ -181,7 +190,15 @@ def test_monitor_resumes_only_after_safe_foreground(manager, monkeypatch, code, 
     started = manager.start_monitor(payload)
     try:
         assert reading.wait(1)
-        job = submit(manager, current, "identify")
+        if code == "protection_clear_unexpected_on":
+            job = manager.submit({
+                "command": "protection-clear", "parameters": {"confirm": True},
+                "runtime": {"mode": "simulate", "backend": "system",
+                            "planning_model_id": current["planning_model_id"],
+                            "context_generation": current["context_generation"]},
+            })
+        else:
+            job = submit(manager, current, "identify")
         release.set()
         result = finish(manager, job["job_id"])
         assert result["status"] == ("failed" if code else "completed")
@@ -313,3 +330,364 @@ def test_system_query_simulator_is_persistent_and_separate(monkeypatch):
         assert not system.error_queue
     finally:
         assert manager.shutdown()
+
+@pytest.mark.parametrize("csv_close_error", [False, True])
+def test_trace_cancel_waits_for_cleanup_and_retained_terminal(manager, monkeypatch, tmp_path, csv_close_error):
+    current = context(manager, "simulate")
+    entered, stopping, release = Event(), Event(), Event()
+
+    def execute(command, snapshot, simulator, parameters, *, trace_args, cancel):
+        assert command == "trace-start"
+        entered.set()
+        assert cancel.wait(3)
+        stopping.set()
+        assert release.wait(3)
+        details = {"feed": "NEVER"}
+        if csv_close_error:
+            details.update(csv_incomplete=True, csv_close_error="OSError")
+        raise LoadError("trace_cancelled", "Cancelled.", 3, **details)
+
+    monkeypatch.setattr(commands, "execute", execute)
+    admitted = manager.submit({
+        "command": "trace-start", "parameters": {"csv_output": {
+            "pc_output_dir": str(tmp_path), "filename": "capture.csv",
+            "format": "data", "time_columns": "",
+        }} if csv_close_error else {},
+        "runtime": {"mode": "simulate", "backend": "system",
+                    "planning_model_id": current["planning_model_id"],
+                    "context_generation": current["context_generation"]},
+    })
+    job_id = admitted["job_id"]
+    try:
+        assert entered.wait(1)
+        ref = manager.subscribe_job(job_id)
+        before, snapshot = manager.stream_snapshot(ref, None)
+        assert snapshot["status"] == "running" and not snapshot["cancel_requested"]
+        with pytest.raises(RequestError):
+            manager.cancel(job_id, {"context_generation": current["context_generation"] + 1})
+        manager.cancel(job_id, {"context_generation": current["context_generation"]})
+        assert stopping.wait(1)
+        after, snapshot = manager.stream_snapshot(ref, before)
+        assert snapshot["cancel_requested"] and snapshot["status"] == "running"
+        assert manager.stream_snapshot(ref, after)[1] is None
+        with pytest.raises(RequestError) as busy:
+            submit(manager, current)
+        assert busy.value.status == 409
+        assert not manager.shutdown(timeout=0.01)
+    finally:
+        release.set()
+    final = finish(manager, job_id)
+    assert final["status"] == ("failed" if csv_close_error else "cancelled")
+    if csv_close_error:
+        assert final["error"]["details"]["csv_close_error"] == "OSError"
+        assert final["csv_artifact"] == {"filename": "capture.csv", "status": "incomplete"}
+        assert "trace_safety" not in manager.context()
+    manager.clear()
+    assert manager.stream_snapshot(ref, after)[1] == final
+    with pytest.raises(RequestError):
+        manager.get(job_id)
+    if csv_close_error:
+        with pytest.raises(ShutdownIncomplete, match="CSV close failed"):
+            manager.shutdown()
+    assert manager.shutdown()
+
+
+@pytest.mark.parametrize("untrusted", [False, True])
+def test_shutdown_trace_cleanup_failure_preserves_recovery(manager, monkeypatch, untrusted):
+    current = context(manager, "simulate")
+    entered = Event()
+
+    def execute(command, snapshot, simulator, parameters=None, **kwargs):
+        if command == "trace-start":
+            entered.set()
+            assert kwargs["cancel"].wait(3)
+            if untrusted:
+                raise LoadError("trace_session_untrusted", "Lost.", 3, input_state="UNKNOWN")
+            raise LoadError("trace_cancel_feed_unconfirmed", "Feed active.", 3,
+                            feed="NEXT", feed_stop_unconfirmed=True)
+        if command == "input-state":
+            return {"input_state": "OFF"}
+        assert command == "trace-configure"
+        return {"source": "VOLT"}
+
+    monkeypatch.setattr(commands, "execute", execute)
+    job_id = submit(manager, current, "trace-start")["job_id"]
+    assert entered.wait(1)
+    with pytest.raises(ShutdownIncomplete, match="TRACE"):
+        manager.shutdown()
+    final = finish(manager, job_id)
+    assert final["status"] == "failed" and final["cancel_requested"]
+    assert not manager.monitor_snapshot()["active"]
+    manager.clear()
+    context(manager, "dry-run")
+    current = context(manager, "simulate")
+    with pytest.raises(ShutdownIncomplete, match="TRACE"):
+        manager.shutdown()
+    with pytest.raises(RequestError) as refused:
+        submit(manager, current, "measure")
+    assert refused.value.status == 409
+    if untrusted:
+        with pytest.raises(RequestError):
+            submit(manager, current, "input-state")
+        # The standalone process's already-initiated exit must report failure
+        # rather than loop forever or attempt further instrument operations.
+        assert not manager.shutdown_for_exit()
+        return
+    assert finish(manager, submit(manager, current, "input-state")["job_id"])["status"] == "completed"
+    configured = manager.submit({"command": "trace-configure",
+        "parameters": {"source": "VOLT", "points": 2, "interval_s": 1},
+        "runtime": {"mode": "simulate", "backend": "system",
+                    "planning_model_id": current["planning_model_id"],
+                    "context_generation": current["context_generation"]}})
+    assert finish(manager, configured["job_id"])["status"] == "completed"
+    assert "trace_safety" not in manager.context()
+    assert manager.shutdown()
+
+
+@pytest.mark.parametrize("untrusted", [False, True])
+def test_trace_recovery_survives_context_changes(manager, monkeypatch, untrusted):
+    current = context(manager, "simulate")
+
+    def execute(command, snapshot, simulator, parameters=None, **kwargs):
+        if command == "trace-start":
+            if untrusted:
+                raise LoadError("trace_session_untrusted", "Lost.", 3, input_state="UNKNOWN")
+            raise LoadError("trace_cancel_feed_unconfirmed", "Feed active.", 3,
+                            feed="NEXT", feed_stop_unconfirmed=True)
+        if command == "input-state":
+            return {"input_state": "OFF"}
+        assert command == "trace-configure"
+        return {"source": "VOLT"}
+
+    monkeypatch.setattr(commands, "execute", execute)
+    failure = finish(manager, submit(manager, current, "trace-start")["job_id"])
+    assert failure["status"] == "failed"
+    expected = "session_untrusted" if untrusted else "restricted_recovery"
+    assert manager.context()["trace_safety"]["state"] == expected
+    policy = manager.context()
+    assert policy["allowed_commands"] == ([] if untrusted else ["input-off", "input-state"])
+    assert policy["monitor_allowed"] is False
+    assert failure["context_availability"]["allowed_commands"] == policy["allowed_commands"]
+    assert failure["context_availability"]["trace_safety"] == policy["trace_safety"]
+    assert failure["context_availability"]["trace_safety_revision"] == policy["trace_safety_revision"]
+    context(manager, "dry-run")
+    current = context(manager, "simulate")
+    assert manager.context()["trace_safety"]["state"] == expected
+    with pytest.raises(RequestError):
+        submit(manager, current, "measure")
+    with pytest.raises(RequestError):
+        manager.start_monitor({"context_generation": current["context_generation"]})
+    if untrusted:
+        with pytest.raises(RequestError):
+            submit(manager, current, "input-state")
+        return
+    confirmed = finish(manager, submit(manager, current, "input-state")["job_id"])
+    assert confirmed["status"] == "completed"
+    assert confirmed["context_availability"]["allowed_commands"] == ["input-off", "input-state", "trace-configure"]
+    assert confirmed["context_availability"]["trace_safety_revision"] > policy["trace_safety_revision"]
+    admitted = manager.submit({"command": "trace-configure",
+        "parameters": {"source": "VOLT", "points": 2, "interval_s": 1},
+        "runtime": {"mode": "simulate", "backend": "system",
+                    "planning_model_id": current["planning_model_id"],
+                    "context_generation": current["context_generation"]}})
+    recovered = finish(manager, admitted["job_id"])
+    assert recovered["status"] == "completed"
+    assert recovered["context_availability"]["trace_safety"] is None
+    assert (recovered["context_availability"]["trace_safety_revision"]
+            > confirmed["context_availability"]["trace_safety_revision"])
+    assert "trace_safety" not in manager.context()
+    assert manager.context()["monitor_allowed"] is True
+    assert "measure" in manager.context()["allowed_commands"]
+
+
+@pytest.mark.parametrize("origin_mode", ["live", "simulate"])
+def test_trace_failure_does_not_stop_other_mode_monitor(manager, monkeypatch, origin_mode):
+    from electronicload_tool_core.visa import mark_session_untrusted
+
+    resource = "ASRL999::INSTR"
+
+    def select_mode(mode):
+        return manager.update_context({
+            "mode": mode, "context_generation": manager.context()["context_generation"],
+            **({"resource": resource} if mode == "live" else {}),
+        })
+
+    def admit(current, command):
+        runtime = {"mode": current["mode"], "backend": "system",
+                   "context_generation": current["context_generation"]}
+        if current["mode"] == "live":
+            runtime.update(resource=current["resource"], expected_model_id=current["expected_model_id"])
+        else:
+            runtime["planning_model_id"] = current["planning_model_id"]
+        return manager.submit({"command": command, "parameters": {}, "runtime": runtime})
+
+    entered, release = Event(), Event()
+
+    def execute(command, snapshot, simulator, parameters=None, **kwargs):
+        if command == "trace-start":
+            entered.set()
+            assert release.wait(3)
+            if snapshot["mode"] == "simulate":
+                mark_session_untrusted(simulator)
+            raise LoadError("trace_session_untrusted", "Lost.", 3, input_state="UNKNOWN")
+        if command == "measure":
+            return {"voltage_v": 5, "current_a": 0, "power_w": 0}
+        assert command == "input-state"
+        return {"input_state": "OFF"}
+
+    monkeypatch.setattr(commands, "execute", execute)
+    original = select_mode(origin_mode)
+    job = admit(original, "trace-start")
+    try:
+        assert entered.wait(1)
+        other = select_mode("simulate" if origin_mode == "live" else "live")
+        started = manager.start_monitor({"context_generation": other["context_generation"]})
+        assert started["status"] == "busy"
+        release.set()
+        assert finish(manager, job["job_id"])["status"] == "failed"
+        assert "trace_safety" not in manager.context()
+        snapshot = wait_snapshot(manager, lambda value: bool(value["samples"]))
+        assert snapshot["active"] and snapshot["error"] is None
+        # A subsequent successful job must not confuse LIVE with the
+        # untrusted simulator or remove the restriction on the original mode.
+        assert finish(manager, admit(other, "measure")["job_id"])["status"] == "completed"
+        snapshot = wait_snapshot(manager, lambda value: len(value["samples"]) >= 2)
+        assert snapshot["active"] and not snapshot["stale"]
+        manager.stop_monitor({"context_generation": other["context_generation"],
+                              "monitor_id": started["monitor_id"]})
+        wait_snapshot(manager, lambda value: not value["active"])
+        original = select_mode(origin_mode)
+        assert manager.context()["trace_safety"]["state"] == "session_untrusted"
+        with pytest.raises(RequestError):
+            admit(original, "measure")
+        with pytest.raises(RequestError):
+            manager.start_monitor({"context_generation": original["context_generation"]})
+    finally:
+        release.set()
+
+
+
+def test_protection_warning_survives_history_and_monitor_recovery(manager, monkeypatch):
+    resource = "USB0::0xFFFF::0x0001::SYNTHETIC::INSTR"
+    equivalent = "USB0::65535::1::SYNTHETIC::0::INSTR"
+
+    def live(target):
+        return manager.update_context({"mode": "live", "resource": target,
+                                       "context_generation": manager.context()["context_generation"]})
+
+    current = live(resource)
+    input_state = "ON"
+    monitor_states = []
+    untrusted = False
+
+    def execute(command, snapshot, simulator, parameters=None):
+        if command == "protection-clear":
+            raise LoadError("protection_clear_unexpected_on", "OFF unconfirmed.", 3,
+                            clear_attempted=True, off_attempted=True, input_state="ON",
+                            operator_action_required=True)
+        if command == "measure":
+            return {"voltage_v": 5, "current_a": 0, "power_w": 0}
+        if command == "input-state":
+            if untrusted:
+                raise LoadError("query_failed", "Untrusted.", 3, partial={"input_state": "OFF"})
+            return {"input_state": monitor_states.pop(0) if monitor_states else input_state}
+        pytest.fail("Unexpected dispatch")
+
+    monkeypatch.setattr(commands, "execute", execute)
+    monkeypatch.setattr("electronicload_tool_webui.monitor.INTERVAL", 0.01)
+
+    def run(command, parameters=None):
+        accepted = manager.submit({"command": command, "parameters": parameters or {},
+                                   "runtime": {"mode": "live", "backend": "system",
+                                               "resource": current["resource"],
+                                               "expected_model_id": current["expected_model_id"],
+                                               "context_generation": current["context_generation"]}})
+        return finish(manager, accepted["job_id"])
+
+    unsafe = run("protection-clear", {"confirm": True})
+    warning = unsafe["protection_safety"]
+    assert warning["required"]
+    manager.clear()
+    assert manager.history() == []
+    assert manager.context()["protection_safety"] == warning
+    unsafe = run("protection-clear", {"confirm": True})
+    for _ in range(100):
+        assert run("input-state")["protection_safety"]["required"]
+    assert len(manager.history()) == 100
+    assert unsafe["job_id"] not in {item["job_id"] for item in manager.history()}
+    assert manager.context()["protection_safety"] == warning
+    assert live(equivalent)["protection_safety"] == warning
+    assert not live("USB0::0xFFFF::0x0001::SYNTHETIC::1::INSTR")["protection_safety"]["required"]
+    assert not live("ASRL998::INSTR")["protection_safety"]["required"]
+    assert not context(manager, "simulate")["protection_safety"]["required"]
+    assert not context(manager, "dry-run")["protection_safety"]["required"]
+    current = live(equivalent)
+    assert current["protection_safety"] == warning
+
+    monitor_states.extend(["OFF", "ON"])
+    started = manager.start_monitor({"context_generation": current["context_generation"]})
+    observed = wait_snapshot(manager, lambda value: len(value["samples"]) >= 2)
+    assert [row["input_state"] for row in observed["samples"][:2]] == ["OFF", "ON"]
+    assert not observed["protection_safety"]["required"]
+    assert observed["protection_safety"]["revision"] > warning["revision"]
+    manager.stop_monitor({"context_generation": current["context_generation"],
+                          "monitor_id": started["monitor_id"]})
+    wait_snapshot(manager, lambda value: not value["active"])
+    assert not manager.context()["protection_safety"]["required"]
+    assert not manager.monitor_snapshot()["protection_safety"]["required"]
+    current = live(resource)
+    assert not current["protection_safety"]["required"]
+
+    assert run("protection-clear", {"confirm": True})["protection_safety"]["required"]
+    untrusted = True
+    failed = run("input-state")
+    assert failed["protection_safety"]["required"] and failed["live_trust_lost"]
+    untrusted = False
+    input_state = "OFF"
+    resolved = run("input-state")["protection_safety"]
+    assert not resolved["required"]
+    input_state = "ON"
+    assert run("input-state")["protection_safety"] == resolved
+    assert manager.context()["protection_safety"] == resolved
+
+
+@pytest.mark.parametrize("target,required", [
+    ("USB0::65535::1::SYNTHETIC::0::INSTR", True),
+    ("USB0::65535::1::SYNTHETIC::1::INSTR", False),
+])
+def test_protection_terminal_projects_current_context(manager, monkeypatch, target, required):
+    original = "USB0::0xFFFF::0x0001::SYNTHETIC::INSTR"
+
+    def live(resource):
+        return manager.update_context({"mode": "live", "resource": resource,
+                                       "context_generation": manager.context()["context_generation"]})
+
+    old = live(original)
+    entered, release = Event(), Event()
+
+    def execute(command, snapshot, simulator, parameters=None):
+        assert command == "protection-clear" and snapshot == old
+        entered.set()
+        assert release.wait(3)
+        raise LoadError("protection_clear_unexpected_on", "OFF unconfirmed.", 3,
+                        clear_attempted=True, off_attempted=True, input_state="ON",
+                        operator_action_required=True)
+
+    monkeypatch.setattr(commands, "execute", execute)
+    accepted = manager.submit({"command": "protection-clear", "parameters": {"confirm": True},
+                               "runtime": {"mode": "live", "backend": "system", "resource": original,
+                                           "expected_model_id": old["expected_model_id"],
+                                           "context_generation": old["context_generation"]}})
+    try:
+        assert entered.wait(1)
+        current = live(target)
+        assert not current["protection_safety"]["required"]
+    finally:
+        release.set()
+    terminal = finish(manager, accepted["job_id"])
+    assert terminal["context"] == old
+    assert terminal["protection_safety"]["required"]
+    projection = terminal["context_availability"]
+    assert projection["context_generation"] == current["context_generation"]
+    assert projection["protection_safety"] == manager.context()["protection_safety"]
+    assert projection["protection_safety"]["required"] is required

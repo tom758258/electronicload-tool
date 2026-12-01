@@ -13,6 +13,22 @@ DEFAULT_INTERVAL = Decimal("0.01")
 MAX_INTERVAL = Decimal("999.99")
 SOURCE_TOKENS = dict(zip(TRIGGER_SOURCES, ("MANU", "BUS", "HOLD", "TIM", "EXT")))
 SOFTWARE_TRIGGERS = {"HOLD": "TRIG:IMM", "BUS": "*TRG"}
+PRODUCT_LIST_SOURCES = ("BUS", "EXTERNAL")
+PRODUCT_TRANSIENT_SOURCES = ("HOLD",)
+
+
+def software_source_options(kind, mode):
+    """Known source eligibility only, not authorization to operate hardware."""
+    if mode == "dry-run":
+        return list(TRIGGER_SOURCES)
+    if mode == "simulate":
+        return list(SOFTWARE_TRIGGERS)
+    if mode == "live":
+        sources = (PRODUCT_LIST_SOURCES if kind == "list" else
+                   PRODUCT_TRANSIENT_SOURCES if kind == "transient" else ())
+        return [source for source in sources if source in SOFTWARE_TRIGGERS]
+    return []
+
 
 
 def validate_interval(value: object) -> Decimal:

@@ -76,10 +76,16 @@ export function createBasicControls({ state, el, t, submit, available, notify })
     const details = job.error?.details;
     const inputUnknown = liveTrustLost(job) || (job.status === "failed" &&
       (details?.input_state === "UNKNOWN" ||
+        (job.error?.code === "input_not_off" &&
+          ["trace-configure", "protection-set", "protection-clear"].includes(job.command) &&
+          details?.input_state !== "ON") ||
         (job.error?.code === "execution_failed" && ["input-on", "input-off"].includes(job.command)) ||
         (uncertainDynamicMutation(job) && (details?.communication_untrusted === true ||
           details?.cleanup_errors?.length || ["query_failed", "write_failed", "cleanup_failed",
             "execution_failed", "invalid_response", "invalid_identity", "identity_mismatch"].includes(job.error?.code)))));
+    if (job.command.startsWith("protection-") && !inputUnknown && !result && details?.input_state) {
+      inputEvidence(details, time);
+    }
     if (result) {
       // A partial reply must not override a loss of trust at the same timestamp.
       if (!inputUnknown) inputEvidence(result, time);

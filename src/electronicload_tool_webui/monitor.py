@@ -9,7 +9,7 @@ from time import monotonic
 from uuid import uuid4
 
 from electronicload_tool_core.errors import LoadError
-from electronicload_tool_core.visa import require_trusted_session
+from electronicload_tool_core.visa import require_trusted_session, resource_identity
 
 from . import commands
 
@@ -25,16 +25,18 @@ class Monitor:
     Foreground admission prevents a new pair and waits for the current pair.
     """
 
-    def __init__(self, condition, simulator, foreground_active, invalidate_identity):
+    def __init__(self, condition, simulator, foreground_active, invalidate_identity, on_sample=None):
         self.cv = condition
         self.simulator = simulator
         self.foreground_active = foreground_active
         self.invalidate_identity = invalidate_identity
+        self.on_sample = on_sample
         self.mode = None
         self.thread = None
         self.reading = False
         self.failure_revision = 0
         self.failed_generation = None
+        self.failed_resource_identity = None
         self.last_trust_loss = None
         self.cancel = False
         self.data = None
@@ -85,19 +87,29 @@ class Monitor:
                                       "visa_open_failed", "visa_configure_failed", "cleanup_failed",
                                       "execution_failed", "trace_session_untrusted"}
                 or details.get("input_state") == "UNKNOWN" or bool(details.get("cleanup_errors"))
-                or details.get("communication_untrusted") is True)
+                or details.get("communication_untrusted") is True
+                or details.get("feed_stop_unconfirmed") is True)
 
     def _unsafe_error(self, error):
         if self.mode == "live" and self.unsafe_live_error(error):
             return True
         error = error or {}
         details = error.get("details") or {}
-        try:
-            require_trusted_session(self.simulator)
-        except LoadError:
+        # A Clear that attempted OFF but still observes ON requires manual
+        # action, not automatic sampling. Preserve the actual ON evidence.
+        if (error.get("code") == "protection_clear_unexpected_on"
+                and details.get("off_attempted") is True
+                and details.get("input_state") != "OFF"
+                and details.get("operator_action_required") is True):
             return True
+        if self.mode == "simulate":
+            try:
+                require_trusted_session(self.simulator)
+            except LoadError:
+                return True
         return (error.get("code") in {"execution_failed", "cleanup_failed", "trace_session_untrusted"}
                 or details.get("input_state") == "UNKNOWN"
+                or details.get("feed_stop_unconfirmed") is True
                 or details.get("cleanup_failed") is True
                 or bool(details.get("cleanup_errors")))
 
@@ -175,6 +187,7 @@ class Monitor:
                         if unsafe and self.mode == "live":
                             self.failure_revision += 1
                             self.failed_generation = context["context_generation"]
+                            self.failed_resource_identity = resource_identity(context["resource"])
                             self.last_trust_loss = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
                             self.invalidate_identity(self.failed_generation)
                             # A concurrent explicit Stop still publishes the
@@ -186,6 +199,8 @@ class Monitor:
                         next_read = monotonic() + INTERVAL
                         if not self.cancel:
                             if sample is not None:
+                                if self.on_sample is not None:
+                                    self.on_sample(context, sample)
                                 self.samples.append(sample)
                                 self.data["revision"] += 1
                                 self._change(last_success=sample["timestamp"], stale=False, error=None)
