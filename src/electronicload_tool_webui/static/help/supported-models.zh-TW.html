@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="zh-TW" data-theme="system">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>支援型號</title>
+  <link rel="stylesheet" href="help.css">
+  <script defer src="help.js"></script>
+</head>
+<body>
+  <aside class="help-sidebar">
+    <div class="help-sidebar-title" id="toc-title">章節導覽</div>
+    <nav id="toc" aria-labelledby="toc-title">
+      <a href="webui.zh-TW.html">使用者指南</a>
+      <a href="#支援型號-1">支援型號</a>
+      <a href="#product-live-支援">Product LIVE 支援</a>
+      <a href="#contributor-驗證">Contributor 驗證</a>
+      <a href="#型號能力與限制">型號能力與限制</a>
+      <a href="#不支援範圍">不支援範圍</a>
+      <a href="#架構與型號導入">架構與型號導入</a>
+    </nav>
+  </aside>
+  <main class="help-content" id="help-content">
+<p>其他儲存庫文件連結為選用的線上參考；本頁內容可離線閱讀。</p>
+<a id="supported-models"></a>
+<h1 id="支援型號">支援型號</h1>
+<p>本文件是供使用者查詢精確型號、連線、執行範圍、指令與型號限制的參考。 能力或離線支援不構成執行 LIVE 的許可。 實作與擴充設計記載於 <a href="https://github.com/tom758258/electronicload-tool/blob/main/docs/core/README.zh-TW.md">Core README</a>。</p>
+<a id="supported-models-1"></a>
+<h2 id="支援型號-1">支援型號</h2>
+<table><thead><tr><th>廠商</th><th>標準型號</th><th>Model ID</th></tr></thead><tbody><tr><td>ITECH</td><td>IT8812C</td><td><code>itech-it8812c</code></td></tr></tbody></table>
+<a id="product-live-support"></a>
+<h2 id="product-live-支援">Product LIVE 支援</h2>
+<p>CLI、Worker 共用 Core 正式 LIVE 政策；WebUI 僅提供現有已實作工作區的功能， 無額外入口實機驗證門檻。</p>
+<table><thead><tr><th>Model ID</th><th>連線</th><th>執行範圍</th></tr></thead><tbody><tr><td><code>itech-it8812c</code></td><td>USB INSTR / System VISA (<code>@ivi</code>)</td><td>Core、CLI、Worker、已實作 WebUI</td></tr>
+<tr><td><code>itech-it8812c</code></td><td>ASRL INSTR（RS-232）、既有 VISA 序列設定 / System VISA (<code>@ivi</code>)</td><td>同上</td></tr>
+<tr><td>其他型號、傳輸、Backend</td><td>不支援</td><td>無</td></tr></tbody></table>
+<p>已核准功能包含 Fixed CC/CV/CR/CW、Transient CC/CV/CR/CW、TRACE、CR-LED、 Current Slow Rise、Trigger、Input Timer、Protection、System Query、Readback、 Sequence、Workflow、Measurement Extensions、Auxiliary Controls、LIST CC。 每次 LIVE 由 Core 核對實際身分與安全條件。Worker 的 <code>--allow-input-on</code> 與逐次 <code>confirm_input_on: true</code>（含可啟用 Input 的 Sequence、 Workflow）仍適用。CLI、WebUI 保留明確 Input ON 確認。不得回退模擬。 Contributor 驗證專用指令與序列參數覆寫不屬正式操作。</p>
+<a id="contributor-validation"></a>
+<h2 id="contributor-驗證">Contributor 驗證</h2>
+<p>Standalone CLI 與既有驗證腳本提供明確、另行授權的 IT8812C USB/ASRL System VISA 驗證。 21 個驗證 Mode、必要 Resource、確認、限制、隔離與清理程序記載於 <a href="https://github.com/tom758258/electronicload-tool/blob/main/docs/cli/README.zh-TW.md#cli-validation-scripts">CLI 驗證腳本</a>。 Contributor 結果，包括成功實體案例，不自動開放 Product 或 Worker LIVE。 PlanOnly、模擬與 dry-run 不建立實體證據。</p>
+<a id="model-capabilities-and-limits"></a>
+<h2 id="型號能力與限制">型號能力與限制</h2>
+<p>下列是已實作型號驗證界線，不保證實體接受度、波形精度或安全的 Source/DUT 操作範圍。 一般 LIVE 支援仍限於上方精確 Product 矩陣。</p>
+<table><thead><tr><th>功能</th><th>Low</th><th>High 或單一 Range</th></tr></thead><tbody><tr><td>Fixed CC</td><td>0–6 A，0.0001 A 步階</td><td>0–60 A，0.001 A 步階</td></tr>
+<tr><td>Fixed CV</td><td>0.1–18 V，0.001 V 步階</td><td>0.1–120 V，0.01 V 步階</td></tr>
+<tr><td>Fixed CR</td><td>0.05–10 Ω</td><td>10–7500 Ω</td></tr>
+<tr><td>Fixed CW</td><td>不適用</td><td>0–250 W，0.01 W 步階</td></tr>
+<tr><td>CC Slew 程式設定</td><td>0.0001–0.25 A/µs</td><td>0.001–2.5 A/µs</td></tr>
+<tr><td>CC Slew 讀回</td><td>0.0001–0.5 A/µs</td><td>0.001–5 A/µs</td></tr></tbody></table>
+<p>CC/CV/CR 軟體 Auto 在設定前先選 Low 再選 High；CW 沒有 Range。 CR 不強制十進位步階。選用 CC Slew 程式設定與較大的讀回限制彼此獨立； 可讀值並非允許寫入的值。 參閱 <a href="https://github.com/tom758258/electronicload-tool/blob/main/docs/cli/README.zh-TW.md#fixed-modes-and-input-control">Fixed 模式</a>、 <a href="https://github.com/tom758258/electronicload-tool/blob/main/docs/cli/README.zh-TW.md#fixed-software-auto-range">Auto Range</a> 及 <a href="https://github.com/tom758258/electronicload-tool/blob/main/docs/cli/README.zh-TW.md#configuration-readback">設定讀回</a>。</p>
+<table><thead><tr><th>額外功能</th><th>已實作限制／範圍</th></tr></thead><tbody><tr><td>原生量測 Average</td><td>整數 2–16</td></tr>
+<tr><td>VON</td><td>0–120 V 離線界線，Latch on/off</td></tr>
+<tr><td>Input Timer</td><td>整數 1–60000 s</td></tr>
+<tr><td>Transient CC/CV/CR/CW</td><td>Continuous、Pulse、Toggle；Width 0.00002–3600 s，CC Width 步階 0.000001 s</td></tr>
+<tr><td>原生 LIST CC</td><td>2–84 Step，Width 0.00002–3600 s，Repeat 1–65536（65536 表示無限），Save/Recall Slot 1–7</td></tr>
+<tr><td>Trigger Setup</td><td>MANUAL、BUS、HOLD、TIMER、EXTERNAL；TIMER Interval 0.01–999.99 s</td></tr>
+<tr><td>TRACE</td><td>VOLT/CURR/TWO，2–1000 點，TWO 需偶數；Interval 0.001–3600 s，擷取時間最多 86400 s</td></tr>
+<tr><td>Protection</td><td>Software Current 0–60 A、Software Power 0–260 W、Delay 0–60 s；一般 Hardware Power 寫入 0–250 W</td></tr></tbody></table>
+<p>Hardware Power 讀回最大值 260 W，及獨立範圍的儀器 MAX Defaults／還原行為， 不構成一般寫入超過 250 W 的許可。 <a href="https://github.com/tom758258/electronicload-tool/blob/main/docs/cli/README.zh-TW.md">CLI README</a> 說明完整參數組合、解析度、互鎖及指令行為。</p>
+<a id="unsupported-scope"></a>
+<h2 id="不支援範圍">不支援範圍</h2>
+<p>未知型號、不符身分、其他傳輸或 Backend、未驗證功能組合及驗證專用試驗仍拒絕。 不開放 powered MANUAL Trigger、原生 CV/CR/CW LIST、原生 OCP/OPP/Battery。 CR-LED 與 Short 設定限 Input OFF，LIST 限有限且已驗證 Trigger 組合； Sequence Slew 混合與無界限 powered Workflow 設定不支援。 一般 CR→CC 交接仍拒絕，包含 Sequence 與 powered Workflow。 獨立 Fixed 設定離開 CR-LED 需確認 LED OFF。WebUI 提供 System Information、 Configuration Readback、SCPI Error Queue、Input Control、Fixed Mode、VON、Short、 CR-LED、Current Slow Rise、Input Timer、Measurement、Min/Max、Discharge Measurement、 Average、Transient Setup、LIST Editor、Trigger Setup、TRACE Capture、Protection Setup、 Sequence Editor、Measure Log、Measure Until、Timed Load、Discharge Test 及 Live Data。Desktop 尚未實作。不要求各入口分別實機驗證。</p>
+<a id="current-implementation"></a>
+<a id="multi-model-architecture"></a>
+<a id="extension-rules"></a>
+<a id="future-model-onboarding"></a>
+<a id="architecture-and-onboarding"></a>
+<h2 id="架構與型號導入">架構與型號導入</h2>
+<p>請參閱 Core README 的<a href="https://github.com/tom758258/electronicload-tool/blob/main/docs/core/README.zh-TW.md#current-implementation">目前實作</a>、 <a href="https://github.com/tom758258/electronicload-tool/blob/main/docs/core/README.zh-TW.md#multi-model-architecture">多型號架構</a>、 <a href="https://github.com/tom758258/electronicload-tool/blob/main/docs/core/README.zh-TW.md#extension-rules">擴充規則</a>及 <a href="https://github.com/tom758258/electronicload-tool/blob/main/docs/core/README.zh-TW.md#future-model-onboarding">未來型號導入</a>。</p>
+  </main>
+</body>
+</html>

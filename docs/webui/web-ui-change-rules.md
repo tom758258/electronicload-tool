@@ -39,6 +39,10 @@ Use the established Scopes, Powers and Meters WebUI patterns where applicable.
 - Serve assets locally with cache prevention. Do not add a frontend model
   database or dependencies without approval.
 
+- Maintain the bilingual [User Guide](USER_GUIDE.md) and generate its bundled
+  Help using [Offline Help maintenance](../help/README.md). Help uses local
+  assets and the existing security policy; it must not submit instrument actions.
+
 ## Verification
 
 Use focused WebUI API, simulator and frontend checks before the affected

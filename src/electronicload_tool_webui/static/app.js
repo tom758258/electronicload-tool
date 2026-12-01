@@ -552,19 +552,22 @@ function renderAll() { renderContext(false); renderCatalog(); renderHistory(); r
 function getSetting(key, fallback) { try { return localStorage.getItem(key) ?? fallback; } catch (_) { return fallback; } }
 function setSetting(key, value) { try { localStorage.setItem(key, value); } catch (_) {} }
 function theme(value) { document.documentElement.dataset.theme = ["system", "light", "dark"].includes(value) ? value : "system"; }
+function updateHelpLink() {
+  const page = el("locale").value === "zh-TW" ? "webui.zh-TW.html" : "webui.html";
+  el("help-link").href = `/static/help/${page}?theme=${document.documentElement.dataset.theme}`;
+}
 el("locale").value = getSetting("eload-locale", "en") === "zh-TW" ? "zh-TW" : "en";
 el("theme").value = getSetting("eload-theme", "system");
 if (!el("theme").value) el("theme").value = "system";
-setLocale(el("locale").value); theme(el("theme").value);
-el("locale").addEventListener("change", () => { setLocale(el("locale").value); setSetting("eload-locale", el("locale").value); renderAll(); });
-el("theme").addEventListener("change", () => { theme(el("theme").value); setSetting("eload-theme", el("theme").value); });
+setLocale(el("locale").value); theme(el("theme").value); updateHelpLink();
+el("locale").addEventListener("change", () => { setLocale(el("locale").value); setSetting("eload-locale", el("locale").value); updateHelpLink(); renderAll(); });
+el("theme").addEventListener("change", () => { theme(el("theme").value); setSetting("eload-theme", el("theme").value); updateHelpLink(); });
 el("mode").addEventListener("change", changeContext);
 el("resource").addEventListener("change", changeContext);
 el("read").addEventListener("click", () => phase3.read(selected()));
 el("identify").addEventListener("click", () => submit("identify"));
 el("scan-device").addEventListener("click", () => submit("list-resources"));
 el("supported").addEventListener("click", () => el("supported-dialog").showModal());
-document.querySelector('a[href="#help"]').addEventListener("click", () => { el("help").open = true; });
 el("refresh").addEventListener("click", async () => {
   if (state.refreshing || state.updatingContext || state.submitting || state.polling) return;
   // A failed initial metadata request leaves no catalog to synchronize.

@@ -89,6 +89,13 @@ def test_metadata_offline_default_and_assets(client):
     assert client.get("/api/supported-devices").json()[0]["webui_live"] is True
     asset = client.get("/static/app.js")
     assert asset.status_code == 200 and asset.headers["cache-control"] == "no-store"
+    for name in ("webui.html", "webui.zh-TW.html", "supported-models.html",
+                 "supported-models.zh-TW.html", "help.css", "help.js"):
+        help_asset = client.get("/static/help/" + name)
+        assert help_asset.status_code == 200 and help_asset.content
+        assert help_asset.headers["cache-control"] == "no-store"
+        assert "unsafe-inline" not in help_asset.headers["content-security-policy"]
+    assert client.get("/static/help/missing.html").status_code == 404
     assert client.get("/api/jobs").json() == []
 
 

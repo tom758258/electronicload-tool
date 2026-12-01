@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="{{lang}}" data-theme="system">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{title}}</title>
+  <link rel="stylesheet" href="help.css">
+  <script defer src="help.js"></script>
+</head>
+<body>
+  <aside class="help-sidebar">
+    <div class="help-sidebar-title" id="toc-title">{{contents}}</div>
+    <nav id="toc" aria-labelledby="toc-title">
+{{navigation}}
+    </nav>
+  </aside>
+  <main class="help-content" id="help-content">
+{{content}}
+  </main>
+</body>
+</html>

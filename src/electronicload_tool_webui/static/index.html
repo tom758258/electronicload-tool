@@ -14,7 +14,7 @@
   <div class="actions">
     <label><span data-i18n="language">Language</span> <select id="locale"><option value="en">English</option><option value="zh-TW">繁體中文</option></select></label>
     <label><span data-i18n="theme">Theme</span> <select id="theme"><option value="system" data-i18n="system">System</option><option value="light" data-i18n="light">Light</option><option value="dark" data-i18n="dark">Dark</option></select></label>
-    <a class="secondary button" href="#help" data-i18n="help">Help</a>
+    <a id="help-link" class="secondary button" href="/static/help/webui.html?theme=system" target="_blank" rel="noopener" data-i18n="help">Help</a>
   </div>
 </header>
 <main>
@@ -274,10 +274,6 @@
   <details class="panel" id="detail-panel">
     <summary data-i18n="detail">Result Detail</summary>
     <div class="panel-body"><button id="copy" disabled class="secondary" data-i18n="copy">Copy JSON</button><pre id="raw-result"></pre><p id="detail-empty" class="muted" data-i18n="noResult">No result available.</p></div>
-  </details>
-  <details class="panel" id="help">
-    <summary data-i18n="help">Help</summary>
-    <div class="panel-body"><p data-i18n="helpText">Choose Live, Simulate or Dry-run. In Live, enter or explicitly list a USB/ASRL INSTR resource ; Core verifies identity before instrument access. Input ON requires confirmation. Start Monitor is available for Simulate or an explicit Live resource. Dry-run displays a command plan. Closing this tab does not stop the server or turn Input OFF.</p></div>
   </details>
   <dialog id="supported-dialog"><h2 data-i18n="supported">Supported Devices</h2><div id="supported-content"></div><form method="dialog"><button class="secondary" data-i18n="close">Close</button></form></dialog>
 </main>

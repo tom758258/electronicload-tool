@@ -43,6 +43,11 @@ def main():
         assert call("/api/health")["package"] == "electronicload-tool-webui"
         with urlopen(origin + "/static/app.js", timeout=3) as response:
             assert response.status == 200 and response.read()
+        for name in ("webui.html", "webui.zh-TW.html", "supported-models.html",
+                     "supported-models.zh-TW.html", "help.css", "help.js"):
+            with urlopen(origin + "/static/help/" + name, timeout=3) as response:
+                assert response.status == 200 and response.read(), name
+                assert response.headers["Cache-Control"] == "no-store"
         context = call("/api/context", {"mode": "simulate", "context_generation": 0})
         for command in ("identify", "input-state", "measure"):
             job = call("/api/jobs", {"command": command, "parameters": {}, "runtime": {

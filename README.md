@@ -66,7 +66,7 @@ The single Python distribution and its dependencies are defined in
 The WebUI supports System Information, Configuration Readback, SCPI Error Queue,
 Fixed Mode, Input Control, VON, Short, CR-LED, Current Slow Rise, Input Timer,
 Measurement, Min/Max, Discharge Measurement, Average, Transient Setup, LIST Editor,
-Trigger Setup, TRACE Capture, Protection Setup and Live Data monitoring
+Trigger Setup, TRACE Capture, Protection Setup, Sequence Editor, Measure Log, Measure Until, Timed Load, Discharge Test and Live Data monitoring
 using the shared Core LIVE policy and applicable offline modes. Discovery is
 explicit and passive. No Desktop component is implemented.
 
@@ -133,7 +133,8 @@ Start the local WebUI launcher after installing the WebUI dependencies:
 .\.venv\Scripts\electronicload-tool-webui-launcher.exe
 ```
 
-See the [WebUI README](docs/webui/README.md) for operation and startup options.
+See the [WebUI README](docs/webui/README.md) for startup options and the
+[WebUI User Guide](docs/webui/USER_GUIDE.md) for operation.
 
 ## Build
 

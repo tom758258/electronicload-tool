@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en" data-theme="system">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Supported Models</title>
+  <link rel="stylesheet" href="help.css">
+  <script defer src="help.js"></script>
+</head>
+<body>
+  <aside class="help-sidebar">
+    <div class="help-sidebar-title" id="toc-title">Contents</div>
+    <nav id="toc" aria-labelledby="toc-title">
+      <a href="webui.html">User Guide</a>
+      <a href="#supported-models-1">Supported Models</a>
+      <a href="#product-live-support">Product LIVE Support</a>
+      <a href="#contributor-validation">Contributor Validation</a>
+      <a href="#model-capabilities-and-limits">Model Capabilities and Limits</a>
+      <a href="#unsupported-scope">Unsupported Scope</a>
+      <a href="#architecture-and-onboarding">Architecture and Onboarding</a>
+    </nav>
+  </aside>
+  <main class="help-content" id="help-content">
+<p>Additional repository links are optional online references; this page can be read offline.</p>
+<h1 id="supported-models">Supported Models</h1>
+<p>This document is the user-facing reference for the exact model, connection, execution scope, commands and model limits. Capability or offline support is not permission to execute LIVE. The implementation and extension design are documented in the <a href="https://github.com/tom758258/electronicload-tool/blob/main/docs/core/README.md">Core README</a>.</p>
+<h2 id="supported-models-1">Supported Models</h2>
+<table><thead><tr><th>Manufacturer</th><th>Canonical model</th><th>Model ID</th></tr></thead><tbody><tr><td>ITECH</td><td>IT8812C</td><td><code>itech-it8812c</code></td></tr></tbody></table>
+<h2 id="product-live-support">Product LIVE Support</h2>
+<p>CLI and Worker share the Core Product LIVE policy for the supported feature families. WebUI exposes only the commands implemented in its current workspaces.</p>
+<table><thead><tr><th>Model ID</th><th>Connection</th><th>Execution scope</th></tr></thead><tbody><tr><td><code>itech-it8812c</code></td><td>Explicit USB INSTR / System VISA (<code>@ivi</code>)</td><td>Shared Core, CLI, Worker, implemented WebUI commands</td></tr>
+<tr><td><code>itech-it8812c</code></td><td>Explicit ASRL INSTR (RS-232), existing VISA serial settings / System VISA (<code>@ivi</code>)</td><td>Same</td></tr>
+<tr><td>Other model, transport or backend</td><td>Not available</td><td>None</td></tr></tbody></table>
+<p>Core verifies exact identity in each session. The supported feature families are Fixed CC/CV/CR/CW, Transient CC/CV/CR/CW, TRACE, CR-LED, Current Slow Rise, Trigger, Input Timer, Protection, System Queries, Readback, Software Sequence, Workflows, Measurement Extensions, Auxiliary Controls and LIST CC. Read-only queries never grant permission to enable Input. Worker Input ON (including Sequence and powered Workflows) retains startup <code>--allow-input-on</code> plus per-request <code>confirm_input_on: true</code>. CLI and WebUI retain explicit operator confirmation. No automatic fallback to simulation or other VISA backends.</p>
+<p>ASRL Product requests use the explicit resource without Contributor options. Contributor serial overrides and validation-only observation/trial commands remain separate. Discovery is not an identity or LIVE authorization.</p>
+<h2 id="contributor-validation">Contributor Validation</h2>
+<p>The standalone CLI and existing validation script provide explicit, separately authorized IT8812C USB/ASRL System VISA validation. The 21 validation modes, required resources, confirmations, limits, isolation and cleanup procedures are documented in <a href="https://github.com/tom758258/electronicload-tool/blob/main/docs/cli/README.md#cli-validation-scripts">CLI validation scripts</a>. Contributor results do not automatically promote new scopes; the approved shared Core policy above governs Product LIVE. PlanOnly, simulation and dry-run do not establish physical evidence.</p>
+<h2 id="model-capabilities-and-limits">Model Capabilities and Limits</h2>
+<p>The following are implemented model validation bounds, not a guarantee of physical acceptance, waveform accuracy or a safe source/DUT envelope. Normal LIVE support remains limited to the exact Product matrix above.</p>
+<table><thead><tr><th>Function</th><th>Low</th><th>High or single range</th></tr></thead><tbody><tr><td>Fixed CC</td><td>0–6 A, 0.0001 A step</td><td>0–60 A, 0.001 A step</td></tr>
+<tr><td>Fixed CV</td><td>0.1–18 V, 0.001 V step</td><td>0.1–120 V, 0.01 V step</td></tr>
+<tr><td>Fixed CR</td><td>0.05–10 Ω</td><td>10–7500 Ω</td></tr>
+<tr><td>Fixed CW</td><td>Not applicable</td><td>0–250 W, 0.01 W step</td></tr>
+<tr><td>CC Slew programming</td><td>0.0001–0.25 A/µs</td><td>0.001–2.5 A/µs</td></tr>
+<tr><td>CC Slew readback</td><td>0.0001–0.5 A/µs</td><td>0.001–5 A/µs</td></tr></tbody></table>
+<p>CC/CV/CR software Auto chooses Low then High before setup; CW has no Range. CR does not impose a decimal step. Optional CC Slew programming and the larger readback limits are distinct; a readable value is not permission to write it. See <a href="https://github.com/tom758258/electronicload-tool/blob/main/docs/cli/README.md#fixed-modes-and-input-control">Fixed modes</a>, <a href="https://github.com/tom758258/electronicload-tool/blob/main/docs/cli/README.md#fixed-software-auto-range">Auto Range</a> and <a href="https://github.com/tom758258/electronicload-tool/blob/main/docs/cli/README.md#configuration-readback">configuration readback</a>.</p>
+<table><thead><tr><th>Additional function</th><th>Implemented limits / scope</th></tr></thead><tbody><tr><td>Native measurement Average</td><td>Integer 2–16</td></tr>
+<tr><td>VON</td><td>0–120 V, Latch on/off</td></tr>
+<tr><td>Input Timer</td><td>Integer 1–60000 s</td></tr>
+<tr><td>Transient CC/CV/CR/CW</td><td>Continuous, Pulse, Toggle; widths 0.00002–3600 s, CC width step 0.000001 s</td></tr>
+<tr><td>Native LIST CC</td><td>2–84 steps, width 0.00002–3600 s, repeat 1–65536 (65536 means infinite), Save/Recall slots 1–7</td></tr>
+<tr><td>Trigger Setup</td><td>MANUAL, BUS, HOLD, TIMER, EXTERNAL; TIMER interval 0.01–999.99 s</td></tr>
+<tr><td>TRACE</td><td>VOLT/CURR/TWO, 2–1000 points, even count for TWO; interval 0.001–3600 s, capture time at most 86400 s</td></tr>
+<tr><td>Protection</td><td>Software Current 0–60 A, Software Power 0–260 W, delays 0–60 s; ordinary Hardware Power writes 0–250 W</td></tr></tbody></table>
+<p>The Hardware Power readback maximum of 260 W and the separately scoped instrument-MAX defaults/restoration behavior are not permission for ordinary writes above 250 W. The <a href="https://github.com/tom758258/electronicload-tool/blob/main/docs/cli/README.md">CLI README</a> specifies complete parameter combinations, resolution, interlocks and command behavior.</p>
+<h2 id="unsupported-scope">Unsupported Scope</h2>
+<p>Unknown or mismatched models, other transports/backends, unvalidated feature combinations and Contributor-only trial/observation commands remain refused. Powered MANUAL Trigger, native CV/CR/CW LIST and native OCP/OPP/Battery tests are not opened. CR-LED and Short setup evidence applies with Input OFF. Finite CC LIST uses the validated Trigger combinations. Sequence slew combinations and unbounded powered Workflow settings are unsupported. Ordinary CR-to-CC handoff is refused, including in Sequence and powered Workflow. CR-LED exit in standalone Fixed setup requires confirmed LED OFF. WebUI exposes System Information, Configuration Readback, SCPI Error Queue, Input Control, Fixed Mode, VON, Short, CR-LED, Current Slow Rise, Input Timer, Measurement, Min/Max, Discharge Measurement, Average, Transient Setup, LIST Editor, Trigger Setup, TRACE Capture, Protection Setup, Sequence Editor, Measure Log, Measure Until, Timed Load, Discharge Test and Live Data. Desktop is not implemented. There is no separate physical validation requirement by entry point.</p>
+<a id="current-implementation"></a>
+<a id="multi-model-architecture"></a>
+<a id="extension-rules"></a>
+<a id="future-model-onboarding"></a>
+<h2 id="architecture-and-onboarding">Architecture and Onboarding</h2>
+<p>See the Core README for <a href="https://github.com/tom758258/electronicload-tool/blob/main/docs/core/README.md#current-implementation">current implementation</a>, <a href="https://github.com/tom758258/electronicload-tool/blob/main/docs/core/README.md#multi-model-architecture">multi-model architecture</a>, <a href="https://github.com/tom758258/electronicload-tool/blob/main/docs/core/README.md#extension-rules">extension rules</a>, and <a href="https://github.com/tom758258/electronicload-tool/blob/main/docs/core/README.md#future-model-onboarding">future model onboarding</a>.</p>
+  </main>
+</body>
+</html>

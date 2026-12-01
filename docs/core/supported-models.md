@@ -95,9 +95,9 @@ CR-LED exit in standalone Fixed setup requires confirmed LED OFF.
 WebUI exposes System Information, Configuration Readback, SCPI Error Queue,
 Input Control, Fixed Mode, VON, Short, CR-LED, Current Slow Rise, Input Timer,
 Measurement, Min/Max, Discharge Measurement, Average, Transient Setup, LIST Editor,
-Trigger Setup, TRACE Capture, Protection Setup and Live Data. Other
-workspaces and Desktop remain unimplemented. There is no separate physical
-validation requirement by entry point.
+Trigger Setup, TRACE Capture, Protection Setup, Sequence Editor, Measure Log,
+Measure Until, Timed Load, Discharge Test and Live Data. Desktop is not implemented.
+There is no separate physical validation requirement by entry point.
 
 <a id="current-implementation"></a>
 <a id="multi-model-architecture"></a>

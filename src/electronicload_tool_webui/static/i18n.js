@@ -398,7 +398,6 @@ const words = {
   width_a_s: ["Width A (s)","寬度 A (s)"],
   width_b_s: ["Width B (s)","寬度 B (s)"],
   pulse_width_s: ["Pulse Width (s)","脈衝寬度 (s)"],
-  helpText: ["Choose Live, Simulate or Dry-run. In Live, enter or explicitly list a USB/ASRL INSTR resource ; Core verifies identity before instrument access. Input ON requires confirmation. Start Monitor is available for Simulate or an explicit Live resource. Dry-run displays a command plan. Closing this tab does not stop the server or turn Input OFF.", "選擇 Live、Simulate 或 Dry-run。Live 請輸入或明確列舉 USB/ASRL INSTR 資源，由 Core 核對身分；Input ON 需要確認。監控支援 Simulate 或明確的 Live 資源。Dry-run 顯示命令計畫。關閉頁籤不會停止伺服器或關閉輸入。"],
   manufacturer: ["Manufacturer", "製造商"], model: ["Model", "型號"], canonical_model: ["Canonical Model", "標準型號"],
   firmware: ["Firmware", "韌體"], voltage_v: ["Voltage (V)", "電壓 (V)"],
   current_a: ["Current (A)", "電流 (A)"], power_w: ["Power (W)", "功率 (W)"],

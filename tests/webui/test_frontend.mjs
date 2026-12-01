@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 // Deferred HTTP replies exercise the actual workbench handlers without a browser.
 class Element {
@@ -486,15 +487,19 @@ async function verify(tempDir) {
     assert.equal(context.mode, applied ? "live" : "simulate");
     assertUnknownContext();
     const mutationCount = mutations;
+    const helpTheme = el("theme").value;
     el("locale").value = "zh-TW";
     el("locale").events.change();
     assert.equal(el("device-status").textContent, "裝置情境尚未確認，請重新整理以同步。");
     assert.equal(el("workspace-reason").textContent, el("device-status").textContent);
     assert.equal(el("model-label").textContent, "型號");
+    assert.equal(el("help-link").href, `/static/help/webui.zh-TW.html?theme=${helpTheme}`);
     el("theme").value = "dark";
     el("theme").events.change();
+    assert.equal(el("help-link").href, "/static/help/webui.zh-TW.html?theme=dark");
     el("locale").value = "en";
     el("locale").events.change();
+    assert.equal(el("help-link").href, "/static/help/webui.html?theme=dark");
     assertUnknownContext();
     await el("read").events.click();
     await el("identify").events.click();
@@ -2990,6 +2995,7 @@ async function verifySequenceWorkflows(tempDir) {
   assert.equal(state.controls.fixed.value, null);
 }
 
+execFileSync(process.execPath, [fileURLToPath(new URL("../../scripts/generate_help.mjs", import.meta.url)), "--check"], { stdio: "inherit" });
 mkdirSync(".tmp_tests", { recursive: true });
 const tempDir = mkdtempSync(join(process.cwd(), ".tmp_tests", "webui-js-"));
 try {
