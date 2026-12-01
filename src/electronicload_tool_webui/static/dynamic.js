@@ -220,7 +220,17 @@ export function createDynamicControls({ state, el, t, submit, available, notify,
   }
   reset();
   function contextChanged() {
-    const next = state.context?.context_generation ?? null;
+    if (!state.context) {
+      // Unavailable is not a new generation. Preserve unsubmitted drafts;
+      // invalidate in-flight pure validation and file reads.
+      for (const id of Object.keys(validation)) {
+        clearTimeout(timers[id]);
+        if (validation[id].status === "pending") validation[id] = { status: "unavailable" };
+      }
+      ++fileReadId;
+      return;
+    }
+    const next = state.context.context_generation;
     if (next === generation) return;
     generation = next;
     reset();

@@ -9,7 +9,7 @@ from time import monotonic
 from uuid import uuid4
 
 from electronicload_tool_core.errors import LoadError
-from electronicload_tool_core.visa import require_trusted_session
+from electronicload_tool_core.visa import require_trusted_session, resource_identity
 
 from . import commands
 
@@ -36,6 +36,7 @@ class Monitor:
         self.reading = False
         self.failure_revision = 0
         self.failed_generation = None
+        self.failed_resource_identity = None
         self.last_trust_loss = None
         self.cancel = False
         self.data = None
@@ -186,6 +187,7 @@ class Monitor:
                         if unsafe and self.mode == "live":
                             self.failure_revision += 1
                             self.failed_generation = context["context_generation"]
+                            self.failed_resource_identity = resource_identity(context["resource"])
                             self.last_trust_loss = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
                             self.invalidate_identity(self.failed_generation)
                             # A concurrent explicit Stop still publishes the

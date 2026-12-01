@@ -408,6 +408,65 @@ def test_live_monitor_failure_blocks_waiting_control(client, monkeypatch, comman
     assert calls == ["measure", "input-off"]
 
 
+@pytest.mark.parametrize("original,target,fail,blocked", [
+    ("USB0::0xFFFF::0x0001::SYNTHETIC::INSTR", "USB0::65535::1::SYNTHETIC::0::INSTR", True, True),
+    ("ASRL999::INSTR", "ASRL0999::INSTR", True, True),
+    ("USB0::0xFFFF::0x0001::SYNTHETIC::INSTR", "USB0::65535::1::SYNTHETIC::1::INSTR", True, False),
+    ("USB0::0xFFFF::0x0001::SYNTHETIC::INSTR", "USB0::65535::1::SYNTHETIC::0::INSTR", False, False),
+])
+def test_live_monitor_handoff_after_resource_change(client, monkeypatch, original, target, fail, blocked):
+    from electronicload_tool_core.errors import LoadError
+    from electronicload_tool_webui import commands
+
+    old = client.post("/api/context", json={"mode": "live", "context_generation": 0,
+                      "resource": original}).json()
+    entered, release = Event(), Event()
+    calls = []
+
+    def execute(name, context, simulator, parameters=None):
+        calls.append((name, context["resource"]))
+        if name == "measure":
+            entered.set()
+            assert release.wait(5)
+            if fail:
+                raise LoadError("query_failed", "Synthetic communication failure.", 3)
+            return {"voltage_v": 5, "current_a": 0, "power_w": 0}
+        return {"input_state": "OFF"}
+
+    monkeypatch.setattr(commands, "execute", execute)
+    started = client.post("/api/monitor/start", json={"context_generation": old["context_generation"]})
+    assert started.status_code == 200
+    try:
+        assert entered.wait(5)
+        changed = client.post("/api/context", json={"mode": "live", "resource": target,
+                              "context_generation": old["context_generation"]})
+        assert changed.status_code == 200
+        current = changed.json()
+        body = payload(current, "input-on")
+        body["parameters"] = {"confirmed": True}
+        accepted = client.post("/api/jobs", json=body)
+        assert accepted.status_code == 202
+        assert calls == [("measure", original)]
+    finally:
+        release.set()
+    deadline = monotonic() + 5
+    while monotonic() < deadline:
+        job = client.get(accepted.json()["status_url"]).json()
+        if job["status"] in {"failed", "completed", "cancelled"}:
+            break
+        sleep(0.01)
+    expected = [("measure", original)] + ([] if fail else [("input-state", original)])
+    if blocked:
+        assert job["status"] == "failed" and job["error"]["code"] == "monitor_untrusted"
+        assert job["live_trust_lost"] is True
+    else:
+        assert job["status"] == "completed"
+        expected.append(("input-on", target))
+    assert calls == expected
+    assert terminal(client, "input-off", current)["status"] == "completed"
+    assert calls == expected + [("input-off", target)]
+
+
 def test_live_monitor_loss_evidence_survives_restart_and_context_isolation(client, monkeypatch):
     from datetime import datetime
     from electronicload_tool_core.errors import LoadError

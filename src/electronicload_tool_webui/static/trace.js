@@ -57,7 +57,12 @@ export function createTraceControls({ state, el, t, submit, available, notify, s
   let pendingCancel = null, validation = null, validationTimer;
   const context = () => state.context?.context_generation === generation ? state.context : null;
   function contextChanged() {
-    const next = state.context?.context_generation ?? null;
+    if (!state.context) {
+      clearTimeout(validationTimer);
+      if (validation?.status === "pending") validation = { ...validation, status: "unavailable" };
+      return;
+    }
+    const next = state.context.context_generation;
     if (next === generation) return;
     generation = next;
     clearTimeout(validationTimer);
@@ -119,7 +124,7 @@ export function createTraceControls({ state, el, t, submit, available, notify, s
     if (generation !== null && newer(time, current)) current = { value: null, time };
   }
   function recordJob(job) {
-    if (generation === null || job.context.context_generation !== generation ||
+    if (!context() || job.context.context_generation !== generation ||
         job.context.mode === "dry-run" || !job.finished_at) return;
     const time = job.finished_at;
     if (liveTrustLost(job)) recordTrustLoss(time);
@@ -147,15 +152,16 @@ export function createTraceControls({ state, el, t, submit, available, notify, s
     el("trace-editor").hidden = el("trace-apply").hidden = !selected;
     if (!selected) return;
     if (context() && !state.updatingContext && !validation) { edited(); return; }
-    const value = validation?.status === "valid" ? validation.preview : null;
+    const value = context() && validation?.status === "valid" ? validation.preview : null;
+    for (const id of ["trace-source", "trace-points", "trace-interval", "trace-csv"]) el(id).disabled = !context();
     el("trace-apply").disabled = !context() || !value || !available("trace-configure");
     el("trace-use-readback").disabled = !readback || !state.context;
     el("trace-preview").textContent = value ? t("sample_count") + ": " + value.sample_count + " · " +
       t("traceEstimated") + ": " + Number(value.estimated_duration_s.toPrecision(12)) + " s" :
-      t(validation?.status === "pending" ? "dynValidating" :
+      t(!context() ? "contextUnavailable" : validation?.status === "pending" ? "dynValidating" :
         validation?.status === "unavailable" ? "validationUnavailable" : "traceInvalid");
     const csv = !!el("trace-csv").checked;
-    for (const id of ["trace-filename", "trace-format", "trace-time"]) el(id).disabled = !csv;
+    for (const id of ["trace-filename", "trace-format", "trace-time"]) el(id).disabled = !context() || !csv;
     el("trace-output-root").textContent = el("pc-output-dir").value.trim() || "data";
     el("trace-start").disabled = !available("trace-start");
     const job = activeCapture();
@@ -163,9 +169,9 @@ export function createTraceControls({ state, el, t, submit, available, notify, s
     el("trace-cancel").textContent = t(job?.cancel_requested || pendingCancel ? "cancelRequested" : "traceCancel");
     el("trace-job-status").textContent = job ? t(job.cancel_requested ? "cancelRequested" : job.status) +
       " · " + t("generation") + " " + job.context.context_generation : "";
-    el("trace-current").textContent = current?.value ? Object.entries(current.value).map(([key, value]) =>
+    el("trace-current").textContent = context() && current?.value ? Object.entries(current.value).map(([key, value]) =>
       t(key) + ": " + String(value)).join("\n") : t("dynUnknown");
-    el("trace-current-time").textContent = current?.time || "—";
+    el("trace-current-time").textContent = context() && current?.time || "—";
     if (capture !== rendered) {
       rendered = capture;
       drawCapture(el("trace-chart"), capture?.value);
@@ -188,7 +194,7 @@ export function createTraceControls({ state, el, t, submit, available, notify, s
         artifactLabel(failure.csv_artifact) : "";
   }
   for (const id of ["trace-source", "trace-points", "trace-interval"]) {
-    for (const event of ["input", "change"]) el(id).addEventListener(event, () => edited());
+    for (const event of ["input", "change"]) el(id).addEventListener(event, () => { if (context()) edited(); });
   }
   for (const id of ["trace-csv", "trace-filename", "trace-format", "trace-time"]) {
     for (const event of ["input", "change"]) el(id).addEventListener(event, () => syncControls());

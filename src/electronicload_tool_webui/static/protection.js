@@ -9,11 +9,12 @@ export function createProtectionControls({ state, el, t, submit, available, capa
   let editVersion = 0, safety = { required: false, revision: -1 };
   let selected = false, syncWorkspace = null;
   function contextChanged() {
-    const next = state.context?.context_generation ?? null;
+    if (!state.context) return;
+    const next = state.context.context_generation;
     if (generation === next) return;
     generation = next;
     dirty.clear(); readback = {}; current = {}; condition = events = null;
-    if (next !== null) safety = { required: false, revision: -1 };
+    safety = { required: false, revision: -1 };
     for (const field of fields) el("prot-" + field).value = "";
   }
   function put(target, key, value, time) {
@@ -25,7 +26,7 @@ export function createProtectionControls({ state, el, t, submit, available, capa
     if (newer(time, condition)) condition = { value: null, time };
   }
   function recordJob(job) {
-    if (generation === null || generation !== job.context.context_generation ||
+    if (!state.context || generation !== job.context.context_generation ||
         job.context.mode === "dry-run" || !job.finished_at) return;
     const time = job.finished_at;
     const lost = liveTrustLost(job);
@@ -94,7 +95,8 @@ export function createProtectionControls({ state, el, t, submit, available, capa
     el("protection-max-hint").textContent = limits ? t("protectionMaxHint")
       .replace("{write}", limits.hardware_power_write_max).replace("{read}", limits.hardware_power_readback_max)
       : t("protectionCoreHint");
-    el("protection-apply").disabled = !parameters() || !available("protection-set");
+    el("protection-apply").disabled = !state.context || !parameters() || !available("protection-set");
+    for (const field of fields) el("prot-" + field).disabled = !state.context;
     el("protection-use-readback").disabled = !Object.keys(readback).length || !state.context;
     el("protection-events").disabled = !available("protection-status");
     el("protection-clear").disabled = !available("protection-clear");
@@ -103,18 +105,18 @@ export function createProtectionControls({ state, el, t, submit, available, capa
     for (const field of fields) {
       const dt = document.createElement("dt"), dd = document.createElement("dd");
       dt.textContent = t(field);
-      const value = current[field]?.value;
+      const value = state.context ? current[field]?.value : null;
       dd.textContent = value == null ? t("dynUnknown") : String(value) + " · " + current[field].time;
       table.push(dt, dd);
     }
     el("protection-current").replaceChildren(...table);
     syncInput();
-    el("protection-condition").textContent = condition?.value ? JSON.stringify(condition.value) + " · " + condition.time : t("dynUnknown");
-    el("protection-event-value").textContent = events?.value ? JSON.stringify(events.value) + " · " + events.time : t("dynUnknown");
+    el("protection-condition").textContent = state.context && condition?.value ? JSON.stringify(condition.value) + " · " + condition.time : t("dynUnknown");
+    el("protection-event-value").textContent = state.context && events?.value ? JSON.stringify(events.value) + " · " + events.time : t("dynUnknown");
   }
   for (const field of fields) {
     for (const event of ["input", "change"]) el("prot-" + field).addEventListener(event, () => {
-      dirty.set(field, ++editVersion); sync(syncWorkspace);
+      if (state.context) { dirty.set(field, ++editVersion); sync(syncWorkspace); }
     });
   }
   el("protection-use-readback").addEventListener("click", () => {
@@ -126,7 +128,7 @@ export function createProtectionControls({ state, el, t, submit, available, capa
   });
   el("protection-apply").addEventListener("click", async () => {
     const value = parameters();
-    if (!value || !available("protection-set") || !globalThis.confirm(t("protectionConfirmApply"))) return;
+    if (!state.context || !value || !available("protection-set") || !globalThis.confirm(t("protectionConfirmApply"))) return;
     const origin = generation;
     const submitted = new Map(Object.keys(value.result).map(field => [field, dirty.get(field)]));
     const job = await submit("protection-set", { ...value.result, confirm: true }, value.numeric);

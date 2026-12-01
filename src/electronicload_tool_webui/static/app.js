@@ -23,6 +23,7 @@ const trace = createTraceControls({ state, el, t, submit, available, notify, syn
 const protection = createProtectionControls({ state, el, t, submit, available, notify, capabilities });
 let identityRequest = 0, readingContext = false, deferredIdentityGeneration = null;
 let lastTraceSafety = null;
+let latestAvailability = null;
 const live = createLiveData({ state, el, t, notify,
   onSafety: (value, generation) => protection.recordSafety(value, generation),
   onSample: sample => {
@@ -205,27 +206,60 @@ async function selectDetail(id) {
   el("detail-panel").open = true;
   await loadDetail(id);
 }
+// A terminal projects the context at completion, not its immutable job origin.
+// Independently order both safety revisions within the matching generation.
+function mergeAvailability(context, policy) {
+  if (!context || context.context_generation !== policy?.context_generation) return context;
+  let next = context;
+  if (Number.isSafeInteger(policy.trace_safety_revision) &&
+      policy.trace_safety_revision > (context.trace_safety_revision ?? -1)) {
+    next = { ...next, trace_safety_revision: policy.trace_safety_revision,
+      trace_safety: policy.trace_safety ?? null, allowed_commands: policy.allowed_commands,
+      monitor_allowed: policy.monitor_allowed };
+    if (next.trace_safety && next.mode === "live") next.detected_model_id = null;
+  }
+  if (Number.isSafeInteger(policy.protection_safety?.revision) &&
+      policy.protection_safety.revision > (context.protection_safety?.revision ?? -1)) {
+    next = { ...next, protection_safety: policy.protection_safety };
+  }
+  return next;
+}
+function rememberAvailability(policy) {
+  if (!policy || !Number.isSafeInteger(policy.context_generation)) return;
+  if (!latestAvailability || policy.context_generation > latestAvailability.context_generation) {
+    latestAvailability = policy;
+  } else {
+    latestAvailability = mergeAvailability(latestAvailability, policy);
+  }
+}
+function acceptContext(context) {
+  const next = mergeAvailability(context, latestAvailability);
+  rememberAvailability(next);
+  return next;
+}
 function updateJob(job) {
   const { result, error, ...summary } = job;
   // Enforce the local bound even if the following server history GET fails.
   state.history = retainHistory([summary, ...state.history.filter(item => item.job_id !== job.job_id)], state.limits.history);
   state.busy = active(job);
-  // A terminal safety snapshot protects controls even if the subsequent context GET fails.
-  if (!active(job) && Object.hasOwn(job, "trace_safety") && state.context?.mode === job.context.mode) {
-    const policy = job.context_availability;
-    state.context = { ...state.context, trace_safety: job.trace_safety,
-      ...(policy?.context_generation === state.context.context_generation
-        ? { allowed_commands: policy.allowed_commands, monitor_allowed: policy.monitor_allowed }
-        : { allowed_commands: [], monitor_allowed: false }) };
-    if (job.trace_safety && state.context.mode === "live") state.context.detected_model_id = null;
-    renderContext(false);
+  if (!active(job)) {
+    rememberAvailability(job.context_availability);
+    const context = mergeAvailability(state.context, latestAvailability);
+    if (context !== state.context) {
+      state.context = context;
+      renderContext(false);
+    }
   }
   recordResult(state, job);
   basic.recordJob(job);
   phase3.recordJob(job);
   dynamic.recordJob(job);
   trace.recordJob(job); protection.recordJob(job);
-  if (!active(job)) protection.recordSafety(job.protection_safety, job.context.context_generation);
+  if (!active(job)) {
+    protection.recordSafety(job.protection_safety, job.context.context_generation);
+    const policy = job.context_availability;
+    protection.recordSafety(policy?.protection_safety, policy?.context_generation);
+  }
   if (job.status === "completed" && job.command === "list-resources" &&
       job.context.context_generation === state.context?.context_generation) {
     el("resource-options").replaceChildren(...(job.result?.resources ?? []).map(item => {
@@ -251,12 +285,12 @@ async function replaceContext(read) {
   readingContext = true;
   try {
     let context = await read();
-    while (context && deferredIdentityGeneration === context.context_generation) {
+    while (context && deferredIdentityGeneration !== null) {
       deferredIdentityGeneration = null;
       try { context = await request("/api/context"); }
       catch (_) { context = { ...context, detected_model_id: null }; }
     }
-    state.context = context;
+    state.context = acceptContext(context);
   } finally {
     deferredIdentityGeneration = null;
     readingContext = false;
@@ -275,7 +309,7 @@ async function syncLiveIdentity(force = false) {
   try {
     const context = await request("/api/context");
     if (current() && context.context_generation === generation) {
-      state.context = context; renderContext(false);
+      state.context = acceptContext(context); renderContext(false);
       return true;
     }
   } catch (_) {
@@ -477,7 +511,7 @@ async function initialize() {
       request("/api/health"), request("/api/commands"), request("/api/models"), request("/api/supported-devices"), request("/api/context"),
     ]);
     state.limits = health.limits; configureRequestLimit(health.limits.request_bytes);
-    state.groups = groups; state.models = models; state.supported = supported; state.context = context;
+    state.groups = groups; state.models = models; state.supported = supported; state.context = acceptContext(context);
     state.category = groups[0].id; state.workspace = groups[0].workspaces[0].id;
     el("model").replaceChildren(...models.map(model => { const option = make("option", model.canonical_model); option.value = model.model_id; return option; }));
     text("version", `v${health.version}`); renderContext(); renderAll(); await Promise.all([reloadHistory(), live.refresh()]);

@@ -77,9 +77,15 @@ primary Read command and the `commands` available in each workspace. Workspace
 and Protection write/readback limits. Context snapshots include `allowed_commands`
 and `monitor_allowed` for the current mode/resource and TRACE recovery policy;
 these are UI eligibility, not a reservation or instrument-state authorization.
-A terminal snapshot affecting TRACE recovery includes `context_availability`
-with the current generation and these eligibility fields. Terminal Jobs include
-`live_trust_lost`, the server classification for presentation of trust evidence.
+A terminal snapshot includes `context_availability` with the server's current
+generation, these eligibility fields, `trace_safety` (or null) and
+`protection_safety`. This projection is separate from the immutable admitted
+Job context and its origin safety evidence. Context and terminal projections
+include `trace_safety_revision`, which increases when TRACE recovery state
+changes. The browser applies safety and eligibility only to the matching
+generation and does not replace a newer revision with an older terminal or
+GET snapshot. Terminal Jobs include `live_trust_lost`, the server
+classification for presentation of trust evidence.
 `/api/health` includes `limits` (`request_bytes`, `history`, `monitor_samples`)
 for the browser to use the same HTTP and retention limits as the server.
 
@@ -186,8 +192,11 @@ context (409), local security refusal (403) or shutdown (503).
 It uses the same strict JSON parser (64 KiB body bound) and session/Origin
 checks, acquires no hardware I/O ownership, and creates no job, simulator
 mutation, VISA access or file. It may be used while a foreground job is active.
-The browser discards results from an obsolete context or draft revision;
-job admission and Core execution still independently validate every request.
+The browser discards results from an obsolete context or draft revision.
+If Context is temporarily unavailable, operations remain locked and unsubmitted
+drafts are retained; an explicit successful Refresh in the same generation
+can retry unavailable validation. A confirmed new generation resets drafts.
+Job admission and Core execution still independently validate every request.
 
 HTTP 202 returns `ok`, `job_id`, `status`, `status_url` and `events_url`, meaning only
 admission. Status progresses through `queued`, `running`, `completed`,
@@ -315,8 +324,10 @@ are queued. Simulate reads share the same simulator; LIVE reads use the
 admitted resource and Core identity checks. An unsafe LIVE read stops monitoring,
 invalidates detection and fails a foreground job waiting on the read pair with
 `monitor_untrusted` before dispatch. Explicit Stop during a failed pair does
-not suppress this protection. No job is automatically retried; a fresh explicit
-request follows Core checks. Neither monitor Stop nor this failure means Input OFF.
+not suppress this protection. A pending LIVE job on an equivalent explicit
+VISA address is subject to the same loss check even if its context generation
+changed; another device or mode remains isolated. No job is automatically
+retried; a fresh explicit request follows Core checks. Neither monitor Stop nor this failure means Input OFF.
 
 Snapshots include `monitor_id`, `context_generation`, `active`, `status`,
 `stale`, `error`, `revision`, `last_success`, `last_trust_loss` and `samples`.

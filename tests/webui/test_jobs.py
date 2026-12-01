@@ -468,6 +468,8 @@ def test_trace_recovery_survives_context_changes(manager, monkeypatch, untrusted
     assert policy["allowed_commands"] == ([] if untrusted else ["input-off", "input-state"])
     assert policy["monitor_allowed"] is False
     assert failure["context_availability"]["allowed_commands"] == policy["allowed_commands"]
+    assert failure["context_availability"]["trace_safety"] == policy["trace_safety"]
+    assert failure["context_availability"]["trace_safety_revision"] == policy["trace_safety_revision"]
     context(manager, "dry-run")
     current = context(manager, "simulate")
     assert manager.context()["trace_safety"]["state"] == expected
@@ -482,12 +484,17 @@ def test_trace_recovery_survives_context_changes(manager, monkeypatch, untrusted
     confirmed = finish(manager, submit(manager, current, "input-state")["job_id"])
     assert confirmed["status"] == "completed"
     assert confirmed["context_availability"]["allowed_commands"] == ["input-off", "input-state", "trace-configure"]
+    assert confirmed["context_availability"]["trace_safety_revision"] > policy["trace_safety_revision"]
     admitted = manager.submit({"command": "trace-configure",
         "parameters": {"source": "VOLT", "points": 2, "interval_s": 1},
         "runtime": {"mode": "simulate", "backend": "system",
                     "planning_model_id": current["planning_model_id"],
                     "context_generation": current["context_generation"]}})
-    assert finish(manager, admitted["job_id"])["status"] == "completed"
+    recovered = finish(manager, admitted["job_id"])
+    assert recovered["status"] == "completed"
+    assert recovered["context_availability"]["trace_safety"] is None
+    assert (recovered["context_availability"]["trace_safety_revision"]
+            > confirmed["context_availability"]["trace_safety_revision"])
     assert "trace_safety" not in manager.context()
     assert manager.context()["monitor_allowed"] is True
     assert "measure" in manager.context()["allowed_commands"]
@@ -642,3 +649,45 @@ def test_protection_warning_survives_history_and_monitor_recovery(manager, monke
     input_state = "ON"
     assert run("input-state")["protection_safety"] == resolved
     assert manager.context()["protection_safety"] == resolved
+
+
+@pytest.mark.parametrize("target,required", [
+    ("USB0::65535::1::SYNTHETIC::0::INSTR", True),
+    ("USB0::65535::1::SYNTHETIC::1::INSTR", False),
+])
+def test_protection_terminal_projects_current_context(manager, monkeypatch, target, required):
+    original = "USB0::0xFFFF::0x0001::SYNTHETIC::INSTR"
+
+    def live(resource):
+        return manager.update_context({"mode": "live", "resource": resource,
+                                       "context_generation": manager.context()["context_generation"]})
+
+    old = live(original)
+    entered, release = Event(), Event()
+
+    def execute(command, snapshot, simulator, parameters=None):
+        assert command == "protection-clear" and snapshot == old
+        entered.set()
+        assert release.wait(3)
+        raise LoadError("protection_clear_unexpected_on", "OFF unconfirmed.", 3,
+                        clear_attempted=True, off_attempted=True, input_state="ON",
+                        operator_action_required=True)
+
+    monkeypatch.setattr(commands, "execute", execute)
+    accepted = manager.submit({"command": "protection-clear", "parameters": {"confirm": True},
+                               "runtime": {"mode": "live", "backend": "system", "resource": original,
+                                           "expected_model_id": old["expected_model_id"],
+                                           "context_generation": old["context_generation"]}})
+    try:
+        assert entered.wait(1)
+        current = live(target)
+        assert not current["protection_safety"]["required"]
+    finally:
+        release.set()
+    terminal = finish(manager, accepted["job_id"])
+    assert terminal["context"] == old
+    assert terminal["protection_safety"]["required"]
+    projection = terminal["context_availability"]
+    assert projection["context_generation"] == current["context_generation"]
+    assert projection["protection_safety"] == manager.context()["protection_safety"]
+    assert projection["protection_safety"]["required"] is required

@@ -60,6 +60,7 @@ class JobManager:
         self._active = None
         self._cancel_event = None
         self._trace_safety = {}
+        self._trace_revision = 0
         # Only unresolved warnings, independent of bounded/clearable job history.
         self._protection_warnings = set()
         self._protection_revision = 0
@@ -153,7 +154,8 @@ class JobManager:
         allowed = commands.context_commands(context)
         recovery = self._recovery_commands(context)
         return {"allowed_commands": sorted(allowed if recovery is None else allowed & recovery),
-                "monitor_allowed": self._monitor_context_allowed(context) and recovery is None}
+                "monitor_allowed": self._monitor_context_allowed(context) and recovery is None,
+                "trace_safety_revision": self._trace_revision}
 
     def _check_trace_recovery(self, command, context):
         allowed = self._recovery_commands(context)
@@ -172,6 +174,7 @@ class JobManager:
         if mode == "dry-run":
             return
         prior = self._trace_safety.get(mode)
+        previous = deepcopy(prior)
         details = (error or {}).get("details") or {}
         code = (error or {}).get("code")
         trace_mutation = command in {"trace-start", "trace-configure"}
@@ -204,6 +207,8 @@ class JobManager:
                 elif code == "input_not_off":
                     prior["input_state"] = "ON"
         safety = self._trace_safety.get(mode)
+        if safety != previous:
+            self._trace_revision += 1
         if safety and self._context["mode"] == mode:
             if mode == "live":
                 self._invalidate_identity(self._context["context_generation"])
@@ -355,9 +360,13 @@ class JobManager:
             job = self._jobs[job_id]
             cancel = self._cancel_event
             job.update(status="running", started_at=timestamp())
-            monitor_failed = (job["context"]["mode"] == "live"
-                              and self._monitor.failure_revision != monitor_revision
-                              and self._monitor.failed_generation == job["context"]["context_generation"])
+            # View generations do not isolate an in-flight communication
+            # failure on an equivalent explicit VISA address.
+            monitor_failed = (
+                job["context"]["mode"] == "live"
+                and self._monitor.failure_revision != monitor_revision
+                and self._monitor.failed_resource_identity == resource_identity(job["context"]["resource"])
+            )
         result = error = None
         status = "failed"
         try:
@@ -418,11 +427,14 @@ class JobManager:
                 self._record_protection_safety(job, status, result, error)
                 if had_safety or job["command"].startswith("trace-"):
                     job["trace_safety"] = deepcopy(self._trace_safety.get(job["context"]["mode"]))
-                    if self._context["mode"] == job["context"]["mode"]:
-                        job["context_availability"] = {
-                            "context_generation": self._context["context_generation"],
-                            **self._context_availability(self._context),
-                        }
+                # Keep the historical job's origin separate from the current
+                # context safety projection, under the same condition lock.
+                job["context_availability"] = {
+                    "context_generation": self._context["context_generation"],
+                    **self._context_availability(self._context),
+                    "trace_safety": deepcopy(self._trace_safety.get(self._context["mode"])),
+                    "protection_safety": self._protection_snapshot(self._context),
+                }
                 # An old job can finish after a context switch. Only errors
                 # from the same device/simulator affect the new monitor; the
                 # mode-wide TRACE recovery gate above remains authoritative.

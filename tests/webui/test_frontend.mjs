@@ -78,6 +78,11 @@ async function verify(tempDir) {
         : fixtureCatalog.flatMap(group => group.workspaces.flatMap(w => w.commands || [w.command]))
           .concat(value.mode === "live" ? ["list-resources"] : []);
       value.monitor_allowed = value.mode === "simulate" || (value.mode === "live" && !!value.resource);
+      if (value.trace_safety) {
+        value.allowed_commands = value.trace_safety.state === "session_untrusted" ? []
+          : ["input-off", "input-state", ...(value.trace_safety.input_state === "OFF" ? ["trace-configure"] : [])];
+        value.monitor_allowed = false;
+      }
     }
     return value;
   } });
@@ -1407,6 +1412,70 @@ async function verify(tempDir) {
   assert.equal(el("protection-clear-warning").textContent, "");
   assert.equal(el("protection-input").textContent, "ON");
   assert.equal(submitted.length, beforeSnapshots);
+  // A current-context projection carries an unresolved warning after an old
+  // Clear finishes, even when the subsequent Context GET is unavailable.
+  const usb = "USB0::0xFFFF::0x0001::SYNTHETIC::INSTR";
+  const equivalent = "USB0::65535::1::SYNTHETIC::0::INSTR";
+  const distinct = "USB0::65535::1::SYNTHETIC::1::INSTR";
+  for (const [target, required] of [[equivalent, true], [distinct, false]]) {
+    context = { ...context, resource: usb, context_generation: context.context_generation + 1,
+      protection_safety: { required: false, revision: 4 }, trace_safety: null, trace_safety_revision: 0 };
+    const activeClear = { ...oldFixed, ...unsafeClear, job_id: "bounded-active", context: { ...context },
+      status: "running", finished_at: null };
+    boundedHistory = [activeClear]; deferActive = true; releaseActive = null;
+    await el("refresh").events.click();
+    await until(() => !!releaseActive);
+    select(4, 0);
+    el("resource").value = target; await el("resource").events.change();
+    context = { ...context, protection_safety: { required, revision: 5 } };
+    boundedHistory = [{ ...activeClear, ...unsafeClear, status: "failed", job_id: "bounded-active",
+      protection_safety: { required: true, revision: 5 }, context_availability: {
+        context_generation: context.context_generation, trace_safety_revision: 0, trace_safety: null,
+        allowed_commands: ["protection-status", "protection-clear", "protection-set"], monitor_allowed: true,
+        protection_safety: context.protection_safety } }];
+    failContextGet = true;
+    releaseActive();
+    await until(() => !el("refresh").disabled);
+    assert.equal(/Independently make the DUT safe/.test(el("protection-clear-warning").textContent), required);
+    failContextGet = false;
+  }
+
+  // Neither an older generation nor an older revision may erase a newer
+  // TRACE restriction, including when Context synchronization fails.
+  const restriction = { state: "restricted_recovery", input_state: "UNKNOWN", resource: usb };
+  for (const oldGeneration of [true, false]) {
+    context = { ...context, resource: usb, context_generation: context.context_generation + 1,
+      trace_safety: restriction, trace_safety_revision: 8 };
+    const origin = { ...context, context_generation: context.context_generation - (oldGeneration ? 1 : 0) };
+    const stale = { ...oldFixed, job_id: "bounded-active", command: "trace-status", context: origin,
+      status: "running", finished_at: null };
+    boundedHistory = [stale]; deferActive = true; releaseActive = null;
+    await el("refresh").events.click();
+    await until(() => !!releaseActive);
+    assert.match(el("trace-safety-warning").textContent, /TRACE/);
+    boundedHistory = [{ ...stale, status: "completed", finished_at: newerTime, result: { source: "VOLT" },
+      trace_safety: null, context_availability: { context_generation: origin.context_generation,
+        trace_safety_revision: 7, trace_safety: null, allowed_commands: ["measure"], monitor_allowed: true } }];
+    failContextGet = true;
+    releaseActive();
+    await until(() => !el("refresh").disabled);
+    assert.match(el("trace-safety-warning").textContent, /TRACE/);
+    assert.equal(el("basic-off").disabled, false);
+    assert.equal(el("basic-on").disabled, true);
+    failContextGet = false;
+  }
+  const recovery = { ...oldFixed, job_id: "bounded-active", command: "trace-configure",
+    context: { ...context }, status: "running", finished_at: null };
+  boundedHistory = [recovery]; deferActive = true; releaseActive = null;
+  await el("refresh").events.click(); await until(() => !!releaseActive);
+  boundedHistory = [{ ...recovery, status: "completed", finished_at: newerTime, result: { source: "VOLT" },
+    trace_safety: null, context_availability: { context_generation: context.context_generation,
+      trace_safety_revision: 9, trace_safety: null, allowed_commands: ["input-on", "input-off"], monitor_allowed: true } }];
+  failContextGet = true; releaseActive();
+  await until(() => !el("refresh").disabled);
+  assert.equal(el("trace-safety-warning").textContent, "");
+  assert.equal(el("basic-on").disabled, false);
+  failContextGet = false;
 }
 
 
@@ -1902,6 +1971,11 @@ async function verifyDynamic(tempDir) {
     assert.match(el("dyn-validation").textContent, /validationUnavailable/);
     assert.equal(el("dynamic-apply").disabled, true);
     const prior = validations.length, jobs = submitted.length;
+    const savedContext = state.context;
+    state.context = null; editor.contextChanged(); select(id);
+    assert.equal(el(field).value, value);
+    assert.equal(el("dynamic-apply").disabled, true);
+    state.context = savedContext; editor.contextChanged(); select(id);
     editor.retryValidation();
     await waitValidation();
     assert.equal(el("dynamic-apply").disabled, false);
@@ -2078,6 +2152,12 @@ async function verifyJobSseAndNewEditors(tempDir) {
   await settled();
   assert.equal(el("trace-preview").textContent, "validationUnavailable");
   assert.equal(el("trace-apply").disabled, true);
+  const traceContext = state.context;
+  state.context = null; trace.contextChanged(); trace.sync({ id: "trace-capture" });
+  assert.equal(el("trace-points").value, "4");
+  assert.equal(el("trace-interval").value, "0.002");
+  assert.equal(el("trace-apply").disabled, true);
+  state.context = traceContext; trace.contextChanged(); trace.sync({ id: "trace-capture" });
   trace.retryValidation();
   await settled();
   assert.equal(el("trace-apply").disabled, false);
