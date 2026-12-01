@@ -329,12 +329,19 @@ async function recoverHistoryViews(history, resume) {
   if (resume && state.context) {
     const generation = state.context.context_generation;
     const found = new Set();
+    const clearFailures = history.filter(job => job.context.context_generation === generation &&
+      job.command === "protection-clear" && job.status === "failed");
     for (const summary of history) {
       if (summary.context.context_generation !== generation || active(summary)) continue;
       const key = `${summary.command}:${summary.status}`;
       // Protection evidence is per field and event consumption is independent
       // of ordinary reads. Older retained failures can also carry trust loss.
-      const replayEvidence = summary.command.startsWith("protection-") || summary.status === "failed";
+      // A later confirmed OFF resolves a Clear warning even if an even newer
+      // observation is ON or UNKNOWN. Replay possible intervening OFF evidence
+      // within retained history instead of dropping it by command/status.
+      const replayOff = summary.status === "completed" && clearFailures.some(failure =>
+        compareTimestamps(summary.finished_at, failure.finished_at) > 0);
+      const replayEvidence = summary.command.startsWith("protection-") || summary.status === "failed" || replayOff;
       if (!replayEvidence && found.has(key)) continue;
       found.add(key);
       let result;

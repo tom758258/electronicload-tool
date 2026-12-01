@@ -10,6 +10,8 @@ const words = {
   traceOutputFolder: ["PC output folder","PC 輸出資料夾"],
   traceFilename: ["Filename (.csv, optional)","檔名（.csv，選填）"],
   traceFormat: ["CSV Format","CSV 格式"],
+  traceData: ["Data","資料"],
+  traceFull: ["Full","完整"],
   traceTimeColumns: ["Time Columns","時間欄位"],
   traceNone: ["None","無"],
   traceElapsed: ["Elapsed","累計時間"],

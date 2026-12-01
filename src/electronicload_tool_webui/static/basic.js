@@ -42,6 +42,9 @@ export function createBasicControls({ state, el, t, submit, available, notify })
     if (["ON", "OFF"].includes(result?.input_state)) {
       const data = confirmed();
       if (!data) return;
+      // Retain the most recent trusted OFF independently of the latest ON/UNKNOWN.
+      // History replay can deliver the confirming observation out of order.
+      if (result.input_state === "OFF" && later(time, data.lastInputOff)) data.lastInputOff = time;
       if (later(time, data.input?.time)) {
         data.input = { value: result.input_state, time, confirmedTime: time };
       } else if (later(time, data.input.confirmedTime)) {

@@ -4,6 +4,26 @@ import { compareTimestamps, liveTrustLost } from "./state.js";
 
 const newer = (time, previous) => !previous || compareTimestamps(time, previous.time) >= 0;
 const finite = value => typeof value === "number" && Number.isFinite(value);
+// Compare positive decimal products without binary rounding or allocating a
+// power of ten for an arbitrary exponent. Only the preview uses Number.
+function validInterval(token, count) {
+  const [mantissa, exponent = "0"] = token.toLowerCase().split("e");
+  if (mantissa.startsWith("-")) return false;
+  const [whole, fraction = ""] = mantissa.split(".");
+  const coefficient = BigInt(whole + fraction);
+  const scale = BigInt(exponent) - BigInt(fraction.length);
+  function compare(value, bound, boundScale = 0n) {
+    if (value === 0n) return -1;
+    const left = String(value), right = String(bound);
+    const leftOrder = BigInt(left.length) + scale, rightOrder = BigInt(right.length) + boundScale;
+    if (leftOrder !== rightOrder) return leftOrder < rightOrder ? -1 : 1;
+    const length = Math.max(left.length, right.length);
+    const a = left.padEnd(length, "0"), b = right.padEnd(length, "0");
+    return a === b ? 0 : a < b ? -1 : 1;
+  }
+  return compare(coefficient, 1n, -3n) >= 0 && compare(coefficient, 3600n) <= 0 &&
+    compare(coefficient * BigInt(count - 1), 86400n) <= 0;
+}
 function node(tag, value) {
   const item = document.createElement(tag);
   item.textContent = String(value);
@@ -76,13 +96,15 @@ export function createTraceControls({ state, el, t, submit, available, notify, s
     const pointsToken = el("trace-points").value.trim();
     if (!/^\d+$/.test(pointsToken)) return null;
     const points = Number(pointsToken);
-    let interval_s;
-    try { interval_s = decimalToken(el("trace-interval").value); } catch (_) { return null; }
-    const interval = Number(interval_s), count = source === "TWO" ? points / 2 : points;
+    const count = source === "TWO" ? points / 2 : points;
     if (!["VOLT", "CURR", "TWO"].includes(source) || !Number.isSafeInteger(count) ||
-        points < 2 || points > 1000 || !(interval >= 0.001 && interval <= 3600) ||
-        (count - 1) * interval > 86400) return null;
-    return { source, points, interval_s, count, duration: (count - 1) * interval };
+        points < 2 || points > 1000) return null;
+    let interval_s;
+    try {
+      interval_s = decimalToken(el("trace-interval").value);
+      if (!validInterval(interval_s, count)) return null;
+    } catch (_) { return null; }
+    return { source, points, interval_s, count, duration: (count - 1) * Number(interval_s) };
   }
   function recordTrustLoss(time) {
     if (generation !== null && newer(time, current)) current = { value: null, time };

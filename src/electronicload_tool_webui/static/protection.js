@@ -5,13 +5,14 @@ const fields = ["software_current_enabled", "software_current_limit", "software_
   "software_power_limit", "software_power_delay", "hardware_power_limit"];
 const newer = (time, previous) => !previous || compareTimestamps(time, previous.time) >= 0;
 export function createProtectionControls({ state, el, t, submit, available }) {
-  let generation = null, dirty = new Set(), readback = {}, current = {}, condition = null, events = null;
+  let generation = null, dirty = new Map(), readback = {}, current = {}, condition = null, events = null;
+  let editVersion = 0, unsafeClearTime = null;
   let selected = false, syncWorkspace = null;
   function contextChanged() {
     const next = state.context?.context_generation ?? null;
     if (generation === next) return;
     generation = next;
-    dirty.clear(); readback = {}; current = {}; condition = events = null;
+    dirty.clear(); readback = {}; current = {}; condition = events = null; unsafeClearTime = null;
     for (const field of fields) el("prot-" + field).value = "";
   }
   function put(target, key, value, time) {
@@ -41,6 +42,9 @@ export function createProtectionControls({ state, el, t, submit, available }) {
       if (result.events && newer(time, events)) events = { value: result.events, time };
     } else {
       const details = job.error?.details || {};
+      if (job.command === "protection-clear" && details.clear_attempted &&
+          details.operator_action_required && details.input_state !== "OFF" &&
+          (!unsafeClearTime || compareTimestamps(time, unsafeClearTime) > 0)) unsafeClearTime = time;
       if (job.events_requested && newer(time, events)) events = { value: null, time };
       if (!lost) {
         for (const [key, value] of Object.entries(details.confirmed || {})) {
@@ -53,7 +57,7 @@ export function createProtectionControls({ state, el, t, submit, available }) {
   }
   function parameters() {
     const result = {}, numeric = [];
-    for (const field of dirty) {
+    for (const field of dirty.keys()) {
       const value = el("prot-" + field).value.trim();
       if (!value) continue;
       if (field === "software_current_enabled") {
@@ -74,6 +78,10 @@ export function createProtectionControls({ state, el, t, submit, available }) {
   }
   function syncInput() {
     el("protection-input").textContent = state.controls.input?.value ?? "UNKNOWN";
+    const off = state.controls.generation === generation ? state.controls.lastInputOff : null;
+    // A rejected retry, unrelated error, or history eviction is not an OFF confirmation.
+    el("protection-clear-warning").textContent = unsafeClearTime &&
+      (!off || compareTimestamps(off, unsafeClearTime) <= 0) ? t("protectionClearUnsafe") : "";
   }
   function sync(workspace) {
     syncWorkspace = workspace;
@@ -95,15 +103,12 @@ export function createProtectionControls({ state, el, t, submit, available }) {
     }
     el("protection-current").replaceChildren(...table);
     syncInput();
-    const clear = state.results.get(generation + ":protection-clear")?.error?.error?.details;
-    el("protection-clear-warning").textContent = clear?.clear_attempted &&
-      clear.operator_action_required && clear.input_state !== "OFF" ? t("protectionClearUnsafe") : "";
     el("protection-condition").textContent = condition?.value ? JSON.stringify(condition.value) + " · " + condition.time : t("dynUnknown");
     el("protection-event-value").textContent = events?.value ? JSON.stringify(events.value) + " · " + events.time : t("dynUnknown");
   }
   for (const field of fields) {
     for (const event of ["input", "change"]) el("prot-" + field).addEventListener(event, () => {
-      dirty.add(field); sync(syncWorkspace);
+      dirty.set(field, ++editVersion); sync(syncWorkspace);
     });
   }
   el("protection-use-readback").addEventListener("click", () => {
@@ -117,11 +122,15 @@ export function createProtectionControls({ state, el, t, submit, available }) {
     const value = parameters();
     if (!value || !available("protection-set") || !globalThis.confirm(t("protectionConfirmApply"))) return;
     const origin = generation;
-    const submitted = Object.fromEntries(Object.keys(value.result).map(field => [field, el("prot-" + field).value]));
+    const submitted = new Map(Object.keys(value.result).map(field => [field, dirty.get(field)]));
     const job = await submit("protection-set", { ...value.result, confirm: true }, value.numeric);
-    if (generation !== origin || job?.status !== "completed") return;
-    for (const field of Object.keys(job.result?.applied || {})) {
-      if (Object.hasOwn(submitted, field) && el("prot-" + field).value === submitted[field]) dirty.delete(field);
+    if (generation !== origin) return;
+    // Core reports confirmed fields even when a later write fails. Do not
+    // automatically resend them, but preserve edits made after submission.
+    const confirmed = job?.status === "completed" ? job.result?.applied :
+      job?.status === "failed" ? job.error?.details?.confirmed : null;
+    for (const field of Object.keys(confirmed || {})) {
+      if (submitted.has(field) && dirty.get(field) === submitted.get(field)) dirty.delete(field);
     }
     sync(syncWorkspace);
   });

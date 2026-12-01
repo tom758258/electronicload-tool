@@ -1340,6 +1340,20 @@ async function verify(tempDir) {
   await recover([unsafeClear, ...protectionHistory]); select(4, 0);
   assert.equal(el("protection-input").textContent, "ON");
   assert.match(el("protection-clear-warning").textContent, /Independently make the DUT safe/);
+  const rejectedClear = { command: "protection-clear", status: "failed", result: null,
+    finished_at: "2026-01-07T00:00:10Z", error: { code: "input_not_off" } };
+  await recover([rejectedClear, unsafeClear, ...protectionHistory]); select(4, 0);
+  assert.equal(el("protection-input").textContent, "UNKNOWN");
+  assert.match(el("protection-clear-warning").textContent, /Independently make the DUT safe/);
+  const confirmedOff = { command: "input-state", finished_at: "2026-01-07T00:00:11Z",
+    result: { input_state: "OFF" } };
+  const laterOn = { ...confirmedOff, finished_at: "2026-01-07T00:00:12Z", result: { input_state: "ON" } };
+  await recover([laterOn, confirmedOff, rejectedClear, unsafeClear, ...protectionHistory]); select(4, 0);
+  assert.equal(el("protection-input").textContent, "ON");
+  assert.equal(el("protection-clear-warning").textContent, "");
+  await recover([confirmedOff, rejectedClear, unsafeClear, ...protectionHistory]); select(4, 0);
+  assert.equal(el("protection-input").textContent, "OFF");
+  assert.equal(el("protection-clear-warning").textContent, "");
   assert.equal(submitted.length, beforeSnapshots);
 }
 
@@ -1912,9 +1926,10 @@ async function verifyJobSseAndNewEditors(tempDir) {
 
   const state = { context, controls: createControlState(1), history: [], results: new Map() };
   const submissions = [];
+  let submitResponse = null;
   const submit = async (command, parameters, numeric) => {
     submissions.push({ command, parameters, numeric });
-    return { status: "completed", result: { applied: parameters } };
+    return submitResponse ?? { status: "completed", result: { applied: parameters } };
   };
   const common = { state, el, t: key => key, submit, available: () => true, notify: () => {} };
   let trace;
@@ -1925,6 +1940,26 @@ async function verifyJobSseAndNewEditors(tempDir) {
   el("trace-points").value = "4"; el("trace-points").events.input();
   await el("trace-apply").events.click();
   assert.deepEqual(submissions.at(-1).parameters, { source: "TWO", points: 4, interval_s: "1" });
+  // Exact Core duration and interval bounds, including the binary rounding counterexample.
+  el("trace-source").value = "VOLT"; el("trace-points").value = "43";
+  for (const [token, valid] of [["2057.14285714285713", true], ["2057.14285714285715", false],
+    ["1e-3", true], ["0.00099999999999999999999", false], ["1e999999999999999999999", false]]) {
+    el("trace-interval").value = token; el("trace-interval").events.input();
+    assert.equal(el("trace-apply").disabled, !valid, token);
+  }
+  el("trace-interval").value = "2057.14285714285713"; el("trace-interval").events.input();
+  assert.match(el("trace-preview").textContent, /43.*86400 s/);
+  await el("trace-apply").events.click();
+  assert.deepEqual(submissions.at(-1).parameters, { source: "VOLT", points: 43, interval_s: "2057.14285714285713" });
+  el("trace-points").value = "25";
+  for (const [token, valid] of [["3600", true], ["3600.00000000000000001", false], ["3.6e3", true]]) {
+    el("trace-interval").value = token; el("trace-interval").events.input();
+    assert.equal(el("trace-apply").disabled, !valid, token);
+  }
+  el("trace-source").value = "TWO"; el("trace-points").value = "2";
+  el("trace-interval").value = "3600"; el("trace-interval").events.input();
+  assert.equal(el("trace-apply").disabled, false);
+  assert.match(el("trace-preview").textContent, /1.*0 s/);
   el("pc-output-dir").value = "capture";
   el("trace-filename").value = "a.csv";
   await el("trace-start").events.click();
@@ -1973,6 +2008,31 @@ async function verifyJobSseAndNewEditors(tempDir) {
   globalThis.confirm = () => true;
   await el("protection-apply").events.click();
   assert.deepEqual(submissions.at(-1).parameters, { software_current_limit: "2.5", confirm: true });
+  const edit = (field, value) => { el("prot-" + field).value = value; el("prot-" + field).events.input(); };
+  edit("software_current_limit", "3.5"); edit("software_power_limit", "0.5"); edit("hardware_power_limit", "200");
+  submitResponse = { status: "failed", error: { code: "readback_mismatch", details: {
+    confirmed: { software_current_limit: "3.5" }, unconfirmed: ["software_power_limit"],
+    not_attempted: ["hardware_power_limit"] } } };
+  await el("protection-apply").events.click();
+  assert.deepEqual(submissions.at(-1).parameters, { software_current_limit: "3.5",
+    software_power_limit: "0.5", hardware_power_limit: "200", confirm: true });
+  edit("software_power_limit", "0.6");
+  submitResponse = null;
+  await el("protection-apply").events.click();
+  assert.deepEqual(submissions.at(-1).parameters, { software_power_limit: "0.6", hardware_power_limit: "200", confirm: true });
+  assert.equal(el("protection-apply").disabled, true);
+  // Even a same-value edit made while a job is running remains an explicit edit.
+  edit("software_current_limit", "4");
+  let finishApply;
+  submitResponse = new Promise(resolve => { finishApply = resolve; });
+  const pendingApply = el("protection-apply").events.click();
+  edit("software_current_limit", "4");
+  finishApply({ status: "completed", result: { applied: { software_current_limit: "4" } } });
+  await pendingApply;
+  assert.equal(el("protection-apply").disabled, false);
+  submitResponse = null;
+  await el("protection-apply").events.click();
+  assert.deepEqual(submissions.at(-1).parameters, { software_current_limit: "4", confirm: true });
   await el("protection-default-hardware").events.click();
   assert.deepEqual(submissions.at(-1).parameters, { restore_defaults: "hardware-power", confirm: true });
   await el("protection-events").events.click();
@@ -1981,6 +2041,14 @@ async function verifyJobSseAndNewEditors(tempDir) {
   const count = submissions.length;
   await el("protection-clear").events.click();
   assert.equal(submissions.length, count);
+  const { setLocale } = await import(pathToFileURL(join(tempDir, "i18n.js")).href);
+  const options = ["traceData", "traceFull"].map(i18n => Object.assign(new Element(), { dataset: { i18n } }));
+  options[0].value = "data"; options[1].value = "full";
+  document.documentElement = new Element(); document.querySelectorAll = () => options;
+  setLocale("zh-TW");
+  assert.deepEqual(options.map(option => [option.value, option.textContent]), [["data", "資料"], ["full", "完整"]]);
+  setLocale("en");
+  assert.deepEqual(options.map(option => [option.value, option.textContent]), [["data", "Data"], ["full", "Full"]]);
 }
 
 mkdirSync(".tmp_tests", { recursive: true });
