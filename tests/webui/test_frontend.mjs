@@ -1337,6 +1337,7 @@ async function verify(tempDir) {
   const unsafeClear = { command: "protection-clear", status: "failed", result: null,
     finished_at: "2026-01-07T00:00:09Z", error: { code: "protection_clear_unexpected_on",
       details: { clear_attempted: true, off_attempted: true, input_state: "ON", operator_action_required: true } } };
+  context = { ...context, protection_safety: { required: true, revision: 1 } };
   await recover([unsafeClear, ...protectionHistory]); select(4, 0);
   assert.equal(el("protection-input").textContent, "ON");
   assert.match(el("protection-clear-warning").textContent, /Independently make the DUT safe/);
@@ -1348,12 +1349,38 @@ async function verify(tempDir) {
   const confirmedOff = { command: "input-state", finished_at: "2026-01-07T00:00:11Z",
     result: { input_state: "OFF" } };
   const laterOn = { ...confirmedOff, finished_at: "2026-01-07T00:00:12Z", result: { input_state: "ON" } };
+  // A new page can recover the server warning even when completed Jobs were cleared.
+  await recover([]); select(4, 0);
+  assert.match(el("protection-clear-warning").textContent, /Independently make the DUT safe/);
+  context = { ...context, protection_safety: { required: false, revision: 2 } };
   await recover([laterOn, confirmedOff, rejectedClear, unsafeClear, ...protectionHistory]); select(4, 0);
   assert.equal(el("protection-input").textContent, "ON");
   assert.equal(el("protection-clear-warning").textContent, "");
   await recover([confirmedOff, rejectedClear, unsafeClear, ...protectionHistory]); select(4, 0);
   assert.equal(el("protection-input").textContent, "OFF");
   assert.equal(el("protection-clear-warning").textContent, "");
+  // A newer Monitor safety snapshot overrides the context snapshot; a later
+  // stale context read cannot restore the old warning.
+  await recover([unsafeClear]); select(4, 0);
+  context = { ...context, protection_safety: { required: true, revision: 3 } };
+  await el("refresh").events.click();
+  assert.match(el("protection-clear-warning").textContent, /Independently make the DUT safe/);
+  streamRead = null;
+  await el("monitor-start").events.click();
+  await until(() => !!streamRead);
+  const monitorOff = { ...sample, sequence: 1, input_state: "OFF", timestamp: "2026-01-07T00:00:13Z" };
+  const monitorOn = { ...monitorOff, sequence: 2, input_state: "ON", timestamp: "2026-01-07T00:00:14Z" };
+  monitor = { ...monitor, revision: 2, last_success: monitorOn.timestamp, samples: [monitorOff, monitorOn],
+    protection_safety: { required: false, revision: 4 } };
+  release = streamRead; streamRead = null;
+  release({ done: false, value: new TextEncoder().encode("data: " + JSON.stringify(monitor) + "\n\n") });
+  await until(() => el("protection-input").textContent === "ON" && !!streamRead);
+  assert.equal(el("protection-clear-warning").textContent, "");
+  await el("monitor-stop").events.click();
+  context = { ...context, protection_safety: { required: false, revision: 4 } };
+  await el("refresh").events.click();
+  assert.equal(el("protection-clear-warning").textContent, "");
+  assert.equal(el("protection-input").textContent, "ON");
   assert.equal(submitted.length, beforeSnapshots);
 }
 
@@ -1932,12 +1959,41 @@ async function verifyJobSseAndNewEditors(tempDir) {
     return submitResponse ?? { status: "completed", result: { applied: parameters } };
   };
   const common = { state, el, t: key => key, submit, available: () => true, notify: () => {} };
+  const validations = [];
+  let deferredValidation = false, releaseValidation;
+  globalThis.fetch = async (path, options) => {
+    assert.equal(path, "/api/validate-settings");
+    const body = JSON.parse(options.body);
+    assert.equal(body.command, "trace-configure");
+    const raw = /"interval_s":([^,}]+)/.exec(options.body)[1];
+    validations.push({ ...body, raw });
+    if (deferredValidation) {
+      deferredValidation = false;
+      await new Promise(resolve => { releaseValidation = resolve; });
+    }
+    const { source, points, interval_s } = body.parameters;
+    const invalid = (source === "TWO" && points === 3) ||
+      ["2057.14285714285715", "0.00099999999999999999999",
+        "1e999999999999999999999", "3600.00000000000000001"].includes(raw);
+    const count = source === "TWO" ? points / 2 : points;
+    return { ok: !invalid, status: invalid ? 400 : 200, json: async () => invalid
+      ? { error: { message: "Core rejected draft" } }
+      : { ok: true, context_generation: body.context_generation,
+        preview: { sample_count: count, estimated_duration_s: (count - 1) * interval_s } } };
+  };
   let trace;
   trace = createTraceControls({ ...common, syncControls: () => trace.sync({ id: "trace-capture" }) });
+  const settled = async () => {
+    await new Promise(resolve => setTimeout(resolve, 180));
+    await until(() => el("trace-preview").textContent !== "dynValidating");
+  };
   trace.contextChanged(); trace.sync({ id: "trace-capture" });
   el("trace-points").value = "3"; el("trace-points").events.input();
   assert.equal(el("trace-apply").disabled, true);
+  await settled();
+  assert.equal(el("trace-apply").disabled, true);
   el("trace-points").value = "4"; el("trace-points").events.input();
+  await settled();
   await el("trace-apply").events.click();
   assert.deepEqual(submissions.at(-1).parameters, { source: "TWO", points: 4, interval_s: "1" });
   // Exact Core duration and interval bounds, including the binary rounding counterexample.
@@ -1945,21 +2001,35 @@ async function verifyJobSseAndNewEditors(tempDir) {
   for (const [token, valid] of [["2057.14285714285713", true], ["2057.14285714285715", false],
     ["1e-3", true], ["0.00099999999999999999999", false], ["1e999999999999999999999", false]]) {
     el("trace-interval").value = token; el("trace-interval").events.input();
+    await settled();
     assert.equal(el("trace-apply").disabled, !valid, token);
   }
   el("trace-interval").value = "2057.14285714285713"; el("trace-interval").events.input();
+  await settled();
+  assert.equal(validations.at(-1).raw, "2057.14285714285713");
   assert.match(el("trace-preview").textContent, /43.*86400 s/);
   await el("trace-apply").events.click();
   assert.deepEqual(submissions.at(-1).parameters, { source: "VOLT", points: 43, interval_s: "2057.14285714285713" });
   el("trace-points").value = "25";
   for (const [token, valid] of [["3600", true], ["3600.00000000000000001", false], ["3.6e3", true]]) {
     el("trace-interval").value = token; el("trace-interval").events.input();
+    await settled();
     assert.equal(el("trace-apply").disabled, !valid, token);
   }
   el("trace-source").value = "TWO"; el("trace-points").value = "2";
   el("trace-interval").value = "3600"; el("trace-interval").events.input();
+  await settled();
   assert.equal(el("trace-apply").disabled, false);
   assert.match(el("trace-preview").textContent, /1.*0 s/);
+  // An obsolete valid response cannot enable a newer invalid draft.
+  deferredValidation = true;
+  el("trace-points").value = "4"; el("trace-points").events.input();
+  await new Promise(resolve => setTimeout(resolve, 180));
+  await until(() => !!releaseValidation);
+  el("trace-points").value = "3"; el("trace-points").events.input();
+  await settled();
+  releaseValidation(); await tick();
+  assert.equal(el("trace-apply").disabled, true);
   el("pc-output-dir").value = "capture";
   el("trace-filename").value = "a.csv";
   await el("trace-start").events.click();
@@ -2041,6 +2111,19 @@ async function verifyJobSseAndNewEditors(tempDir) {
   const count = submissions.length;
   await el("protection-clear").events.click();
   assert.equal(submissions.length, count);
+  // The old generation's delayed validation cannot validate the new draft.
+  deferredValidation = true; releaseValidation = null;
+  el("trace-points").value = "4"; el("trace-points").events.input();
+  await new Promise(resolve => setTimeout(resolve, 180));
+  await until(() => !!releaseValidation);
+  state.context = { ...context, context_generation: 2 };
+  state.controls = createControlState(2);
+  trace.contextChanged(); trace.sync({ id: "trace-capture" });
+  el("trace-points").value = "3"; el("trace-points").events.input();
+  await settled();
+  releaseValidation(); await tick();
+  assert.equal(el("trace-apply").disabled, true);
+  assert.equal(validations.at(-1).context_generation, 2);
   const { setLocale } = await import(pathToFileURL(join(tempDir, "i18n.js")).href);
   const options = ["traceData", "traceFull"].map(i18n => Object.assign(new Element(), { dataset: { i18n } }));
   options[0].value = "data"; options[1].value = "full";

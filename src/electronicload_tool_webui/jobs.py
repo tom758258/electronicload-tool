@@ -58,10 +58,13 @@ class JobManager:
         self._active = None
         self._cancel_event = None
         self._trace_safety = {}
+        # Only unresolved warnings, independent of bounded/clearable job history.
+        self._protection_warnings = set()
+        self._protection_revision = 0
         self._closing = False
         self._shutdown_capture = None
         self._monitor = Monitor(self._cv, self._simulator, lambda: self._active is not None,
-                                self._invalidate_identity)
+                                self._invalidate_identity, self._record_monitor_input)
         self._context = {
             "mode": "live", "resource": None, "backend": "system",
             "expected_model_id": MODEL_ID, "detected_model_id": None,
@@ -78,7 +81,51 @@ class JobManager:
         safety = self._trace_safety.get(context["mode"])
         if safety:
             context["trace_safety"] = deepcopy(safety)
+        context["protection_safety"] = self._protection_snapshot(context)
         return context
+
+    @staticmethod
+    def _protection_key(context):
+        return context["mode"], context["resource"]
+
+    def _protection_snapshot(self, context):
+        return {"required": self._protection_key(context) in self._protection_warnings,
+                "revision": self._protection_revision}
+
+    def _set_protection_warning(self, context, required):
+        # Called under the condition, in serialized I/O completion order.
+        if context["mode"] == "dry-run":
+            return
+        key = self._protection_key(context)
+        if required != (key in self._protection_warnings):
+            if required:
+                self._protection_warnings.add(key)
+            else:
+                self._protection_warnings.discard(key)
+            self._protection_revision += 1
+
+    def _record_monitor_input(self, context, sample):
+        if sample["input_state"] == "OFF":
+            self._set_protection_warning(context, False)
+
+    def _record_protection_safety(self, job, status, result, error):
+        context = job["context"]
+        details = (error or {}).get("details") or {}
+        if (job["command"] == "protection-clear" and status == "failed"
+                and details.get("clear_attempted") and details.get("operator_action_required")
+                and details.get("input_state") != "OFF"):
+            self._set_protection_warning(context, True)
+        elif status == "completed" and isinstance(result, dict) and result.get("input_state") == "OFF":
+            self._set_protection_warning(context, False)
+        elif (status == "failed" and not self._monitor.unsafe_live_error(error)
+              and not details.get("cleanup_failed") and details.get("input_state") != "ON"):
+            # A trusted partial/Protection error may confirm OFF. An uncertain
+            # reply or cleanup failure cannot resolve an independent warning.
+            partial = details.get("partial")
+            if ((isinstance(partial, dict) and partial.get("input_state") == "OFF") or
+                    job["command"].startswith("protection-") and details.get("input_state") == "OFF"):
+                self._set_protection_warning(context, False)
+        job["protection_safety"] = self._protection_snapshot(context)
 
     def context(self):
         with self._cv:
@@ -185,23 +232,28 @@ class JobManager:
     def validate_settings(self, payload):
         exact_fields(payload, ("command", "parameters", "context_generation"))
         command = payload["command"]
-        if not isinstance(command, str) or command not in commands.DYNAMIC_SETUP_COMMANDS:
-            raise invalid("Only implemented dynamic settings may be validated.")
+        if not isinstance(command, str) or command not in commands.DYNAMIC_SETUP_COMMANDS | {"trace-configure"}:
+            raise invalid("Only implemented settings may be validated.")
         with self._cv:
             self._check_generation(payload["context_generation"])
             if self._closing:
                 raise RequestError(503, "shutting_down", "Server is stopping.")
             model_id = (self._context["expected_model_id"] if self._context["mode"] == "live"
                         else self._context["planning_model_id"])
+        preview = None
         try:
-            commands.validate_parameters(command, payload["parameters"], model_id)
+            if command == "trace-configure":
+                preview = commands.trace_configuration_preview(payload["parameters"])
+            else:
+                commands.validate_parameters(command, payload["parameters"], model_id)
         except (ValueError, LoadError, DecimalException, OverflowError) as exc:
             raise invalid(str(exc)) from exc
         with self._cv:
             self._check_generation(payload["context_generation"])
             if self._closing:
                 raise RequestError(503, "shutting_down", "Server is stopping.")
-        return {"ok": True, "context_generation": payload["context_generation"]}
+        return {"ok": True, "context_generation": payload["context_generation"],
+                **({"preview": preview} if preview is not None else {})}
 
     def submit(self, payload):
         exact_fields(payload, ("command", "runtime", "parameters"))
@@ -245,7 +297,9 @@ class JobManager:
             except (ValueError, LoadError, DecimalException, OverflowError) as exc:
                 raise invalid(str(exc)) from exc
             job_id = uuid4().hex
-            job = {"job_id": job_id, "command": command, "context": deepcopy(self._context),
+            job_context = deepcopy(self._context)
+            job_context["protection_safety"] = self._protection_snapshot(job_context)
+            job = {"job_id": job_id, "command": command, "context": job_context,
                    "status": "queued", "created_at": timestamp(), "started_at": None,
                    "finished_at": None, "result": None, "error": None}
             trace_args = prepared if command == "trace-start" else None
@@ -335,6 +389,7 @@ class JobManager:
                 self._cancel_event = None
                 had_safety = job["context"]["mode"] in self._trace_safety
                 self._record_trace_safety(job, status, result, error)
+                self._record_protection_safety(job, status, result, error)
                 if had_safety or job["command"].startswith("trace-"):
                     job["trace_safety"] = deepcopy(self._trace_safety.get(job["context"]["mode"]))
                 # An old job can finish after a context switch. Only errors
@@ -413,7 +468,7 @@ class JobManager:
                 self._monitor.start(deepcopy(self._context))
             except RuntimeError as exc:
                 raise RequestError(503, "unavailable", "Monitor is unavailable.") from exc
-            return self._monitor.snapshot(self._context["context_generation"])
+            return self.monitor_snapshot()
 
     def stop_monitor(self, payload):
         exact_fields(payload, ("context_generation", "monitor_id"))
@@ -424,11 +479,13 @@ class JobManager:
                     or snapshot["monitor_id"] != payload["monitor_id"]):
                 raise RequestError(409, "stale_context", "Monitor changed; refresh first.")
             self._monitor.stop()
-            return self._monitor.snapshot(self._context["context_generation"])
+            return self.monitor_snapshot()
 
     def monitor_snapshot(self, after=0):
         with self._cv:
-            return self._monitor.snapshot(self._context["context_generation"], after)
+            snapshot = self._monitor.snapshot(self._context["context_generation"], after)
+            snapshot["protection_safety"] = self._protection_snapshot(self._context)
+            return snapshot
 
     def shutdown(self, timeout=10.0, *, keep_open=True):
         """Drain owned work; distinguish a timeout from failed TRACE cleanup."""

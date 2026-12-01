@@ -31,7 +31,7 @@ The session is not a hardware authorization and expires on server restart.
 | GET | `/api/supported-devices` | WebUI support metadata, not hardware discovery |
 | GET | `/api/context` | Current device context |
 | POST | `/api/context` | Validate and update context |
-| POST | `/api/validate-settings` | Pure dynamic settings validation, no job or I/O |
+| POST | `/api/validate-settings` | Pure settings validation, no job or I/O |
 | POST | `/api/jobs` | Atomically admit a foreground job |
 | GET | `/api/jobs` | Most recent finished jobs and any active job, summaries |
 | GET | `/api/jobs/{job_id}` | Full job status, snapshot, result/error |
@@ -164,11 +164,13 @@ PC JSON load/save is a browser draft operation, separate from instrument slots.
 
 `POST /api/validate-settings` accepts exactly `command`, `parameters` and
 integer `context_generation`. Commands are the four `set-transient-*`
-commands, `set-list-cc` and `trigger-configure`, using the same parameter
-schema as jobs. It validates through the existing Core dry-run path and
-returns HTTP 200 with `{"ok": true, "context_generation": N}` for a valid
-draft. It validates offline settings only, not current physical state or
-LIVE feature eligibility. It rejects invalid schema/domain (400), stale
+commands, `set-list-cc`, `trigger-configure` and `trace-configure`, using the same
+parameter schema as jobs. Dynamic settings validate through the existing Core
+dry-run path. TRACE uses Core configuration validation directly and adds
+`preview: {"sample_count": N, "estimated_duration_s": seconds}` to the
+HTTP 200 response. Other valid drafts retain `{"ok": true, "context_generation": N}`.
+Validation checks offline settings only, not current physical state or LIVE
+feature eligibility. It rejects invalid schema/domain (400), stale
 context (409), local security refusal (403) or shutdown (503).
 It uses the same strict JSON parser (64 KiB body bound) and session/Origin
 checks, acquires no hardware I/O ownership, and creates no job, simulator
@@ -273,6 +275,18 @@ Status only consumes Events with explicit `events: true`; the job indicates
 Preserve the Core result, partial confirmations, unknown Input and cleanup
 details; a numeric Hardware Power write cannot exceed 250 W despite a MAX
 readback of 260 W.
+
+Context responses, terminal Job snapshots and Monitor snapshots include
+`protection_safety: {"required": boolean, "revision": integer}`. The server
+retains unresolved Clear warnings for the originating mode/resource during its
+lifetime, independently of Job History and Monitor sample retention. A Clear
+failure requiring operator action with OFF unconfirmed sets the warning. A
+later trusted OFF from an explicit job or an accepted Monitor sample clears
+it; a subsequent ON does not resurrect it. Untrusted replies, rejection,
+history deletion/eviction, reload and context navigation do not resolve it.
+The revision orders safety snapshots; the browser ignores obsolete generations
+and revisions. This is warning evidence, not a new admission gate, automatic
+OFF, hardware operation, or cross-server persistence.
 
 ## Monitor
 

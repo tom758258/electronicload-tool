@@ -549,3 +549,82 @@ def test_trace_failure_does_not_stop_other_mode_monitor(manager, monkeypatch, or
             manager.start_monitor({"context_generation": original["context_generation"]})
     finally:
         release.set()
+
+
+
+def test_protection_warning_survives_history_and_monitor_recovery(manager, monkeypatch):
+    resource = "ASRL999::INSTR"
+
+    def live(target):
+        return manager.update_context({"mode": "live", "resource": target,
+                                       "context_generation": manager.context()["context_generation"]})
+
+    current = live(resource)
+    input_state = "ON"
+    monitor_states = []
+    untrusted = False
+
+    def execute(command, snapshot, simulator, parameters=None):
+        if command == "protection-clear":
+            raise LoadError("protection_clear_unexpected_on", "OFF unconfirmed.", 3,
+                            clear_attempted=True, off_attempted=True, input_state="ON",
+                            operator_action_required=True)
+        if command == "measure":
+            return {"voltage_v": 5, "current_a": 0, "power_w": 0}
+        if command == "input-state":
+            if untrusted:
+                raise LoadError("query_failed", "Untrusted.", 3, partial={"input_state": "OFF"})
+            return {"input_state": monitor_states.pop(0) if monitor_states else input_state}
+        pytest.fail("Unexpected dispatch")
+
+    monkeypatch.setattr(commands, "execute", execute)
+    monkeypatch.setattr("electronicload_tool_webui.monitor.INTERVAL", 0.01)
+
+    def run(command, parameters=None):
+        accepted = manager.submit({"command": command, "parameters": parameters or {},
+                                   "runtime": {"mode": "live", "backend": "system",
+                                               "resource": current["resource"],
+                                               "expected_model_id": current["expected_model_id"],
+                                               "context_generation": current["context_generation"]}})
+        return finish(manager, accepted["job_id"])
+
+    unsafe = run("protection-clear", {"confirm": True})
+    warning = unsafe["protection_safety"]
+    assert warning["required"]
+    manager.clear()
+    assert manager.history() == []
+    assert manager.context()["protection_safety"] == warning
+    unsafe = run("protection-clear", {"confirm": True})
+    for _ in range(100):
+        assert run("input-state")["protection_safety"]["required"]
+    assert len(manager.history()) == 100
+    assert unsafe["job_id"] not in {item["job_id"] for item in manager.history()}
+    assert manager.context()["protection_safety"] == warning
+    assert not live("ASRL998::INSTR")["protection_safety"]["required"]
+    assert not context(manager, "simulate")["protection_safety"]["required"]
+    assert not context(manager, "dry-run")["protection_safety"]["required"]
+    current = live(resource)
+    assert current["protection_safety"] == warning
+
+    monitor_states.extend(["OFF", "ON"])
+    started = manager.start_monitor({"context_generation": current["context_generation"]})
+    observed = wait_snapshot(manager, lambda value: len(value["samples"]) >= 2)
+    assert [row["input_state"] for row in observed["samples"][:2]] == ["OFF", "ON"]
+    assert not observed["protection_safety"]["required"]
+    assert observed["protection_safety"]["revision"] > warning["revision"]
+    manager.stop_monitor({"context_generation": current["context_generation"],
+                          "monitor_id": started["monitor_id"]})
+    wait_snapshot(manager, lambda value: not value["active"])
+    assert not manager.context()["protection_safety"]["required"]
+    assert not manager.monitor_snapshot()["protection_safety"]["required"]
+
+    assert run("protection-clear", {"confirm": True})["protection_safety"]["required"]
+    untrusted = True
+    assert run("input-state")["protection_safety"]["required"]
+    untrusted = False
+    input_state = "OFF"
+    resolved = run("input-state")["protection_safety"]
+    assert not resolved["required"]
+    input_state = "ON"
+    assert run("input-state")["protection_safety"] == resolved
+    assert manager.context()["protection_safety"] == resolved

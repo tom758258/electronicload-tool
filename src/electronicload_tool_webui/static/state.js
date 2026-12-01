@@ -55,7 +55,7 @@ export function createDraft() {
   return { function: "CC", setpoint: "", range: "auto", rise: "", fall: "" };
 }
 export function createControlState(generation = null) {
-  return { generation, draft: createDraft(), input: null, lastInputOff: null, measured: null, fixed: null,
+  return { generation, draft: createDraft(), input: null, measured: null, fixed: null,
     applied: null, readback: null };
 }
 export function createState() {

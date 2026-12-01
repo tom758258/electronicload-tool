@@ -181,12 +181,17 @@ def dynamic_arguments(command, parameters):
     return {}
 
 
+def trace_configuration_preview(parameters):
+    if not isinstance(parameters, dict) or parameters.keys() != trace.CONFIG_FIELDS:
+        raise ValueError("Expected TRACE source, points and interval_s.")
+    finite_number(parameters["interval_s"])
+    configuration, duration = trace.validate_configuration(**parameters)
+    return {"sample_count": configuration["sample_count"], "estimated_duration_s": duration}
+
+
 def trace_arguments(command, parameters):
     if command == "trace-configure":
-        if parameters.keys() != trace.CONFIG_FIELDS:
-            raise ValueError("Expected TRACE source, points and interval_s.")
-        finite_number(parameters["interval_s"])
-        trace.validate_configuration(**parameters)
+        trace_configuration_preview(parameters)
         return parameters
     if command == "trace-status":
         if parameters:

@@ -1,29 +1,9 @@
-import { request, decimalToken } from "./api.js";
+import { request, decimalToken, jobBodyFits } from "./api.js";
 import { active } from "./jobs.js";
 import { compareTimestamps, liveTrustLost } from "./state.js";
 
 const newer = (time, previous) => !previous || compareTimestamps(time, previous.time) >= 0;
 const finite = value => typeof value === "number" && Number.isFinite(value);
-// Compare positive decimal products without binary rounding or allocating a
-// power of ten for an arbitrary exponent. Only the preview uses Number.
-function validInterval(token, count) {
-  const [mantissa, exponent = "0"] = token.toLowerCase().split("e");
-  if (mantissa.startsWith("-")) return false;
-  const [whole, fraction = ""] = mantissa.split(".");
-  const coefficient = BigInt(whole + fraction);
-  const scale = BigInt(exponent) - BigInt(fraction.length);
-  function compare(value, bound, boundScale = 0n) {
-    if (value === 0n) return -1;
-    const left = String(value), right = String(bound);
-    const leftOrder = BigInt(left.length) + scale, rightOrder = BigInt(right.length) + boundScale;
-    if (leftOrder !== rightOrder) return leftOrder < rightOrder ? -1 : 1;
-    const length = Math.max(left.length, right.length);
-    const a = left.padEnd(length, "0"), b = right.padEnd(length, "0");
-    return a === b ? 0 : a < b ? -1 : 1;
-  }
-  return compare(coefficient, 1n, -3n) >= 0 && compare(coefficient, 3600n) <= 0 &&
-    compare(coefficient * BigInt(count - 1), 86400n) <= 0;
-}
 function node(tag, value) {
   const item = document.createElement(tag);
   item.textContent = String(value);
@@ -74,11 +54,14 @@ function drawCapture(chart, result) {
 }
 export function createTraceControls({ state, el, t, submit, available, notify, syncControls }) {
   let generation = null, current = null, readback = null, capture = null, rendered = null, selected = false;
-  let pendingCancel = null;
+  let pendingCancel = null, validation = null, validationTimer;
+  const context = () => state.context?.context_generation === generation ? state.context : null;
   function contextChanged() {
     const next = state.context?.context_generation ?? null;
     if (next === generation) return;
     generation = next;
+    clearTimeout(validationTimer);
+    validation = null;
     current = readback = capture = rendered = null;
     el("trace-source").value = "TWO";
     el("trace-points").value = "40";
@@ -96,15 +79,40 @@ export function createTraceControls({ state, el, t, submit, available, notify, s
     const pointsToken = el("trace-points").value.trim();
     if (!/^\d+$/.test(pointsToken)) return null;
     const points = Number(pointsToken);
-    const count = source === "TWO" ? points / 2 : points;
-    if (!["VOLT", "CURR", "TWO"].includes(source) || !Number.isSafeInteger(count) ||
-        points < 2 || points > 1000) return null;
-    let interval_s;
+    if (!Number.isSafeInteger(points)) return null;
     try {
-      interval_s = decimalToken(el("trace-interval").value);
-      if (!validInterval(interval_s, count)) return null;
+      return { source, points, interval_s: decimalToken(el("trace-interval").value) };
     } catch (_) { return null; }
-    return { source, points, interval_s, count, duration: (count - 1) * Number(interval_s) };
+  }
+  function edited() {
+    clearTimeout(validationTimer);
+    const gen = generation, parameters = draft();
+    const revision = { status: "invalid", parameters };
+    validation = revision;
+    if (!context() || !parameters || !jobBodyFits(context(), "trace-configure", parameters, ["interval_s"])) {
+      syncControls(); return;
+    }
+    revision.status = "pending";
+    syncControls();
+    const fresh = () => validation === revision && context()?.context_generation === gen;
+    validationTimer = setTimeout(async () => {
+      if (!fresh()) return;
+      try {
+        const result = await request("/api/validate-settings", "POST", {
+          command: "trace-configure", context_generation: gen, parameters,
+        }, ["interval_s"]);
+        if (!fresh()) return;
+        if (result.ok !== true || result.context_generation !== gen ||
+            !Number.isSafeInteger(result.preview?.sample_count) || !finite(result.preview?.estimated_duration_s)) {
+          throw Error("Invalid validation result.");
+        }
+        Object.assign(revision, { status: "valid", preview: result.preview });
+      } catch (_) {
+        if (!fresh()) return;
+        revision.status = "invalid";
+      }
+      syncControls();
+    }, 150);
   }
   function recordTrustLoss(time) {
     if (generation !== null && newer(time, current)) current = { value: null, time };
@@ -137,11 +145,13 @@ export function createTraceControls({ state, el, t, submit, available, notify, s
     selected = workspace?.id === "trace-capture";
     el("trace-editor").hidden = el("trace-apply").hidden = !selected;
     if (!selected) return;
-    const value = draft();
-    el("trace-apply").disabled = !value || !available("trace-configure");
+    if (context() && !state.updatingContext && !validation) { edited(); return; }
+    const value = validation?.status === "valid" ? validation.preview : null;
+    el("trace-apply").disabled = !context() || !value || !available("trace-configure");
     el("trace-use-readback").disabled = !readback || !state.context;
-    el("trace-preview").textContent = value ? t("sample_count") + ": " + value.count + " · " +
-      t("traceEstimated") + ": " + Number(value.duration.toPrecision(12)) + " s" : t("traceInvalid");
+    el("trace-preview").textContent = value ? t("sample_count") + ": " + value.sample_count + " · " +
+      t("traceEstimated") + ": " + Number(value.estimated_duration_s.toPrecision(12)) + " s" :
+      t(validation?.status === "pending" ? "dynValidating" : "traceInvalid");
     const csv = !!el("trace-csv").checked;
     for (const id of ["trace-filename", "trace-format", "trace-time"]) el(id).disabled = !csv;
     el("trace-output-root").textContent = el("pc-output-dir").value.trim() || "data";
@@ -175,7 +185,10 @@ export function createTraceControls({ state, el, t, submit, available, notify, s
       ? t("traceLaterCapture") + " · " + t(failure.status) + " · " + failure.finished_at + " · " +
         artifactLabel(failure.csv_artifact) : "";
   }
-  for (const id of ["trace-source", "trace-points", "trace-interval", "trace-csv", "trace-filename", "trace-format", "trace-time"]) {
+  for (const id of ["trace-source", "trace-points", "trace-interval"]) {
+    for (const event of ["input", "change"]) el(id).addEventListener(event, edited);
+  }
+  for (const id of ["trace-csv", "trace-filename", "trace-format", "trace-time"]) {
     for (const event of ["input", "change"]) el(id).addEventListener(event, () => syncControls());
   }
   el("trace-use-readback").addEventListener("click", () => {
@@ -183,13 +196,11 @@ export function createTraceControls({ state, el, t, submit, available, notify, s
     for (const [id, key] of [["trace-source", "source"], ["trace-points", "points"], ["trace-interval", "interval_s"]]) {
       el(id).value = String(readback.value[key]);
     }
-    syncControls();
+    edited();
   });
   el("trace-apply").addEventListener("click", () => {
-    const value = draft();
-    if (!value || !available("trace-configure")) return;
-    const { source, points, interval_s } = value;
-    return submit("trace-configure", { source, points, interval_s }, ["interval_s"]);
+    if (!context() || validation?.status !== "valid" || !available("trace-configure")) return;
+    return submit("trace-configure", validation.parameters, ["interval_s"]);
   });
   el("trace-start").addEventListener("click", () => {
     if (!available("trace-start")) return;

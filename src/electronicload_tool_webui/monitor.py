@@ -25,11 +25,12 @@ class Monitor:
     Foreground admission prevents a new pair and waits for the current pair.
     """
 
-    def __init__(self, condition, simulator, foreground_active, invalidate_identity):
+    def __init__(self, condition, simulator, foreground_active, invalidate_identity, on_sample=None):
         self.cv = condition
         self.simulator = simulator
         self.foreground_active = foreground_active
         self.invalidate_identity = invalidate_identity
+        self.on_sample = on_sample
         self.mode = None
         self.thread = None
         self.reading = False
@@ -196,6 +197,8 @@ class Monitor:
                         next_read = monotonic() + INTERVAL
                         if not self.cancel:
                             if sample is not None:
+                                if self.on_sample is not None:
+                                    self.on_sample(context, sample)
                                 self.samples.append(sample)
                                 self.data["revision"] += 1
                                 self._change(last_success=sample["timestamp"], stale=False, error=None)

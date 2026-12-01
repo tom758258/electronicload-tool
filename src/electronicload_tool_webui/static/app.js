@@ -22,6 +22,7 @@ const trace = createTraceControls({ state, el, t, submit, available, notify, syn
 const protection = createProtectionControls({ state, el, t, submit, available, notify });
 let identityRequest = 0, readingContext = false, deferredIdentityGeneration = null;
 const live = createLiveData({ state, el, t, notify,
+  onSafety: (value, generation) => protection.recordSafety(value, generation),
   onSample: sample => {
     basic.recordMonitor(sample); dynamic.syncEvidence(); protection.syncInput();
   },
@@ -224,6 +225,7 @@ function updateJob(job) {
   phase3.recordJob(job);
   dynamic.recordJob(job);
   trace.recordJob(job); protection.recordJob(job);
+  if (!active(job)) protection.recordSafety(job.protection_safety, job.context.context_generation);
   if (job.status === "completed" && job.command === "list-resources" &&
       job.context.context_generation === state.context?.context_generation) {
     el("resource-options").replaceChildren(...(job.result?.resources ?? []).map(item => {
@@ -293,7 +295,10 @@ async function followJob(jobId, recovery = null) {
     finalJob = job;
     terminal = true;
     // Synchronize server-owned identification and write lock after explicit LIVE work.
-    if (await syncLiveIdentity(job.command.startsWith("trace-") || !!state.context?.trace_safety)) await live.refresh();
+    if (await syncLiveIdentity(job.command.startsWith("trace-") || job.command.startsWith("protection-") ||
+        !!state.context?.trace_safety || (!!job.protection_safety &&
+        job.context.context_generation !== state.context?.context_generation &&
+        job.context.mode === state.context?.mode))) await live.refresh();
     // Status updates are independent of view recovery. Only reconcile the final
     // history snapshot after that recovery settles, to avoid competing snapshots.
     if (recovery) await recovery;
@@ -329,19 +334,12 @@ async function recoverHistoryViews(history, resume) {
   if (resume && state.context) {
     const generation = state.context.context_generation;
     const found = new Set();
-    const clearFailures = history.filter(job => job.context.context_generation === generation &&
-      job.command === "protection-clear" && job.status === "failed");
     for (const summary of history) {
       if (summary.context.context_generation !== generation || active(summary)) continue;
       const key = `${summary.command}:${summary.status}`;
       // Protection evidence is per field and event consumption is independent
       // of ordinary reads. Older retained failures can also carry trust loss.
-      // A later confirmed OFF resolves a Clear warning even if an even newer
-      // observation is ON or UNKNOWN. Replay possible intervening OFF evidence
-      // within retained history instead of dropping it by command/status.
-      const replayOff = summary.status === "completed" && clearFailures.some(failure =>
-        compareTimestamps(summary.finished_at, failure.finished_at) > 0);
-      const replayEvidence = summary.command.startsWith("protection-") || summary.status === "failed" || replayOff;
+      const replayEvidence = summary.command.startsWith("protection-") || summary.status === "failed";
       if (!replayEvidence && found.has(key)) continue;
       found.add(key);
       let result;

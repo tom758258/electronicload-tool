@@ -6,13 +6,14 @@ const fields = ["software_current_enabled", "software_current_limit", "software_
 const newer = (time, previous) => !previous || compareTimestamps(time, previous.time) >= 0;
 export function createProtectionControls({ state, el, t, submit, available }) {
   let generation = null, dirty = new Map(), readback = {}, current = {}, condition = null, events = null;
-  let editVersion = 0, unsafeClearTime = null;
+  let editVersion = 0, safety = { required: false, revision: -1 };
   let selected = false, syncWorkspace = null;
   function contextChanged() {
     const next = state.context?.context_generation ?? null;
     if (generation === next) return;
     generation = next;
-    dirty.clear(); readback = {}; current = {}; condition = events = null; unsafeClearTime = null;
+    dirty.clear(); readback = {}; current = {}; condition = events = null;
+    safety = { required: false, revision: -1 };
     for (const field of fields) el("prot-" + field).value = "";
   }
   function put(target, key, value, time) {
@@ -42,9 +43,6 @@ export function createProtectionControls({ state, el, t, submit, available }) {
       if (result.events && newer(time, events)) events = { value: result.events, time };
     } else {
       const details = job.error?.details || {};
-      if (job.command === "protection-clear" && details.clear_attempted &&
-          details.operator_action_required && details.input_state !== "OFF" &&
-          (!unsafeClearTime || compareTimestamps(time, unsafeClearTime) > 0)) unsafeClearTime = time;
       if (job.events_requested && newer(time, events)) events = { value: null, time };
       if (!lost) {
         for (const [key, value] of Object.entries(details.confirmed || {})) {
@@ -76,12 +74,20 @@ export function createProtectionControls({ state, el, t, submit, available }) {
     }
     return Object.keys(result).length ? { result, numeric } : null;
   }
+  function acceptSafety(value, origin) {
+    if (generation !== null && origin === generation && value &&
+        Number.isSafeInteger(value.revision) && value.revision > safety.revision) safety = value;
+  }
+  function recordSafety(value, origin) {
+    acceptSafety(value, origin);
+    syncInput();
+  }
   function syncInput() {
+    acceptSafety(state.context?.protection_safety, state.context?.context_generation);
     el("protection-input").textContent = state.controls.input?.value ?? "UNKNOWN";
-    const off = state.controls.generation === generation ? state.controls.lastInputOff : null;
-    // A rejected retry, unrelated error, or history eviction is not an OFF confirmation.
-    el("protection-clear-warning").textContent = unsafeClearTime &&
-      (!off || compareTimestamps(off, unsafeClearTime) <= 0) ? t("protectionClearUnsafe") : "";
+    // Context/Job/Monitor snapshots share a server revision. Late snapshots
+    // or historical Job evidence cannot resurrect or erase this warning.
+    el("protection-clear-warning").textContent = safety.required ? t("protectionClearUnsafe") : "";
   }
   function sync(workspace) {
     syncWorkspace = workspace;
@@ -150,5 +156,5 @@ export function createProtectionControls({ state, el, t, submit, available }) {
       return submit("protection-clear", { confirm: true });
     }
   });
-  return { contextChanged, recordJob, recordTrustLoss, sync, syncInput };
+  return { contextChanged, recordJob, recordTrustLoss, recordSafety, sync, syncInput };
 }

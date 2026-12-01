@@ -71,7 +71,7 @@ function drawChart(chart, samples) {
   chart.append(svg("text", { x: 100, y: 320 }, new Date(start).toLocaleTimeString()),
     svg("text", { x: 760, y: 320, "text-anchor": "end" }, new Date(end).toLocaleTimeString()));
 }
-export function createLiveData({ state, el, t, notify, onSample, onTrustLoss }) {
+export function createLiveData({ state, el, t, notify, onSample, onTrustLoss, onSafety }) {
   let generation = null, snapshot = null, samples = [], stream = null, pending = false, epoch = 0;
   let disconnected = false, syncing = false, lastTrustLoss = null;
   const current = () => !!state.context && state.context.context_generation === generation && (state.context.mode === "simulate" ||
@@ -130,6 +130,7 @@ export function createLiveData({ state, el, t, notify, onSample, onTrustLoss }) 
     snapshot = value;
     samples = retainSamples(samples, value.samples || []);
     disconnected = false;
+    onSafety?.(value.protection_safety, generation);
     if (samples.length) onSample(samples.at(-1));
     const loss = value.last_trust_loss;
     if (state.context.mode === "live" && loss && (!lastTrustLoss || compareTimestamps(loss, lastTrustLoss) > 0)) {

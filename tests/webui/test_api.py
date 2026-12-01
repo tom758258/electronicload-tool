@@ -990,3 +990,36 @@ def test_trace_protection_live_adapter(client, monkeypatch, transport):
     assert changed["status"] == "completed", changed
     assert changed["result"]["applied"] == {"software_current_limit": "2.5"}
     assert "INP ON" not in protection_fake.writes
+
+
+def test_trace_pure_validation_uses_core_preview(client):
+    sim = select_mode(client, "simulate")
+    initial = terminal(client, "trace-status", sim)
+    assert initial["status"] == "completed"
+    before = client.get("/api/jobs").json()
+
+    def validate(source, points, token, generation=sim["context_generation"]):
+        body = ('{"command":"trace-configure","context_generation":%d,'
+                '"parameters":{"source":"%s","points":%d,"interval_s":%s}}'
+                % (generation, source, points, token))
+        return client.post("/api/validate-settings", content=body,
+                           headers={"Content-Type": "application/json"})
+
+    valid = validate("VOLT", 43, "2057.14285714285713")
+    assert valid.status_code == 200
+    assert valid.json()["preview"] == {"sample_count": 43, "estimated_duration_s": 86400.0}
+    for source, points, token in (
+        ("VOLT", 43, "2057.14285714285715"),
+        ("TWO", 3, "1"),
+        ("VOLT", 25, "3600.00000000000000001"),
+        ("VOLT", 2, "0.00099999999999999999999"),
+        ("VOLT", 2, "true"),
+    ):
+        assert validate(source, points, token).status_code == 400
+    assert validate("TWO", 2, "3.6e3").json()["preview"] == {
+        "sample_count": 1, "estimated_duration_s": 0.0}
+    assert client.get("/api/jobs").json() == before
+    after = terminal(client, "trace-status", sim)
+    assert after["status"] == "completed" and after["result"] == initial["result"]
+    select_mode(client, "dry-run")
+    assert validate("TWO", 2, "1").status_code == 409
