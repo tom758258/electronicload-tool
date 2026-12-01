@@ -58,6 +58,7 @@ async function verify(tempDir) {
   let contextReads = 0;
   let bootstrapFailure = "/api/health", allowSubmission = false, submittedGets = 0;
   let failContextPost = false, applyFailedContextPost = false, failContextGet = false;
+  let deferContextPost = false, releaseContextPost;
   let failHistory = false, deferDetailFailure = false, releaseDetailFailure, completedGets = 0;
   let missingDetail = false;
   let activeJob = null, otherJob = null, releaseHistorical, releaseActive;
@@ -124,7 +125,9 @@ async function verify(tempDir) {
           context_generation: context.context_generation + 1 };
       }
       if (failContextPost) throw Error("Context update response unavailable");
-      return response(context);
+      const snapshot = { ...context };
+      if (deferContextPost) await new Promise(resolve => { releaseContextPost = resolve; });
+      return response(snapshot);
     }
     if (path === "/api/context") {
       contextReads++;
@@ -1476,6 +1479,87 @@ async function verify(tempDir) {
   assert.equal(el("trace-safety-warning").textContent, "");
   assert.equal(el("basic-on").disabled, false);
   failContextGet = false;
+
+  // A terminal received while Context itself is unavailable must still
+  // present new TRACE safety evidence, with no command eligibility.
+  for (const safetyState of ["restricted_recovery", "session_untrusted"]) {
+    context = { ...context, mode: "live", resource: usb, context_generation: context.context_generation + 1,
+      trace_safety: null, trace_safety_revision: 10, protection_safety: { required: false, revision: 6 } };
+    const pending = { ...oldFixed, job_id: "bounded-active", command: "trace-start",
+      context: { ...context }, status: "running", finished_at: null };
+    boundedHistory = [pending]; deferActive = true; releaseActive = null;
+    await el("refresh").events.click();
+    await until(() => !!releaseActive);
+    assert.equal(el("trace-safety-warning").textContent, "");
+    failContextPost = failContextGet = true; applyFailedContextPost = false;
+    el("resource").value = equivalent; await el("resource").events.change();
+    assert.equal(el("mode").value, "");
+    assert.equal(el("basic-off").disabled, true);
+    const safety = { ...restriction, state: safetyState };
+    context = { ...context, trace_safety: safety, trace_safety_revision: 11 };
+    boundedHistory = [{ ...pending, status: "failed", finished_at: newerTime,
+      error: { code: safetyState === "session_untrusted" ? "trace_session_untrusted" : "trace_feed_stop_unconfirmed" },
+      context_availability: { context_generation: context.context_generation, trace_safety: safety,
+        trace_safety_revision: 11, allowed_commands: safetyState === "session_untrusted" ? [] : ["input-off", "input-state"],
+        monitor_allowed: false, protection_safety: context.protection_safety } }];
+    const priorJobs = submitted.length;
+    releaseActive(); await until(() => !el("refresh").disabled);
+    assert.match(el("trace-safety-warning").textContent, /TRACE/);
+    assert.match(el("trace-safety-warning").textContent, /context is unconfirmed/);
+    assert.equal(el("basic-off").disabled, true);
+    assert.equal(el("basic-input-value").textContent, "UNKNOWN");
+    await el("basic-off").events.click();
+    assert.equal(submitted.length, priorJobs);
+    failContextPost = failContextGet = false;
+    await el("refresh").events.click();
+    assert.equal(el("resource").value, usb);
+    assert.match(el("trace-safety-warning").textContent, /TRACE/);
+    assert.equal(el("basic-off").disabled, safetyState === "session_untrusted");
+  }
+
+  // A second client can advance the generation again before a delayed
+  // Context POST reply. A terminal proves the newer generation and warning;
+  // a failed follow-up GET must not publish the obsolete actionable context.
+  for (const failGet of [true, false]) {
+    context = { ...context, resource: usb, context_generation: context.context_generation + 1,
+      trace_safety: null, trace_safety_revision: 12, protection_safety: { required: false, revision: 7 } };
+    const pending = { ...oldFixed, ...unsafeClear, job_id: "bounded-active", context: { ...context },
+      status: "running", finished_at: null };
+    boundedHistory = [pending]; deferActive = true; releaseActive = null;
+    await el("refresh").events.click(); await until(() => !!releaseActive);
+    select(4, 0);
+    deferContextPost = true; releaseContextPost = null;
+    el("resource").value = equivalent;
+    const delayed = el("resource").events.change();
+    await until(() => !!releaseContextPost);
+    context = { ...context, resource: "USB::65535::1::SYNTHETIC::0::INSTR",
+      context_generation: context.context_generation + 1, protection_safety: { required: true, revision: 8 } };
+    boundedHistory = [{ ...pending, ...unsafeClear, job_id: "bounded-active", status: "failed",
+      protection_safety: context.protection_safety, context_availability: {
+        context_generation: context.context_generation, trace_safety: null, trace_safety_revision: 12,
+        allowed_commands: ["input-off", "input-state"], monitor_allowed: true,
+        protection_safety: context.protection_safety } }];
+    failContextGet = failGet;
+    releaseActive();
+    await until(() => el("history-rows").children[0].children[3].textContent === "Failed");
+    assert.match(el("protection-clear-warning").textContent, /Independently make the DUT safe/);
+    deferContextPost = false; releaseContextPost(); await delayed;
+    await until(() => !el("refresh").disabled);
+    if (failGet) {
+      assertUnknownContext();
+      assert.equal(el("basic-off").disabled, true);
+      assert.equal(el("protection-input").textContent, "UNKNOWN");
+      assert.match(el("protection-clear-warning").textContent, /Independently make the DUT safe/);
+      const priorJobs = submitted.length;
+      await el("basic-off").events.click();
+      assert.equal(submitted.length, priorJobs);
+      failContextGet = false;
+      await el("refresh").events.click();
+    }
+    assert.equal(el("resource").value, context.resource);
+    assert.equal(el("basic-off").disabled, false);
+    assert.match(el("protection-clear-warning").textContent, /Independently make the DUT safe/);
+  }
 }
 
 
@@ -1983,6 +2067,37 @@ async function verifyDynamic(tempDir) {
     assert.equal(submitted.length, jobs);
   }
   select("list-editor");
+  // Already-rendered row inputs/actions must follow Context availability;
+  // re-enabling the same generation restores the exact validated draft.
+  const saved = state.context;
+  const previousStep = [1, 2, 3].map(column => field(0, column).value);
+  const previousRows = rows().length, previousValidations = validations.length, previousJobs = submitted.length;
+  state.context = null; editor.contextChanged(); select("list-editor");
+  for (let index = 0; index < previousRows; index++) {
+    for (const column of [1, 2, 3]) assert.equal(field(index, column).disabled, true);
+    for (const button of [0, 1, 2, 3]) assert.equal(action(index, button).disabled, true);
+  }
+  // Even a programmatic event during unavailability must not mutate the draft.
+  field(0, 1).value = "2"; field(0, 1).events.input();
+  action(0, 2).events.click(); el("dynamic-apply").events.click();
+  assert.equal(rows().length, previousRows);
+  assert.equal(validations.length, previousValidations);
+  assert.equal(submitted.length, previousJobs);
+  state.context = saved; editor.contextChanged(); select("list-editor");
+  editor.retryValidation();
+  assert.deepEqual([1, 2, 3].map(column => field(0, column).value), previousStep);
+  for (const column of [1, 2, 3]) assert.equal(field(0, column).disabled, false);
+  assert.equal(action(0, 0).disabled, true);
+  assert.equal(action(0, 2).disabled, false);
+  assert.equal(el("dynamic-apply").disabled, false);
+  el("dynamic-apply").events.click();
+  assert.equal(submitted.at(-1).command, "set-list-cc");
+  assert.deepEqual(Object.values(submitted.at(-1).parameters.steps[0]), previousStep);
+  field(0, 1).value = "2"; field(0, 1).events.input();
+  await waitValidation();
+  el("dynamic-apply").events.click();
+  assert.equal(submitted.at(-1).parameters.steps[0].current_a, "2");
+  assert.equal(submitted.at(-1).parameters.steps[0].slew_a_per_us, previousStep[1]);
   // Late validation cannot turn a different context's blank draft into a plan.
   release = null; defer = true;
   change("dyn-list-repeat_count", "2");

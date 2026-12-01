@@ -4,7 +4,8 @@ import { compareTimestamps, liveTrustLost } from "./state.js";
 const fields = ["software_current_enabled", "software_current_limit", "software_current_delay",
   "software_power_limit", "software_power_delay", "hardware_power_limit"];
 const newer = (time, previous) => !previous || compareTimestamps(time, previous.time) >= 0;
-export function createProtectionControls({ state, el, t, submit, available, capabilities = () => null }) {
+export function createProtectionControls({ state, el, t, submit, available, capabilities = () => null,
+  unavailableSafety = () => null }) {
   let generation = null, dirty = new Map(), readback = {}, current = {}, condition = null, events = null;
   let editVersion = 0, safety = { required: false, revision: -1 };
   let selected = false, syncWorkspace = null;
@@ -84,7 +85,11 @@ export function createProtectionControls({ state, el, t, submit, available, capa
     el("protection-input").textContent = (state.context && state.controls.generation === generation ? state.controls.input?.value : null) ?? "UNKNOWN";
     // Context/Job/Monitor snapshots share a server revision. Late snapshots
     // or historical Job evidence cannot resurrect or erase this warning.
-    el("protection-clear-warning").textContent = safety.required ? t("protectionClearUnsafe") + (state.context ? "" : " " + t("contextUnavailable")) : "";
+    // When a newer generation is known but its full Context is unavailable,
+    // present the newest server warning without authorizing operations or
+    // applying the projection to the old editor generation.
+    const warning = state.context ? safety : unavailableSafety() ?? safety;
+    el("protection-clear-warning").textContent = warning.required ? t("protectionClearUnsafe") + (state.context ? "" : " " + t("contextUnavailable")) : "";
   }
   function sync(workspace) {
     syncWorkspace = workspace;

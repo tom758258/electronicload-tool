@@ -20,12 +20,15 @@ const dynamic = createDynamicControls({ state, el, t, submit, available, notify,
   state.category = "trigger"; state.workspace = "trigger-setup"; renderCatalog();
 }});
 const trace = createTraceControls({ state, el, t, submit, available, notify, syncControls });
-const protection = createProtectionControls({ state, el, t, submit, available, notify, capabilities });
+const protection = createProtectionControls({ state, el, t, submit, available, notify, capabilities,
+  unavailableSafety: () => latestAvailability?.protection_safety });
 let identityRequest = 0, readingContext = false, deferredIdentityGeneration = null;
-let lastTraceSafety = null;
 let latestAvailability = null;
 const live = createLiveData({ state, el, t, notify,
-  onSafety: (value, generation) => protection.recordSafety(value, generation),
+  onSafety: (value, generation) => {
+    if (value) rememberAvailability({ context_generation: generation, protection_safety: value });
+    protection.recordSafety(value, generation);
+  },
   onSample: sample => {
     basic.recordMonitor(sample); dynamic.syncEvidence(); protection.syncInput();
   },
@@ -80,7 +83,8 @@ function renderContext(resetResource = true) {
     text("detected", "—");
     text("hardware-writes", t("locked"));
     text("device-status", t("contextUnavailable"));
-    text("trace-safety-warning", lastTraceSafety ? t(lastTraceSafety.state === "session_untrusted"
+    const safety = latestAvailability?.trace_safety;
+    text("trace-safety-warning", safety ? t(safety.state === "session_untrusted"
       ? "traceUntrusted" : "traceRecovery") + " " + t("contextUnavailable") : "");
     syncControls();
     return;
@@ -95,7 +99,6 @@ function renderContext(resetResource = true) {
   text("detected", context.detected_model_id ?? "—");
   text("hardware-writes", t(context.resource && context.mode === "live" ? "coreChecked" : "locked"));
   text("device-status", t(context.mode === "live" ? (context.resource ? "liveReady" : "selectResource") : "offlineReady"));
-  lastTraceSafety = context.trace_safety ?? null;
   text("trace-safety-warning", context.trace_safety ? t(context.trace_safety.state === "session_untrusted" ? "traceUntrusted" : "traceRecovery") : "");
   syncControls();
 }
@@ -232,7 +235,13 @@ function rememberAvailability(policy) {
     latestAvailability = mergeAvailability(latestAvailability, policy);
   }
 }
+function obsoleteContext(context) {
+  return !!context && !!latestAvailability && context.context_generation < latestAvailability.context_generation;
+}
 function acceptContext(context) {
+  // A safety projection proves a generation exists, not its complete device
+  // context. Never make an older context operable or synthesize a new one.
+  if (obsoleteContext(context)) return null;
   const next = mergeAvailability(context, latestAvailability);
   rememberAvailability(next);
   return next;
@@ -244,8 +253,8 @@ function updateJob(job) {
   state.busy = active(job);
   if (!active(job)) {
     rememberAvailability(job.context_availability);
-    const context = mergeAvailability(state.context, latestAvailability);
-    if (context !== state.context) {
+    const context = acceptContext(state.context);
+    if (context !== state.context || !context) {
       state.context = context;
       renderContext(false);
     }
@@ -285,10 +294,13 @@ async function replaceContext(read) {
   readingContext = true;
   try {
     let context = await read();
-    while (context && deferredIdentityGeneration !== null) {
+    while (context && (deferredIdentityGeneration !== null || obsoleteContext(context))) {
       deferredIdentityGeneration = null;
       try { context = await request("/api/context"); }
-      catch (_) { context = { ...context, detected_model_id: null }; }
+      catch (_) { context = obsoleteContext(context) ? null : { ...context, detected_model_id: null }; }
+      // If even the follow-up response is obsolete, require explicit Refresh
+      // rather than publishing it or repeatedly requesting Context.
+      if (obsoleteContext(context)) context = null;
     }
     state.context = acceptContext(context);
   } finally {
@@ -308,9 +320,18 @@ async function syncLiveIdentity(force = false) {
     !readingContext;
   try {
     const context = await request("/api/context");
-    if (current() && context.context_generation === generation) {
-      state.context = acceptContext(context); renderContext(false);
-      return true;
+    if (current()) {
+      if (context.context_generation === generation) {
+        state.context = acceptContext(context); renderContext(false);
+        return !!state.context;
+      }
+      // An identity-only GET may discover another client's newer context.
+      // Preserve its safety evidence, but require a full Context refresh.
+      if (context.context_generation > generation) {
+        rememberAvailability(context);
+        state.context = null;
+        renderContext(); renderWorkspace();
+      }
     }
   } catch (_) {
     if (current()) {

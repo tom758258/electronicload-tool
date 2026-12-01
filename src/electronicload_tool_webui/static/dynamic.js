@@ -195,7 +195,7 @@ export function softwareSourceAvailable(source, sources) {
 
 export function createDynamicControls({ state, el, t, submit, available, notify, goTrigger, capabilities }) {
   let generation = null, selected = null, evidence = createDynamicEvidence(), drafts, validation, timers;
-  let lastRows = null, lastRowsLocale = null, fileReadId = 0;
+  let lastRows = null, lastRowsLocale = null, lastRowsHasContext = null, fileReadId = 0;
   const text = (id, value) => { el(id).textContent = String(value); };
   const context = () => state.context && state.context.context_generation === generation ? state.context : null;
   const sameDraft = (id, revision, gen) => context()?.context_generation === gen && validation[id] === revision;
@@ -300,7 +300,8 @@ export function createDynamicControls({ state, el, t, submit, available, notify,
       el("dyn-list-live-infinite").hidden = !(repeat && state.context?.mode === "live");
       el("dyn-list-live-hint").hidden = state.context?.mode !== "live";
       text("dyn-list-count", d.steps.length + " / " + (listLimits().max_steps ?? "—"));
-      if (lastRows !== d.steps || lastRowsLocale !== t("dynAdd")) renderRows();
+      // Rebuild from the draft on lock/unlock as well as row or locale changes.
+      if (lastRows !== d.steps || lastRowsLocale !== t("dynAdd") || lastRowsHasContext !== hasContext) renderRows();
     } else {
       el("dyn-trigger-interval_s-field").hidden = d.source !== "TIMER";
       text("dyn-trigger-description", t(sourceHints[d.source]));
@@ -313,7 +314,7 @@ export function createDynamicControls({ state, el, t, submit, available, notify,
   }
   function renderRows() {
     const steps = drafts.list.steps;
-    lastRows = steps; lastRowsLocale = t("dynAdd");
+    lastRows = steps; lastRowsLocale = t("dynAdd"); lastRowsHasContext = !!context();
     const rows = steps.map((step, index) => {
       const row = make("tr");
       row.append(make("td", String(index + 1)));
