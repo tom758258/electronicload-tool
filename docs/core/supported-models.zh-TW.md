@@ -94,7 +94,7 @@ Sequence Slew 混合與無界限 powered Workflow 設定不支援。
 一般 CR→CC 交接仍拒絕，包含 Sequence 與 powered Workflow。
 獨立 Fixed 設定離開 CR-LED 需確認 LED OFF。WebUI 提供 System Information、
 Configuration Readback、SCPI Error Queue、Input Control、Fixed Mode、VON、Short、
-CR-LED、Current Slow Rise、Input Timer、Measurement、Min/Max、Discharge Measurement、
+CR-LED、Current Slow Rise、Input Timer、Measurement、Min/Max、Discharge Readback、
 Average、Transient Setup、LIST Editor、Trigger Setup、TRACE Capture、Protection Setup、
 Sequence Editor、Measure Log、Measure Until、Timed Load、Discharge Test 及 Live Data。Desktop 尚未實作。不要求各入口分別實機驗證。
 

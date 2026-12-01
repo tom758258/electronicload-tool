@@ -282,6 +282,24 @@ export function createDynamicControls({ state, el, t, submit, available, notify,
       refresh();
     }, 150);
   }
+  function renderBasicTrigger() {
+    const draft = drafts.trigger, hasContext = !!context();
+    for (const field of ["source","interval_s"]) {
+      const input = el("basic-trigger-" + field);
+      if (input.value !== draft[field]) input.value = draft[field];
+      input.disabled = !hasContext || (field === "interval_s" && draft.source !== "TIMER");
+    }
+    const source = shownSource();
+    const value = context() ? evidence.trigger.current?.value : null;
+    text("basic-trigger-current", source || t("dynUnknown"));
+    text("basic-trigger-current-interval", source === "TIMER" && value?.interval_s != null ? " · " + value.interval_s + " s" : "");
+    el("basic-trigger-use-readback").disabled = !context() || !fromReadback.trigger(evidence.trigger.readback?.value);
+    text("basic-trigger-description", t(sourceHints[draft.source]));
+    const v = validation.trigger;
+    el("basic-trigger-read").disabled = !available("trigger-status");
+    el("basic-trigger-apply").disabled = !hasContext || v.status !== "valid" || !available(v.req?.command);
+    text("basic-trigger-validation", v.status === "pending" ? t("dynValidating") : v.status === "invalid" || v.status === "unavailable" ? t(v.status === "invalid" ? "dynInvalid" : "validationUnavailable") : "");
+  }
   function renderForms() {
     if (!selected) return;
     const d = drafts[selected], hasContext = !!context();
@@ -309,7 +327,8 @@ export function createDynamicControls({ state, el, t, submit, available, notify,
       // Rebuild from the draft on lock/unlock as well as row or locale changes.
       if (lastRows !== d.steps || lastRowsLocale !== t("dynAdd") || lastRowsHasContext !== hasContext) renderRows();
     } else {
-      el("dyn-trigger-interval_s-field").hidden = d.source !== "TIMER";
+      el("dyn-trigger-interval_s-field").hidden = false;
+      el("dyn-trigger-interval_s").disabled = !hasContext || d.source !== "TIMER";
       text("dyn-trigger-description", t(sourceHints[d.source]));
     }
   }
@@ -434,6 +453,7 @@ export function createDynamicControls({ state, el, t, submit, available, notify,
     }
   }
   function refresh() {
+    renderBasicTrigger();
     if (!selected) return;
     renderForms();
     const v = validation[selected], req = v.req, hasContext = !!context();
@@ -453,13 +473,13 @@ export function createDynamicControls({ state, el, t, submit, available, notify,
   }
   function sync(workspace) {
     selected = ids[workspace?.id] ?? null;
-    el("dynamic-editor").hidden = !selected;
+    el("dynamic-editor").hidden = el("dynamic-result-evidence").hidden = el("dyn-use-readback").hidden = !selected;
     el("dynamic-apply").hidden = !selected;
     for (const id of Object.values(ids)) el("dyn-" + id + "-panel").hidden = id !== selected;
     // HOLD is already a complete initial draft. Validate once per context,
     // without a foreground Job or instrument read/write on navigation.
-    if (selected === "trigger" && context() && !state.updatingContext && !validation.trigger.status) edited("trigger");
-    else if (selected) refresh();
+    if (context() && !state.updatingContext && !validation.trigger.status && (selected === "trigger" || available("trigger-configure"))) edited("trigger");
+    else refresh();
   }
   function recordJob(job) {
     if (!context() || generation !== job.context.context_generation) return;
@@ -487,6 +507,26 @@ export function createDynamicControls({ state, el, t, submit, available, notify,
       });
     }
   }
+  for (const field of ["source","interval_s"]) {
+    const input = el("basic-trigger-" + field);
+    input.addEventListener(field === "source" ? "change" : "input", () => {
+      if (!context() || input.disabled) return;
+      drafts.trigger[field] = input.value; edited("trigger");
+    });
+  }
+  el("basic-trigger-read").addEventListener("click", () => {
+    if (available("trigger-status")) return submit("trigger-status");
+  });
+  el("basic-trigger-use-readback").addEventListener("click", () => {
+    if (!context()) return;
+    const draft = fromReadback.trigger(evidence.trigger.readback?.value);
+    if (draft) replaceDraft("trigger", draft);
+  });
+  el("basic-trigger-apply").addEventListener("click", () => {
+    const v = validation.trigger;
+    if (!context() || v.status !== "valid" || !available(v.req?.command)) return;
+    return submit(v.req.command, v.req.parameters, v.req.numeric);
+  });
   el("dynamic-apply").addEventListener("click", () => {
     if (!selected || !context()) return;
     const v = validation[selected], req = v.req;

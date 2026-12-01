@@ -1,5 +1,6 @@
 import { compareTimestamps, createControlState, uncertainFixedMutation, uncertainDynamicMutation, dynamicModeMutations, dynamicModeEvidence, liveTrustLost, longCommands, pendingLoadMutation, currentInputValue } from "./state.js";
 import { decimalToken } from "./api.js";
+import { resultText } from "./presentation.js";
 
 const modes = { CC: ["current", "current_a", "A"], CV: ["voltage", "voltage_v", "V"],
   CR: ["resistance", "resistance_ohm", "Ω"], CW: ["power", "power_w", "W"] };
@@ -174,9 +175,11 @@ export function createBasicControls({ state, el, t, submit, available, notify })
     for (const prefix of ["basic", "workspace"]) {
       for (const field of ["function", "setpoint", "range"]) {
         const input = el(prefix + "-" + field);
-        if (input.value !== draft[field]) input.value = draft[field];
+        const value = field === "range" && draft.function === "CW" ? "" : draft[field];
+        if (input.value !== value) input.value = value;
       }
-      el(prefix + "-range-field").hidden = draft.function === "CW";
+      el(prefix + "-range-field").hidden = false;
+      el(prefix + "-range").disabled = !state.context || draft.function === "CW";
       write(prefix + "-unit", modes[draft.function][2]);
     }
     el("fixed-advanced").hidden = draft.function !== "CC";
@@ -190,7 +193,7 @@ export function createBasicControls({ state, el, t, submit, available, notify })
     const result = entry.value;
     const fn = result.function;
     const pairs = [["functionLabel", fn], ["setpoint", result[modes[fn][1]] + " " + modes[fn][2]]];
-    if (fn !== "CW" && result.range != null) pairs.push(["range", result.range]);
+    if (fn !== "CW" && result.range != null) pairs.push(["range", resultText(result.range, "range", t)]);
     if (fn === "CC" && result.configured !== false &&
         result.rise_slew_a_per_us != null && result.fall_slew_a_per_us != null) {
       pairs.push(["riseSlew", result.rise_slew_a_per_us], ["fallSlew", result.fall_slew_a_per_us]);
@@ -222,11 +225,13 @@ export function createBasicControls({ state, el, t, submit, available, notify })
     write("fixed-applied-time", showTime(data?.applied?.time));
     write("fixed-readback-time", showTime(data?.readback?.time));
     renderFixed("fixed-applied-fields", data?.applied);
+    el("fixed-applied-panel").hidden = !data?.applied?.value;
   }
   function sync(workspace) {
     renderValues();
     const fixed = workspace?.id === "fixed-mode";
     el("fixed-editor").hidden = !fixed;
+    el("fixed-result-evidence").hidden = el("use-readback").hidden = !fixed;
     el("workspace-apply").hidden = !fixed;
     el("input-editor").hidden = workspace?.id !== "input-control";
     el("measurement-editor").hidden = workspace?.id !== "measurement";
@@ -234,7 +239,7 @@ export function createBasicControls({ state, el, t, submit, available, notify })
       el(prefix + "-apply").disabled = !available("set-" + state.controls.draft.function.toLowerCase());
       el(prefix + "-on").disabled = !available("input-on");
       el(prefix + "-off").disabled = !available("input-off");
-      for (const field of ["function", "setpoint", "range"]) el(prefix + "-" + field).disabled = !state.context;
+      for (const field of ["function", "setpoint", "range"]) el(prefix + "-" + field).disabled = !state.context || (field === "range" && state.controls.draft.function === "CW");
     }
     el("rise-slew").disabled = el("fall-slew").disabled = !state.context;
     el("use-readback").disabled = !confirmed()?.readback || !state.context;
@@ -250,7 +255,7 @@ export function createBasicControls({ state, el, t, submit, available, notify })
     for (const field of ["function", "setpoint", "range"]) {
       const input = el(prefix + "-" + field);
       input.addEventListener(field === "setpoint" ? "input" : "change", () => {
-        if (!state.context) return;
+        if (!state.context || input.disabled) return;
         state.controls.draft[field] = input.value;
         renderDraft();
         for (const target of ["basic", "workspace"]) el(target + "-apply").disabled = !available("set-" + state.controls.draft.function.toLowerCase());

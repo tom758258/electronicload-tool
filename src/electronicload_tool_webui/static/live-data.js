@@ -69,16 +69,33 @@ export function plottedRuns(samples, key, width) {
   samples.forEach((sample, index) => { if (finite(sample[key])) run.push(index); else flush(); });
   flush(); return runs;
 }
-const chartLeft = 92, chartRight = 12, chartHeight = 134;
+const chartLeft = 92, chartRight = 12;
+function chartSize(chart) {
+  const rect = chart.getBoundingClientRect?.();
+  return { width: Math.max(240, Math.round(rect?.width || 780)), height: Math.max(134, Math.round(rect?.height || 134)) };
+}
+export function chartFraction(chart, clientX, clientY) {
+  const rect = chart.getBoundingClientRect?.();
+  if (!rect || !rect.width) return null;
+  const size = chartSize(chart), viewBox = chart.viewBox?.baseVal;
+  const width = viewBox?.width || size.width, height = viewBox?.height || size.height;
+  const actualHeight = rect.height || height;
+  const scale = Math.min(rect.width / width, actualHeight / height);
+  const x = (clientX - rect.left - (rect.width - width * scale) / 2) / scale;
+  const y = (clientY - (rect.top || 0) - (actualHeight - height * scale) / 2) / scale;
+  if (Number.isFinite(clientY) && (y < 0 || y > height)) return null;
+  const fraction = (x - chartLeft) / (width - chartLeft - chartRight);
+  return fraction < -1e-9 || fraction > 1 + 1e-9 ? null : Math.max(0, Math.min(1, fraction));
+}
 function drawChart(chart, samples, key, name, unit, t) {
   chart.replaceChildren();
-  const width = Math.max(240, Math.round(chart.getBoundingClientRect?.().width || 780));
-  chart.setAttribute("viewBox", "0 0 " + width + " " + chartHeight);
+  const { width, height } = chartSize(chart);
+  chart.setAttribute("viewBox", "0 0 " + width + " " + height);
   const { min, max, count } = statistics(samples, key);
   if (!count) { chart.append(svg("text", { x: 10, y: 30 }, t("noSamples"))); return; }
   const times = samples.map(s => Date.parse(s.timestamp));
   const start = Math.min(...times), end = Math.max(...times);
-  const right = width - chartRight, top = 12, bottom = 108;
+  const right = width - chartRight, top = 12, bottom = height - 26;
   const x = i => chartLeft + (end === start ? 0.5 : (times[i] - start) / (end - start)) * (right - chartLeft);
   const [low, high] = chartBounds(min, max);
   const y = value => bottom - (value - low) / (high - low) * (bottom - top);
@@ -97,12 +114,13 @@ function drawChart(chart, samples, key, name, unit, t) {
       chart.append(svg("circle", { cx: x(i), cy: y(samples[i][key]), r: 3, class: "chart-" + name, fill: "none" }));
     } else chart.append(svg("path", { d: path, class: "chart-series chart-" + name }));
   }
-  chart.append(svg("text", { x: chartLeft, y: 129 }, new Date(start).toLocaleTimeString()));
-  if (end !== start) chart.append(svg("text", { x: right, y: 129, "text-anchor": "end" }, new Date(end).toLocaleTimeString()));
+  chart.append(svg("text", { x: chartLeft, y: height - 5 }, new Date(start).toLocaleTimeString()));
+  if (end !== start) chart.append(svg("text", { x: right, y: height - 5, "text-anchor": "end" }, new Date(end).toLocaleTimeString()));
 }
 export function createLiveData({ state, el, t, notify, onSample, onTrustLoss, onSafety }) {
   let generation = null, snapshot = null, samples = [], stream = null, pending = false, epoch = 0;
   let disconnected = false, syncing = false, lastTrustLoss = null;
+  const pointers = new Map();
   const current = () => !!state.context && state.context.context_generation === generation && (state.context.mode === "simulate" ||
     (state.context.mode === "live" && !!state.context.resource));
   function closeStream() { if (stream) stream.abort(); stream = null; }
@@ -123,7 +141,7 @@ export function createLiveData({ state, el, t, notify, onSample, onTrustLoss, on
     el("monitor-status").textContent = [t("monitor_" + status),
       snapshot?.stale || disconnected ? t("stale") : "",
       disconnected ? t("monitorDisconnected") : "", snapshot?.error || ""].filter(Boolean).join(" · ");
-    el("monitor-last-update").textContent = snapshot?.last_success ? new Date(snapshot.last_success).toLocaleString() : "—";
+    el("monitor-status").hidden = !(disconnected || snapshot?.error || snapshot?.stale);
     renderCharts();
     el("sample-count").textContent = samples.length + " / " + (state.limits.monitor_samples || "—");
 
@@ -148,15 +166,19 @@ export function createLiveData({ state, el, t, notify, onSample, onTrustLoss, on
       panel.hidden = !el("trend-show-" + name).checked;
       if (!panel.hidden) drawChart(chart, samples, key, name, unit, t);
       else chart.replaceChildren();
-      el("trend-" + name + "-hover").textContent = "";
+      if (panel.hidden) pointers.delete(name);
+      const pointer = pointers.get(name);
+      if (pointer && !panel.hidden) hoverChart(pointer, key, name, unit);
+      else el("trend-" + name + "-hover").textContent = "";
     }
   }
   function hoverChart(event, key, name, unit) {
     const chart = el("trend-" + name), hint = el("trend-" + name + "-hover");
     const rect = chart.getBoundingClientRect?.();
-    if (!rect || !samples.length || rect.width <= chartLeft + chartRight) return;
-    const fraction = (event.clientX - rect.left - chartLeft) / (rect.width - chartLeft - chartRight);
-    if (fraction < 0 || fraction > 1) { hint.textContent = ""; return; }
+    if (!rect || !samples.length || event.clientX < rect.left || event.clientX > rect.left + rect.width ||
+        (Number.isFinite(event.clientY) && (event.clientY < rect.top || event.clientY > rect.top + rect.height))) { hint.textContent = ""; return; }
+    const fraction = chartFraction(chart, event.clientX, event.clientY);
+    if (fraction === null) { hint.textContent = ""; return; }
     const times = samples.map(s => Date.parse(s.timestamp));
     const first = Math.min(...times), last = Math.max(...times);
     const target = first + fraction * (last - first);
@@ -179,7 +201,7 @@ export function createLiveData({ state, el, t, notify, onSample, onTrustLoss, on
   function setContext() {
     const next = state.context?.context_generation ?? null;
     if (generation !== next || !current()) {
-      ++epoch; closeStream(); generation = next; snapshot = null; samples = [];
+      ++epoch; closeStream(); generation = next; snapshot = null; samples = []; pointers.clear();
       pending = false; disconnected = false; syncing = false; lastTrustLoss = null;
       el("sample-rows").replaceChildren();
       render();
@@ -252,8 +274,11 @@ export function createLiveData({ state, el, t, notify, onSample, onTrustLoss, on
     const toggle = el("trend-show-" + name), chart = el("trend-" + name);
     toggle.checked = true;
     toggle.addEventListener("change", renderCharts);
-    chart.addEventListener("pointermove", event => hoverChart(event, key, name, unit));
-    chart.addEventListener("pointerleave", () => { el("trend-" + name + "-hover").textContent = ""; });
+    chart.addEventListener("pointermove", event => {
+      pointers.set(name, { clientX: event.clientX, clientY: event.clientY });
+      hoverChart(event, key, name, unit);
+    });
+    chart.addEventListener("pointerleave", () => { pointers.delete(name); el("trend-" + name + "-hover").textContent = ""; });
   }
   if (typeof ResizeObserver !== "undefined") new ResizeObserver(renderCharts).observe(el("trend-chart"));
   el("monitor-toggle").addEventListener("click", () => action(!snapshot?.active));

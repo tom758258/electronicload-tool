@@ -31,7 +31,7 @@ Dry-run returns a command plan, not a reading. Simulate uses a shared simulator
 for the lifetime of the server; its Input starts OFF. Live mode is the initial
 mode; no resource is selected and Hardware Writes remain locked until one is supplied.
 Each LIVE request checks exact identity and safety in Core; Core Checked after supplying a resource is not blanket permission to write. Scan Device lists
-resources without probing or selecting them. Select a discovered resource, or type a resource and press Confirm (or Enter), to explicitly confirm the context and request one Identify when permitted. Tabbing or clicking elsewhere does not submit the typed address. The detected identity is shown separately from the expected or planning model; Input ON requires operator confirmation.
+resources passively. An explicitly requested successful scan selects the first result and requests Identify when permitted. Select another resource or type a resource and press Enter outside IME composition to request Identify. Tabbing or clicking elsewhere does not submit the typed address. The detected identity is shown separately from the expected or planning model; Input ON requires operator confirmation.
 
 For a first session, open the Device Options gear, select Simulate with the registered planning model, then choose Show more commands and select Measurement and Read to see simulated results. Dry-run only previews the plan. Live requires an explicit resource, System VISA, and applicable identity and safety checks.
 
@@ -41,7 +41,7 @@ Select Live with an explicit USB INSTR or ASRL INSTR resource, or Simulate or
 Dry-run with the registered planning model. Read System
 Information, Fixed Mode, Input Control or Measurement. Basic Controls and the
 Fixed Mode workspace share the function, setpoint and range draft. CC, CV, CR
-and CW are supported; CW has no range field. Only the Fixed Mode workspace
+and CW are supported; CW displays a disabled range field. Only the Fixed Mode workspace
 can apply the optional paired CC slew settings. Read does not overwrite the
 draft; Use Readback explicitly copies the last readback. Apply never turns
 Input ON. Input ON and OFF are independent explicit actions.
@@ -77,7 +77,7 @@ A limit or failed reply does not establish an empty queue.
 
 ### Input / Fixed
 
-Input Control and Fixed Mode share state and actions with Basic Commands.
+Input Control, Fixed Mode and Trigger Setup share state and actions with Basic Commands. Read observes; Use Readback copies to the draft without operating hardware. Trigger interval is editable only for TIMER. VON sets the startup voltage threshold; Latch controls unloading on voltage fall and CV ignores VON. Short is a short-circuit protection test feature, but LIVE only permits Input-OFF configuration/readback. CR-LED models LED forward voltage and resistance; Slow Rise enables gradual current rise independently of Fixed CC slew. Input Timer sets duration; Apply, Enable and Input ON are distinct. Simulation stores settings, not physical ramps, LED curves or timer expiry.
 VON, CR-LED and Input Timer have Read/Apply with separate drafts and
 readback. Short and Slow Rise have independent controls. Input Timer Duration
 is applied separately from Enable/Disable. For LIVE, VON and Short setup require
@@ -89,7 +89,7 @@ the timer or Input automatically; the simulator does not implement timer expiry.
 ### Measurement
 
 Measurement reads V/A/W. Power is the value returned by Core, not a calculated
-voltage-current product. Min/Max and Discharge Measurement read native instrument
+voltage-current product. Discharge Readback does not start, stop or reset a test; use Discharge Test in Workflows for execution. The instrument's reset window is not inferred; simulated capacity/time are fixed fixture values. Min/Max and Discharge Readback read native instrument
 metrics, not PC monitoring statistics. Average Setup has Read/Apply with
 separate drafts and readback; Average is an instrument setting, not software
 averaging. TRACE Capture is also in this category, described below.

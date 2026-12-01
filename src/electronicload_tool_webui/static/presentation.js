@@ -7,7 +7,7 @@ export function resultLabel(key, translate = t) {
 }
 export function resultText(value, key = "", translate = t) {
   if (value == null) return "—";
-  if (typeof value === "boolean") return translate(value ? "resultYes" : "resultNo");
+  if (typeof value === "boolean") return translate(key === "enabled" ? (value ? "enabledState" : "disabledState") : value ? "resultYes" : "resultNo");
   if (Array.isArray(value)) {
     if (!value.length) return translate("resultNone");
     return value.map((item, index) => typeof item === "object" && item !== null ? (index + 1) + ". " + resultText(item, "", translate) : resultText(item, key, translate)).join("\n");
@@ -16,6 +16,7 @@ export function resultText(value, key = "", translate = t) {
   const modes = { simulate: "resultSimulate", live: "resultLive", "dry-run": "resultDryRun", fixed: "resultFixed", transient: "resultTransient", list: "resultList", continuous: "resultContinuous", pulse: "resultPulse", toggle: "resultToggle" };
   const flag = { OC: "resultOC", OP: "resultOP", OT: "resultOT", OV: "resultOV" }[value];
   if (key === "flags" && flag) return translate(flag);
+  if (key === "range" && ["auto","low","high"].includes(value)) return translate(value);
   if (["state_source", "mode", "active_mode", "transient_mode"].includes(key) && modes[value]) return translate(modes[value]);
   return String(value);
 }

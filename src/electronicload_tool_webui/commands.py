@@ -33,7 +33,7 @@ GROUPS = (
     ("measurement", "Measurement", "量測", (
         ("measurement", "Measurement", "量測", "measure"),
         ("min-max", "Min / Max", "最小 / 最大值", "measure-min-max"),
-        ("discharge-measurement", "Discharge Measurement", "放電量測", "measure-discharge"),
+        ("discharge-measurement", "Discharge Readback", "放電資訊讀取", "measure-discharge"),
         ("average-setup", "Average Setup", "平均設定", "average-status"),
         ("trace-capture", "TRACE Capture", "TRACE 擷取", "trace-status"),
     )),

@@ -28,7 +28,7 @@ Header 的外觀（系統／淺色／深色）、語言與說明可在操作時�
 
 Dry-run 回傳命令計畫而非讀值；Simulate 於同一 Server 生命週期內使用共用模擬器，
 模擬 Input 初始為 OFF。初始模式為 Live，尚未選擇 Resource，Hardware Writes 維持鎖定。
-每次 LIVE 請求由 Core 核對精確身分及安全條件；提供 Resource 後的 Core Checked 狀態不代表任意寫入授權。Scan Device 僅列舉，不探測或選取裝置。選擇即時資源，或手動輸入資源後按「確認」（或 Enter），才會明確確認情境並在允許時執行一次 Identify。按 Tab 或點擊別處不會提交手動位址。實際識別型號與預期或規劃型號分開顯示；Input ON 需要操作員確認。
+每次 LIVE 請求由 Core 核對精確身分及安全條件；提供 Resource 後的 Core Checked 狀態不代表任意寫入授權。Scan Device 採被動列舉；明確掃描成功後自動選第一筆並在允許時執行 Identify。也可選其他資源或手動輸入後於非組字狀態按 Enter 識別。按 Tab 或點擊別處不會提交手動位址。實際識別型號與預期或規劃型號分開顯示；Input ON 需要操作員確認。
 
 第一次操作建議先開啟裝置設定齒輪、選擇 Simulate 與已註冊的 Planning Model，再按「顯示更多指令」，於 Measurement 按 Read 查看模擬結果。Dry-run 僅預演，Live 須使用明確 Resource、System VISA 及適用的身分與安全檢查。
 
@@ -36,7 +36,7 @@ Dry-run 回傳命令計畫而非讀值；Simulate 於同一 Server 生命週期�
 
 選擇 Live 並指定明確 USB INSTR 或 ASRL INSTR Resource，或選擇 Simulate／Dry-run 及已註冊的規劃型號。可讀取 System Information、
 Fixed Mode、Input Control 或 Measurement。Basic Controls 與 Fixed Mode 工作區
-共用功能、設定值及檔位草稿，支援 CC、CV、CR、CW，其中 CW 無檔位欄位。
+共用功能、設定值及量程草稿，支援 CC、CV、CR、CW，其中 CW 的量程欄位反灰。
 僅 Fixed Mode 工作區可套用選填的成對 CC Slew 設定。Read 不覆寫草稿；
 Use Readback 可明確複製最近讀回值。Apply 不會開啟 Input，Input ON 與 OFF
 為獨立的明確操作。
@@ -68,7 +68,7 @@ Error Queue 的 Read Next／Read All 僅在明確操作時消耗項目，Read Al
 
 ### Input / Fixed
 
-Input Control 與 Fixed Mode 共用 Basic Commands 的狀態及操作。
+Input Control、Fixed Mode 與 Trigger Setup 共用 Basic Commands 的狀態及操作。使用讀回值只複製到草稿，不操作儀器；Trigger Interval 僅 TIMER 可編輯。VON 為啟載電壓門檻，鎖存決定電壓下降是否卸載，CV 不適用。Short 用於短路保護測試，LIVE 只允許 Input OFF 下設定及讀回。CR-LED 模擬 LED 導通電壓與電阻，電流緩升獨立於 Fixed CC 斜率；輸入計時器的套用、啟用及 Input ON 為不同操作。模擬不重現 LED 曲線、電流緩升或計時到期。
 VON、CR-LED 及 Input Timer 提供 Read／Apply，草稿與讀回分離；
 Short 與 Slow Rise 提供獨立控制。Input Timer 的 Duration 與 Enable／Disable 分開。
 LIVE VON 與 Short 設定需 Fixed CC、Input OFF 及適用 Core 互鎖；Short ON 不啟用 Input。
@@ -78,7 +78,7 @@ Apply 不會自動啟用 Timer 或 Input，模擬器不實作計時到期。
 ### Measurement
 
 Measurement 讀取 V/A/W；功率使用 Core 回傳值，非以電壓乘電流推算。
-Min/Max 與 Discharge Measurement 讀取儀器原生量測項目，不是 PC 監控統計。
+放電資訊讀取不啟動、停止或重置測試；執行放電請使用工作流程的放電測試。不推定儀器記錄重置時機，模擬容量與時間為固定測試資料。Min/Max 與 Discharge Readback 讀取儀器原生量測項目，不是 PC 監控統計。
 Average Setup 提供 Read／Apply，草稿與讀回分離；Average 是儀器設定而非軟體平均。
 TRACE Capture 也屬於此分類，操作說明見下方。
 
@@ -104,7 +104,7 @@ Dry-run 不建檔。Cancel Capture 僅通知 TRACE 停止，須等待實際終�
 Transient Setup 支援 CC/CV/CR/CW 與 Continuous/Pulse/Toggle。Input OFF 且
 Transient 停用時套用完整設定；Enable、Input ON、軟體 Trigger、Input OFF、
 Disable 均為獨立操作。切換至 Transient 前須明確退出 LIST。CC 需要成對升降斜率，
-CC/CV/CR 使用同一檔位，CW 無檔位；只提交適用 Width。概念波形依已驗證的草稿
+CC/CV/CR 使用同一量程，CW 無量程；只提交適用 Width。概念波形依已驗證的草稿
 呈現，不代表實測時序、觸發活動或波形完成。LIST 限制與軟體觸發適用性由 Core 提供；
 草稿驗證不操作硬體。若暫時無法驗證，Refresh 可重試草稿。
 

@@ -151,6 +151,7 @@ export function createTraceControls({ state, el, t, submit, available, notify, s
   function sync(workspace) {
     selected = workspace?.id === "trace-capture";
     el("trace-editor").hidden = el("trace-apply").hidden = el("trace-start").hidden = el("trace-cancel").hidden = !selected;
+    el("trace-result-evidence").hidden = el("trace-use-readback").hidden = !selected;
     if (!selected) return;
     if (context() && !state.updatingContext && !validation) { edited(); return; }
     const value = context() && validation?.status === "valid" ? validation.preview : null;

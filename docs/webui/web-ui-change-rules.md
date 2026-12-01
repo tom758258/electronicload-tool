@@ -14,7 +14,7 @@ Use the established Scopes, Powers and Meters WebUI patterns where applicable.
   New exact-scoped LIVE operation and hardware safety behavior require
   approval under AGENTS.md. Unavailable actions fail closed in the backend.
 - Do not select a VISA resource, scan, start monitoring, or operate hardware
-  automatically because of page load, navigation, edits or presentation changes.
+  automatically because of page load, navigation, edits or presentation changes. An explicitly requested successful Scan Device selects the first returned LIVE resource and may request Identify under the existing context/admission checks; stale scans and IME composition never select or identify.
 - Preserve the difference between detected physical identity, expected identity
   and the selected offline planning model. Reject stale context requests and
   keep a job's context fixed after admission.

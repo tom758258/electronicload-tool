@@ -94,7 +94,7 @@ Ordinary CR-to-CC handoff is refused, including in Sequence and powered Workflow
 CR-LED exit in standalone Fixed setup requires confirmed LED OFF.
 WebUI exposes System Information, Configuration Readback, SCPI Error Queue,
 Input Control, Fixed Mode, VON, Short, CR-LED, Current Slow Rise, Input Timer,
-Measurement, Min/Max, Discharge Measurement, Average, Transient Setup, LIST Editor,
+Measurement, Min/Max, Discharge Readback, Average, Transient Setup, LIST Editor,
 Trigger Setup, TRACE Capture, Protection Setup, Sequence Editor, Measure Log,
 Measure Until, Timed Load, Discharge Test and Live Data. Desktop is not implemented.
 There is no separate physical validation requirement by entry point.

@@ -97,6 +97,7 @@ export function createProtectionControls({ state, el, t, submit, available, capa
     syncWorkspace = workspace;
     selected = workspace?.id === "protection-setup";
     el("protection-editor").hidden = el("protection-apply").hidden = !selected;
+    el("protection-result-evidence").hidden = el("protection-use-readback").hidden = !selected;
     if (!selected) return;
     const limits = capabilities("protection-setup");
     el("protection-max-hint").textContent = limits ? t("protectionMaxHint")

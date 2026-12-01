@@ -40,7 +40,7 @@
       </div>
     </div>
     <div id="device-body" class="device-resource-body">
-      <div class="live-resource-field"><label><span data-i18n="resource">VISA Resource</span><input id="resource" disabled autocomplete="off" placeholder="Waiting Scan" aria-describedby="confirm-resource-help"></label><button id="confirm-resource" type="button" class="secondary" disabled data-i18n="confirmResource">Confirm</button><span class="visually-hidden" id="confirm-resource-help" data-i18n="confirmResourceHelp"></span></div>
+      <label><span data-i18n="resource">VISA Resource</span><input id="resource" disabled autocomplete="off" placeholder="Waiting Scan" aria-describedby="confirm-resource-help"><small id="confirm-resource-help" class="field-help" data-i18n="confirmResourceHelp"></small></label>
       <div class="live-resource-field"><label><span data-i18n="liveResource">Live Resource</span><select id="resource-options" disabled><option value="" data-i18n="scanToLoad">Scan to load live resources</option></select></label><button type="button" id="scan-device" class="secondary" disabled data-i18n="scan">Scan Device</button></div>
     </div>
     <p id="device-status" class="visually-hidden" aria-live="polite"></p><p id="trace-safety-warning" class="error safety-warning" role="status"></p><p id="load-safety-warning" class="error safety-warning" role="status"></p>
@@ -48,17 +48,16 @@
   <section class="panel live-data-section">
     <div class="section-head"><strong data-i18n="liveData">Live Data</strong><div class="actions"><button type="button" id="monitor-toggle" class="secondary" disabled aria-pressed="false">Start Monitor</button><button type="button" class="utility-icon-button" id="live-toggle" aria-expanded="true" aria-controls="live-body" aria-label="Collapse">−</button></div></div>
     <div id="live-body">
-      <p class="live-data-note" data-i18n="monitorNote">While I/O is idle, monitoring waits one second after each read; foreground commands take priority.</p>
       <div class="live-state-row" aria-live="polite">
         <div class="live-state-field"><span data-i18n="webuiState">WebUI State</span><strong id="webui-state" class="state-indicator state-warning"><span class="state-dot" aria-hidden="true"></span><span id="webui-state-text">Checking</span></strong></div>
         <div class="live-state-field"><span data-i18n="commandState">Command State</span><strong id="command-state" class="state-indicator state-idle"><span class="state-dot" aria-hidden="true"></span><span id="command-state-text">Unknown</span></strong></div>
-        <div class="live-state-field"><span data-i18n="liveState">Live State</span><strong id="live-state" class="state-indicator state-idle"><span class="state-dot" aria-hidden="true"></span><span id="live-state-text">Not monitoring</span></strong></div>
+        <div class="live-state-field"><span data-i18n="liveState">Live State</span><strong id="live-state" class="state-indicator state-idle"><span class="state-dot" aria-hidden="true"></span><span id="live-state-text">Not monitoring</span></strong><span id="monitor-status" role="status" class="muted" hidden></span></div>
       </div>
-      <div class="panel-body"><p id="monitor-status" role="status" class="muted"></p>
+      <div class="panel-body">
       <div class="metrics live-metrics"><div class="metric"><span data-i18n="voltage">Voltage</span><strong id="live-voltage">— V</strong></div><div class="metric"><span data-i18n="current">Current</span><strong id="live-current">— A</strong></div><div class="metric"><span data-i18n="power">Power</span><strong id="live-power">— W</strong></div>
-        <div class="metric"><span data-i18n="input">Input State</span><strong id="live-input-value">UNKNOWN</strong><span id="live-input-time">—</span></div>
+        <div class="metric"><span data-i18n="input">Input State</span><strong id="live-input-value">UNKNOWN</strong><span id="live-input-time" hidden>—</span></div>
       </div>
-      <p class="muted"><span data-i18n="lastUpdate">Last Successful Update</span>: <span id="live-last-update">—</span> · <span data-i18n="lastMonitorUpdate">Last Monitor Update</span>: <span id="monitor-last-update">—</span></p>
+      <p class="muted"><span data-i18n="lastUpdate">Last Successful Update</span>: <span id="live-last-update">—</span></p>
       <details open class="subpanel"><summary><span data-i18n="trendChart">Trend Chart</span></summary><div class="trend-selectors" role="group" aria-labelledby="trend-select-label"><span id="trend-select-label" class="muted" data-i18n="chartSeries">Show</span><label><input id="trend-show-voltage" type="checkbox" checked><span class="trend-swatch chart-voltage" aria-hidden="true"></span><span data-i18n="voltage">Voltage</span> (V)</label><label><input id="trend-show-current" type="checkbox" checked><span class="trend-swatch chart-current" aria-hidden="true"></span><span data-i18n="current">Current</span> (A)</label><label><input id="trend-show-power" type="checkbox" checked><span class="trend-swatch chart-power" aria-hidden="true"></span><span data-i18n="power">Power</span> (W)</label></div><div id="trend-chart" class="trend-charts"><section id="trend-voltage-panel" class="trend-panel"><div class="trend-panel-heading"><strong data-i18n="voltage">Voltage</strong> (V)</div><svg id="trend-voltage" class="trend-svg" role="img" aria-labelledby="trend-voltage-title" viewBox="0 0 780 134"></svg><span id="trend-voltage-title" class="visually-hidden"><span data-i18n="voltage">Voltage</span> (V)</span><p id="trend-voltage-hover" class="trend-hover muted"></p></section><section id="trend-current-panel" class="trend-panel"><div class="trend-panel-heading"><strong data-i18n="current">Current</strong> (A)</div><svg id="trend-current" class="trend-svg" role="img" aria-labelledby="trend-current-title" viewBox="0 0 780 134"></svg><span id="trend-current-title" class="visually-hidden"><span data-i18n="current">Current</span> (A)</span><p id="trend-current-hover" class="trend-hover muted"></p></section><section id="trend-power-panel" class="trend-panel"><div class="trend-panel-heading"><strong data-i18n="power">Power</strong> (W)</div><svg id="trend-power" class="trend-svg" role="img" aria-labelledby="trend-power-title" viewBox="0 0 780 134"></svg><span id="trend-power-title" class="visually-hidden"><span data-i18n="power">Power</span> (W)</span><p id="trend-power-hover" class="trend-hover muted"></p></section><p id="chart-empty" class="muted" data-i18n="chartChoose" hidden>Select measurements to display.</p></div></details>
       <details class="subpanel" id="statistics-panel"><summary><span data-i18n="statistics">Statistics</span></summary><div class="table-scroll"><table><thead><tr><th data-i18n="quantity">Quantity</th><th data-i18n="min">Min</th><th data-i18n="max">Max</th><th data-i18n="avg">Avg</th><th data-i18n="count">Count</th></tr></thead><tbody id="statistics-rows"></tbody></table></div></details>
       <details class="subpanel" id="samples-panel"><summary><span data-i18n="recentSamples">Recent Samples</span></summary><p id="sample-count" class="muted">0 / 5000</p><div class="table-scroll sample-scroll"><table><thead><tr><th data-i18n="sampleTime">Time</th><th>V</th><th>A</th><th>W</th></tr></thead><tbody id="sample-rows"></tbody></table></div></details>
@@ -73,11 +72,12 @@
         <section class="control-panel"><div class="workspace-head"><h3 data-i18n="fixed">Fixed Mode</h3><button id="basic-apply" class="primary" disabled data-i18n="apply">Apply</button></div><div class="editor-fields">
         <label><span data-i18n="functionLabel">Function</span><select id="basic-function"><option>CC</option><option>CV</option><option>CR</option><option>CW</option></select><small class="field-help" data-i18n="field.function">Select constant current (CC), voltage (CV), resistance (CR) or power (CW).</small></label>
         <label><span><span data-i18n="setpoint">Setpoint</span> (<span id="basic-unit">A</span>)</span><input id="basic-setpoint" inputmode="decimal" autocomplete="off"><small class="field-help" data-i18n="field.setpoint">Enter the target in the displayed unit. The function, range and model determine the allowed value.</small></label>
-        <label id="basic-range-field"><span data-i18n="range">Range</span><select id="basic-range"><option value="auto" data-i18n="auto">Auto</option><option value="low" data-i18n="low">Low</option><option value="high" data-i18n="high">High</option></select><small class="field-help" data-i18n="field.range">Select automatic, low or high range. The selected function and model determine the valid settings.</small></label>
+        <label id="basic-range-field"><span data-i18n="range">Range</span><select id="basic-range"><option value="" hidden data-i18n="notApplicable">Not applicable</option><option value="auto" data-i18n="auto">Auto</option><option value="low" data-i18n="low">Low</option><option value="high" data-i18n="high">High</option></select><small class="field-help" data-i18n="field.range">Select automatic, low or high range. The selected function and model determine the valid settings.</small></label>
       </div></section>
-        <section class="control-panel"><h3 data-i18n="inputControl">Input Control</h3><div class="input-summary"><strong id="basic-input-value">UNKNOWN</strong><span class="muted"><span data-i18n="lastConfirmed">Last Confirmed</span>: <span id="basic-input-time">—</span></span></div>
+        <div class="basic-right"><section class="control-panel"><h3 data-i18n="inputControl">Input Control</h3><div class="input-summary"><strong id="basic-input-value">UNKNOWN</strong><span id="basic-input-time" hidden>—</span></div>
       <p class="error" data-i18n="inputWarning">Input ON enables the load. Verify the source, DUT and settings before proceeding.</p>
       <div class="actions"><button id="basic-on" class="primary" disabled data-i18n="inputOn">Input ON</button><button id="basic-off" class="danger" disabled data-i18n="inputOff">Input OFF</button></div></section>
+<section class="control-panel"><div class="workspace-head"><h3 data-i18n="basicTrigger">Trigger Setup</h3><div class="actions"><button id="basic-trigger-use-readback" class="secondary" disabled data-i18n="useReadback">Use Readback</button><button id="basic-trigger-read" class="secondary" disabled data-i18n="read">Read</button><button id="basic-trigger-apply" class="primary" disabled data-i18n="apply">Apply</button></div></div><p class="muted"><span data-i18n="dynTriggerSource">Trigger Source</span>: <strong id="basic-trigger-current">—</strong><span id="basic-trigger-current-interval"></span></p><div class="editor-fields"><label><span data-i18n="dynTriggerSource">Trigger Source</span><select id="basic-trigger-source"><option>MANUAL</option><option>BUS</option><option>HOLD</option><option>TIMER</option><option>EXTERNAL</option></select></label><label><span data-i18n="dynInterval">Trigger Timer Interval (s)</span><input id="basic-trigger-interval_s" inputmode="decimal" autocomplete="off"></label></div><p id="basic-trigger-description" class="muted"></p><p class="muted" data-i18n="dynTriggerHint">Apply requires Input OFF. Trigger Timer is independent of Input Timer.</p><p id="basic-trigger-validation" class="muted" role="status"></p></section></div>
       </div>
       <div class="pc-output-setting"><label for="pc-output-dir" data-i18n="pcFolder">PC output folder</label><div class="pc-output-row"><input id="pc-output-dir" autocomplete="off" spellcheck="false" placeholder="data"><button id="select-folder" class="secondary" data-i18n="selectFolder">Select Folder</button><button id="open-folder" class="secondary" data-i18n="openFolder">Open Folder</button></div><span class="muted" data-i18n="pcFolderHint">Blank uses data. Live Data does not create files.</span></div>
     </div>
@@ -88,45 +88,39 @@
         <nav id="workspaces" aria-label="Workspaces"></nav>
       </div></aside>
       <section class="workspace panel">
-        <div class="workspace-head"><div><h2 id="workspace-title">System Information</h2><p id="workspace-reason" class="muted"></p></div><div class="actions"><button id="read" class="secondary" disabled data-i18n="read">Read</button><button id="workspace-apply" class="primary" hidden disabled data-i18n="apply">Apply</button><button id="phase-apply" class="primary" hidden disabled data-i18n="apply">Apply</button><button id="dynamic-apply" class="primary" hidden disabled data-i18n="apply">Apply</button><button id="trace-apply" class="primary" hidden disabled data-i18n="apply">Apply</button><button id="trace-start" class="primary" hidden disabled data-i18n="traceStart">Start Capture</button><button id="trace-cancel" class="danger" hidden disabled data-i18n="traceCancel">Cancel Capture</button><button id="protection-apply" class="primary" hidden disabled data-i18n="apply">Apply</button><button id="phase-error-all" class="secondary" hidden disabled data-i18n="readAll">Read All</button><button id="seq-validate" class="secondary" hidden disabled data-i18n="seqValidate">Validate</button><button id="seq-run" class="primary" hidden disabled data-i18n="seqRun">Run</button><button id="seq-stop" class="danger" hidden disabled data-i18n="longStop">Stop</button><button id="wf-start" class="primary" hidden disabled data-i18n="wfStart">Start</button><button id="wf-stop" class="danger" hidden disabled data-i18n="longStop">Stop</button></div></div>
+        <div class="workspace-head"><div><h2 id="workspace-title">System Information</h2><p id="workspace-reason" class="muted"></p></div><div class="actions"><button id="use-readback" class="secondary" hidden disabled data-i18n="useReadback">Use Readback</button><button id="phase-use-readback" class="secondary" hidden disabled data-i18n="useReadback">Use Readback</button><button type="button" id="dyn-use-readback" class="secondary" hidden disabled data-i18n="useReadback">useReadback</button><button id="trace-use-readback" class="secondary" hidden disabled data-i18n="useReadback">Use Readback</button><button id="protection-use-readback" class="secondary" hidden disabled data-i18n="useReadback">Use Readback</button><button id="read" class="secondary" disabled data-i18n="read">Read</button><button id="workspace-apply" class="primary" hidden disabled data-i18n="apply">Apply</button><button id="phase-apply" class="primary" hidden disabled data-i18n="apply">Apply</button><button id="dynamic-apply" class="primary" hidden disabled data-i18n="apply">Apply</button><button id="trace-apply" class="primary" hidden disabled data-i18n="apply">Apply</button><button id="trace-start" class="primary" hidden disabled data-i18n="traceStart">Start Capture</button><button id="trace-cancel" class="danger" hidden disabled data-i18n="traceCancel">Cancel Capture</button><button id="protection-apply" class="primary" hidden disabled data-i18n="apply">Apply</button><button id="phase-slow-enable" class="primary" hidden disabled data-i18n="enable">Enable</button><button id="phase-slow-disable" class="secondary" hidden disabled data-i18n="disable">Disable</button><button id="phase-timer-enable" class="primary" hidden disabled data-i18n="enable">Enable</button><button id="phase-timer-disable" class="secondary" hidden disabled data-i18n="disable">Disable</button><button id="phase-short-on" class="danger" hidden disabled data-i18n="shortOn">Short ON</button><button id="phase-short-off" class="secondary" hidden disabled data-i18n="shortOff">Short OFF</button><button id="phase-error-all" class="secondary" hidden disabled data-i18n="readAll">Read All</button><button id="seq-validate" class="secondary" hidden disabled data-i18n="seqValidate">Validate</button><button id="seq-run" class="primary" hidden disabled data-i18n="seqRun">Run</button><button id="seq-stop" class="danger" hidden disabled data-i18n="longStop">Stop</button><button id="wf-start" class="primary" hidden disabled data-i18n="wfStart">Start</button><button id="wf-stop" class="danger" hidden disabled data-i18n="longStop">Stop</button></div></div>
         <div class="workspace-content"><p id="workspace-availability" class="muted workspace-availability" role="status"></p>
         <div id="fixed-editor" class="workspace-editor" hidden>
           <div class="editor-fields">
         <label><span data-i18n="functionLabel">Function</span><select id="workspace-function"><option>CC</option><option>CV</option><option>CR</option><option>CW</option></select><small class="field-help" data-i18n="field.function">Select constant current (CC), voltage (CV), resistance (CR) or power (CW).</small></label>
         <label><span><span data-i18n="setpoint">Setpoint</span> (<span id="workspace-unit">A</span>)</span><input id="workspace-setpoint" inputmode="decimal" autocomplete="off"><small class="field-help" data-i18n="field.setpoint">Enter the target in the displayed unit. The function, range and model determine the allowed value.</small></label>
-        <label id="workspace-range-field"><span data-i18n="range">Range</span><select id="workspace-range"><option value="auto" data-i18n="auto">Auto</option><option value="low" data-i18n="low">Low</option><option value="high" data-i18n="high">High</option></select><small class="field-help" data-i18n="field.range">Select automatic, low or high range. The selected function and model determine the valid settings.</small></label>
+        <label id="workspace-range-field"><span data-i18n="range">Range</span><select id="workspace-range"><option value="" hidden data-i18n="notApplicable">Not applicable</option><option value="auto" data-i18n="auto">Auto</option><option value="low" data-i18n="low">Low</option><option value="high" data-i18n="high">High</option></select><small class="field-help" data-i18n="field.range">Select automatic, low or high range. The selected function and model determine the valid settings.</small></label>
       </div>
       <details id="fixed-advanced" class="subpanel"><summary><span data-i18n="advanced">Advanced Options</span></summary>
         <div class="editor-fields"><label><span data-i18n="riseSlew">Rise Slew (A/µs)</span><input id="rise-slew" inputmode="decimal" autocomplete="off"><small class="field-help" data-i18n="field.riseSlew">Optional CC rise slew in A/µs; enter both slew rates or leave both blank for Fixed mode.</small></label>
         <label><span data-i18n="fallSlew">Fall Slew (A/µs)</span><input id="fall-slew" inputmode="decimal" autocomplete="off"><small class="field-help" data-i18n="field.fallSlew">Optional CC fall slew in A/µs; enter both slew rates or leave both blank for Fixed mode.</small></label></div>
         <p class="muted" data-i18n="slewHint">Optional; enter both values or leave both blank.</p>
       </details>
-          <div class="control-panel"><div class="actions"><h3 data-i18n="currentState">Current State</h3><button id="use-readback" class="secondary" disabled data-i18n="useReadback">Use Readback</button></div><p class="muted"><span data-i18n="lastConfirmed">Last Confirmed</span>: <span id="fixed-current-time">—</span> · <span data-i18n="lastReadback">Last Readback</span>: <span id="fixed-readback-time">—</span></p><dl id="fixed-current-fields"></dl><h3 data-i18n="appliedSettings">Applied Settings</h3><p class="muted" id="fixed-applied-time">—</p><dl id="fixed-applied-fields"></dl></div>
+          
         </div>
         <div id="input-editor" class="workspace-editor" hidden><div class="input-summary"><strong id="workspace-input-value">UNKNOWN</strong><span class="muted"><span data-i18n="lastConfirmed">Last Confirmed</span>: <span id="workspace-input-time">—</span></span></div>
       <p class="error" data-i18n="inputWarning">Input ON enables the load. Verify the source, DUT and settings before proceeding.</p>
       <div class="actions"><button id="workspace-on" class="primary" disabled data-i18n="inputOn">Input ON</button><button id="workspace-off" class="danger" disabled data-i18n="inputOff">Input OFF</button></div></div>
-        <div id="measurement-editor" class="workspace-editor" hidden><div class="metrics"><div class="metric"><span data-i18n="voltage">Voltage</span><strong id="measure-voltage">— V</strong></div><div class="metric"><span data-i18n="current">Current</span><strong id="measure-current">— A</strong></div><div class="metric"><span data-i18n="power">Power</span><strong id="measure-power">— W</strong></div></div><p id="measure-time" class="muted"></p></div>
+        
 
         <div id="phase-editor" class="workspace-editor" hidden>
           <div id="phase-system-information" hidden></div>
           <div id="phase-configuration-readback" hidden></div>
           <div id="phase-scpi-error-queue" hidden><p class="error" data-i18n="queueWarning">Reading consumes entries in the error queue.</p><p id="phase-queue-state" class="muted"></p><div class="table-scroll"><table><thead><tr><th data-i18n="error_code">Error Code</th><th data-i18n="message">Message</th></tr></thead><tbody id="phase-queue-rows"></tbody></table></div></div>
           <div id="phase-von-setup" hidden><div class="editor-fields"><label><span data-i18n="threshold_v">Threshold (V)</span><input id="phase-voltage" inputmode="decimal" autocomplete="off"><small class="field-help" data-i18n="field.von">Set the voltage at which loading may begin; Input must be OFF when applying.</small></label><label><span data-i18n="latch">Latch</span><select id="phase-latch"><option value="on" data-i18n="on">ON</option><option value="off" data-i18n="off">OFF</option></select><small class="field-help" data-i18n="field.latch">Choose whether the VON threshold is latched after it is reached.</small></label></div><p id="phase-von-hint" class="muted"></p></div>
-          <div id="phase-short-control" hidden><p id="phase-short-hint" class="error"></p><div class="actions"><button id="phase-short-on" class="danger" disabled data-i18n="shortOn">Short ON</button><button id="phase-short-off" class="secondary" disabled data-i18n="shortOff">Short OFF</button></div></div>
+          <div id="phase-short-control" hidden><p id="phase-short-hint" class="error"></p></div>
           <div id="phase-cr-led-setup" hidden><div class="editor-fields"><label><span data-i18n="resistance_ohm">Resistance (Ω)</span><input id="phase-resistance" inputmode="decimal" autocomplete="off"><small class="field-help" data-i18n="field.resistance">Enter the CR-LED resistance in ohms; the selected range and model determine limits.</small></label><label><span data-i18n="range">Range</span><select id="phase-cr-range"><option value="auto" data-i18n="auto">Auto</option><option value="low" data-i18n="low">Low</option><option value="high" data-i18n="high">High</option></select><small class="field-help" data-i18n="field.range">Select automatic, low or high range. The selected function and model determine the valid settings.</small></label><label><span data-i18n="vdrop_v">Vdrop (V)</span><input id="phase-vdrop" inputmode="decimal" autocomplete="off"><small class="field-help" data-i18n="field.vdrop">Enter the simulated LED voltage drop in volts. Core checks the model-specific limit.</small></label></div><p class="muted" data-i18n="crLedHint">Input must be OFF. Vdrop is checked by Core.</p></div>
-          <div id="phase-current-slow-rise" hidden><p class="muted" data-i18n="slowRiseHint">Enable requires Fixed CC and Input OFF. Disable requires Input OFF.</p><div class="actions"><button id="phase-slow-enable" class="primary" disabled data-i18n="enable">Enable</button><button id="phase-slow-disable" class="secondary" disabled data-i18n="disable">Disable</button></div></div>
-          <div id="phase-input-timer" hidden><div class="editor-fields"><label><span data-i18n="timerDuration">Duration (s)</span><input id="phase-seconds" inputmode="numeric" autocomplete="off"><small class="field-help" data-i18n="field.inputTimer">Enter a whole number of seconds for the Input timer. Apply does not enable the timer.</small></label></div><p id="phase-timer-hint" class="muted"></p><div class="actions"><button id="phase-timer-enable" class="primary" disabled data-i18n="enable">Enable</button><button id="phase-timer-disable" class="secondary" disabled data-i18n="disable">Disable</button></div></div>
+          <div id="phase-current-slow-rise" hidden><p class="muted" data-i18n="slowRiseHint">Enable requires Fixed CC and Input OFF. Disable requires Input OFF.</p></div>
+          <div id="phase-input-timer" hidden><div class="editor-fields"><label><span data-i18n="timerDuration">Duration (s)</span><input id="phase-seconds" inputmode="numeric" autocomplete="off"><small class="field-help" data-i18n="field.inputTimer">Enter a whole number of seconds for the Input timer. Apply does not enable the timer.</small></label></div><p id="phase-timer-hint" class="muted"></p></div>
           <div id="phase-min-max" hidden><div class="editor-fields"><label><span data-i18n="quantity">Metric</span><select id="phase-min-max-metric"><option value="" data-i18n="all">All</option><option value="voltage-min" data-i18n="voltage_min_v">Voltage Min (V)</option><option value="voltage-max" data-i18n="voltage_max_v">Voltage Max (V)</option><option value="current-min" data-i18n="current_min_a">Current Min (A)</option><option value="current-max" data-i18n="current_max_a">Current Max (A)</option></select><small class="field-help" data-i18n="field.minmax">Choose all or one of the recorded voltage/current extrema.</small></label></div></div>
           <div id="phase-discharge-measurement" hidden><div class="editor-fields"><label><span data-i18n="quantity">Metric</span><select id="phase-discharge-metric"><option value="" data-i18n="all">All</option><option value="capacity" data-i18n="capacity_ah">Capacity (Ah)</option><option value="time" data-i18n="discharge_time_s">Discharge Time (s)</option></select><small class="field-help" data-i18n="field.dischargeMetric">Choose capacity, discharge time or both instrument-recorded values.</small></label></div></div>
           <div id="phase-average-setup" hidden><div class="editor-fields"><label><span data-i18n="average_count">Average Count</span><input id="phase-count" inputmode="numeric" autocomplete="off"><small class="field-help" data-i18n="field.average">Enter the instrument-native averaging count as an integer. Apply requires Input OFF.</small></label></div><p class="muted" data-i18n="averageHint">Instrument-native Average, not PC statistics. Input must be OFF to apply.</p></div>
-          <div id="phase-current-panel" class="control-panel">
-            <div class="actions"><h3 id="phase-current-heading" data-i18n="currentState">Current State</h3><button id="phase-use-readback" class="secondary" disabled data-i18n="useReadback">Use Readback</button></div>
-            <p class="muted" id="phase-current-time"></p><p class="error" id="phase-stale" hidden></p>
-            <dl id="phase-current-fields"></dl>
-            <div id="phase-metrics" class="metrics" hidden></div>
-            <div id="phase-applied-panel" hidden><h3 data-i18n="appliedSettings">Applied Settings</h3><p class="muted" id="phase-applied-time"></p><dl id="phase-applied-fields"></dl></div>
-          </div>
+          
         </div>
 
         <div id="dynamic-editor" class="workspace-editor" hidden>
@@ -143,6 +137,7 @@
               <label id="dyn-transient-width_b-field"><span data-i18n="dynWidthB">Width B (s)</span><input id="dyn-transient-width_b" inputmode="decimal" autocomplete="off"><small class="field-help" data-i18n="field.widthB">Time at level B in seconds for the selected transient mode.</small></label>
               <label id="dyn-transient-pulse_width-field"><span data-i18n="dynPulseWidth">Pulse Width (s)</span><input id="dyn-transient-pulse_width" inputmode="decimal" autocomplete="off"><small class="field-help" data-i18n="field.pulseWidth">Set the duration of a triggered pulse in seconds.</small></label>
             </div>
+            
             <div class="control-panel dynamic-panel"><h3 data-i18n="dynPreview">Conceptual Waveform Preview</h3><p id="dyn-transient-preview-note" class="muted" data-i18n="dynPreviewNote">Nominal settings only, not a measured waveform or completion evidence. Slew transitions are idealized.</p><div class="chart-wrap"><svg id="dyn-transient-preview" class="dynamic-preview" viewBox="0 0 600 240" role="img" hidden></svg></div><p id="dyn-transient-preview-empty" class="muted"></p></div>
             <p id="dyn-transient-hint" class="muted" data-i18n="dynTransientHint">Apply with Input OFF and Transient disabled. Enable, Input ON, Trigger, Input OFF and Disable are separate actions. Exit LIST explicitly first.</p>
             <p id="dyn-transient-live-hint" class="muted" data-i18n="dynLiveTransientHint">LIVE setup establishes HOLD except for CC with TIMER already selected. Read Trigger Setup to confirm the actual source. Only HOLD software triggering is supported for powered Transient; CC also supports instrument TIMER.</p>
@@ -176,19 +171,7 @@
             <p id="dyn-trigger-description" class="muted"></p><p id="dyn-trigger-hint" class="muted" data-i18n="dynTriggerHint">Apply requires Input OFF. Trigger Timer is independent of Input Timer.</p>
           </div>
           <p id="dyn-validation" class="muted" role="status"></p>
-          <div class="control-panel dynamic-panel">
-            <div class="actions"><h3 data-i18n="currentState">Current State</h3><button type="button" id="dyn-use-readback" class="secondary" disabled data-i18n="useReadback">useReadback</button></div>
-            <p class="muted"><span data-i18n="dynActive">Active Mode</span>: <strong id="dyn-active">UNKNOWN</strong> · <span id="dyn-active-time">—</span></p>
-            <p class="muted"><span data-i18n="input_state">Input State</span>: <strong id="dyn-input">UNKNOWN</strong> · <span id="dyn-input-time">—</span></p>
-            <p id="dyn-input-hint" class="muted" data-i18n="dynInputHint">Input State is shared with Basic Controls and Live Data.</p>
-            <p id="dyn-current-time" class="muted"></p><dl id="dyn-current" class="result-pairs"></dl>
-            <p id="dyn-failure" class="error" role="status"></p>
-            <div id="dyn-dispatch-panel"><p class="muted" data-i18n="dynDispatch">Last software trigger command</p><p id="dyn-dispatch">—</p><p id="dyn-dispatch-hint" class="muted" data-i18n="dynDispatchNote">Dispatch/acceptance does not establish waveform or LIST completion.</p></div>
-            <p id="dyn-slot-target" class="muted"></p>
-            <h3 data-i18n="dynReadback">Last Readback</h3><p id="dyn-readback-time" class="muted"></p><dl id="dyn-readback" class="result-pairs"></dl>
-            <p id="dyn-readback-hint" class="muted" data-i18n="dynReadOnly">Readback may exceed programming limits; Use Readback copies without rounding and Apply requires validation.</p>
-            <h3 data-i18n="appliedSettings">Applied Settings</h3><p id="dyn-applied-time" class="muted"></p><dl id="dyn-applied" class="result-pairs"></dl>
-          </div>
+          
         </div>
         <div id="trace-editor" class="workspace-editor" hidden>
           <div class="control-panel">
@@ -199,9 +182,7 @@
               <label><span data-i18n="traceInterval">Interval (s)</span><input id="trace-interval" inputmode="decimal"><small class="field-help" data-i18n="field.traceInterval">Enter 0.001–3600 seconds; estimated capture duration must not exceed 86400 seconds.</small></label>
             </div><p id="trace-preview" class="muted"></p>
           </div>
-          <div class="control-panel"><div class="actions"><h3 data-i18n="currentState">Current State</h3><button id="trace-use-readback" class="secondary" disabled data-i18n="useReadback">Use Readback</button></div>
-            <p id="trace-current-time" class="muted">—</p><dl id="trace-current" class="result-pairs"></dl>
-          </div>
+          
           <div class="control-panel">
             <label><input type="checkbox" id="trace-csv" checked><span data-i18n="traceCsv">CSV Output</span><small class="field-help" data-i18n="field.csv">Enable CSV export for this operation. The PC output folder is shared.</small></label>
             <p class="muted"><span data-i18n="traceOutputFolder">PC output folder</span>: <span id="trace-output-root"></span></p>
@@ -236,15 +217,7 @@
             <p id="protection-max-hint" class="muted">Core validates ordinary writes; MAX readback may be higher.</p>
           </div>
           <p class="muted" data-i18n="protectionEditHint">Apply submits only edited, nonempty fields. Defaults and Clear are separate confirmed actions.</p>
-          <div class="control-panel"><div class="actions"><h3 data-i18n="currentState">Current State</h3><button id="protection-use-readback" class="secondary" disabled data-i18n="useReadback">Use Readback</button></div>
-            <dl id="protection-current"></dl>
-            <p><span data-i18n="input_state">Input State</span>: <strong id="protection-input">UNKNOWN</strong></p>
-            <p id="protection-clear-warning" class="error" role="status"></p>
-            <p><span data-i18n="protectionCondition">Last Condition Register</span>: <span id="protection-condition">—</span></p>
-            <p><span data-i18n="protectionEventRegister">Last Consumed Events</span>: <span id="protection-event-value">—</span></p>
-            <p class="muted" data-i18n="protectionEventHint">Read Events consumes the register. No events does not mean no active fault.</p>
-            <div class="actions"><button id="protection-events" class="secondary" disabled data-i18n="protectionReadEvents">Read Events</button><button id="protection-clear" class="danger" disabled data-i18n="protectionClear">Clear Protection</button></div>
-          </div>
+          
         </div>
         <div id="sequence-editor" class="workspace-editor" hidden>
           <p class="muted" data-i18n="seqHint">Validate checks the document without executing it. Run requires confirmed Input OFF.</p>
@@ -274,14 +247,48 @@
             <div class="editor-fields"><label><span data-i18n="traceFilename">Filename (.csv, optional)</span> <input id="wf-filename"><small class="field-help" data-i18n="field.filename">Optional CSV filename; blank uses the automatically generated name. Existing files are not overwritten.</small></label></div>
           </div><p id="wf-job-status" role="status"></p><p id="wf-artifact" class="muted"></p><p id="wf-failure-artifact" class="muted"></p>
         </div>
-        <div class="workspace-result"><h3 data-i18n="workspaceResult">Workspace Result</h3><p id="workspace-message" class="muted"></p><dl id="result-fields"></dl><p id="workspace-error" class="error" role="status"></p><div id="long-result-detail" hidden></div></div>
+        <div class="workspace-result"><h3 data-i18n="workspaceResult">Workspace Result</h3><p id="workspace-message" class="muted"></p><div id="fixed-result-evidence" hidden class="control-panel"><div class="actions"><h3 data-i18n="currentState">Current State</h3></div><p class="muted"><span data-i18n="lastConfirmed">Last Confirmed</span>: <span id="fixed-current-time">—</span> · <span data-i18n="lastReadback">Last Readback</span>: <span id="fixed-readback-time">—</span></p><dl id="fixed-current-fields"></dl><div id="fixed-applied-panel"><h3 data-i18n="appliedSettings">Applied Settings</h3><p class="muted" id="fixed-applied-time">—</p><dl id="fixed-applied-fields"></dl></div></div>
+<div id="measurement-editor" class="workspace-editor" hidden><div class="metrics"><div class="metric"><span data-i18n="voltage">Voltage</span><strong id="measure-voltage">— V</strong></div><div class="metric"><span data-i18n="current">Current</span><strong id="measure-current">— A</strong></div><div class="metric"><span data-i18n="power">Power</span><strong id="measure-power">— W</strong></div></div><p id="measure-time" class="muted"></p></div>
+<div hidden id="phase-current-panel" class="control-panel">
+            <div class="actions"><h3 id="phase-current-heading" data-i18n="currentState">Current State</h3></div>
+            <p class="muted" id="phase-current-time"></p><p class="error" id="phase-stale" hidden></p>
+            <dl id="phase-current-fields"></dl>
+            <div id="phase-metrics" class="metrics" hidden></div>
+            <div id="phase-applied-panel" hidden><h3 data-i18n="appliedSettings">Applied Settings</h3><p class="muted" id="phase-applied-time"></p><dl id="phase-applied-fields"></dl></div>
+          </div>
+
+<div id="dynamic-result-evidence" hidden class="control-panel dynamic-panel">
+            <div class="actions"><h3 data-i18n="currentState">Current State</h3></div>
+            <p class="muted"><span data-i18n="dynActive">Active Mode</span>: <strong id="dyn-active">UNKNOWN</strong> · <span id="dyn-active-time">—</span></p>
+            <p class="muted"><span data-i18n="input_state">Input State</span>: <strong id="dyn-input">UNKNOWN</strong> · <span id="dyn-input-time">—</span></p>
+            <p id="dyn-input-hint" class="muted" data-i18n="dynInputHint">Input State is shared with Basic Controls and Live Data.</p>
+            <p id="dyn-current-time" class="muted"></p><dl id="dyn-current" class="result-pairs"></dl>
+            <p id="dyn-failure" class="error" role="status"></p>
+            <div id="dyn-dispatch-panel"><p class="muted" data-i18n="dynDispatch">Last software trigger command</p><p id="dyn-dispatch">—</p><p id="dyn-dispatch-hint" class="muted" data-i18n="dynDispatchNote">Dispatch/acceptance does not establish waveform or LIST completion.</p></div>
+            <p id="dyn-slot-target" class="muted"></p>
+            <h3 data-i18n="dynReadback">Last Readback</h3><p id="dyn-readback-time" class="muted"></p><dl id="dyn-readback" class="result-pairs"></dl>
+            <p id="dyn-readback-hint" class="muted" data-i18n="dynReadOnly">Readback may exceed programming limits; Use Readback copies without rounding and Apply requires validation.</p>
+            <h3 data-i18n="appliedSettings">Applied Settings</h3><p id="dyn-applied-time" class="muted"></p><dl id="dyn-applied" class="result-pairs"></dl>
+          </div>
+<div id="trace-result-evidence" hidden class="control-panel"><div class="actions"><h3 data-i18n="currentState">Current State</h3></div>
+            <p id="trace-current-time" class="muted">—</p><dl id="trace-current" class="result-pairs"></dl>
+          </div>
+<div id="protection-result-evidence" hidden class="control-panel"><div class="actions"><h3 data-i18n="currentState">Current State</h3></div>
+            <dl id="protection-current"></dl>
+            <p><span data-i18n="input_state">Input State</span>: <strong id="protection-input">UNKNOWN</strong></p>
+            <p id="protection-clear-warning" class="error" role="status"></p>
+            <p><span data-i18n="protectionCondition">Last Condition Register</span>: <span id="protection-condition">—</span></p>
+            <p><span data-i18n="protectionEventRegister">Last Consumed Events</span>: <span id="protection-event-value">—</span></p>
+            <p class="muted" data-i18n="protectionEventHint">Read Events consumes the register. No events does not mean no active fault.</p>
+            <div class="actions"><button id="protection-events" class="secondary" disabled data-i18n="protectionReadEvents">Read Events</button><button id="protection-clear" class="danger" disabled data-i18n="protectionClear">Clear Protection</button></div>
+          </div><dl id="result-fields"></dl><p id="workspace-error" class="error" role="status"></p><div id="long-result-detail" hidden></div></div>
         </div>
       </section>
     </div>
   <details open class="panel">
     <summary><span data-i18n="history">Job History</span></summary>
     <div class="panel-body"><div class="actions"><button id="refresh" class="secondary" disabled data-i18n="refresh">Refresh</button><button id="clear" class="secondary" disabled data-i18n="clear">Clear History</button></div>
-      <div class="table-scroll"><table><thead><tr><th data-i18n="command">Command</th><th data-i18n="mode">Execution Mode</th><th data-i18n="context">Device Context</th><th data-i18n="status">Status</th><th data-i18n="created">Created</th><th data-i18n="duration">Duration</th><th data-i18n="detail">Detail</th></tr></thead><tbody id="history-rows"></tbody></table></div>
+      <div class="table-scroll history-scroll"><table><thead><tr><th data-i18n="command">Command</th><th data-i18n="mode">Execution Mode</th><th data-i18n="context">Device Context</th><th data-i18n="status">Status</th><th data-i18n="created">Created</th><th data-i18n="duration">Duration</th><th data-i18n="detail">Detail</th></tr></thead><tbody id="history-rows"></tbody></table></div>
       <p id="history-empty" class="muted" data-i18n="noJobs">No jobs submitted.</p>
     </div>
   </details>

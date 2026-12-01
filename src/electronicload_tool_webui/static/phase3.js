@@ -154,7 +154,7 @@ export function createPhase3Controls({ state, el, t, submit, available, notify }
       const value = values?.[key];
       const status = ["short_state", "input_state", "led_enabled", "enabled"].includes(key);
       const rendered = value == null && status ? t("unknown") : key === "enabled" && typeof value === "boolean"
-        ? t(value ? "enabledState" : "disabledState") : display(value);
+        ? t(value ? "enabledState" : "disabledState") : key === "range" ? resultText(value, key, t) : display(value);
       target.append(make("dt", t(key)), make("dd", rendered));
     }
   }
@@ -202,8 +202,13 @@ export function createPhase3Controls({ state, el, t, submit, available, notify }
       el("phase-" + id).hidden = id !== selectedId;
       for (const [control] of item.inputs || []) el(control).disabled = !state.context;
       if (item.metric) el(item.metric).disabled = !state.context;
-      for (const [control, command] of item.actions || []) el(control).disabled = !available(command);
+      for (const [control, command] of item.actions || []) {
+        el(control).hidden = id !== selectedId;
+        el(control).disabled = !available(command);
+      }
     }
+    el("phase-current-panel").hidden = !spec;
+    el("phase-use-readback").hidden = !spec?.apply;
     if (!spec) return;
     const entry = state.context && generation === state.context.context_generation ? entries[selectedId] : null;
     const value = entry?.current?.value;

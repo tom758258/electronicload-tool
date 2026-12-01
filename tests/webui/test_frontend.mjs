@@ -405,18 +405,24 @@ async function verify(tempDir) {
   const beforeConfirm = mutations;
   assert.equal(el("resource").events.change, undefined); // Blur is not a resource confirmation.
   await el("resource").events.keydown({ key: "Tab" });
+  await el("resource").events.keydown({ key: "Enter", isComposing: true, preventDefault() { assert.fail("IME Enter must not be consumed"); } });
+  await el("resource").events.keydown({ key: "Enter", keyCode: 229, preventDefault() { assert.fail("IME Enter must not be consumed"); } });
   el("theme").events.click();
   assert.equal(mutations, beforeConfirm);
   assert.equal(identifications, 0);
   assert.match(el("device-summary").textContent, /Not selected/);
+  assert.match(el("device-summary").textContent, /Hardware Writes: Locked/);
+  assert.match(el("device-summary").textContent, /Support: Identity unconfirmed/);
   assert.doesNotMatch(el("device-summary").textContent, /itech-it8812c/);
-  await el("confirm-resource").events.click();
+  await el("resource").events.keydown({ key: "Enter", preventDefault() {} });
   assert.equal(context.resource, resource);
   assert.equal(el("read").disabled, false);
   assert.equal(submissions, 0);
   assert.equal(identifications, 1); // Explicit LIVE resource confirmation admits exactly one Identify.
   assert.equal(el("detected").textContent, model);
   assert.match(el("device-summary").textContent, /Identified: IT8812C/);
+  assert.match(el("device-summary").textContent, /Hardware Writes: Checked by Core per request/);
+  assert.match(el("device-summary").textContent, /Support: Core policy applies/);
   assert.match(el("theme").attributes["aria-label"], /Switch theme to/);
   assert.match(el("locale").attributes["aria-label"], /Switch language to/);
   // A missing detail clears selection; reselecting a retained job still works.
@@ -543,7 +549,7 @@ async function verify(tempDir) {
   failContextPost = failContextGet = true;
   applyFailedContextPost = false;
   el("resource").value = "fictional-unconfirmed-resource";
-  await el("confirm-resource").events.click();
+  await el("resource").events.keydown({ key: "Enter", preventDefault() {} });
   assert.equal(context.resource, null);
   assertUnknownContext();
   failContextPost = failContextGet = false;
@@ -700,7 +706,10 @@ async function verify(tempDir) {
   assert.equal(el("basic-setpoint").value, "0.3");
   fixedReadback = null;
   el("basic-function").value = "CW"; el("basic-function").events.change();
-  assert.equal(el("workspace-range-field").hidden, true);
+  assert.equal(el("workspace-range-field").hidden, false);
+  assert.equal(el("workspace-range").disabled, true);
+  assert.equal(el("basic-range").disabled, true);
+  assert.equal(el("basic-range").value, "");
   assert.equal(el("fixed-advanced").hidden, true);
   el("workspace-setpoint").value = "1.25"; el("workspace-setpoint").events.input();
   await el("workspace-apply").events.click();
@@ -775,8 +784,25 @@ async function verify(tempDir) {
   ] };
   await el("refresh").events.click();
   assertDistinctAxes(); // Near-constant voltage still has distinguishable ticks.
-  const { retainSamples, statistics, chartBounds, plottedRuns } = await import(pathToFileURL(join(tempDir, "live-data.js")).href);
+  const voltageChart = el("trend-voltage");
+  voltageChart.getBoundingClientRect = () => ({ left: 0, top: 0, width: 180, height: 134 });
+  voltageChart.events.pointermove({ clientX: 171, clientY: 67 });
+  assert.match(el("trend-voltage-hover").textContent, /5\.00000001 V$/);
+  monitor = { ...monitor, revision: monitor.revision + 1, samples: [
+    ...monitor.samples, { ...sample, sequence: 3, timestamp: "2026-01-03T00:00:02Z", voltage_v: 6 },
+  ] };
+  await el("refresh").events.click();
+  assert.match(el("trend-voltage-hover").textContent, /6 V$/);
+  voltageChart.events.pointerleave();
+  assert.equal(el("trend-voltage-hover").textContent, "");
+  delete voltageChart.getBoundingClientRect;
+  const { retainSamples, statistics, chartBounds, plottedRuns, chartFraction } = await import(pathToFileURL(join(tempDir, "live-data.js")).href);
   assert.deepEqual(chartBounds(0, 0), [-0.01, 0.01]);
+  for (const width of [180,214,400]) {
+    const chart = { getBoundingClientRect: () => ({ left: 0, top: 0, width, height: 134 }) };
+    const svgWidth = Math.max(240,width), scale = width / svgWidth;
+    for (const fraction of [0,0.5,1]) assert.ok(Math.abs(chartFraction(chart,(92 + fraction * (svgWidth-104))*scale,67) - fraction) < 1e-8);
+  }
   const spike = Array.from({ length: 100 }, (_, i) => ({ current_a: i === 45 ? 9 : i === 47 ? null : 0 }));
   const runs = plottedRuns(spike, "current_a", 5);
   assert.equal(runs.length, 2);
@@ -880,7 +906,7 @@ async function verify(tempDir) {
   el("mode").value = "live";
   await el("mode").events.change();
   el("resource").value = "ASRL999::INSTR";
-  await el("confirm-resource").events.click();
+  await el("resource").events.keydown({ key: "Enter", preventDefault() {} });
   assert.equal(identifications, 2);
   const beforeOn = submitted.length;
   let confirmationCalls = 0;
@@ -1332,7 +1358,7 @@ async function verify(tempDir) {
   const readsBeforeC = contextReads;
   failContextPost = true; releaseContext = null; deferContext = true;
   el("resource").value = "ASRL999::INSTR";
-  const rejectedChange = el("confirm-resource").events.click();
+  const rejectedChange = el("resource").events.keydown({ key: "Enter", preventDefault() {} });
   await until(() => !!releaseContext);
   const releaseRecovery = releaseContext; deferContext = false;
   await loseIdentity("2026-01-06T00:00:06Z");
@@ -1482,7 +1508,7 @@ async function verify(tempDir) {
     await el("refresh").events.click();
     await until(() => !!releaseActive);
     select(4, 0);
-    el("resource").value = target; await el("confirm-resource").events.click();
+    el("resource").value = target; await el("resource").events.keydown({ key: "Enter", preventDefault() {} });
     context = { ...context, protection_safety: { required, revision: 5 } };
     boundedHistory = [{ ...activeClear, ...unsafeClear, status: "failed", job_id: "bounded-active",
       protection_safety: { required: true, revision: 5 }, context_availability: {
@@ -1545,7 +1571,7 @@ async function verify(tempDir) {
     await until(() => !!releaseActive);
     assert.equal(el("trace-safety-warning").textContent, "");
     failContextPost = failContextGet = true; applyFailedContextPost = false;
-    el("resource").value = equivalent; await el("confirm-resource").events.click();
+    el("resource").value = equivalent; await el("resource").events.keydown({ key: "Enter", preventDefault() {} });
     assert.equal(el("mode").value, "");
     assert.equal(el("basic-off").disabled, true);
     const safety = { ...restriction, state: safetyState };
@@ -1583,7 +1609,7 @@ async function verify(tempDir) {
     select(4, 0);
     deferContextPost = true; releaseContextPost = null;
     el("resource").value = equivalent;
-    const delayed = el("confirm-resource").events.click();
+    const delayed = el("resource").events.keydown({ key: "Enter", preventDefault() {} });
     await until(() => !!releaseContextPost);
     context = { ...context, resource: "USB::65535::1::SYNTHETIC::0::INSTR",
       context_generation: context.context_generation + 1, protection_safety: { required: true, revision: 8 } };
@@ -1849,12 +1875,12 @@ async function verify(tempDir) {
   await el("scan-device").events.click();
   assert.equal(scanRequests, 2);
   assert.equal(el("resource-options").children.length, 3);
-  assert.equal(el("resource-options").value, "");
-  assert.equal(identifications, beforeScanIdentify);
-  el("resource-options").value = "ASRL999::INSTR";
-  await el("resource-options").events.change();
+  assert.equal(el("resource-options").value, el("resource-options").children[1].value);
   assert.equal(identifications, beforeScanIdentify + 1);
-  assert.equal(context.resource, "ASRL999::INSTR");
+  el("resource-options").value = "ASRL998::INSTR";
+  await el("resource-options").events.change();
+  assert.equal(identifications, beforeScanIdentify + 2);
+  assert.equal(context.resource, "ASRL998::INSTR");
   assert.equal(el("resource-options").children.length, 3);
   globalThis.fetch = originalFetch;
 }
@@ -2204,21 +2230,31 @@ async function verifyDynamic(tempDir) {
   assert.equal(el("dyn-transient-width_a-field").hidden, true);
   el("dyn-transient-goto").events.click();
   assert.equal(navigations, 1);
-  assert.equal(el("dyn-trigger-interval_s-field").hidden, true);
+  assert.equal(el("dyn-trigger-interval_s-field").hidden, false);
+  assert.equal(el("dyn-trigger-interval_s").disabled, true);
+  assert.equal(el("basic-trigger-interval_s").disabled, true);
   const beforeHold = submitted.length;
   assert.equal(el("dyn-trigger-source").value, "HOLD");
+  assert.equal(el("basic-trigger-source").value, "HOLD");
   await waitValidation();
   assert.equal(el("dynamic-apply").disabled, false);
   assert.equal(submitted.length, beforeHold);
-  assert.deepEqual(validations.at(-1).parameters, { source: "HOLD" });
+  assert.ok(validations.some(item => item.command === "trigger-configure" && item.parameters.source === "HOLD"));
   el("dynamic-apply").events.click();
   assert.deepEqual(submitted.at(-1).parameters, { source: "HOLD" });
   assert.equal(submitted.at(-1).command, "trigger-configure");
-  change("dyn-trigger-source", "TIMER", "change");
-  change("dyn-trigger-interval_s", "0.125");
+  change("basic-trigger-source", "TIMER", "change");
+  assert.equal(el("dyn-trigger-source").value, "TIMER");
+  assert.equal(el("basic-trigger-interval_s").disabled, false);
+  change("basic-trigger-interval_s", "0.125");
+  assert.equal(el("dyn-trigger-interval_s").value, "0.125");
   await waitValidation();
-  el("dynamic-apply").events.click();
+  assert.equal(el("basic-trigger-apply").disabled, false);
+  el("basic-trigger-apply").events.click();
+  assert.equal(submitted.at(-1).command, "trigger-configure");
   assert.equal(submitted.at(-1).parameters.interval_s, "0.125");
+  el("basic-trigger-read").events.click();
+  assert.equal(submitted.at(-1).command, "trigger-status");
   change("dyn-trigger-source", "BUS", "change");
   await waitValidation();
   el("dynamic-apply").events.click();

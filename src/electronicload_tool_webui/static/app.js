@@ -75,9 +75,8 @@ function syncControls() {
   const contextLocked = state.updatingContext || state.refreshing || state.submitting;
   el("mode").disabled = !context || contextLocked;
   el("model").disabled = true; // The only registered profile is explicitly displayed.
-  el("resource").disabled = !context || context.mode !== "live" || contextLocked;
-  el("confirm-resource").disabled = el("resource").disabled;
-  el("resource-options").disabled = !context || context.mode !== "live" || contextLocked || !scannedResources.length;
+  el("resource").disabled = !context || context.mode !== "live" || contextLocked || scanStatus === "scanning";
+  el("resource-options").disabled = !context || context.mode !== "live" || contextLocked || scanStatus === "scanning" || !scannedResources.length;
   renderDeviceSummary();
   renderStateIndicators();
   el("scan-device").disabled = !available("list-resources");
@@ -86,7 +85,7 @@ function syncControls() {
   el("refresh").disabled = contextLocked || state.polling;
   el("clear").disabled = !context || contextLocked || state.polling || !!pendingBusyRecovery(state);
   basic.sync(selected()); phase3.sync(selected()); dynamic.sync(selected());
-  trace.sync(selected()); protection.sync(selected()); sequence.sync(selected()); workflows.sync(selected()); live.sync();
+  trace.sync(selected()); protection.sync(selected()); sequence.sync(selected()); workflows.sync(selected()); live.sync(); hideRepeatedResult();
 }
 function renderContext(resetResource = true) {
   if (scanGeneration !== (state.context?.context_generation ?? null)) {
@@ -201,6 +200,28 @@ function renderWorkspace() {
     panel.append(details); panel.hidden = false;
   }
   syncControls();
+}
+function hideRepeatedResult() {
+  const workspace = selected()?.id;
+  const ids = { "fixed-mode": "fixed-current-fields", "transient-setup": "dyn-current",
+    "list-editor": "dyn-current", "trigger-setup": "dyn-current", "trace-capture": "trace-current",
+    "protection-setup": "protection-current" };
+  const evidence = ids[workspace] || "phase-current-fields";
+  const fields = el("result-fields").children;
+  const pairs = Array.from(el(evidence).children);
+  const phase = !ids[workspace] && !["input-control","measurement","sequence-editor","measure-log","measure-until","timed-load","discharge-test","scpi-error-queue"].includes(workspace);
+  for (let i = 0; i < fields.length; i += 2) {
+    const label = fields[i], value = fields[i+1];
+    const duplicate = (ids[workspace] || phase) && pairs.some((node, n) => n % 2 === 0 &&
+      node.textContent === label.textContent && pairs[n+1]?.textContent === value.textContent &&
+      value.textContent !== "" && value.textContent !== "—" && !value.children.length);
+    const metricId = workspace === "measurement" ? { [t("voltage_v")]: "measure-voltage", [t("current_a")]: "measure-current", [t("power_w")]: "measure-power" }[label.textContent] : null;
+    const metric = metricId ? el(metricId).textContent : "";
+    const phaseMetric = ["min-max","discharge-measurement"].includes(workspace) && Array.from(el("phase-metrics").children).some(card =>
+      card.children[0]?.textContent === label.textContent && card.children[1]?.textContent.startsWith(value.textContent + " "));
+    const sameMetric = !!metric && metric.startsWith(value.textContent + " ");
+    label.hidden = value.hidden = !!(duplicate || sameMetric || phaseMetric);
+  }
 }
 function renderHistory() {
   const rows = state.history.map(job => {
@@ -593,7 +614,6 @@ function renderDeviceSummary() {
   text("device-mode-badge", t(mode?.[0] ?? "unknown"));
   el("device-mode-badge").className = "execution-mode-badge mode-" + (context?.mode ?? "unknown");
   el("resource").placeholder = t("waitingScan");
-  el("confirm-resource").title = t("confirmResourceHelp");
   if (!context || !mode) { text("device-summary", t("contextUnavailable")); return; }
   const modelName = id => state.models.find(model => model.model_id === id)?.canonical_model || id;
   let summary;
@@ -607,8 +627,12 @@ function renderDeviceSummary() {
       : job?.status === "failed" ? t("identifyFailed")
       : scanStatus === "scanFailed" || scanStatus === "noResources" ? t(scanStatus)
       : context.resource || scanStatus !== "notScanned" ? t("notIdentified") : t("notScanned");
+    const supportedModel = state.supported.some(model => model.model_id === context.detected_model_id && model.webui_live && model.backend === context.backend);
     summary = [t(mode[1]), t("resource") + ": " + (context.resource || t("resourceNotSelected")),
-      t("detectionStatus") + ": " + detection].join(" / ");
+      t("detectionStatus") + ": " + detection,
+       t("writes") + ": " + t(context.resource ? "coreChecked" : "locked"),
+       t("supportState") + ": " + t(!context.detected_model_id ? "supportUnknown" :
+         !supportedModel || context.detected_model_id !== context.expected_model_id || context.load_safety?.state || context.trace_safety || !context.allowed_commands?.some(command => !["identify","list-resources","input-state","input-off"].includes(command)) ? "supportRestricted" : "supportCorePolicy")].join(" / ");
   }
   text("device-summary", summary);
   el("device-summary").title = summary;
@@ -716,12 +740,10 @@ if (typeof ResizeObserver !== "undefined") {
 }
 setLocale(el("locale").value); theme(el("theme").value); updateHelpLink(); renderPresentation(); renderResourceOptions();
 el("mode").addEventListener("change", () => changeContext());
-function confirmResource() {
-  if (!el("confirm-resource").disabled) return changeContext(true);
-}
-el("confirm-resource").addEventListener("click", confirmResource);
 el("resource").addEventListener("keydown", event => {
-  if (event.key === "Enter") { event.preventDefault(); return confirmResource(); }
+  if (event.key !== "Enter" || event.isComposing || event.keyCode === 229 || el("resource").disabled) return;
+  event.preventDefault();
+  return changeContext(true);
 });
 el("resource-options").addEventListener("change", () => {
   if (el("resource-options").disabled || !scannedResources.includes(el("resource-options").value)) return;
@@ -736,6 +758,14 @@ el("scan-device").addEventListener("click", async () => {
   const job = await submit("list-resources");
   if (scanGeneration === generation && state.context?.context_generation === generation && scanStatus === "scanning" && (!job || !active(job))) {
     scanStatus = "scanFailed"; renderResourceOptions(); syncControls();
+  }
+  // Only an explicit, successful scan in the same context may select.
+  if (job?.status === "completed" && job.context.context_generation === generation &&
+      scanGeneration === generation && state.context?.context_generation === generation &&
+      state.context.mode === "live" && scannedResources.length && !historyUnconfirmed &&
+      available("list-resources") && !state.context.load_safety?.state && !state.context.trace_safety) {
+    el("resource").value = scannedResources[0];
+    await changeContext(true);
   }
 });
 el("refresh").addEventListener("click", async () => {
