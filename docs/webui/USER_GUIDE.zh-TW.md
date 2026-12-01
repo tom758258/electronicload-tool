@@ -4,14 +4,7 @@ Electronic Load Tool WebUI 是本機瀏覽器操作介面，包含 9 個指令�
 
 ## 安裝與啟動
 
-從原始碼 Repository 使用鎖定的開發環境：
-
-```powershell
-uv sync --all-extras --locked --link-mode=copy
-.\.venv\Scripts\electronicload-tool-webui-launcher.exe
-```
-
-一般套件安裝請使用 WebUI extra：
+安裝 WebUI extra 並啟動 Launcher：
 
 ```text
 pip install "electronicload-tool[webui]"
@@ -76,16 +69,19 @@ Error Queue 的 Read Next／Read All 僅在明確操作時消耗項目，Read Al
 
 ### Input / Fixed
 
-VON、CR-LED、Input Timer 及 Average 提供 Read／Apply，草稿與讀回分離；
+Input Control 與 Fixed Mode 共用 Basic Commands 的狀態及操作。
+VON、CR-LED 及 Input Timer 提供 Read／Apply，草稿與讀回分離；
 Short 與 Slow Rise 提供獨立控制。Input Timer 的 Duration 與 Enable／Disable 分開。
 LIVE VON 與 Short 設定需 Fixed CC、Input OFF 及適用 Core 互鎖；Short ON 不啟用 Input。
 模擬 Short ON 需 Input ON。CR-LED Vdrop 由 Core 查核，不提供獨立 LED OFF 操作。
-Min/Max 與 Discharge Measurement 讀取儀器原生量測項目，不是 PC 監控統計。
-Average 是儀器設定而非軟體平均。Apply 不會自動啟用 Timer 或 Input，模擬器不實作計時到期。
+Apply 不會自動啟用 Timer 或 Input，模擬器不實作計時到期。
 
 ### Measurement
 
-Measurement 讀取 V/A/W；功率使用 Core 回傳值，非以電壓乘電流推算。Input Control 與 Fixed Mode 共用 Basic Commands 的狀態及操作。
+Measurement 讀取 V/A/W；功率使用 Core 回傳值，非以電壓乘電流推算。
+Min/Max 與 Discharge Measurement 讀取儀器原生量測項目，不是 PC 監控統計。
+Average Setup 提供 Read／Apply，草稿與讀回分離；Average 是儀器設定而非軟體平均。
+TRACE Capture 也屬於此分類，操作說明見下方。
 
 <a id="trace-and-protection"></a>
 

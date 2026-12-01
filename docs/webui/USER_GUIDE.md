@@ -4,14 +4,7 @@ Electronic Load Tool WebUI is a local browser interface with nine command catego
 
 ## Install and start
 
-From a source checkout with the locked development environment:
-
-```powershell
-uv sync --all-extras --locked --link-mode=copy
-.\.venv\Scripts\electronicload-tool-webui-launcher.exe
-```
-
-For a normal package installation, install the WebUI extra:
+Install the WebUI extra and start the launcher:
 
 ```text
 pip install "electronicload-tool[webui]"
@@ -84,19 +77,22 @@ A limit or failed reply does not establish an empty queue.
 
 ### Input / Fixed
 
-VON, CR-LED, Input Timer and Average have Read/Apply with separate drafts and
+Input Control and Fixed Mode share state and actions with Basic Commands.
+VON, CR-LED and Input Timer have Read/Apply with separate drafts and
 readback. Short and Slow Rise have independent controls. Input Timer Duration
 is applied separately from Enable/Disable. For LIVE, VON and Short setup require
 Fixed CC and Input OFF with the applicable Core guards; Short ON does not
 enable Input. Simulated Short ON requires Input ON. CR-LED Vdrop is verified
-by Core; no separate LED OFF action is provided. Min/Max and Discharge
-Measurement read native instrument metrics, not PC monitoring statistics.
-Average is an instrument setting, not software averaging. Apply never starts
+by Core; no separate LED OFF action is provided. Apply never starts
 the timer or Input automatically; the simulator does not implement timer expiry.
 
 ### Measurement
 
-Measurement reads V/A/W. Power is the value returned by Core, not a calculated voltage-current product. Input Control and Fixed Mode share state and actions with Basic Commands.
+Measurement reads V/A/W. Power is the value returned by Core, not a calculated
+voltage-current product. Min/Max and Discharge Measurement read native instrument
+metrics, not PC monitoring statistics. Average Setup has Read/Apply with
+separate drafts and readback; Average is an instrument setting, not software
+averaging. TRACE Capture is also in this category, described below.
 
 <a id="trace-and-protection"></a>
 

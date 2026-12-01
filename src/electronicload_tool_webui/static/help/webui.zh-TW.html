@@ -38,11 +38,7 @@
 <h1 id="electronic-load-tool-使用者指南">Electronic Load Tool — 使用者指南</h1>
 <p>Electronic Load Tool WebUI 是本機瀏覽器操作介面，包含 9 個指令分類、24 個工作區。以下說明適用目前已實作的功能；LIVE 仍須符合 Core 的精確支援政策。</p>
 <h2 id="安裝與啟動">安裝與啟動</h2>
-<p>從原始碼 Repository 使用鎖定的開發環境：</p>
-<pre><code>uv sync --all-extras --locked --link-mode=copy
-.\.venv\Scripts\electronicload-tool-webui-launcher.exe
-</code></pre>
-<p>一般套件安裝請使用 WebUI extra：</p>
+<p>安裝 WebUI extra 並啟動 Launcher：</p>
 <pre><code>pip install &quot;electronicload-tool[webui]&quot;
 electronicload-tool-webui-launcher
 </code></pre>
@@ -62,9 +58,9 @@ electronicload-tool-webui-launcher
 <h3 id="system-系統">System 系統</h3>
 <p>System Information 在同一前景工作中讀取身分、SCPI Version 與 Display Mode。 Configuration Readback 顯示實際選擇的 Fixed、Transient 或 LIST 設定摘要。 Error Queue 的 Read Next／Read All 僅在明確操作時消耗項目，Read All 最多讀取 20 次。 達到上限或回覆失敗不代表已確認佇列為空。</p>
 <h3 id="input-fixed">Input / Fixed</h3>
-<p>VON、CR-LED、Input Timer 及 Average 提供 Read／Apply，草稿與讀回分離； Short 與 Slow Rise 提供獨立控制。Input Timer 的 Duration 與 Enable／Disable 分開。 LIVE VON 與 Short 設定需 Fixed CC、Input OFF 及適用 Core 互鎖；Short ON 不啟用 Input。 模擬 Short ON 需 Input ON。CR-LED Vdrop 由 Core 查核，不提供獨立 LED OFF 操作。 Min/Max 與 Discharge Measurement 讀取儀器原生量測項目，不是 PC 監控統計。 Average 是儀器設定而非軟體平均。Apply 不會自動啟用 Timer 或 Input，模擬器不實作計時到期。</p>
+<p>Input Control 與 Fixed Mode 共用 Basic Commands 的狀態及操作。 VON、CR-LED 及 Input Timer 提供 Read／Apply，草稿與讀回分離； Short 與 Slow Rise 提供獨立控制。Input Timer 的 Duration 與 Enable／Disable 分開。 LIVE VON 與 Short 設定需 Fixed CC、Input OFF 及適用 Core 互鎖；Short ON 不啟用 Input。 模擬 Short ON 需 Input ON。CR-LED Vdrop 由 Core 查核，不提供獨立 LED OFF 操作。 Apply 不會自動啟用 Timer 或 Input，模擬器不實作計時到期。</p>
 <h3 id="measurement">Measurement</h3>
-<p>Measurement 讀取 V/A/W；功率使用 Core 回傳值，非以電壓乘電流推算。Input Control 與 Fixed Mode 共用 Basic Commands 的狀態及操作。</p>
+<p>Measurement 讀取 V/A/W；功率使用 Core 回傳值，非以電壓乘電流推算。 Min/Max 與 Discharge Measurement 讀取儀器原生量測項目，不是 PC 監控統計。 Average Setup 提供 Read／Apply，草稿與讀回分離；Average 是儀器設定而非軟體平均。 TRACE Capture 也屬於此分類，操作說明見下方。</p>
 <a id="trace-and-protection"></a>
 <h3 id="trace-capture">TRACE Capture</h3>
 <p>TRACE Read 讀回設定，Apply 於 Input OFF 時驗證並設定。Start Capture 使用儀器或 模擬器實際設定，不使用草稿。Source 可選 VOLT、CURR、TWO；點數 2–1000（TWO 需偶數），間隔 0.001–3600 s，受 Core 擷取時間上限限制。擷取結束後顯示完整批次與 預估累計時間圖，不虛構中間樣本或實機完成進度。讀回值可能超過寫入界線。 CSV 預設勾選、可關閉，支援 Data/Full 與選用 elapsed/delta 時間欄位。 檔名輸入單一 .csv 名稱，或留白自動命名；不覆寫檔案，失敗可能保留不完整檔案， Dry-run 不建檔。Cancel Capture 僅通知 TRACE 停止，須等待實際終態而非受理回應， 不等於 Input OFF。Feed 停止未確認時須使用原資源、確認 Input OFF 後成功設定 TRACE； 通訊失信須人工獨立處置安全。復原期間封鎖監控及一般操作。 重新啟動 Server 不代表已復原或 Safe OFF。</p>
