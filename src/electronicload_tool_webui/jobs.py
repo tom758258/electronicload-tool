@@ -330,7 +330,14 @@ class JobManager:
                 self._record_trace_safety(job, status, result, error)
                 if had_safety or job["command"].startswith("trace-"):
                     job["trace_safety"] = deepcopy(self._trace_safety.get(job["context"]["mode"]))
-                self._monitor.foreground_changed(error)
+                # An old job can finish after a context switch. Only errors
+                # from the same device/simulator affect the new monitor; the
+                # mode-wide TRACE recovery gate above remains authoritative.
+                same_device = (
+                    job["context"]["mode"] == self._context["mode"]
+                    and job["context"]["resource"] == self._context["resource"]
+                )
+                self._monitor.foreground_changed(error if same_device else None)
                 while len(self._jobs) > HISTORY_LIMIT:
                     self._jobs.popitem(last=False)
                 self._cv.notify_all()

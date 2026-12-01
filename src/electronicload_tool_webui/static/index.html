@@ -199,6 +199,7 @@
           <div class="actions"><button id="trace-start" class="primary" disabled data-i18n="traceStart">Start Capture</button><button id="trace-cancel" class="danger" disabled data-i18n="traceCancel">Cancel Capture</button><span id="trace-job-status" role="status"></span></div>
           <div class="control-panel"><h3 data-i18n="traceResult">Capture Result</h3>
             <p id="trace-capture-summary" class="muted"></p><p id="trace-artifact" class="muted"></p>
+            <p id="trace-failure-artifact" class="muted"></p>
             <p data-i18n="traceTimeHint" class="muted">Estimated elapsed time from sample index and configured interval; not measured sample timestamps.</p>
             <div class="chart-wrap"><svg id="trace-chart" class="dynamic-preview" role="img" hidden></svg></div>
             <details><summary data-i18n="traceSamples">Capture Samples</summary><div class="table-scroll"><table><thead><tr><th data-i18n="sample_index">Sample</th><th data-i18n="voltage_v">Voltage (V)</th><th data-i18n="current_a">Current (A)</th></tr></thead><tbody id="trace-sample-rows"></tbody></table></div></details>
@@ -224,6 +225,7 @@
           <div class="control-panel"><div class="actions"><h3 data-i18n="currentState">Current State</h3><button id="protection-use-readback" class="secondary" disabled data-i18n="useReadback">Use Readback</button></div>
             <dl id="protection-current"></dl>
             <p><span data-i18n="input_state">Input State</span>: <strong id="protection-input">UNKNOWN</strong></p>
+            <p id="protection-clear-warning" class="error" role="status"></p>
             <p><span data-i18n="protectionCondition">Last Condition Register</span>: <span id="protection-condition">—</span></p>
             <p><span data-i18n="protectionEventRegister">Last Consumed Events</span>: <span id="protection-event-value">—</span></p>
             <p class="muted" data-i18n="protectionEventHint">Read Events consumes the register. No events does not mean no active fault.</p>

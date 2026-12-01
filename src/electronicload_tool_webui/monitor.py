@@ -93,10 +93,18 @@ class Monitor:
             return True
         error = error or {}
         details = error.get("details") or {}
-        try:
-            require_trusted_session(self.simulator)
-        except LoadError:
+        # A Clear that attempted OFF but still observes ON requires manual
+        # action, not automatic sampling. Preserve the actual ON evidence.
+        if (error.get("code") == "protection_clear_unexpected_on"
+                and details.get("off_attempted") is True
+                and details.get("input_state") != "OFF"
+                and details.get("operator_action_required") is True):
             return True
+        if self.mode == "simulate":
+            try:
+                require_trusted_session(self.simulator)
+            except LoadError:
+                return True
         return (error.get("code") in {"execution_failed", "cleanup_failed", "trace_session_untrusted"}
                 or details.get("input_state") == "UNKNOWN"
                 or details.get("feed_stop_unconfirmed") is True

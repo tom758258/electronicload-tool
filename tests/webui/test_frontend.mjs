@@ -91,7 +91,10 @@ async function verify(tempDir) {
             command: "system-information", commands: ["system-information", "identify", "scpi-version", "display-mode"], modes: ["live", "simulate", "dry-run"], implemented: true },
           workspace("configuration-readback", "readback"), workspace("scpi-error-queue", "error")] },
         { id: "transient", label: "Transient", label_zh: "Transient",
-          workspaces: [workspace("transient-setup", "transient-status")] }]);
+          workspaces: [workspace("transient-setup", "transient-status")] },
+        { id: "protection", label: "Protection", label_zh: "保護",
+          workspaces: [workspace("protection-setup", "protection-status",
+            ["protection-status", "protection-set", "protection-clear"])] }]);
     if (path === "/api/context" && options.method === "POST") {
       mutations++;
       const request = JSON.parse(options.body);
@@ -230,7 +233,10 @@ async function verify(tempDir) {
         await new Promise(resolve => { releaseHistorical = resolve; });
         if (failHistorical) throw Error("Historical result transport unavailable");
       }
-      if (failPoll) { failPoll = false; throw Error("Interrupted polling"); }
+      if (failPoll) {
+        failPoll = false;
+        return { ok: false, status: 403, json: async () => ({ error: { message: "Invalid session" } }) };
+      }
       if (missingDetail) {
         return { ok: false, status: 404, json: async () => ({ error: { message: "Job is not available." } }) };
       }
@@ -1274,6 +1280,67 @@ async function verify(tempDir) {
   assert.equal(context.context_generation, originalGeneration + 1);
   assert.equal(el("detected").textContent, "—");
   assert.equal(submitted.length, beforeSnapshots);
+
+  // Rebuild per-field Protection evidence and consumed events from retained
+  // jobs, without repeating any of the original hardware commands.
+  const protectionRead = { command: "protection-status",
+    finished_at: "2026-01-07T00:00:01Z",
+    result: { settings: { software_current_limit: "1", software_power_limit: "10",
+      hardware_power_limit: "100" }, condition: { raw: 0, flags: [] }, input_state: "OFF" } };
+  const protectionEvents = { ...protectionRead, finished_at: "2026-01-07T00:00:02Z",
+    events_requested: true, result: { ...protectionRead.result, events: { raw: 1, flags: [] } } };
+  const protectionOrdinary = { ...protectionRead, finished_at: "2026-01-07T00:00:03Z" };
+  const setProtection = (second, applied) => ({ command: "protection-set",
+    finished_at: "2026-01-07T00:00:0" + second + "Z", result: { applied, input_state: "OFF" } });
+  const partialProtection = { command: "protection-set", status: "failed", result: null,
+    finished_at: "2026-01-07T00:00:07Z", error: { code: "readback_mismatch",
+      details: { confirmed: { software_power_delay: "2" }, unconfirmed: ["hardware_power_limit"],
+        not_attempted: ["software_current_limit"] } } };
+  const protectionHistory = [partialProtection, setProtection(6, { hardware_power_limit: "200" }),
+    setProtection(5, { software_power_limit: "20" }), setProtection(4, { software_current_limit: "2" }),
+    protectionOrdinary, protectionEvents, protectionRead];
+  await recover(protectionHistory); select(4, 0);
+  const protectionValues = () => Object.fromEntries(el("protection-current").children
+    .filter((_, i) => i % 2 === 0).map((node, i) => [node.textContent,
+      el("protection-current").children[i * 2 + 1].textContent]));
+  const currentProtection = protectionValues();
+  assert.match(currentProtection["Current Limit (A)"], /^2 ·/);
+  assert.match(currentProtection["Software Power Limit (W)"], /^20 ·/);
+  assert.match(currentProtection["Power Delay (s)"], /^2 ·/);
+  assert.match(currentProtection["Hardware Power Limit (W)"], /UNKNOWN/);
+  assert.match(el("protection-event-value").textContent, /"raw":1/);
+  assert.equal(el("protection-input").textContent, "OFF");
+  streamRead = null;
+  await el("monitor-start").events.click();
+  await until(() => !!streamRead);
+  for (const [sequence, input_state] of [[1, "ON"], [2, "OFF"]]) {
+    const observation = { ...sample, sequence, input_state,
+      timestamp: "2026-01-07T00:00:" + (10 + sequence) + "Z" };
+    monitor = { ...monitor, revision: sequence + 1, last_success: observation.timestamp, samples: [observation] };
+    release = streamRead; streamRead = null;
+    release({ done: false, value: new TextEncoder().encode("data: " + JSON.stringify(monitor) + "\n\n") });
+    await until(() => el("protection-input").textContent === input_state && !!streamRead);
+    assert.equal(el("basic-input-value").textContent, input_state);
+  }
+  await el("monitor-stop").events.click();
+  for (const command of ["trace-configure", "protection-set", "protection-clear"]) {
+    const refusal = { command, status: "failed", result: null,
+      finished_at: "2026-01-07T00:00:08Z", error: { code: "input_not_off" } };
+    await recover([refusal, ...protectionHistory]); select(4, 0);
+    assert.equal(el("protection-input").textContent, "UNKNOWN");
+    assert.equal(el("basic-input-value").textContent, "UNKNOWN");
+    const confirmation = { command: "input-state", finished_at: "2026-01-07T00:00:09Z",
+      result: { input_state: "ON" } };
+    await recover([confirmation, refusal, ...protectionHistory]); select(4, 0);
+    assert.equal(el("protection-input").textContent, "ON");
+  }
+  const unsafeClear = { command: "protection-clear", status: "failed", result: null,
+    finished_at: "2026-01-07T00:00:09Z", error: { code: "protection_clear_unexpected_on",
+      details: { clear_attempted: true, off_attempted: true, input_state: "ON", operator_action_required: true } } };
+  await recover([unsafeClear, ...protectionHistory]); select(4, 0);
+  assert.equal(el("protection-input").textContent, "ON");
+  assert.match(el("protection-clear-warning").textContent, /Independently make the DUT safe/);
+  assert.equal(submitted.length, beforeSnapshots);
 }
 
 
@@ -1818,6 +1885,31 @@ async function verifyJobSseAndNewEditors(tempDir) {
   assert.deepEqual(received, ["running", "completed"]);
   assert.equal(gets, 1);
 
+  // The first GET can fail during the same outage as SSE. Recovery must
+  // continue with a bounded delay, without replaying the submission.
+  let subscriptions = 0, recoveryGets = 0;
+  const cancelling = { ...running, cancel_requested: true };
+  const cancelled = { ...terminal, status: "cancelled", cancel_requested: true };
+  globalThis.fetch = async (path, options) => {
+    assert.ok(!options.method || options.method === "GET");
+    if (path.endsWith("/events")) {
+      subscriptions++;
+      return stream(subscriptions === 1 ? [cancelling] : [cancelling, cancelled]);
+    }
+    recoveryGets++;
+    throw new TypeError("Temporary network failure");
+  };
+  received.length = 0;
+  assert.equal((await followJobStream("S", value => received.push(value.status))).status, "cancelled");
+  assert.deepEqual(received, ["running", "cancelled"]);
+  assert.equal(subscriptions, 2);
+  assert.equal(recoveryGets, 1);
+  for (const status of [403, 404]) {
+    globalThis.fetch = async path => path.endsWith("/events") ? { ok: false, status } :
+      { ok: false, status, json: async () => ({ error: { message: "Unavailable" } }) };
+    await assert.rejects(followJobStream("S", () => {}), error => error.status === status);
+  }
+
   const state = { context, controls: createControlState(1), history: [], results: new Map() };
   const submissions = [];
   const submit = async (command, parameters, numeric) => {
@@ -1840,12 +1932,32 @@ async function verifyJobSseAndNewEditors(tempDir) {
   el("trace-csv").checked = false; el("trace-csv").events.change();
   await el("trace-start").events.click();
   assert.deepEqual(submissions.at(-1).parameters, {});
-  trace.recordJob({ ...terminal, result: { source: "TWO", points: 4, interval_s: "1", sample_count: 2,
-    read_timestamp_utc_plus_8: "2026-01-01T08:00:01+08:00",
-    samples: [{ sample_index: 1, voltage_v: 1, current_a: 0 }, { sample_index: 2, voltage_v: 2, current_a: 1 }] } });
+  const capture = { ...terminal, csv_artifact: { filename: "a.csv", status: "complete" },
+    result: { source: "TWO", points: 4, interval_s: "1", sample_count: 2,
+      read_timestamp_utc_plus_8: "2026-01-01T08:00:01+08:00",
+      samples: [{ sample_index: 1, voltage_v: 1, current_a: 0 }, { sample_index: 2, voltage_v: 2, current_a: 1 }] } };
+  trace.recordJob(capture);
+  state.results.set("1:trace-start", { success: capture });
   trace.sync({ id: "trace-capture" });
   assert.equal(el("trace-sample-rows").children.length, 2);
   assert.equal(el("trace-chart").hasAttribute("hidden"), false);
+  assert.match(el("trace-artifact").textContent, /a\.csv.*csv_complete/);
+  for (const [status, csv_artifact] of [["failed", { filename: "b.csv", status: "incomplete" }],
+    ["failed", undefined], ["cancelled", { filename: "c.csv", status: "incomplete" }]]) {
+    const failure = { ...terminal, status, job_id: "later", finished_at: "2026-01-01T00:00:02Z", csv_artifact };
+    trace.recordJob(failure);
+    state.results.set("1:trace-start", { success: capture, error: failure });
+    trace.sync({ id: "trace-capture" });
+    assert.equal(el("trace-sample-rows").children.length, 2);
+    assert.match(el("trace-artifact").textContent, /a\.csv.*csv_complete/);
+    assert.match(el("trace-failure-artifact").textContent, new RegExp(csv_artifact?.filename || "traceNoCsv"));
+    assert.match(el("trace-failure-artifact").textContent, new RegExp(status));
+    assert.doesNotMatch(el("trace-failure-artifact").textContent, /a\.csv/);
+  }
+  state.results.clear();
+  trace.sync({ id: "trace-capture" });
+  assert.match(el("trace-artifact").textContent, /a\.csv/);
+  assert.equal(el("trace-failure-artifact").textContent, "");
 
   const protection = createProtectionControls(common);
   protection.contextChanged(); protection.sync({ id: "protection-setup" });

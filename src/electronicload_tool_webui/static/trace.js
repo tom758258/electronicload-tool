@@ -143,10 +143,15 @@ export function createTraceControls({ state, el, t, submit, available, notify, s
       }));
     }
     const latest = state.results.get(generation + ":trace-start");
-    const artifact = latest?.error?.csv_artifact || latest?.success?.csv_artifact;
+    const artifactLabel = artifact => artifact ? artifact.filename + " · " + t("csv_" + artifact.status) : t("traceNoCsv");
     el("trace-capture-summary").textContent = capture ? t("traceBatchTime") + ": " +
       capture.value.read_timestamp_utc_plus_8 + " · " + t("sample_count") + ": " + capture.value.sample_count : t("noResult");
-    el("trace-artifact").textContent = artifact ? artifact.filename + " · " + t("csv_" + artifact.status) : "";
+    el("trace-artifact").textContent = capture ? t("traceCaptureCsv") + ": " + artifactLabel(capture.artifact) : "";
+    const failure = latest?.error;
+    el("trace-failure-artifact").textContent = failure &&
+      (!capture || compareTimestamps(failure.finished_at, capture.time) > 0)
+      ? t("traceLaterCapture") + " · " + t(failure.status) + " · " + failure.finished_at + " · " +
+        artifactLabel(failure.csv_artifact) : "";
   }
   for (const id of ["trace-source", "trace-points", "trace-interval", "trace-csv", "trace-filename", "trace-format", "trace-time"]) {
     for (const event of ["input", "change"]) el(id).addEventListener(event, () => syncControls());

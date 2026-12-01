@@ -22,7 +22,9 @@ const trace = createTraceControls({ state, el, t, submit, available, notify, syn
 const protection = createProtectionControls({ state, el, t, submit, available, notify });
 let identityRequest = 0, readingContext = false, deferredIdentityGeneration = null;
 const live = createLiveData({ state, el, t, notify,
-  onSample: sample => { basic.recordMonitor(sample); dynamic.syncEvidence(); },
+  onSample: sample => {
+    basic.recordMonitor(sample); dynamic.syncEvidence(); protection.syncInput();
+  },
   onTrustLoss: time => {
     basic.recordTrustLoss(time); phase3.recordTrustLoss(time); dynamic.recordTrustLoss(time);
     trace.recordTrustLoss(time); protection.recordTrustLoss(time);
@@ -330,7 +332,10 @@ async function recoverHistoryViews(history, resume) {
     for (const summary of history) {
       if (summary.context.context_generation !== generation || active(summary)) continue;
       const key = `${summary.command}:${summary.status}`;
-      if (found.has(key)) continue;
+      // Protection evidence is per field and event consumption is independent
+      // of ordinary reads. Older retained failures can also carry trust loss.
+      const replayEvidence = summary.command.startsWith("protection-") || summary.status === "failed";
+      if (!replayEvidence && found.has(key)) continue;
       found.add(key);
       let result;
       try { result = await request(`/api/jobs/${encodeURIComponent(summary.job_id)}`); }

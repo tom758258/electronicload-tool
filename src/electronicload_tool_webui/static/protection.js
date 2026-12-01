@@ -72,6 +72,9 @@ export function createProtectionControls({ state, el, t, submit, available }) {
     }
     return Object.keys(result).length ? { result, numeric } : null;
   }
+  function syncInput() {
+    el("protection-input").textContent = state.controls.input?.value ?? "UNKNOWN";
+  }
   function sync(workspace) {
     syncWorkspace = workspace;
     selected = workspace?.id === "protection-setup";
@@ -91,7 +94,10 @@ export function createProtectionControls({ state, el, t, submit, available }) {
       table.push(dt, dd);
     }
     el("protection-current").replaceChildren(...table);
-    el("protection-input").textContent = state.controls.input?.value ?? "UNKNOWN";
+    syncInput();
+    const clear = state.results.get(generation + ":protection-clear")?.error?.error?.details;
+    el("protection-clear-warning").textContent = clear?.clear_attempted &&
+      clear.operator_action_required && clear.input_state !== "OFF" ? t("protectionClearUnsafe") : "";
     el("protection-condition").textContent = condition?.value ? JSON.stringify(condition.value) + " · " + condition.time : t("dynUnknown");
     el("protection-event-value").textContent = events?.value ? JSON.stringify(events.value) + " · " + events.time : t("dynUnknown");
   }
@@ -135,5 +141,5 @@ export function createProtectionControls({ state, el, t, submit, available }) {
       return submit("protection-clear", { confirm: true });
     }
   });
-  return { contextChanged, recordJob, recordTrustLoss, sync };
+  return { contextChanged, recordJob, recordTrustLoss, sync, syncInput };
 }

@@ -76,6 +76,9 @@ export function createBasicControls({ state, el, t, submit, available, notify })
     const details = job.error?.details;
     const inputUnknown = liveTrustLost(job) || (job.status === "failed" &&
       (details?.input_state === "UNKNOWN" ||
+        (job.error?.code === "input_not_off" &&
+          ["trace-configure", "protection-set", "protection-clear"].includes(job.command) &&
+          details?.input_state !== "ON") ||
         (job.error?.code === "execution_failed" && ["input-on", "input-off"].includes(job.command)) ||
         (uncertainDynamicMutation(job) && (details?.communication_untrusted === true ||
           details?.cleanup_errors?.length || ["query_failed", "write_failed", "cleanup_failed",

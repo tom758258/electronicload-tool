@@ -30,7 +30,15 @@ export async function followJobStream(jobId, onUpdate) {
       // HTTP snapshot below reconciles a closed or unavailable SSE response.
     } finally { controller.abort(); }
     if (finalJob) return finalJob;
-    accept(await request(path));
+    let snapshot;
+    try {
+      snapshot = await request(path);
+    } catch (err) {
+      // A temporary network/server failure can affect both the stream and GET.
+      // Permanent client errors need explicit recovery instead of endless retry.
+      if (err.status && err.status < 500 && ![408, 429].includes(err.status)) throw err;
+    }
+    if (snapshot !== undefined) accept(snapshot);
     if (finalJob) return finalJob;
     // Bound fallback and retry cadence; a healthy stream performs no status GETs.
     await new Promise(resolve => setTimeout(resolve, 1000));
