@@ -1,3 +1,4 @@
+import { resultText } from "./presentation.js";
 import { compareTimestamps, uncertainFixedMutation, uncertainDynamicMutation, dynamicModeMutations, dynamicModeEvidence, liveTrustLost, pendingLoadMutation } from "./state.js";
 import { decimalToken } from "./api.js";
 
@@ -143,7 +144,7 @@ export function createPhase3Controls({ state, el, t, submit, available, notify }
     if (value == null) return "—";
     if (typeof value === "boolean") return t(value ? "on" : "off");
     if (["ON", "OFF", "on", "off"].includes(value)) return t(value.toLowerCase());
-    if (typeof value === "object") return JSON.stringify(value, null, 2);
+    if (typeof value === "object") return resultText(value, "", t);
     return String(value);
   }
   function pairs(id, values, fields) {

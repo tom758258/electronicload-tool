@@ -22,16 +22,15 @@ Launcher 需要具有圖形介面的 Python/Tk 環境。它會自動啟動 Serve
 
 ## 介面與說明
 
-Header 的 Language、Theme（System／Light／Dark）與 Help 可在操作時使用。Help 依目前語言及 Theme 開啟獨立本機分頁；Server 須維持運作，不需要外部網路。收合區塊不清除資料或停止工作。
+Header 的外觀（系統／淺色／深色）、語言與說明可在操作時使用。Help 依目前語言及 Theme 開啟獨立本機分頁；Server 須維持運作，不需要外部網路。收合區塊不清除資料或停止工作。
 
 ## Device / Resource 與執行模式
 
 Dry-run 回傳命令計畫而非讀值；Simulate 於同一 Server 生命週期內使用共用模擬器，
 模擬 Input 初始為 OFF。初始模式為 Live，尚未選擇 Resource，Hardware Writes 維持鎖定。
-每次 LIVE 請求由 Core 核對精確身分及安全條件；提供 Resource 後的 Core Checked 狀態不代表任意寫入授權。Scan Device 僅列舉，不探測或選取裝置。
-Input ON 需要操作員確認。
+每次 LIVE 請求由 Core 核對精確身分及安全條件；提供 Resource 後的 Core Checked 狀態不代表任意寫入授權。Scan Device 僅列舉，不探測或選取裝置。選擇即時資源，或手動輸入資源後按「確認」（或 Enter），才會明確確認情境並在允許時執行一次 Identify。按 Tab 或點擊別處不會提交手動位址。實際識別型號與預期或規劃型號分開顯示；Input ON 需要操作員確認。
 
-第一次操作建議先選 Simulate，使用已註冊的 Planning Model，於 Measurement 按 Read 查看模擬結果。Dry-run 僅預演，Live 須使用明確 Resource、System VISA 及適用的身分與安全檢查。
+第一次操作建議先開啟裝置設定齒輪、選擇 Simulate 與已註冊的 Planning Model，再按「顯示更多指令」，於 Measurement 按 Read 查看模擬結果。Dry-run 僅預演，Live 須使用明確 Resource、System VISA 及適用的身分與安全檢查。
 
 ## Basic Commands 基本控制
 
@@ -50,7 +49,7 @@ PC 輸出資料夾為瀏覽器 Session 設定，留白使用 `data`。可手動�
 
 在 Live 或 Simulate 明確按下 Start Monitor 才開始監控。每組讀取完成後等待一秒，
 前景工作優先，最多保留 5000 筆取樣。趨勢圖、統計及樣本表使用 Core 回傳的
-電壓、電流及功率。讀取失敗保留最近成功數值並標示過期狀態。
+電壓、電流及功率。在趨勢圖勾選電壓、電流、功率可獨立顯示或隱藏各圖；滑鼠移至圖上可查看最接近的原始取樣值。繪圖取樣保留極值，不改變儲存樣本、統計或監看。讀取失敗保留最近成功數值並標示過期狀態。
 LIVE 通訊失信會停止監控，等待該組讀取的前景工作失敗，不自動重試或關閉 Input。
 重新提交前請檢查儀器。Stop Monitor 只停止取樣，
 不關閉 Input。Refresh 重新連接既有監控，不另行啟動；切換裝置情境時清除舊監控。
@@ -58,7 +57,7 @@ LIVE 通訊失信會停止監控，等待該組讀取的前景工作失敗，不
 
 ## Command Workbench 命令工作區
 
-選擇 Category 與 Workspace。Read 讀回實際設定；Apply 套用編輯值；Run / Start 啟動工作。切換分類、收合區塊、語言與 Theme 不會自行操作儀器。請依畫面的支援狀態、互鎖、提示及 Core 結果操作。
+在基本命令按「顯示更多指令」（工作區預設隱藏），再選擇 Category 與 Workspace。標題下方說明命令用途，各設定欄位說明參數及適用限制；結果使用具名數值及表格，完整原始 JSON 可於結果詳細資料查看。Read 讀回實際設定；Apply 套用編輯值；Run / Start 啟動工作。切換分類、收合區塊、語言與 Theme 不會自行操作儀器。請依畫面的支援狀態、互鎖、提示及 Core 結果操作。
 
 ### System 系統
 

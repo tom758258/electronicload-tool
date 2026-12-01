@@ -1,3 +1,4 @@
+import { renderResultPairs, resultText } from "./presentation.js";
 import { request, jobBodyFits, validationFailure } from "./api.js";
 import { compareTimestamps, uncertainDynamicMutation, uncertainFixedMutation, dynamicModeMutations, liveTrustLost, pendingLoadMutation, currentInputValue } from "./state.js";
 import { initialTransient, initialList, blankStep, integerToken, transientFields, transientRequest,
@@ -328,6 +329,7 @@ export function createDynamicControls({ state, el, t, submit, available, notify,
         input.value = step[key];
         input.setAttribute("inputmode", "decimal");
         input.setAttribute("autocomplete", "off");
+        input.setAttribute("aria-describedby", "list-help-" + key);
         input.setAttribute("aria-label", t("dynStep") + " " + (index + 1) + " " +
           t({ current_a: "dynCurrentA", slew_a_per_us: "dynSlew", width_s: "dynWidth" }[key]));
         input.disabled = !context();
@@ -407,14 +409,13 @@ export function createDynamicControls({ state, el, t, submit, available, notify,
     if (!selected) return;
     const e = context() ? evidence[selected] : {};
     const pending = pendingLoadMutation(state), pendingSettings = pending && selected !== "trigger";
-    const display = entry => entry?.value == null ? "—" : JSON.stringify(entry.value, null, 2);
-    text("dyn-current", pendingSettings || e.current?.value == null ? t("dynUnknown") : display(e.current));
+    renderResultPairs(el("dyn-current"), pendingSettings ? null : e.current?.value, t("dynUnknown"), t);
     text("dyn-current-time", t("lastConfirmed") + ": " + (e.current?.value != null ? timeText(e.current.time) : "—"));
-    text("dyn-readback", display(e.readback)); text("dyn-readback-time", timeText(e.readback?.time));
-    text("dyn-applied", display(e.applied)); text("dyn-applied-time", timeText(e.applied?.time));
+    renderResultPairs(el("dyn-readback"), e.readback?.value, "—", t); text("dyn-readback-time", timeText(e.readback?.time));
+    renderResultPairs(el("dyn-applied"), e.applied?.value, "—", t); text("dyn-applied-time", timeText(e.applied?.time));
     const failure = e.failure && (!e.current?.value || compareTimestamps(e.failure.time, e.current.time) >= 0);
     text("dyn-failure", failure ? t("dynLastError") + ": " + e.failure.value.code + " — " + e.failure.value.message : "");
-    text("dyn-active", context() && !pending ? evidence.active?.value ?? "UNKNOWN" : "UNKNOWN");
+    text("dyn-active", context() && !pending ? resultText(evidence.active?.value ?? "UNKNOWN", "active_mode", t) : "UNKNOWN");
     text("dyn-active-time", context() && evidence.active?.value ? timeText(evidence.active.time) : "—");
     const input = context() && state.controls.generation === generation ? state.controls.input : null;
     text("dyn-input", context() && state.controls.generation === generation ? currentInputValue(state) : "UNKNOWN"); text("dyn-input-time", timeText(input?.confirmedTime));

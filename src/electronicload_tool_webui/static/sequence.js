@@ -158,7 +158,10 @@ export function createSequenceControls({ state, el, t, submit, available, notify
       const move = target => {
         [draft.steps[index], draft.steps[target]] = [draft.steps[target], draft.steps[index]]; change(true);
       };
-      head.append(toggle, node("strong", lang + " " + (index + 1)), action,
+      const actionField = node("label"); actionField.className = "sequence-action-field";
+      const actionHelp = node("small", t("field.seqAction")); actionHelp.className = "field-help";
+      actionField.append(action, actionHelp);
+      head.append(toggle, node("strong", lang + " " + (index + 1)), actionField,
         button(t("dynUp"), !hasContext || index === 0, () => move(index - 1)),
         button(t("dynDown"), !hasContext || index === draft.steps.length - 1, () => move(index + 1)),
         button(t("dynDuplicate"), !hasContext || draft.steps.length >= maxSteps, () => {
@@ -168,6 +171,7 @@ export function createSequenceControls({ state, el, t, submit, available, notify
           draft.steps.splice(index, 1); change(true);
         }, "danger"));
       const body = node("div"); body.className = "editor-fields"; body.hidden = step.collapsed;
+      action.setAttribute("title", t("field.seqAction"));
       for (const key of [...specs[step.action], ...(step.action === "set-cc" ? ["rise_slew", "fall_slew"] : [])]) {
         const label = node("label"), input = node(key === "range" ? "select" : "input");
         input.disabled = !hasContext;
@@ -176,7 +180,9 @@ export function createSequenceControls({ state, el, t, submit, available, notify
         input.addEventListener(key === "range" ? "change" : "input", () => {
           if (locked()) return; step.arguments[key] = input.value; change();
         });
-        label.append(node("span", t(fields[key])), input); body.append(label);
+        const helpKey = { current: "current", voltage: "seqVoltage", resistance: "seqResistance", power: "seqPower", seconds: "seqSeconds", range: "range", rise_slew: "riseSlew", fall_slew: "fallSlew" }[key];
+        const help = node("small", t("field." + helpKey)); help.className = "field-help";
+        label.append(node("span", t(fields[key])), input, help); body.append(label);
       }
       card.append(head, body); return card;
     }));

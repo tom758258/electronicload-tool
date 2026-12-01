@@ -1,3 +1,4 @@
+import { renderResultPairs } from "./presentation.js";
 import { request, decimalToken, jobBodyFits, validationFailure } from "./api.js";
 import { active } from "./jobs.js";
 import { compareTimestamps, liveTrustLost } from "./state.js";
@@ -149,7 +150,7 @@ export function createTraceControls({ state, el, t, submit, available, notify, s
   }
   function sync(workspace) {
     selected = workspace?.id === "trace-capture";
-    el("trace-editor").hidden = el("trace-apply").hidden = !selected;
+    el("trace-editor").hidden = el("trace-apply").hidden = el("trace-start").hidden = el("trace-cancel").hidden = !selected;
     if (!selected) return;
     if (context() && !state.updatingContext && !validation) { edited(); return; }
     const value = context() && validation?.status === "valid" ? validation.preview : null;
@@ -169,8 +170,7 @@ export function createTraceControls({ state, el, t, submit, available, notify, s
     el("trace-cancel").textContent = t(job?.cancel_requested || pendingCancel ? "cancelRequested" : "traceCancel");
     el("trace-job-status").textContent = job ? t(job.cancel_requested ? "cancelRequested" : job.status) +
       " · " + t("generation") + " " + job.context.context_generation : "";
-    el("trace-current").textContent = context() && current?.value ? Object.entries(current.value).map(([key, value]) =>
-      t(key) + ": " + String(value)).join("\n") : t("dynUnknown");
+    renderResultPairs(el("trace-current"), context() ? current?.value : null, t("dynUnknown"), t);
     el("trace-current-time").textContent = context() && current?.time || "—";
     if (capture !== rendered) {
       rendered = capture;

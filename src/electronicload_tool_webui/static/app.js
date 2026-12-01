@@ -1,3 +1,4 @@
+import { fillResultValue, resultLabel, renderResultPairs } from "./presentation.js";
 import { request, jobPayload, configureRequestLimit } from "./api.js";
 import { t, localized, setLocale } from "./i18n.js";
 import { active, followJobStream } from "./jobs.js";
@@ -31,7 +32,8 @@ const sequence = createSequenceControls({ state, el, t, submit, available, notif
 const workflows = createWorkflowControls({ state, el, t, submit, available, notify, capabilities, stopJob: longStop });
 let identityRequest = 0, readingContext = false, deferredIdentityGeneration = null;
 let latestAvailability = null;
-let scannedResources = [], scanStatus = "notScanned";
+let scannedResources = [], scanStatus = "notScanned", scanGeneration = null;
+let historyUnconfirmed = true;
 const live = createLiveData({ state, el, t, notify,
   onSafety: (value, generation) => {
     if (value) rememberAvailability({ context_generation: generation, protection_safety: value });
@@ -54,6 +56,7 @@ function selected() { return state.groups.find(g => g.id === state.category)?.wo
 function notify(key, detail = "") {
   state.notice = key ? { key, detail } : null;
   renderNotice();
+  renderStateIndicators();
 }
 function renderNotice() {
   el("notice").hidden = !state.notice;
@@ -73,6 +76,7 @@ function syncControls() {
   el("mode").disabled = !context || contextLocked;
   el("model").disabled = true; // The only registered profile is explicitly displayed.
   el("resource").disabled = !context || context.mode !== "live" || contextLocked;
+  el("confirm-resource").disabled = el("resource").disabled;
   el("resource-options").disabled = !context || context.mode !== "live" || contextLocked || !scannedResources.length;
   renderDeviceSummary();
   renderStateIndicators();
@@ -85,6 +89,13 @@ function syncControls() {
   trace.sync(selected()); protection.sync(selected()); sequence.sync(selected()); workflows.sync(selected()); live.sync();
 }
 function renderContext(resetResource = true) {
+  if (scanGeneration !== (state.context?.context_generation ?? null)) {
+    scanGeneration = state.context?.context_generation ?? null;
+    if (!state.context || state.context.mode !== "live" || scanStatus === "scanning") {
+      scannedResources = []; scanStatus = "notScanned";
+    }
+    renderResourceOptions();
+  }
   basic.contextChanged(); phase3.contextChanged(); dynamic.contextChanged();
   trace.contextChanged(); protection.contextChanged(); sequence.contextChanged(); workflows.contextChanged(); live.setContext();
   const loadSafety = state.context?.load_safety ?? latestAvailability?.load_safety;
@@ -143,20 +154,22 @@ function renderWorkspace() {
   const workspace = selected();
   if (!workspace) return;
   text("workspace-title", localized(workspace));
+  const description = t("desc." + workspace.id);
+  text("workspace-reason", description === "desc." + workspace.id ? t("workspaceDescription") : description);
   const long = longCommands.has(workspace.command);
   el("read").hidden = !workspace.implemented || long;
   el("long-result-detail").hidden = true;
   el("long-result-detail").replaceChildren();
   if (!state.context) {
-    text("workspace-reason", t(workspace.implemented ? "contextUnavailable" : "notImplemented"));
+    text("workspace-availability", t(workspace.implemented ? "contextUnavailable" : "notImplemented"));
     text("workspace-message", t("noResult"));
     el("result-fields").replaceChildren();
     text("workspace-error", "");
     syncControls();
     return;
   }
-  const reason = !workspace.implemented ? "notImplemented" : state.busy ? "busy" : state.context.mode === "live" ? (state.context.resource ? "liveReady" : "selectResource") : "offlineReady";
-  text("workspace-reason", t(reason));
+  const reason = !workspace.implemented ? "notImplemented" : state.busy ? "busy" : state.context.mode === "live" && !state.context.resource ? "selectResource" : null;
+  text("workspace-availability", reason ? t(reason) : "");
   const entries = (workspace.commands || [workspace.command]).map(command =>
     state.results.get(resultKey(state.context.context_generation, command)) || {});
   const latest = key => entries.map(item => item[key]).filter(Boolean)
@@ -173,20 +186,18 @@ function renderWorkspace() {
     for (const [key, value] of Object.entries(result)) {
       if (workspace.id === "trace-capture" && key === "samples") continue;
       const label = ["measure-log", "measure-until"].includes(workspace.command) && key === "input_state"
-        ? t("initialInputState") : t(key);
-      if (long && Array.isArray(value)) {
-        const details = make("details", ""), summary = make("summary", t(key) + " (" + value.length + ")");
-        details.append(summary, make("pre", JSON.stringify(value, null, 2)));
-        const dd = make("dd", ""); dd.append(details);
-        el("result-fields").append(make("dt", label), dd);
-      } else el("result-fields").append(make("dt", label), make("dd", long && value == null ? "—" :
-        typeof value === "string" ? value : JSON.stringify(value, null, 2)));
+        ? t("initialInputState") : resultLabel(key);
+      const dd = make("dd", "");
+      fillResultValue(dd, value, key);
+      el("result-fields").append(make("dt", label), dd);
     }
   }
   text("workspace-error", entry.error ? `${t(entry.error.status)}: ${entry.error.error?.code ?? ""} — ${entry.error.error?.message ?? ""}` : "");
   if (long && entry.success && entry.error?.error?.details) {
     const panel = el("long-result-detail"), details = make("details", "");
-    details.append(make("summary", t("longLaterResult")), make("pre", JSON.stringify(entry.error.error.details, null, 2)));
+    const evidence = make("dl", ""); evidence.className = "result-pairs";
+    renderResultPairs(evidence, entry.error.error.details);
+    details.append(make("summary", t("longLaterResult")), evidence);
     panel.append(details); panel.hidden = false;
   }
   syncControls();
@@ -408,6 +419,7 @@ async function followJob(jobId, recovery = null) {
     if (recovery) await recovery;
     await reloadHistory(false);
   } catch (err) {
+    if (!terminal) historyUnconfirmed = true;
     if (!terminal && state.detailId === jobId && active(state.detail ?? { status: "running" })) invalidateDetail();
     notify(terminal ? "historySyncError" : "pollingError", err.message);
   }
@@ -415,10 +427,12 @@ async function followJob(jobId, recovery = null) {
   return finalJob;
 }
 async function reloadHistory(resume = true) {
+  historyUnconfirmed = true; renderStateIndicators();
   if (state.detailId) invalidateDetail();
   const busyRecovery = state.busyRecovery;
   const history = await request("/api/jobs");
   state.history = history;
+  historyUnconfirmed = false;
   reconcileLongHistory(state);
   // History summaries carry the server's actual safety projection even if
   // the terminal detail GET is unavailable. Merge it before replaying older
@@ -536,7 +550,7 @@ async function changeContext(identifySelection = false) {
   const mode = el("mode").value;
   const payload = { context_generation: state.context.context_generation, mode };
   if (mode === "live") {
-    payload.resource = el("resource").value.trim() || null;
+    payload.resource = identifySelection ? el("resource").value.trim() || null : (state.context.mode === "live" ? state.context.resource : null);
     payload.expected_model_id = state.context.expected_model_id;
   } else payload.planning_model_id = state.context.planning_model_id;
   let confirmed = null;
@@ -566,7 +580,7 @@ async function changeContext(identifySelection = false) {
   }
 }
 function renderResourceOptions() {
-  const placeholder = make("option", t(scanStatus)); placeholder.value = "";
+  const placeholder = make("option", t(scanStatus === "notScanned" ? "scanToLoad" : scanStatus)); placeholder.value = "";
   el("resource-options").replaceChildren(placeholder, ...scannedResources.map(resource => {
     const option = make("option", resource); option.value = resource; return option;
   }));
@@ -574,26 +588,55 @@ function renderResourceOptions() {
 }
 function renderDeviceSummary() {
   const context = state.context;
-  text("device-summary", context ? [context.mode === "live" ? "Live" : context.mode === "simulate" ? "Simulate" : "Dry-run",
-    context.resource || t("noResource"), t(scanStatus),
-    context.detected_model_id || (context.mode === "live" ? context.expected_model_id : context.planning_model_id)].filter(Boolean).join(" / ") : t("contextUnavailable"));
+  const modes = { live: ["modeLive","modeLiveSummary"], simulate: ["modeSimulate","modeSimulateSummary"], "dry-run": ["modeDryRun","modeDryRunSummary"] };
+  const mode = modes[context?.mode];
+  text("device-mode-badge", t(mode?.[0] ?? "unknown"));
+  el("device-mode-badge").className = "execution-mode-badge mode-" + (context?.mode ?? "unknown");
+  el("resource").placeholder = t("waitingScan");
+  el("confirm-resource").title = t("confirmResourceHelp");
+  if (!context || !mode) { text("device-summary", t("contextUnavailable")); return; }
+  const modelName = id => state.models.find(model => model.model_id === id)?.canonical_model || id;
+  let summary;
+  if (context.mode !== "live") {
+    summary = t(mode[1]) + " / " + t("planning") + ": " + (modelName(context.planning_model_id) || "—");
+  } else {
+    const job = state.history.find(item => item.command === "identify" && item.context.context_generation === context.context_generation);
+    const detection = scanStatus === "scanning" ? t(scanStatus)
+      : job && active(job) ? t("identifying")
+      : context.detected_model_id ? t("identified") + ": " + modelName(context.detected_model_id)
+      : job?.status === "failed" ? t("identifyFailed")
+      : scanStatus === "scanFailed" || scanStatus === "noResources" ? t(scanStatus)
+      : context.resource || scanStatus !== "notScanned" ? t("notIdentified") : t("notScanned");
+    summary = [t(mode[1]), t("resource") + ": " + (context.resource || t("resourceNotSelected")),
+      t("detectionStatus") + ": " + detection].join(" / ");
+  }
+  text("device-summary", summary);
+  el("device-summary").title = summary;
 }
 function indicator(id, key, kind) {
   text(id + "-text", t(key));
   el(id).className = "state-indicator state-" + kind;
 }
 function renderStateIndicators() {
-  const connectionError = !state.context || ["pollingError", "historySyncError"].includes(state.notice?.key);
+  const connectionError = !state.context || historyUnconfirmed;
   indicator("webui-state", state.refreshing ? "checkingState" : connectionError ? "notReadyState" : "readyState",
     state.refreshing ? "warning" : connectionError ? "error" : "ok");
   const job = state.history.find(active);
-  const uncertain = pendingBusyRecovery(state) || ["pollingError", "historySyncError"].includes(state.notice?.key);
-  indicator("command-state", job?.cancel_requested ? "cancelRequested" : job ? job.status :
-    state.submitting || state.busy ? "running" : uncertain || !state.context ? "notReadyState" : "readyState",
-    job || state.submitting || state.busy ? "warning" : uncertain || !state.context ? "error" : "ok");
+  const uncertain = connectionError || pendingBusyRecovery(state) || pendingLongSubmission(state);
+  const last = state.history.find(item => item.context.context_generation === state.context?.context_generation);
+  const key = uncertain ? "commandUnconfirmed" : job?.cancel_requested ? "cancelRequested" : job ? job.status
+    : state.submitting || state.busy ? "commandUnconfirmed" : last?.status === "failed" ? "failed" : "readyState";
+  indicator("command-state", key, key === "commandUnconfirmed" || key === "failed" ? "error"
+    : job || state.submitting ? "warning" : "ok");
 }
 function renderSupported() {
-  el("supported-content").replaceChildren(...state.supported.map(model => make("p", `${model.canonical_model} (${model.model_id}) — ${model.webui_live ? `${model.transports.map(value => value.toUpperCase()).join(" / ")} · ${model.backend === "system" ? "System VISA" : model.backend}` : t("liveDenied")}`)));
+  const rows = state.supported.filter(model => model.webui_live === true && model.backend === "system").map(model => {
+    const row = make("tr", "");
+    row.append(make("td", model.canonical_model), make("td", (model.transports || []).map(value => value.toLowerCase() === "asrl" ? "RS-232 / ASRL" : value.toUpperCase()).join(document.documentElement.lang === "zh-TW" ? "、" : ", ")));
+    return row;
+  });
+  el("supported-content").replaceChildren(...rows);
+  el("supported-empty").hidden = rows.length !== 0;
 }
 function renderAll() { renderContext(false); renderResourceOptions(); renderCatalog(); renderHistory(); renderDetail(); renderSupported(); renderNotice(); basic.renderValues(); live.render(); renderPresentation(); }
 function getSetting(key, fallback) { try { return localStorage.getItem(key) ?? fallback; } catch (_) { return fallback; } }
@@ -607,6 +650,10 @@ function renderPresentation() {
   text("locale-label", el("locale").value === "zh-TW" ? "繁體中文" : "English");
   text("theme-label", t(el("theme").value));
   text("theme-icon", ({ system: "◐", light: "☀", dark: "☾" })[el("theme").value]);
+  const nextTheme = ({ system: "light", light: "dark", dark: "system" })[el("theme").value];
+  for (const [id, label] of [["theme", t("switchTheme") + " " + t(nextTheme)], ["locale", t("switchLanguage") + " " + (el("locale").value === "zh-TW" ? "English" : "繁體中文")]]) {
+    el(id).setAttribute("aria-label", label); el(id).title = label;
+  }
   for (const id of ["device", "live", "basic"]) {
     const expanded = !el(id + "-body").hidden;
     text(id + "-toggle", expanded ? "−" : "+");
@@ -653,7 +700,11 @@ for (const [button, panel] of panels) el(button).addEventListener("click", () =>
   if (!el(button).disabled) showDevicePanel(el(panel).hidden ? panel : null);
 });
 document.addEventListener?.("keydown", event => {
-  if (event.key === "Escape") showDevicePanel();
+  if (event.key === "Escape") {
+    const opened = panels.find(([, panel]) => !el(panel).hidden);
+    showDevicePanel();
+    if (opened) el(opened[0]).focus?.();
+  }
 });
 document.addEventListener?.("click", event => {
   if (!panels.some(([button, panel]) => el(button).contains(event.target) || el(panel).contains(event.target))) showDevicePanel();
@@ -665,7 +716,13 @@ if (typeof ResizeObserver !== "undefined") {
 }
 setLocale(el("locale").value); theme(el("theme").value); updateHelpLink(); renderPresentation(); renderResourceOptions();
 el("mode").addEventListener("change", () => changeContext());
-el("resource").addEventListener("change", () => changeContext(true));
+function confirmResource() {
+  if (!el("confirm-resource").disabled) return changeContext(true);
+}
+el("confirm-resource").addEventListener("click", confirmResource);
+el("resource").addEventListener("keydown", event => {
+  if (event.key === "Enter") { event.preventDefault(); return confirmResource(); }
+});
 el("resource-options").addEventListener("change", () => {
   if (el("resource-options").disabled || !scannedResources.includes(el("resource-options").value)) return;
   el("resource").value = el("resource-options").value;
@@ -674,9 +731,12 @@ el("resource-options").addEventListener("change", () => {
 el("read").addEventListener("click", () => phase3.read(selected()));
 el("scan-device").addEventListener("click", async () => {
   if (!available("list-resources")) return;
-  scanStatus = "scanning"; scannedResources = []; renderResourceOptions(); syncControls();
+  const generation = state.context.context_generation;
+  scanGeneration = generation; scanStatus = "scanning"; scannedResources = []; renderResourceOptions(); syncControls();
   const job = await submit("list-resources");
-  if (!job && scanStatus === "scanning") { scanStatus = "scanFailed"; renderResourceOptions(); syncControls(); }
+  if (scanGeneration === generation && state.context?.context_generation === generation && scanStatus === "scanning" && (!job || !active(job))) {
+    scanStatus = "scanFailed"; renderResourceOptions(); syncControls();
+  }
 });
 el("refresh").addEventListener("click", async () => {
   if (state.refreshing || state.updatingContext || state.submitting || state.polling) return;

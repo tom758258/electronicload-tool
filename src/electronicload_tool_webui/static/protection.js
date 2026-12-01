@@ -1,3 +1,4 @@
+import { resultText } from "./presentation.js";
 import { decimalToken } from "./api.js";
 import { compareTimestamps, liveTrustLost, pendingLoadMutation, currentInputValue } from "./state.js";
 
@@ -117,8 +118,8 @@ export function createProtectionControls({ state, el, t, submit, available, capa
     }
     el("protection-current").replaceChildren(...table);
     syncInput();
-    el("protection-condition").textContent = state.context && !pendingLoadMutation(state) && condition?.value ? JSON.stringify(condition.value) + " · " + condition.time : t("dynUnknown");
-    el("protection-event-value").textContent = state.context && events?.value ? JSON.stringify(events.value) + " · " + events.time : t("dynUnknown");
+    el("protection-condition").textContent = state.context && !pendingLoadMutation(state) && condition?.value ? resultText(condition.value, "", t) + " · " + condition.time : t("dynUnknown");
+    el("protection-event-value").textContent = state.context && events?.value ? resultText(events.value, "", t) + " · " + events.time : t("dynUnknown");
   }
   for (const field of fields) {
     for (const event of ["input", "change"]) el("prot-" + field).addEventListener(event, () => {

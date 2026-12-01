@@ -97,7 +97,7 @@ async function verify(tempDir) {
     if (/^\/api\/jobs\/[^/]+\/events$/.test(path)) return { ok: false, status: 503 };
     if (path === "/api/health") return response({ version: "0.1.0", limits });
     if (path === "/api/models") return response([{ model_id: model, canonical_model: "IT8812C" }]);
-    if (path === "/api/supported-devices") return response([{ model_id: model, canonical_model: "IT8812C" }]);
+    if (path === "/api/supported-devices") return response([{ model_id: model, canonical_model: "IT8812C", webui_live: true, backend: "system", transports: ["usb", "asrl"] }]);
     if (path === "/api/commands") return response(fixtureCatalog = [{ id: "measurement", label: "Measurement",
       label_zh: "量測", workspaces: [{ id: "measurement", label: "Measurement",
         label_zh: "量測", command: "measure", modes: ["live", "simulate", "dry-run"], implemented: true },
@@ -320,6 +320,8 @@ async function verify(tempDir) {
   assert.equal(el("model").value, model);
   assert.equal(el("model").children[0].textContent, "IT8812C");
   assert.equal(el("supported-content").children.length, 1);
+  assert.equal(el("supported-content").children[0].children[0].textContent, "IT8812C");
+  assert.match(el("supported-content").children[0].children[1].textContent, /USB.*ASRL/);
   assert.equal(el("categories").children[0].textContent, "Input / Fixed");
   assert.equal(el("advanced-commands").hidden, true);
   el("advanced-command-toggle").events.click();
@@ -400,12 +402,23 @@ async function verify(tempDir) {
   assert.equal(el("scan-device").disabled, false);
   const resource = "USB0::0xFFFF::0x0001::SYNTHETIC::INSTR";
   el("resource").value = resource;
-  await el("resource").events.change();
+  const beforeConfirm = mutations;
+  assert.equal(el("resource").events.change, undefined); // Blur is not a resource confirmation.
+  await el("resource").events.keydown({ key: "Tab" });
+  el("theme").events.click();
+  assert.equal(mutations, beforeConfirm);
+  assert.equal(identifications, 0);
+  assert.match(el("device-summary").textContent, /Not selected/);
+  assert.doesNotMatch(el("device-summary").textContent, /itech-it8812c/);
+  await el("confirm-resource").events.click();
   assert.equal(context.resource, resource);
   assert.equal(el("read").disabled, false);
   assert.equal(submissions, 0);
   assert.equal(identifications, 1); // Explicit LIVE resource confirmation admits exactly one Identify.
   assert.equal(el("detected").textContent, model);
+  assert.match(el("device-summary").textContent, /Identified: IT8812C/);
+  assert.match(el("theme").attributes["aria-label"], /Switch theme to/);
+  assert.match(el("locale").attributes["aria-label"], /Switch language to/);
   // A missing detail clears selection; reselecting a retained job still works.
   missingDetail = true;
   await el("history-rows").children[0].children.at(-1).children[0].events.click();
@@ -417,6 +430,8 @@ async function verify(tempDir) {
   // Clearing succeeds even though the follow-up history query fails.
   failHistory = true;
   await el("clear").events.click();
+  assert.equal(el("command-state-text").textContent, "Unconfirmed");
+  assert.equal(el("webui-state-text").textContent, "Unavailable");
   assert.equal(el("copy").disabled, true);
   assert.equal(el("raw-result").textContent, "");
   assert.equal(el("history-rows").children.length, 0);
@@ -488,7 +503,8 @@ async function verify(tempDir) {
     assert.equal(el("model").value, "");
     assert.equal(el("model-label").textContent, "Model");
     assert.equal(el("device-status").textContent, "Device context is unconfirmed. Use Refresh to synchronize.");
-    assert.equal(el("workspace-reason").textContent, el("device-status").textContent);
+    assert.equal(el("workspace-availability").textContent, el("device-status").textContent);
+    assert.notEqual(el("workspace-reason").textContent, el("device-status").textContent);
     assert.equal(el("result-fields").children.length, 0);
     assert.equal(el("mode").disabled, true);
     assert.equal(el("resource").disabled, true);
@@ -506,7 +522,7 @@ async function verify(tempDir) {
     const helpTheme = el("theme").value;
     if (el("locale").value !== "zh-TW") el("locale").events.click();
     assert.equal(el("device-status").textContent, "裝置情境尚未確認，請重新整理以同步。");
-    assert.equal(el("workspace-reason").textContent, el("device-status").textContent);
+    assert.equal(el("workspace-availability").textContent, el("device-status").textContent);
     assert.equal(el("model-label").textContent, "型號");
     assert.equal(el("help-link").href, `/static/help/webui.zh-TW.html?theme=${helpTheme}`);
     for (let i = 0; i < 3 && el("theme").value !== "dark"; i++) el("theme").events.click();
@@ -527,7 +543,7 @@ async function verify(tempDir) {
   failContextPost = failContextGet = true;
   applyFailedContextPost = false;
   el("resource").value = "fictional-unconfirmed-resource";
-  await el("resource").events.change();
+  await el("confirm-resource").events.click();
   assert.equal(context.resource, null);
   assertUnknownContext();
   failContextPost = failContextGet = false;
@@ -727,14 +743,21 @@ async function verify(tempDir) {
   assert.equal(el("measure-power").textContent, "0.4 W");
   assert.equal(el("sample-count").textContent, "1 / 5000");
   const assertDistinctAxes = () => {
-    const ticks = el("trend-chart").children.filter(node =>
-      node.tagName === "text" && node.attributes?.x === "95");
-    assert.equal(ticks.length, 9);
-    for (let i = 0; i < ticks.length; i += 3) {
-      assert.equal(new Set(ticks.slice(i, i + 3).map(node => node.textContent)).size, 3);
+    for (const name of ["voltage", "current", "power"]) {
+      const ticks = el("trend-" + name).children.filter(node => node.tagName === "text" && node.attributes?.x === "87");
+      assert.equal(ticks.length, 3);
+      assert.equal(new Set(ticks.map(node => node.textContent)).size, 3);
     }
   };
   assertDistinctAxes(); // Constant nonzero voltage/power and zero current.
+  const beforeChartToggle = monitorStarts;
+  el("trend-show-current").checked = false; el("trend-show-current").events.change();
+  assert.equal(el("trend-current-panel").hidden, true);
+  assert.equal(el("trend-voltage-panel").hidden, false);
+  el("trend-show-current").checked = true; el("trend-show-current").events.change();
+  assertDistinctAxes();
+  assert.equal(monitorStarts, beforeChartToggle);
+  assert.equal(el("sample-count").textContent, "1 / 5000");
   assert.equal(el("statistics-rows").children[2].children[3].textContent, "0.4");
   el("samples-panel").open = true; el("samples-panel").events.toggle();
   assert.equal(el("sample-rows").children.length, 1);
@@ -752,7 +775,14 @@ async function verify(tempDir) {
   ] };
   await el("refresh").events.click();
   assertDistinctAxes(); // Near-constant voltage still has distinguishable ticks.
-  const { retainSamples, statistics } = await import(pathToFileURL(join(tempDir, "live-data.js")).href);
+  const { retainSamples, statistics, chartBounds, plottedRuns } = await import(pathToFileURL(join(tempDir, "live-data.js")).href);
+  assert.deepEqual(chartBounds(0, 0), [-0.01, 0.01]);
+  const spike = Array.from({ length: 100 }, (_, i) => ({ current_a: i === 45 ? 9 : i === 47 ? null : 0 }));
+  const runs = plottedRuns(spike, "current_a", 5);
+  assert.equal(runs.length, 2);
+  assert.ok(runs[0].includes(45));
+  assert.equal(runs[0].at(-1), 46);
+  assert.equal(runs[1][0], 48);
   const many = Array.from({ length: 5001 }, (_, index) => ({ ...sample, sequence: index + 1 }));
   const retained = retainSamples([], many, limits.monitor_samples);
   assert.equal(retained.length, 5000);
@@ -850,7 +880,7 @@ async function verify(tempDir) {
   el("mode").value = "live";
   await el("mode").events.change();
   el("resource").value = "ASRL999::INSTR";
-  await el("resource").events.change();
+  await el("confirm-resource").events.click();
   assert.equal(identifications, 2);
   const beforeOn = submitted.length;
   let confirmationCalls = 0;
@@ -1209,7 +1239,7 @@ async function verify(tempDir) {
   await el("refresh").events.click();
   assert.equal(el("detected").textContent, model);
   select(3, 0);
-  assert.equal(el("dyn-active").textContent, "fixed");
+  assert.equal(el("dyn-active").textContent, "Fixed");
   assert.equal(el("dyn-input").textContent, "OFF");
   await el("monitor-toggle").events.click();
   await until(() => !!streamRead);
@@ -1245,7 +1275,7 @@ async function verify(tempDir) {
   assert.equal(el("phase-stale").hidden, true);
   assert.equal(el("detected").textContent, model);
   select(3, 0);
-  assert.equal(el("dyn-active").textContent, "fixed");
+  assert.equal(el("dyn-active").textContent, "Fixed");
   assert.equal(el("dyn-input").textContent, "ON");
   assert.equal(submitted.length, beforeSnapshots);
 
@@ -1302,7 +1332,7 @@ async function verify(tempDir) {
   const readsBeforeC = contextReads;
   failContextPost = true; releaseContext = null; deferContext = true;
   el("resource").value = "ASRL999::INSTR";
-  const rejectedChange = el("resource").events.change();
+  const rejectedChange = el("confirm-resource").events.click();
   await until(() => !!releaseContext);
   const releaseRecovery = releaseContext; deferContext = false;
   await loseIdentity("2026-01-06T00:00:06Z");
@@ -1354,7 +1384,7 @@ async function verify(tempDir) {
   assert.match(currentProtection["Software Power Limit (W)"], /^20 ·/);
   assert.match(currentProtection["Power Delay (s)"], /^2 ·/);
   assert.match(currentProtection["Hardware Power Limit (W)"], /UNKNOWN/);
-  assert.match(el("protection-event-value").textContent, /"raw":1/);
+  assert.match(el("protection-event-value").textContent, /Register value \(decimal\): 1/);
   assert.equal(el("protection-input").textContent, "OFF");
   streamRead = null;
   await el("monitor-toggle").events.click();
@@ -1452,7 +1482,7 @@ async function verify(tempDir) {
     await el("refresh").events.click();
     await until(() => !!releaseActive);
     select(4, 0);
-    el("resource").value = target; await el("resource").events.change();
+    el("resource").value = target; await el("confirm-resource").events.click();
     context = { ...context, protection_safety: { required, revision: 5 } };
     boundedHistory = [{ ...activeClear, ...unsafeClear, status: "failed", job_id: "bounded-active",
       protection_safety: { required: true, revision: 5 }, context_availability: {
@@ -1515,7 +1545,7 @@ async function verify(tempDir) {
     await until(() => !!releaseActive);
     assert.equal(el("trace-safety-warning").textContent, "");
     failContextPost = failContextGet = true; applyFailedContextPost = false;
-    el("resource").value = equivalent; await el("resource").events.change();
+    el("resource").value = equivalent; await el("confirm-resource").events.click();
     assert.equal(el("mode").value, "");
     assert.equal(el("basic-off").disabled, true);
     const safety = { ...restriction, state: safetyState };
@@ -1553,7 +1583,7 @@ async function verify(tempDir) {
     select(4, 0);
     deferContextPost = true; releaseContextPost = null;
     el("resource").value = equivalent;
-    const delayed = el("resource").events.change();
+    const delayed = el("confirm-resource").events.click();
     await until(() => !!releaseContextPost);
     context = { ...context, resource: "USB::65535::1::SYNTHETIC::0::INSTR",
       context_generation: context.context_generation + 1, protection_safety: { required: true, revision: 8 } };
@@ -1774,6 +1804,7 @@ async function verify(tempDir) {
   assert.equal(el("wf-start").disabled, true);
   assert.equal(el("wf-stop").disabled, true);
   assert.match(el("notice").textContent, /admission is unconfirmed/);
+  assert.equal(el("command-state-text").textContent, "Unconfirmed");
   await el("refresh").events.click();
   assert.equal(el("basic-input-value").textContent, "UNKNOWN");
   assert.equal(el("wf-start").disabled, true);
@@ -1782,6 +1813,50 @@ async function verify(tempDir) {
   assert.equal(el("basic-input-value").textContent, "UNKNOWN");
   globalThis.fetch = originalFetch;
   delete globalThis.confirm;
+
+  // Scan is a passive, context-scoped operation. A late terminal reply from
+  // the previous context must not leave the new selector stuck in Scanning.
+  boundedHistory = [];
+  el("mode").value = "live"; await el("mode").events.change();
+  await el("refresh").events.click();
+  const beforeScanIdentify = identifications;
+  let scanJob, releaseScan, deferScan = true, scanRequests = 0;
+  globalThis.fetch = async (path, options) => {
+    if (path === "/api/jobs" && options.method === "POST" && JSON.parse(options.body).command === "list-resources") {
+      scanRequests++;
+      scanJob = { job_id: "scan-test", command: "list-resources", context: { ...context },
+        status: "completed", created_at: "2026-01-04T00:00:00Z", finished_at: "2026-01-04T00:00:01Z",
+        result: { resources: [{ resource: "ASRL999::INSTR" }, { resource: "ASRL998::INSTR" }] }, error: null };
+      return response({ job_id: scanJob.job_id, status: "queued", status_url: "/api/jobs/scan-test" });
+    }
+    if (path === "/api/jobs/scan-test") {
+      if (deferScan) await new Promise(resolve => { releaseScan = resolve; });
+      boundedHistory = [scanJob];
+      return response(scanJob);
+    }
+    return originalFetch(path, options);
+  };
+  const pendingScan = el("scan-device").events.click();
+  await until(() => !!releaseScan);
+  assert.equal(el("resource-options").children[0].textContent, "Scanning");
+  el("mode").value = "simulate"; await el("mode").events.change();
+  el("mode").value = "live"; await el("mode").events.change();
+  deferScan = false; releaseScan(); await pendingScan;
+  assert.equal(el("resource-options").children[0].textContent, "Scan to load live resources");
+  assert.equal(el("resource-options").children.length, 1);
+  assert.equal(identifications, beforeScanIdentify);
+  assert.equal(scanRequests, 1);
+  await el("scan-device").events.click();
+  assert.equal(scanRequests, 2);
+  assert.equal(el("resource-options").children.length, 3);
+  assert.equal(el("resource-options").value, "");
+  assert.equal(identifications, beforeScanIdentify);
+  el("resource-options").value = "ASRL999::INSTR";
+  await el("resource-options").events.change();
+  assert.equal(identifications, beforeScanIdentify + 1);
+  assert.equal(context.resource, "ASRL999::INSTR");
+  assert.equal(el("resource-options").children.length, 3);
+  globalThis.fetch = originalFetch;
 }
 
 
@@ -2716,7 +2791,7 @@ async function verifySequenceWorkflows(tempDir) {
   el("seq-add").events.click();
   assert.equal(el("seq-run").disabled, true);
   let head = el("seq-steps").children[0].children[0];
-  head.children[2].value = "wait"; head.children[2].events.change();
+  head.children[2].children[0].value = "wait"; head.children[2].children[0].events.change();
   let input = el("seq-steps").children[0].children[1].children[0].children[1];
   input.value = "0.0001"; input.events.input();
   head = el("seq-steps").children[0].children[0];

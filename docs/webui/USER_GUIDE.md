@@ -23,7 +23,7 @@ The WebUI binds only to numeric IPv4 loopback. Remote hosting is unsupported.
 
 ## Interface and Help
 
-Use Language, Theme (System / Light / Dark) and Help in the header. Help opens a separate local tab in the selected language and theme; the server must remain running, but no external network is required. Collapsing panels does not clear data or stop work.
+Use Appearance (System / Light / Dark), Language and Help in the header. Help opens a separate local tab in the selected language and theme; the server must remain running, but no external network is required. Collapsing panels does not clear data or stop work.
 
 ## Device / Resource and execution modes
 
@@ -31,9 +31,9 @@ Dry-run returns a command plan, not a reading. Simulate uses a shared simulator
 for the lifetime of the server; its Input starts OFF. Live mode is the initial
 mode; no resource is selected and Hardware Writes remain locked until one is supplied.
 Each LIVE request checks exact identity and safety in Core; Core Checked after supplying a resource is not blanket permission to write. Scan Device lists
-resources without probing or selecting them. Input ON requires operator confirmation.
+resources without probing or selecting them. Select a discovered resource, or type a resource and press Confirm (or Enter), to explicitly confirm the context and request one Identify when permitted. Tabbing or clicking elsewhere does not submit the typed address. The detected identity is shown separately from the expected or planning model; Input ON requires operator confirmation.
 
-For a first session, choose Simulate with the registered planning model and select Read in Measurement to see simulated results. Dry-run only previews the plan. Live requires an explicit resource, System VISA, and applicable identity and safety checks.
+For a first session, open the Device Options gear, select Simulate with the registered planning model, then choose Show more commands and select Measurement and Read to see simulated results. Dry-run only previews the plan. Live requires an explicit resource, System VISA, and applicable identity and safety checks.
 
 ## Basic Commands
 
@@ -55,7 +55,7 @@ Windows Explorer. No files are created by this setting or by monitoring.
 
 Start Monitor explicitly in Live or Simulate. The monitor waits one second after each
 completed read pair, yields to foreground jobs, and retains at most 5000 samples.
-The trend chart, statistics and sample table use Core voltage, current and power.
+The trend chart, statistics and sample table use Core voltage, current and power. Select the Voltage, Current and Power checkboxes in Trend Chart to show or hide the independent plots; hover over a plot to inspect the nearest original sample. Display sampling retains extrema and does not change the stored samples, statistics or monitoring.
 Failures preserve the last successful values with stale status. A LIVE communication
 failure stops monitoring and fails a foreground job waiting on that read pair;
 no automatic retry or Input OFF is implied. Inspect the instrument before a new request. Stop Monitor
@@ -65,7 +65,7 @@ creates no CSV files or foreground job history entries.
 
 ## Command Workbench
 
-Select a category and workspace. Read observes settings; Apply submits edited values; Run / Start initiates work. Navigation, panel collapse, language and theme do not themselves operate the instrument. Follow displayed support, interlocks, guidance and Core results.
+Open Show more commands in Basic Commands (the workbench starts hidden), then select a category and workspace. The description below the title explains the command; field help explains parameters and applicable constraints. Results use labeled values and tables; complete raw JSON remains available in Result Detail. Read observes settings; Apply submits edited values; Run / Start initiates work. Navigation, panel collapse, language and theme do not themselves operate the instrument. Follow displayed support, interlocks, guidance and Core results.
 
 ### System
 
