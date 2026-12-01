@@ -635,22 +635,25 @@ class JobManager:
             return snapshot
 
     def shutdown(self, timeout=10.0, *, keep_open=True):
-        """Drain owned work; distinguish a timeout from failed TRACE cleanup."""
+        """Drain owned work; distinguish a timeout from terminal cleanup failure."""
         deadline = monotonic() + timeout
         with self._cv:
             self._closing = True
             self._monitor.stop()
-            if self._cancel_event is not None:
-                # Retain the outcome across a timeout or completed-history clear.
+            if self._active is not None:
+                # Retain even non-cancellable work across a timeout or history clear.
                 self._shutdown_capture = self._jobs[self._active]
-                self._shutdown_capture["cancel_requested"] = True
-                self._cancel_event.set()
+                if self._cancel_event is not None:
+                    self._shutdown_capture["cancel_requested"] = True
+                    self._cancel_event.set()
             while self._active is not None or self._monitor.running:
                 remaining = deadline - monotonic()
                 if remaining <= 0:
                     return False
                 self._cv.wait(remaining)
-            error = (self._shutdown_capture or {}).get("error") or {}
+            capture = self._shutdown_capture or {}
+            error = capture.get("error") or {}
+            details = error.get("details") or {}
             self._shutdown_capture = None
             message = None
             if self._trace_safety:
@@ -663,13 +666,16 @@ class JobManager:
             elif self._load_warnings:
                 message = ("Sequence or Workflow Input OFF is unconfirmed. Independently make the DUT safe; "
                            "follow the load recovery warning before retrying Quit.")
-            elif (error.get("details") or {}).get("csv_close_error"):
+            elif error.get("code") == "cleanup_failed" or details.get("cleanup_errors"):
+                message = ("VISA cleanup failed. Inspect the Job error and independently make the DUT safe "
+                           "if needed before retrying Quit. No automatic reconnection.")
+            elif details.get("csv_close_error"):
                 message = ("TRACE CSV close failed. Inspect the incomplete file before retrying Quit."
-                           if error.get("code") == "trace_cancelled" else
+                           if capture.get("command") == "trace-start" else
                            "Job CSV close failed. Inspect the incomplete file before retrying Quit.")
             if message and keep_open:
-                # The shutdown attempt ended unsuccessfully. The existing TRACE
-                # recovery gate, not a permanent shutdown gate, controls admission.
+                # The shutdown attempt ended unsuccessfully. Existing recovery
+                # gates, not a permanent shutdown gate, control admission.
                 self._closing = False
                 raise ShutdownIncomplete(message)
         self._executor.shutdown(wait=True)

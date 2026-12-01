@@ -603,6 +603,7 @@ def execute(command, *, mode="live", arguments, model_id=MODEL_ID, backend="syst
 
     started = monotonic()
     csv_created = False
+    csv_body_completed = False
     try:
         _check_stop(stop)
         if "csv" in settings:
@@ -640,6 +641,8 @@ def execute(command, *, mode="live", arguments, model_id=MODEL_ID, backend="syst
                         raise failure
                 else:
                     run(writer.writerow)
+                # An exception leaving a successfully completed body is a close/flush failure.
+                csv_body_completed = True
             result["csv_written"] = True
         else:
             run(None)
@@ -654,6 +657,8 @@ def execute(command, *, mode="live", arguments, model_id=MODEL_ID, backend="syst
         elif isinstance(exc, (OSError, csv.Error)):
             error = LoadError("workflow_csv_failed", "Could not create or write Workflow CSV.", 3,
                               exception_type=type(exc).__name__)
+        if csv_body_completed:
+            error.details["csv_close_error"] = type(exc).__name__
         cause = error.details.get("original_error") or {}
         reason = {"workflow_timeout": "timeout", "stopping": "stopped", "interrupted": "interrupted"}
         result["stop_reason"] = result["stop_reason"] or reason.get(cause.get("code", error.code), "error")

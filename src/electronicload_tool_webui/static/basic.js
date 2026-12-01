@@ -97,6 +97,11 @@ export function createBasicControls({ state, el, t, submit, available, notify })
       const initialSamplingState = ["measure-log", "measure-until"].includes(job.command)
         && job.error?.code !== "input_not_off";
       if (!inputUnknown && !initialSamplingState) inputEvidence(result, time);
+      // LIVE sampling proves OFF at entry, not at completion. Invalidate
+      // older current-state evidence at the start boundary, preserving its
+      // confirmation time and any newer observation during history replay.
+      if (!inputUnknown && initialSamplingState && job.context.mode === "live" &&
+          result.input_state === "OFF" && job.started_at) unknownInput(job.started_at);
       if (job.command === "measure") measurementEvidence(result, time);
       const fixedApply = ["set-cc", "set-cv", "set-cr", "set-cw", "set-cr-led"].includes(job.command);
       if (job.command === "readback" && !liveTrustLost(job)) {

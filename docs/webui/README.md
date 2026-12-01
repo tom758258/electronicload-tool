@@ -163,7 +163,9 @@ setup is not supported. Core checks the actual device state at execution.
 
 Measure Log accepts Count or Duration; Measure Until accepts a quantity,
 operator, threshold, interval and timeout. Neither changes Input; LIVE sampling
-requires initial Input OFF. Timed Load and Discharge Test require initial OFF,
+requires initial Input OFF. The initial observation is not proof of final OFF;
+older shared Input state becomes UNKNOWN until a newer confirmation.
+Timed Load and Discharge Test require initial OFF,
 explicit confirmation and the Core's applicable OFF cleanup. LIVE powered
 settings are restricted to the existing bounded Core policy, displayed in the
 workspace. Before each powered LIVE run, confirm the dedicated 5 V source
@@ -198,10 +200,11 @@ or implicit file output.
 
 Use the launcher's Quit control to stop monitoring, drain the active job and stop the server.
 A shutdown timeout is reported rather than terminating an active Core call.
-An unresolved TRACE, Sequence or Workflow cleanup or CSV close failure during Quit reports
-Shutdown incomplete and leaves the launcher and server available. Use the
-applicable recovery steps before retrying Quit, or inspect a CSV-only
-failure before retrying. Lost communication requires independent manual
+An unresolved TRACE, Sequence or Workflow cleanup, VISA cleanup failure or
+CSV close failure of the job drained during Quit reports Shutdown incomplete
+and leaves the launcher and server available. Use the applicable recovery
+steps before retrying Quit, or inspect a CSV-only or VISA close failure and
+independently make the DUT safe if needed. Lost communication requires independent manual
 safety action; no recovery override is provided. An already-exiting
 standalone server reports cleanup failure rather than claiming successful
 shutdown. Closing the browser tab does not stop the server or turn an

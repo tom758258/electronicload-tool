@@ -2552,9 +2552,39 @@ async function verifySequenceWorkflows(tempDir) {
   const observed = { value: "ON", time: "2026-01-01T00:00:00Z", confirmedTime: "2026-01-01T00:00:00Z" };
   state.controls.input = { ...observed };
   const basic = createBasicControls({ state, el, t, submit, available, notify: () => {} });
-  basic.recordJob({ command: "measure-log", context: state.context, status: "completed",
-    finished_at: "2026-01-01T00:01:00Z", result: { input_state: "OFF" } });
-  assert.deepEqual(state.controls.input, observed);
+  const sampling = { command: "measure-log", context: state.context, status: "completed",
+    started_at: "2026-01-01T00:00:30Z", finished_at: "2026-01-01T00:01:00Z",
+    result: { input_state: "OFF" } };
+  basic.recordJob(sampling);
+  const unknown = { value: "UNKNOWN", time: sampling.started_at, confirmedTime: observed.confirmedTime };
+  assert.deepEqual(state.controls.input, unknown);
+  for (const prefix of ["basic", "workspace", "live"]) {
+    assert.equal(el(prefix + "-input-value").textContent, "UNKNOWN");
+  }
+  const { createProtectionControls } = await import(pathToFileURL(join(tempDir, "protection.js")).href);
+  const protection = createProtectionControls({ state, el, t, submit, available, notify: () => {} });
+  protection.contextChanged();
+  protection.recordSafety({ required: false, revision: 0 }, 3);
+  assert.equal(el("protection-input").textContent, "UNKNOWN");
+  const timeout = { ...sampling, command: "measure-until", status: "failed", result: null,
+    error: { code: "workflow_timeout", details: { input_state: "OFF" } } };
+  state.controls.input = { ...observed };
+  basic.recordJob(timeout);
+  assert.deepEqual(state.controls.input, unknown);
+  // A newer actual Monitor observation must survive a delayed terminal or history replay.
+  const sampleTime = "2026-01-01T00:01:30Z";
+  basic.recordMonitor({ timestamp: sampleTime, input_state: "ON", voltage_v: 5, current_a: 0.1, power_w: 0.5 });
+  const newerObservation = { value: "ON", time: sampleTime, confirmedTime: sampleTime };
+  basic.recordJob(sampling);
+  basic.recordJob(timeout);
+  assert.deepEqual(state.controls.input, newerObservation);
+  // Newest-first history recovery retains older confirmation time without reviving the old state.
+  state.controls.input = null;
+  basic.recordJob(sampling);
+  basic.recordJob({ command: "input-state", context: state.context, status: "completed",
+    finished_at: observed.time, result: { input_state: "ON" } });
+  assert.deepEqual(state.controls.input, unknown);
+  state.controls.input = { ...observed };
   const fixed = { value: { function: "CC", current_a: 0.1 }, time: observed.time };
   state.controls.fixed = fixed;
   const failed = { command: "cc-discharge", context: state.context, status: "failed",

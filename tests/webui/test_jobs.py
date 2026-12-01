@@ -42,13 +42,17 @@ def finish(manager, job_id):
     pytest.fail("Job did not finish.")
 
 
-def test_atomic_admission_context_and_shutdown(manager, monkeypatch):
+@pytest.mark.parametrize("cleanup_failed", [False, True])
+def test_atomic_admission_context_and_shutdown(manager, monkeypatch, cleanup_failed):
     entered, release = Event(), Event()
     old = context(manager, "simulate")
 
     def execute(command, snapshot, simulator):
         entered.set()
         assert release.wait(3)
+        if cleanup_failed:
+            raise LoadError("cleanup_failed", "VISA cleanup failed.", 3,
+                            cleanup_errors=[{"code": "cleanup_failed", "message": "Could not close session."}])
         return {"mode": snapshot["mode"]}
 
     monkeypatch.setattr(commands, "execute", execute)
@@ -76,8 +80,15 @@ def test_atomic_admission_context_and_shutdown(manager, monkeypatch):
     finally:
         release.set()
     result = finish(manager, job_id)
-    assert result["context"] == old and result["result"]["mode"] == "simulate"
+    assert result["context"] == old
     assert manager.context() == new
+    if cleanup_failed:
+        assert result["status"] == "failed" and result["error"]["code"] == "cleanup_failed"
+        manager.clear()
+        with pytest.raises(ShutdownIncomplete, match="VISA cleanup failed"):
+            manager.shutdown()
+    else:
+        assert result["result"]["mode"] == "simulate"
     assert manager.shutdown()
 
 
@@ -693,7 +704,8 @@ def test_protection_terminal_projects_current_context(manager, monkeypatch, targ
     assert projection["protection_safety"]["required"] is required
 
 
-@pytest.mark.parametrize("outcome", ["stopped", "completed", "cleanup", "csv"])
+@pytest.mark.parametrize("outcome", ["stopped", "completed", "cleanup", "csv",
+                                     "visa", "visa_completed", "csv_completed"])
 def test_workflow_stop_retains_slot_and_terminal_evidence(manager, monkeypatch, tmp_path, outcome):
     current = context(manager, "simulate")
     entered, stopping, release = Event(), Event(), Event()
@@ -713,8 +725,15 @@ def test_workflow_stop_retains_slot_and_terminal_evidence(manager, monkeypatch, 
                             cleanup={"required": True, "attempted": True, "off_confirmed": False})
         details = {"input_state": "OFF", "cleanup": {"required": True, "off_confirmed": True},
                    "stop_reason": "stopped"}
-        if outcome == "csv":
+        if outcome in {"csv", "csv_completed"}:
             details.update(csv_incomplete=True, csv_close_error="OSError")
+        if outcome in {"visa", "visa_completed"}:
+            details.update(cleanup_errors=[{"code": "cleanup_failed", "message": "Could not close session."}])
+        if outcome in {"visa_completed", "csv_completed"}:
+            details["stop_reason"] = "voltage_cutoff"
+            if outcome == "csv_completed":
+                raise LoadError("workflow_csv_failed", "CSV close failed.", 3, **details)
+            raise LoadError("cleanup_failed", "VISA cleanup failed.", 3, **details)
         raise LoadError("stopping", "Stopped", 3, **details)
 
     monkeypatch.setattr(commands, "execute", execute)
@@ -725,22 +744,36 @@ def test_workflow_stop_retains_slot_and_terminal_evidence(manager, monkeypatch, 
         "runtime": {"mode": "simulate", "backend": "system", "planning_model_id": current["planning_model_id"],
                     "context_generation": current["context_generation"]}})
     job_id = accepted["job_id"]
+    quit_fault = outcome in {"visa", "visa_completed", "csv_completed"}
     try:
         assert entered.wait(1)
-        manager.cancel(job_id, {"context_generation": current["context_generation"]})
+        if quit_fault:
+            # Quit itself requests Stop; the slot stays owned through cleanup.
+            assert not manager.shutdown(timeout=0.01)
+        else:
+            manager.cancel(job_id, {"context_generation": current["context_generation"]})
         assert stopping.wait(1)
         assert manager.get(job_id)["cancel_requested"] and manager.get(job_id)["status"] == "running"
         with pytest.raises(RequestError) as exc:
             submit(manager, current)
-        assert exc.value.status == 409
+        assert exc.value.status == (503 if quit_fault else 409)
     finally:
         release.set()
     job = finish(manager, job_id)
-    assert job["status"] == {"stopped": "cancelled", "completed": "completed",
-                             "cleanup": "failed", "csv": "failed"}[outcome]
+    assert job["status"] == {"stopped": "cancelled", "completed": "completed"}.get(outcome, "failed")
     assert job["load_mutation_possible"]
-    if outcome == "csv":
+    if outcome in {"csv", "csv_completed"}:
         assert job["csv_artifact"]["status"] == "incomplete"
+    if quit_fault:
+        assert job["error"]["details"]["input_state"] == "OFF"
+        assert job["error"]["details"]["cleanup"]["off_confirmed"]
+        assert manager.context()["load_safety"]["state"] is None
+        manager.clear()
+        expected = "CSV close failed" if outcome == "csv_completed" else "VISA cleanup failed"
+        with pytest.raises(ShutdownIncomplete, match=expected):
+            manager.shutdown()
+        # The failed attempt keeps the server available, with no invented OFF warning.
+        assert finish(manager, submit(manager, current, "input-state")["job_id"])["status"] == "completed"
     if outcome == "cleanup":
         warning = manager.context()["load_safety"]
         assert warning["state"] == "off_unconfirmed"

@@ -3,6 +3,7 @@
 import csv
 import json
 from contextlib import contextmanager
+from pathlib import Path
 from threading import TIMEOUT_MAX, Event
 
 import pytest
@@ -305,8 +306,11 @@ def test_cc_discharge_stops_when_capacity_exactly_reaches_cutoff(clock):
     assert result["cleanup"]["off_confirmed"] and not load.input_on
 
 
-@pytest.mark.parametrize(("reason", "off_at"), [("voltage_cutoff", 1), ("timeout", 1.5), ("stopped", 1)])
-def test_discharge_finishes_off_cleanup_before_slow_csv_rows(clock, tmp_path, monkeypatch, reason, off_at):
+@pytest.mark.parametrize(("reason", "off_at", "close_failure"), [
+    ("voltage_cutoff", 1, False), ("timeout", 1.5, False), ("stopped", 1, False),
+    ("voltage_cutoff", 1, True), ("stopped", 1, True),
+])
+def test_discharge_finishes_off_cleanup_before_slow_csv_rows(clock, tmp_path, monkeypatch, reason, off_at, close_failure):
     class TimedLoad(RecordingLoad):
         def query(self, command):
             reply = super().query(command)
@@ -331,15 +335,47 @@ def test_discharge_finishes_off_cleanup_before_slow_csv_rows(clock, tmp_path, mo
     monkeypatch.setattr(csv.DictWriter, "writerows", slow_write)
     path = tmp_path / "discharge.csv"
     arguments = dict(current=0.5, cutoff_voltage=3, timeout_s=1.5, confirm_input_on=True, csv=str(path))
-    if reason == "voltage_cutoff":
+    if close_failure:
+        original_open = Path.open
+
+        class FailingClose:
+            def __init__(self, file):
+                self.file = file
+
+            def __getattr__(self, name):
+                return getattr(self.file, name)
+
+            def __enter__(self):
+                self.file.__enter__()
+                return self
+
+            def __exit__(self, *exc):
+                try:
+                    self.file.__exit__(*exc)
+                finally:
+                    assert not load.input_on
+                    raise OSError("CSV close failed")
+
+        def open_with_failure(target, mode="r", *args, **kwargs):
+            file = original_open(target, mode, *args, **kwargs)
+            return FailingClose(file) if target == path and mode == "x" else file
+
+        monkeypatch.setattr(Path, "open", open_with_failure)
+    if reason == "voltage_cutoff" and not close_failure:
         result = run("cc-discharge", load, clock, **arguments)
         assert result["csv_written"]
     else:
         with pytest.raises(LoadError) as failed:
             run("cc-discharge", load, clock, **arguments)
         result = failed.value.details
-        assert result["csv_incomplete"]
+        assert result["csv_incomplete"] and "csv_written" not in result
+        if close_failure:
+            assert failed.value.code == ("workflow_csv_failed" if reason == "voltage_cutoff" else "stopping")
+            assert result["csv_close_error"] == "OSError"
+        else:
+            assert "csv_close_error" not in result
     assert result["stop_reason"] == reason and result["cleanup"]["off_confirmed"]
+    assert result["input_state"] == "OFF" and not load.input_on
     assert result["elapsed_s"] == off_at + 4
     with path.open(encoding="utf-8", newline="") as file:
         rows = list(csv.DictReader(file))

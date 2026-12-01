@@ -141,7 +141,8 @@ Sequence Editor 使用 Version 1 JSON 與個別步驟卡片。Load、Save、Vali
 循環結尾須 OFF。LIVE 不支援 Sequence 成對 Slew 設定；實際儀器狀態由 Core 執行時檢查。
 
 Measure Log 選擇 Count 或 Duration；Measure Until 選擇量測項目、運算子、門檻、
-間隔及逾時。兩者不改變 Input，LIVE 取樣需初始 Input OFF。Timed Load、Discharge Test
+間隔及逾時。兩者不改變 Input，LIVE 取樣需初始 Input OFF；初始觀測不代表終態 OFF，
+較舊的共用 Input 狀態標為 UNKNOWN，直到有較新的確認。Timed Load、Discharge Test
 須初始 OFF、明確確認與適用 Core OFF 清理。LIVE 有載設定限既有 Core 受限政策，
 工作區顯示適用設定。每次 LIVE 有載執行前，須確認專用 5 V 電源、0.8 A 限流，
 以及將實際負載時間限制在最多 10 秒的獨立硬體截止措施。
@@ -167,9 +168,10 @@ Clear History 只清除已結束的工作。重新啟動 Server 將清除工作�
 沒有持久化歷程或隱式檔案輸出。
 
 請使用 Launcher 的 Quit 停止監控、等待活動工作結束後停止 Server。關閉逾時會顯示錯誤，
-而不是強制中止 Core 呼叫。TRACE、Sequence 或 Workflow 清理未確認，或 Quit 期間 CSV 關檔失敗會顯示
-Shutdown incomplete，保留 Launcher 與 Server。依適用復原步驟成功復原後再
-按 Quit；若僅 CSV 關檔失敗，檢查檔案後可重試。通訊失信須人工獨立處置安全，
+而不是強制中止 Core 呼叫。TRACE、Sequence 或 Workflow 清理未確認，或 Quit 等待的工作
+發生 VISA 清理失敗或 CSV 關檔失敗，會顯示 Shutdown incomplete，保留 Launcher 與 Server。
+依適用復原步驟成功復原後再按 Quit；若僅 CSV 關檔或 VISA 關閉失敗，檢查錯誤並視需要
+獨立確保 DUT 安全後可重試。通訊失信須人工獨立處置安全，
 不提供復原 override。已進入退出流程的獨立 Server 會回報清理失敗，不宣稱成功關閉。
 關閉瀏覽器頁籤不會停止 Server，也不代表儀器 Input OFF。
 

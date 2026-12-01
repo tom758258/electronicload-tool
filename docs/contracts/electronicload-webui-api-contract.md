@@ -264,7 +264,10 @@ operations that may have changed current load settings; it is not proof of a
 specific setting. A Workflow CSV preparation failure with explicit
 `workflow_execution_started: false` occurred before execution; initial UNKNOWN
 is not a new Input observation, and this failure alone does not invalidate
-load evidence or stop an otherwise trusted Monitor.
+load evidence or stop an otherwise trusted Monitor. LIVE measurement workflow
+Input state is an initial observation, not a terminal confirmation. The shared
+current-state display invalidates older evidence at the job start boundary,
+preserving the last confirmation time and any newer observation.
 
 `load_safety` has `state` (null, off_unconfirmed, session_untrusted) and
 monotonic `revision`. Unresolved load cleanup evidence is retained independently
@@ -301,19 +304,20 @@ uses Core's Event, does not perform VISA I/O in the handler, and does not
 release ownership until the in-flight Monitor pair, Core and cleanup finish.
 Completion or failure can win the race. A clean `trace_cancelled` becomes
 `cancelled`; a cleanup failure or unconfirmed stop remains failed. Neither
-cancellation nor closing VISA confirms Input OFF. A CSV close error attached
-to cancellation is failed, retains incomplete artifact evidence and does not
-by itself establish instrument communication loss.
+cancellation nor closing VISA confirms Input OFF. A CSV close error during
+normal completion or cancellation is failed, retains incomplete artifact
+evidence and does not by itself establish instrument communication loss.
 
-Shutdown signals an eligible active job and drains it; no forced termination or
-implicit Input OFF. An unresolved TRACE or load recovery restriction or CSV close
-failure during the shutdown attempt reports Shutdown incomplete. Launcher Quit
+Shutdown signals an eligible active job and drains all owned work; no forced
+termination or implicit Input OFF. An unresolved TRACE or load recovery
+restriction, VISA cleanup failure or CSV close failure of the job drained
+during the shutdown attempt reports Shutdown incomplete. Launcher Quit
 keeps the owned server available; after the failed attempt, the existing
-context and TRACE recovery gates remain authoritative and permit only their
+context and recovery gates remain authoritative and permit only their
 already-supported recovery operations in the affected mode. Retry Quit after
-successful recovery, or after inspecting a CSV-only failure. Communication
-loss requires independent manual safety action; no new recovery or exit
-override is provided. A standalone server whose exit is already initiated
+successful recovery, or after inspecting a CSV-only or VISA close failure
+and independently making the DUT safe if needed. Communication loss requires
+independent manual safety action; no new recovery or exit override is provided. A standalone server whose exit is already initiated
 drains owned work, reports terminal cleanup failure and exits unsuccessfully
 rather than indefinitely retrying cleanup. Neither exit nor retry confirms OFF.
 
