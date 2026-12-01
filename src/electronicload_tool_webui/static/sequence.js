@@ -147,6 +147,7 @@ export function createSequenceControls({ state, el, t, submit, available, notify
       const card = node("div"); card.className = "control-panel sequence-card";
       const head = node("div"); head.className = "actions";
       const toggle = button(step.collapsed ? "+" : "−", !hasContext, () => { step.collapsed = !step.collapsed; cards = null; sync(); });
+      toggle.className = "utility-icon-button";
       toggle.setAttribute("aria-expanded", String(!step.collapsed)); toggle.setAttribute("aria-label", t("seqToggle"));
       const action = node("select"); action.disabled = !hasContext; action.setAttribute("aria-label", t("seqAction"));
       options(action, Object.keys(specs), key => t("seq_" + key)); action.value = step.action;

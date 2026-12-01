@@ -30,8 +30,6 @@ def bind_port(port, *, automatic):
 class Launcher:
     def __init__(self, root, port, *, automatic):
         import tkinter as tk
-        from tkinter import ttk
-
         self.root = root
         self.runtime = None
         self.thread = None
@@ -42,33 +40,38 @@ class Launcher:
         self.startup_error = ""
         self.messages = Queue()
         root.title("Electronic Load Tool WebUI Launcher")
-        root.resizable(False, False)
         root.protocol("WM_DELETE_WINDOW", self.quit)
-        frame = ttk.Frame(root, padding=16)
-        frame.grid(sticky="nsew")
+        frame = tk.Frame(root, padx=16, pady=14)
+        frame.grid(row=0, column=0, sticky="nsew")
+        root.columnconfigure(0, weight=1)
+        root.rowconfigure(0, weight=1)
+        frame.columnconfigure(1, weight=1)
         self.automatic = tk.BooleanVar(value=automatic)
         self.port = tk.StringVar(value=str(port))
         self.url = tk.StringVar(value=f"http://127.0.0.1:{port}")
-        self.status = tk.StringVar(value="Not started")
-        ttk.Label(frame, text=f"Electronic Load Tool {__version__}").grid(
-            row=0, column=0, columnspan=2, sticky="w", pady=(0, 12))
-        self.default_check = ttk.Checkbutton(frame, text=f"Use default port {DEFAULT_PORT}",
-                                             variable=self.automatic, command=self.update_port)
-        self.default_check.grid(row=1, column=0, columnspan=2, sticky="w")
-        self.port_label = ttk.Label(frame, text="Port")
-        self.port_label.grid(row=2, column=0, sticky="w", pady=5)
-        self.port_entry = ttk.Entry(frame, textvariable=self.port, width=24)
-        self.port_entry.grid(row=2, column=1, sticky="ew")
+        self.status = tk.StringVar(value="Ready")
+        self.config_frame = tk.Frame(frame)
+        self.config_frame.grid(row=0, column=0, columnspan=2, sticky="ew")
+        self.config_frame.columnconfigure(1, weight=1)
+        self.default_check = tk.Checkbutton(
+            self.config_frame, text=f"Use default port {DEFAULT_PORT}",
+            variable=self.automatic, command=self.update_port)
+        self.default_check.grid(row=0, column=0, columnspan=2, sticky="w")
+        tk.Label(self.config_frame, text="Port").grid(row=1, column=0, sticky="w", pady=(10, 0))
+        self.port_entry = tk.Entry(self.config_frame, textvariable=self.port, width=10)
+        self.port_entry.grid(row=1, column=1, sticky="w", pady=(10, 0))
         self.port.trace_add("write", lambda *_: self.url.set(f"http://127.0.0.1:{self.port.get()}"))
-        ttk.Label(frame, text="WebUI URL").grid(row=3, column=0, sticky="w", pady=5)
-        ttk.Entry(frame, textvariable=self.url, state="readonly", width=32).grid(
-            row=3, column=1, sticky="ew")
-        ttk.Label(frame, textvariable=self.status, wraplength=350).grid(
-            row=4, column=0, columnspan=2, sticky="w", pady=10)
-        self.start_button = ttk.Button(frame, text="Start", command=self.start)
-        self.start_button.grid(row=5, column=0, sticky="ew", padx=(0, 4))
-        self.quit_button = ttk.Button(frame, text="Quit", command=self.quit)
-        self.quit_button.grid(row=5, column=1, sticky="ew")
+        tk.Label(frame, text="URL").grid(row=1, column=0, sticky="w", pady=(10, 0))
+        tk.Label(frame, textvariable=self.url, anchor="w").grid(
+            row=1, column=1, sticky="ew", pady=(10, 0))
+        tk.Label(frame, textvariable=self.status, anchor="w", wraplength=350).grid(
+            row=2, column=0, columnspan=2, sticky="ew", pady=(12, 0))
+        button_row = tk.Frame(frame)
+        button_row.grid(row=3, column=0, columnspan=2, sticky="e", pady=(14, 0))
+        self.start_button = tk.Button(button_row, text="Start", width=10, command=self.start)
+        self.start_button.grid(row=0, column=0, padx=(0, 8))
+        self.quit_button = tk.Button(button_row, text="Quit", width=10, command=self.quit)
+        self.quit_button.grid(row=0, column=1)
         self.update_port()
         root.after(50, self.process_messages)
 
@@ -85,16 +88,17 @@ class Launcher:
 
     def show_fallback(self, message):
         self.automatic.set(False)
-        for widget in (self.default_check, self.port_label, self.port_entry, self.start_button):
+        for widget in (self.config_frame, self.start_button):
             widget.grid()
         self.lock_controls(False)
         self.quit_button.configure(state="normal")
         self.status.set(message)
 
     def show_running(self):
-        for widget in (self.default_check, self.port_label, self.port_entry, self.start_button):
+        for widget in (self.config_frame, self.start_button):
             widget.grid_remove()
-        self.status.set("Running")
+        self.status.set(f"Running at {self.url.get()}")
+        self.root.update_idletasks()
 
     def start(self):
         if self.closing or self.runtime is not None:

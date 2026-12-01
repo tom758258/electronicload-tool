@@ -4,10 +4,10 @@ Electronic Load Tool WebUI is a local browser interface with nine command catego
 
 ## Install and start
 
-Install the WebUI extra and start the launcher:
+Use the wheel obtained from the project maintainer; run the command in the directory containing it (replace the filename if necessary). The package is not assumed to be available on PyPI.
 
 ```text
-pip install "electronicload-tool[webui]"
+python -m pip install "./electronicload_tool-0.1.0-py3-none-any.whl[webui]"
 electronicload-tool-webui-launcher
 ```
 

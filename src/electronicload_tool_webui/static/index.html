@@ -9,51 +9,66 @@
   <script type="module" src="/static/app.js?v=__ASSET_VERSION__"></script>
 </head>
 <body>
-<header class="header">
-  <h1>Electronic Load Tool <span id="version"></span></h1>
-  <div class="actions">
-    <label><span data-i18n="language">Language</span> <select id="locale"><option value="en">English</option><option value="zh-TW">繁體中文</option></select></label>
-    <label><span data-i18n="theme">Theme</span> <select id="theme"><option value="system" data-i18n="system">System</option><option value="light" data-i18n="light">Light</option><option value="dark" data-i18n="dark">Dark</option></select></label>
-    <a id="help-link" class="secondary button" href="/static/help/webui.html?theme=system" target="_blank" rel="noopener" data-i18n="help">Help</a>
+<header class="header" id="page-header">
+  <div class="page-head-top">
+    <div class="brand"><h1>Electronic Load Tool</h1><p class="brand-subtitle"><span data-i18n="unofficial">Unofficial Tool</span> <span id="version"></span></p></div>
+    <div class="page-head-actions">
+      <div class="page-head-setting"><span class="page-head-setting-label" data-i18n="appearance">Appearance</span><button type="button" class="secondary toolbar-toggle" id="theme" value="system"><span id="theme-icon" aria-hidden="true">◐</span><span id="theme-label">System</span></button></div>
+      <div class="page-head-setting"><span class="page-head-setting-label" data-i18n="language">Language</span><button type="button" class="secondary toolbar-toggle" id="locale" value="en"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></svg><span id="locale-label">English</span></button></div>
+      <a id="help-link" class="secondary button" href="/static/help/webui.html?theme=system" target="_blank" rel="noopener" data-i18n="help">Help</a>
+    </div>
   </div>
 </header>
 <main>
   <div id="notice" class="notice" role="status" aria-live="polite" hidden></div>
-  <details open class="panel" id="device-panel">
-    <summary data-i18n="device">Device / Resource</summary>
-    <div class="panel-body device-grid">
-      <label><span data-i18n="mode">Execution Mode</span><select id="mode" disabled><option value="live">Live</option><option value="simulate">Simulate</option><option value="dry-run">Dry-run</option><option value="" disabled hidden data-i18n="unknown">Unknown</option></select></label>
-      <label><span id="model-label" data-i18n="expected">Expected Model</span><select id="model" disabled></select></label>
-      <label><span data-i18n="resource">VISA Resource</span><input id="resource" list="resource-options" disabled autocomplete="off" placeholder="—"><datalist id="resource-options"></datalist></label>
-      <div><span data-i18n="backend">Backend</span><div class="value">System VISA</div></div>
-      <div><span data-i18n="detected">Detected Model</span><div class="value" id="detected">—</div></div>
-      <div><span data-i18n="writes">Hardware Writes</span><div id="hardware-writes" class="value">Locked</div></div>
-      <div class="actions span-all">
-        <button id="scan-device" class="secondary" disabled data-i18n="scan">Scan Device</button>
-        <button class="secondary" disabled id="identify" data-i18n="identify">Identify</button>
-        <button class="secondary" disabled id="supported" data-i18n="supported">Supported Devices</button>
-        <span id="device-status" class="muted"></span><p id="trace-safety-warning" class="error" role="status"></p><p id="load-safety-warning" class="error" role="status"></p>
+  <section class="panel device-resource-section" id="device-panel">
+    <div class="section-head device-resource-header">
+      <div class="device-resource-heading"><strong data-i18n="device">Device / Resource</strong><p id="device-summary" class="device-resource-summary">—</p></div>
+      <div class="actions device-resource-actions">
+        <button type="button" class="secondary" id="supported" disabled aria-expanded="false" aria-controls="supported-panel" data-i18n="supported">Supported Devices</button>
+        <button type="button" class="utility-icon-button" id="device-options" aria-expanded="false" aria-controls="device-options-panel" aria-label="Device Options">⚙</button>
+        <button type="button" class="utility-icon-button" id="device-toggle" aria-expanded="true" aria-controls="device-body" aria-label="Collapse">−</button>
+        <div id="supported-panel" class="device-options-panel" hidden><h3 data-i18n="supported">Supported Devices</h3><div id="supported-content"></div></div>
+        <div id="device-options-panel" class="device-options-panel" hidden>
+          <h3 data-i18n="deviceOptions">Device Options</h3>
+          <label><span data-i18n="mode">Execution Mode</span><select id="mode" disabled><option value="live">Live</option><option value="simulate">Simulate</option><option value="dry-run">Dry-run</option><option value="" disabled hidden data-i18n="unknown">Unknown</option></select></label>
+          <label><span id="model-label" data-i18n="expected">Expected Model</span><select id="model" disabled></select></label>
+          <div><span data-i18n="backend">Backend</span><div class="value">System VISA</div></div>
+          <div><span data-i18n="detected">Detected Model</span><div class="value" id="detected">—</div></div>
+          <div><span data-i18n="writes">Hardware Writes</span><div class="value" id="hardware-writes">Locked</div></div>
+        </div>
       </div>
     </div>
-  </details>
-  <details open class="panel">
-    <summary data-i18n="liveData">Live Data</summary>
-
-    <div class="panel-body">
-      <div class="actions"><button id="monitor-start" class="primary" disabled data-i18n="startMonitor">Start Monitor</button><button id="monitor-stop" class="secondary" disabled data-i18n="stopMonitor">Stop Monitor</button><span id="monitor-status" role="status" class="muted"></span></div>
+    <div id="device-body" class="device-resource-body">
+      <label><span data-i18n="resource">VISA Resource</span><input id="resource" disabled autocomplete="off" placeholder="—"></label>
+      <div class="live-resource-field"><label><span data-i18n="liveResource">Live Resource</span><select id="resource-options" disabled><option value="" data-i18n="notScanned">Not scanned</option></select></label><button type="button" id="scan-device" class="secondary" disabled data-i18n="scan">Scan Device</button></div>
+    </div>
+    <p id="device-status" class="muted device-status"></p><p id="trace-safety-warning" class="error safety-warning" role="status"></p><p id="load-safety-warning" class="error safety-warning" role="status"></p>
+  </section>
+  <section class="panel live-data-section">
+    <div class="section-head"><strong data-i18n="liveData">Live Data</strong><div class="actions"><button type="button" id="monitor-toggle" class="monitor-toggle off" disabled aria-pressed="false">Start Monitor</button><button type="button" class="utility-icon-button" id="live-toggle" aria-expanded="true" aria-controls="live-body" aria-label="Collapse">−</button></div></div>
+    <div id="live-body">
+      <p class="live-data-note" data-i18n="monitorNote">While I/O is idle, monitoring waits one second after each read; foreground commands take priority.</p>
+      <div class="live-state-row" aria-live="polite">
+        <div class="live-state-field"><span data-i18n="webuiState">WebUI State</span><strong id="webui-state" class="state-indicator state-warning"><span class="state-dot" aria-hidden="true"></span><span id="webui-state-text">Checking</span></strong></div>
+        <div class="live-state-field"><span data-i18n="commandState">Command State</span><strong id="command-state" class="state-indicator state-idle"><span class="state-dot" aria-hidden="true"></span><span id="command-state-text">Unknown</span></strong></div>
+        <div class="live-state-field"><span data-i18n="liveState">Live State</span><strong id="live-state" class="state-indicator state-idle"><span class="state-dot" aria-hidden="true"></span><span id="live-state-text">Not monitoring</span></strong></div>
+      </div>
+      <div class="panel-body"><p id="monitor-status" role="status" class="muted"></p>
       <div class="metrics live-metrics"><div class="metric"><span data-i18n="voltage">Voltage</span><strong id="live-voltage">— V</strong></div><div class="metric"><span data-i18n="current">Current</span><strong id="live-current">— A</strong></div><div class="metric"><span data-i18n="power">Power</span><strong id="live-power">— W</strong></div>
         <div class="metric"><span data-i18n="input">Input State</span><strong id="live-input-value">UNKNOWN</strong><span id="live-input-time">—</span></div>
       </div>
       <p class="muted"><span data-i18n="lastUpdate">Last Successful Update</span>: <span id="live-last-update">—</span> · <span data-i18n="lastMonitorUpdate">Last Monitor Update</span>: <span id="monitor-last-update">—</span></p>
-      <details open class="subpanel"><summary data-i18n="trendChart">Trend Chart</summary><div class="chart-wrap"><svg id="trend-chart" role="img" aria-label="V/A/W" viewBox="0 0 780 330"></svg><p id="chart-empty" class="muted" data-i18n="noSamples">No samples.</p></div></details>
-      <details class="subpanel" id="statistics-panel"><summary data-i18n="statistics">Statistics</summary><div class="table-scroll"><table><thead><tr><th data-i18n="quantity">Quantity</th><th data-i18n="min">Min</th><th data-i18n="max">Max</th><th data-i18n="avg">Avg</th><th data-i18n="count">Count</th></tr></thead><tbody id="statistics-rows"></tbody></table></div></details>
-      <details class="subpanel" id="samples-panel"><summary data-i18n="recentSamples">Recent Samples</summary><p id="sample-count" class="muted">0 / 5000</p><div class="table-scroll sample-scroll"><table><thead><tr><th data-i18n="sampleTime">Time</th><th>V</th><th>A</th><th>W</th></tr></thead><tbody id="sample-rows"></tbody></table></div></details>
+      <details open class="subpanel"><summary><span data-i18n="trendChart">Trend Chart</span></summary><div class="chart-wrap"><svg id="trend-chart" role="img" aria-label="V/A/W" viewBox="0 0 780 330"></svg><p id="chart-empty" class="muted" data-i18n="noSamples">No samples.</p></div></details>
+      <details class="subpanel" id="statistics-panel"><summary><span data-i18n="statistics">Statistics</span></summary><div class="table-scroll"><table><thead><tr><th data-i18n="quantity">Quantity</th><th data-i18n="min">Min</th><th data-i18n="max">Max</th><th data-i18n="avg">Avg</th><th data-i18n="count">Count</th></tr></thead><tbody id="statistics-rows"></tbody></table></div></details>
+      <details class="subpanel" id="samples-panel"><summary><span data-i18n="recentSamples">Recent Samples</span></summary><p id="sample-count" class="muted">0 / 5000</p><div class="table-scroll sample-scroll"><table><thead><tr><th data-i18n="sampleTime">Time</th><th>V</th><th>A</th><th>W</th></tr></thead><tbody id="sample-rows"></tbody></table></div></details>
+      </div>
     </div>
-  </details>
-  <details open class="panel">
-    <summary data-i18n="basic">Basic Commands</summary>
-
-    <div class="panel-body">
+  </section>
+  <section class="panel">
+    <div class="section-head"><strong data-i18n="basic">Basic Commands</strong><div class="actions"><button type="button" class="secondary pill" id="advanced-command-toggle" aria-expanded="false" aria-controls="advanced-commands" data-i18n="showMore">Show more commands</button><button type="button" class="utility-icon-button" id="basic-toggle" aria-expanded="true" aria-controls="basic-body" aria-label="Collapse">−</button></div></div>
+    <div class="panel-body" id="basic-body">
+      <p class="muted basic-note" data-i18n="basicNote">Live Data remains the source of instrument state.</p>
       <div class="basic-grid">
         <section class="control-panel"><div class="workspace-head"><h3 data-i18n="fixed">Fixed Mode</h3><button id="basic-apply" class="primary" disabled data-i18n="apply">Apply</button></div><div class="editor-fields">
         <label><span data-i18n="functionLabel">Function</span><select id="basic-function"><option>CC</option><option>CV</option><option>CR</option><option>CW</option></select></label>
@@ -66,21 +81,22 @@
       </div>
       <div class="pc-output-setting"><label for="pc-output-dir" data-i18n="pcFolder">PC output folder</label><div class="pc-output-row"><input id="pc-output-dir" autocomplete="off" spellcheck="false" placeholder="data"><button id="select-folder" class="secondary" data-i18n="selectFolder">Select Folder</button><button id="open-folder" class="secondary" data-i18n="openFolder">Open Folder</button></div><span class="muted" data-i18n="pcFolderHint">Blank uses data. Live Data does not create files.</span></div>
     </div>
-  </details>
-  <details open class="panel">
-    <summary data-i18n="workbench">Command Workbench</summary>
-    <div class="workbench">
-      <nav id="categories" aria-label="Categories"></nav>
-      <nav id="workspaces" aria-label="Workspaces"></nav>
-      <section class="workspace">
+  </section>
+  <div id="advanced-commands" class="workbench" hidden>
+      <aside class="rail panel"><div class="section-head"><strong data-i18n="command">Command</strong></div><div class="command-browser">
+        <nav id="categories" aria-label="Categories"></nav>
+        <nav id="workspaces" aria-label="Workspaces"></nav>
+      </div></aside>
+      <section class="workspace panel">
         <div class="workspace-head"><div><h2 id="workspace-title">System Information</h2><p id="workspace-reason" class="muted"></p></div><div class="actions"><button id="read" class="secondary" disabled data-i18n="read">Read</button><button id="workspace-apply" class="primary" hidden disabled data-i18n="apply">Apply</button><button id="phase-apply" class="primary" hidden disabled data-i18n="apply">Apply</button><button id="dynamic-apply" class="primary" hidden disabled data-i18n="apply">Apply</button><button id="trace-apply" class="primary" hidden disabled data-i18n="apply">Apply</button><button id="protection-apply" class="primary" hidden disabled data-i18n="apply">Apply</button><button id="phase-error-all" class="secondary" hidden disabled data-i18n="readAll">Read All</button><button id="seq-validate" class="secondary" hidden disabled data-i18n="seqValidate">Validate</button><button id="seq-run" class="primary" hidden disabled data-i18n="seqRun">Run</button><button id="seq-stop" class="danger" hidden disabled data-i18n="longStop">Stop</button><button id="wf-start" class="primary" hidden disabled data-i18n="wfStart">Start</button><button id="wf-stop" class="danger" hidden disabled data-i18n="longStop">Stop</button></div></div>
+        <div class="workspace-content">
         <div id="fixed-editor" class="workspace-editor" hidden>
           <div class="editor-fields">
         <label><span data-i18n="functionLabel">Function</span><select id="workspace-function"><option>CC</option><option>CV</option><option>CR</option><option>CW</option></select></label>
         <label><span><span data-i18n="setpoint">Setpoint</span> (<span id="workspace-unit">A</span>)</span><input id="workspace-setpoint" inputmode="decimal" autocomplete="off"></label>
         <label id="workspace-range-field"><span data-i18n="range">Range</span><select id="workspace-range"><option value="auto" data-i18n="auto">Auto</option><option value="low" data-i18n="low">Low</option><option value="high" data-i18n="high">High</option></select></label>
       </div>
-      <details id="fixed-advanced" class="subpanel"><summary data-i18n="advanced">Advanced Options</summary>
+      <details id="fixed-advanced" class="subpanel"><summary><span data-i18n="advanced">Advanced Options</span></summary>
         <div class="editor-fields"><label><span data-i18n="riseSlew">Rise Slew (A/µs)</span><input id="rise-slew" inputmode="decimal" autocomplete="off"></label>
         <label><span data-i18n="fallSlew">Fall Slew (A/µs)</span><input id="fall-slew" inputmode="decimal" autocomplete="off"></label></div>
         <p class="muted" data-i18n="slewHint">Optional; enter both values or leave both blank.</p>
@@ -134,20 +150,18 @@
             <div class="actions"><button type="button" id="dyn-transient-enable" class="primary" disabled data-i18n="enable">enable</button><button type="button" id="dyn-transient-disable" class="secondary" disabled data-i18n="disable">disable</button><button type="button" id="dyn-transient-trigger" class="secondary" disabled data-i18n="dynTrigger">Trigger</button></div>
           </div>
           <div id="dyn-list-panel" hidden>
+            <div class="editor-toolbar actions"><button type="button" id="dyn-list-load" class="secondary" disabled data-i18n="dynLoad">Load JSON</button><button type="button" id="dyn-list-save-json" class="secondary" disabled data-i18n="dynSave">Save JSON</button><input type="file" id="dyn-list-file" accept=".json,application/json" hidden><button type="button" id="dyn-list-add" class="secondary" disabled data-i18n="dynAdd">Add Step</button><span id="dyn-list-count" class="muted"></span></div>
+            <p id="dyn-file-hint" class="muted" data-i18n="dynFileHint">PC draft only; independent of the CSV folder and instrument slots. Loading does not Apply.</p>
             <div class="editor-fields">
               <label id="dyn-list-range-field"><span data-i18n="range">range</span><select id="dyn-list-range"><option value="auto" data-i18n="auto">Auto</option><option value="low" data-i18n="low">Low</option><option value="high" data-i18n="high">High</option></select></label>
               <label id="dyn-list-repeat_count-field"><span data-i18n="dynRepeat">Repeat Count</span><input id="dyn-list-repeat_count" inputmode="numeric" autocomplete="off"></label>
             </div>
             <p id="dyn-list-infinite" class="muted" hidden>Infinite</p>
-            <div class="actions"><h3 data-i18n="dynSteps">LIST Steps</h3><button type="button" id="dyn-list-add" class="secondary" disabled data-i18n="dynAdd">Add Step</button><span id="dyn-list-count" class="muted"></span></div>
+            
             <div class="table-scroll"><table class="dynamic-steps"><thead><tr>
               <th data-i18n="dynStep">Step</th><th data-i18n="dynCurrentA">Current (A)</th><th data-i18n="dynSlew">Slew (A/µs)</th><th data-i18n="dynWidth">Width (s)</th><th data-i18n="dynActions">Actions</th>
             </tr></thead><tbody id="dyn-list-rows"></tbody></table></div>
             <div class="control-panel dynamic-panel"><h3 data-i18n="dynPreview">Conceptual Waveform Preview</h3><p id="dyn-list-preview-note" class="muted" data-i18n="dynPreviewNote">Nominal settings only, not a measured waveform or completion evidence. Slew transitions are idealized.</p><div class="chart-wrap"><svg id="dyn-list-preview" class="dynamic-preview" viewBox="0 0 600 240" role="img" hidden></svg></div><p id="dyn-list-preview-empty" class="muted"></p><p id="dyn-list-duration" class="muted"></p></div>
-            <div class="control-panel dynamic-panel"><h3 data-i18n="dynPcFile">PC Configuration File</h3><p id="dyn-file-hint" class="muted" data-i18n="dynFileHint">PC draft only; independent of the CSV folder and instrument slots. Loading does not Apply.</p>
-              <input type="file" id="dyn-list-file" accept=".json,application/json" hidden>
-              <div class="actions"><button type="button" id="dyn-list-load" class="secondary" disabled data-i18n="dynLoad">Load JSON</button><button type="button" id="dyn-list-save-json" class="secondary" disabled data-i18n="dynSave">Save JSON</button></div>
-            </div>
             <div class="control-panel dynamic-panel"><h3 data-i18n="dynMemory">Instrument Memory Slot</h3><p id="dyn-slot-hint" class="muted" data-i18n="dynSlotHint">Save uses the working buffer, not the draft. Physical slot identity is not inferred. Simulated slots last until server restart.</p>
               <div class="actions"><label id="dyn-list-slot-field"><span data-i18n="dynSlot">Slot</span><select id="dyn-list-slot"></select></label><button type="button" id="dyn-list-save" class="secondary" disabled data-i18n="dynSaveSlot">Save Slot</button><button type="button" id="dyn-list-recall" class="secondary" disabled data-i18n="dynRecallSlot">Recall Slot</button></div>
             </div>
@@ -202,7 +216,7 @@
             <p id="trace-failure-artifact" class="muted"></p>
             <p data-i18n="traceTimeHint" class="muted">Estimated elapsed time from sample index and configured interval; not measured sample timestamps.</p>
             <div class="chart-wrap"><svg id="trace-chart" class="dynamic-preview" role="img" hidden></svg></div>
-            <details><summary data-i18n="traceSamples">Capture Samples</summary><div class="table-scroll"><table><thead><tr><th data-i18n="sample_index">Sample</th><th data-i18n="voltage_v">Voltage (V)</th><th data-i18n="current_a">Current (A)</th></tr></thead><tbody id="trace-sample-rows"></tbody></table></div></details>
+            <details><summary><span data-i18n="traceSamples">Capture Samples</span></summary><div class="table-scroll"><table><thead><tr><th data-i18n="sample_index">Sample</th><th data-i18n="voltage_v">Voltage (V)</th><th data-i18n="current_a">Current (A)</th></tr></thead><tbody id="trace-sample-rows"></tbody></table></div></details>
           </div>
         </div>
         <div id="protection-editor" class="workspace-editor" hidden>
@@ -234,10 +248,10 @@
         </div>
         <div id="sequence-editor" class="workspace-editor" hidden>
           <p class="muted" data-i18n="seqHint">Validate checks the document without executing it. Run requires confirmed Input OFF.</p>
-          <div class="actions"><button id="seq-load" class="secondary" data-i18n="dynLoad">Load JSON</button><button id="seq-save" class="secondary" data-i18n="dynSave">Save JSON</button><input id="seq-file" type="file" accept=".json,application/json" hidden></div>
+          <div class="actions"><button id="seq-load" class="secondary" data-i18n="dynLoad">Load JSON</button><button id="seq-save" class="secondary" data-i18n="dynSave">Save JSON</button><input id="seq-file" type="file" accept=".json,application/json" hidden><button id="seq-add" class="secondary" data-i18n="dynAdd">Add Step</button><span id="seq-count" class="muted"></span></div>
           <div class="editor-fields"><label><span data-i18n="seqLoop">Loop Count</span><input id="seq-loop" inputmode="numeric"></label></div>
-          <p id="seq-count" class="muted"></p><p id="seq-validation" role="status"></p>
-          <div id="seq-steps"></div><button id="seq-add" class="secondary" data-i18n="dynAdd">Add Step</button>
+          <p id="seq-validation" role="status"></p>
+          <div id="seq-steps"></div>
           <p id="seq-job-status" role="status"></p>
         </div>
         <div id="workflow-editor" class="workspace-editor" hidden>
@@ -261,21 +275,20 @@
           </div><p id="wf-job-status" role="status"></p><p id="wf-artifact" class="muted"></p><p id="wf-failure-artifact" class="muted"></p>
         </div>
         <div class="workspace-result"><h3 data-i18n="workspaceResult">Workspace Result</h3><p id="workspace-message" class="muted"></p><dl id="result-fields"></dl><p id="workspace-error" class="error" role="status"></p><div id="long-result-detail" hidden></div></div>
+        </div>
       </section>
     </div>
-  </details>
   <details open class="panel">
-    <summary data-i18n="history">Job History</summary>
+    <summary><span data-i18n="history">Job History</span></summary>
     <div class="panel-body"><div class="actions"><button id="refresh" class="secondary" disabled data-i18n="refresh">Refresh</button><button id="clear" class="secondary" disabled data-i18n="clear">Clear History</button></div>
       <div class="table-scroll"><table><thead><tr><th data-i18n="command">Command</th><th data-i18n="mode">Execution Mode</th><th data-i18n="context">Device Context</th><th data-i18n="status">Status</th><th data-i18n="created">Created</th><th data-i18n="duration">Duration</th><th data-i18n="detail">Detail</th></tr></thead><tbody id="history-rows"></tbody></table></div>
       <p id="history-empty" class="muted" data-i18n="noJobs">No jobs submitted.</p>
     </div>
   </details>
   <details class="panel" id="detail-panel">
-    <summary data-i18n="detail">Result Detail</summary>
+    <summary><span data-i18n="detail">Result Detail</span></summary>
     <div class="panel-body"><button id="copy" disabled class="secondary" data-i18n="copy">Copy JSON</button><pre id="raw-result"></pre><p id="detail-empty" class="muted" data-i18n="noResult">No result available.</p></div>
   </details>
-  <dialog id="supported-dialog"><h2 data-i18n="supported">Supported Devices</h2><div id="supported-content"></div><form method="dialog"><button class="secondary" data-i18n="close">Close</button></form></dialog>
 </main>
 </body>
 </html>

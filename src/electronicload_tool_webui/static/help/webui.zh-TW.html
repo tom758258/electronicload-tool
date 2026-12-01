@@ -38,8 +38,8 @@
 <h1 id="electronic-load-tool-使用者指南">Electronic Load Tool — 使用者指南</h1>
 <p>Electronic Load Tool WebUI 是本機瀏覽器操作介面，包含 9 個指令分類、24 個工作區。以下說明適用目前已實作的功能；LIVE 仍須符合 Core 的精確支援政策。</p>
 <h2 id="安裝與啟動">安裝與啟動</h2>
-<p>安裝 WebUI extra 並啟動 Launcher：</p>
-<pre><code>pip install &quot;electronicload-tool[webui]&quot;
+<p>請使用已向專案維護者取得的 wheel，於檔案所在資料夾執行以下指令（必要時替換檔名）；不假設套件已在 PyPI 發布。</p>
+<pre><code>python -m pip install &quot;./electronicload_tool-0.1.0-py3-none-any.whl[webui]&quot;
 electronicload-tool-webui-launcher
 </code></pre>
 <p>也可以執行 <code>electronicload-tool-webui</code>，開啟 <code>http://127.0.0.1:8450</code>。兩個入口都支援 <code>--port</code> 與 <code>--version</code>。 Launcher 需要具有圖形介面的 Python/Tk 環境。它會自動啟動 Server， 確認自身 Server 就緒後開啟瀏覽器，並保留執行視窗供 Quit 使用。 未明確指定 Port 時，可選擇其他可用的本機 Port，請使用畫面所顯示的網址； 明確指定的 Port 被占用時會提示錯誤，不會任意更換。若啟動未完成， 待自身 Server 停止後，可輸入 Port 並按 Start 重試。WebUI 僅綁定數字 IPv4 loopback， 不支援遠端主機服務。</p>

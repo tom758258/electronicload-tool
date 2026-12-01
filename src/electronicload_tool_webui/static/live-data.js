@@ -78,11 +78,18 @@ export function createLiveData({ state, el, t, notify, onSample, onTrustLoss, on
   function closeStream() { if (stream) stream.abort(); stream = null; }
   function sync() {
     const locked = state.updatingContext || state.refreshing || syncing;
-    el("monitor-start").disabled = !current() || locked || pending || disconnected || !!snapshot?.active || !state.context?.monitor_allowed;
-    el("monitor-stop").disabled = !current() || locked || pending || !snapshot?.active || snapshot.status === "stopping";
+    const running = !!snapshot?.active;
+    const button = el("monitor-toggle");
+    button.disabled = !current() || locked || pending || (running ? snapshot.status === "stopping" : disconnected || !state.context?.monitor_allowed);
+    button.textContent = t(running ? (snapshot.status === "stopping" ? "monitor_stopping" : "stopMonitor") : "startMonitor");
+    button.className = "monitor-toggle " + (running ? "on" : "off");
+    button.setAttribute("aria-pressed", String(running));
   }
   function render() {
     const status = current() ? (snapshot?.status ?? "idle") : "unavailable";
+    el("live-state-text").textContent = t(disconnected ? "monitorDisconnected" : "monitor_" + status);
+    el("live-state").className = "state-indicator state-" + (disconnected || snapshot?.error ? "error" :
+      status === "running" ? "ok" : ["busy","stopping"].includes(status) ? "warning" : "idle");
     el("monitor-status").textContent = [t("monitor_" + status),
       snapshot?.stale || disconnected ? t("stale") : "",
       disconnected ? t("monitorDisconnected") : "", snapshot?.error || ""].filter(Boolean).join(" · ");
@@ -185,8 +192,7 @@ export function createLiveData({ state, el, t, notify, onSample, onTrustLoss, on
       if (epoch === version) { pending = false; sync(); }
     }
   }
-  el("monitor-start").addEventListener("click", () => action(true));
-  el("monitor-stop").addEventListener("click", () => action(false));
+  el("monitor-toggle").addEventListener("click", () => action(!snapshot?.active));
   el("samples-panel").addEventListener("toggle", renderSamples);
   return { setContext, refresh, sync, render };
 }

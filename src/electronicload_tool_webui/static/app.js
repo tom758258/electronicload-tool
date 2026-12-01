@@ -31,6 +31,7 @@ const sequence = createSequenceControls({ state, el, t, submit, available, notif
 const workflows = createWorkflowControls({ state, el, t, submit, available, notify, capabilities, stopJob: longStop });
 let identityRequest = 0, readingContext = false, deferredIdentityGeneration = null;
 let latestAvailability = null;
+let scannedResources = [], scanStatus = "notScanned";
 const live = createLiveData({ state, el, t, notify,
   onSafety: (value, generation) => {
     if (value) rememberAvailability({ context_generation: generation, protection_safety: value });
@@ -72,7 +73,9 @@ function syncControls() {
   el("mode").disabled = !context || contextLocked;
   el("model").disabled = true; // The only registered profile is explicitly displayed.
   el("resource").disabled = !context || context.mode !== "live" || contextLocked;
-  el("identify").disabled = !available("identify");
+  el("resource-options").disabled = !context || context.mode !== "live" || contextLocked || !scannedResources.length;
+  renderDeviceSummary();
+  renderStateIndicators();
   el("scan-device").disabled = !available("list-resources");
   el("supported").disabled = !context;
   el("read").disabled = !available(selected()?.command);
@@ -90,6 +93,7 @@ function renderContext(resetResource = true) {
   if (!state.context) {
     el("mode").value = "";
     el("resource").value = "";
+    el("resource-options").value = "";
     el("model-label").dataset.i18n = "model";
     text("model-label", t("model"));
     el("model").value = "";
@@ -105,6 +109,7 @@ function renderContext(resetResource = true) {
   const context = state.context;
   el("mode").value = context.mode;
   if (resetResource) el("resource").value = context.resource ?? "";
+  el("resource-options").value = scannedResources.includes(context.resource) ? context.resource : "";
   const label = context.mode === "live" ? "expected" : "planning";
   el("model-label").dataset.i18n = label;
   text("model-label", t(label));
@@ -118,12 +123,14 @@ function renderContext(resetResource = true) {
 function navButton(item, selectedId, action) {
   const button = make("button", localized(item));
   button.type = "button";
+  button.dataset.catalogId = item.id;
   button.setAttribute("aria-current", String(item.id === selectedId));
   button.addEventListener("click", action);
   return button;
 }
 function renderCatalog() {
-  el("categories").replaceChildren(...state.groups.map(group => navButton(group, state.category, () => {
+  const groups = [...state.groups].sort((a, b) => a.label.localeCompare(b.label, "en"));
+  el("categories").replaceChildren(...groups.map(group => navButton(group, state.category, () => {
     state.category = group.id; state.workspace = group.workspaces[0].id; renderCatalog();
   })));
   const group = state.groups.find(g => g.id === state.category);
@@ -309,12 +316,14 @@ function updateJob(job) {
     const policy = job.context_availability;
     protection.recordSafety(policy?.protection_safety, policy?.context_generation);
   }
-  if (job.status === "completed" && job.command === "list-resources" &&
-      job.context.context_generation === state.context?.context_generation) {
-    el("resource-options").replaceChildren(...(job.result?.resources ?? []).map(item => {
-      const option = document.createElement("option"); option.value = item.resource; return option;
-    }));
-    notify("resourcesListed");
+  if (job.command === "list-resources" && job.context.context_generation === state.context?.context_generation) {
+    if (active(job)) scanStatus = "scanning";
+    else if (job.status === "completed") {
+      scannedResources = (job.result?.resources ?? []).map(item => item.resource);
+      scanStatus = scannedResources.length ? "chooseResource" : "noResources";
+      notify("resourcesListed");
+    } else scanStatus = "scanFailed";
+    renderResourceOptions();
   }
   if (state.detailId && !state.history.some(item => item.job_id === state.detailId)) {
     state.detailId = null;
@@ -522,7 +531,7 @@ async function submit(command, parameters = {}, numeric = []) {
     try { await reloadHistory(); } catch (_) { state.busy = true; }
   } finally { state.submitting = false; syncControls(); }
 }
-async function changeContext() {
+async function changeContext(identifySelection = false) {
   if (!state.context || state.updatingContext || state.refreshing || state.submitting) return;
   const mode = el("mode").value;
   const payload = { context_generation: state.context.context_generation, mode };
@@ -530,12 +539,14 @@ async function changeContext() {
     payload.resource = el("resource").value.trim() || null;
     payload.expected_model_id = state.context.expected_model_id;
   } else payload.planning_model_id = state.context.planning_model_id;
+  let confirmed = null;
   state.updatingContext = true; syncControls();
   try {
     await replaceContext(async () => {
       try {
         const context = await request("/api/context", "POST", payload);
         notify(null);
+        confirmed = context;
         return context;
       } catch (err) {
         notify("requestError", err.message);
@@ -544,11 +555,47 @@ async function changeContext() {
     });
   } finally { state.updatingContext = false; renderContext(); renderWorkspace(); syncControls(); }
   await live.refresh();
+  // Only a successful, explicit resource confirmation may request Identify.
+  // Recheck the exact admitted context after the asynchronous monitor refresh.
+  if (identifySelection === true && payload.mode === "live" && payload.resource &&
+      confirmed && state.context?.context_generation === confirmed.context_generation &&
+      state.context.mode === "live" && state.context.resource === confirmed.resource &&
+      confirmed.resource && available("identify") &&
+      (confirmed.context_generation !== payload.context_generation || !state.context.detected_model_id)) {
+    await submit("identify");
+  }
+}
+function renderResourceOptions() {
+  const placeholder = make("option", t(scanStatus)); placeholder.value = "";
+  el("resource-options").replaceChildren(placeholder, ...scannedResources.map(resource => {
+    const option = make("option", resource); option.value = resource; return option;
+  }));
+  el("resource-options").value = scannedResources.includes(state.context?.resource) ? state.context.resource : "";
+}
+function renderDeviceSummary() {
+  const context = state.context;
+  text("device-summary", context ? [context.mode === "live" ? "Live" : context.mode === "simulate" ? "Simulate" : "Dry-run",
+    context.resource || t("noResource"), t(scanStatus),
+    context.detected_model_id || (context.mode === "live" ? context.expected_model_id : context.planning_model_id)].filter(Boolean).join(" / ") : t("contextUnavailable"));
+}
+function indicator(id, key, kind) {
+  text(id + "-text", t(key));
+  el(id).className = "state-indicator state-" + kind;
+}
+function renderStateIndicators() {
+  const connectionError = !state.context || ["pollingError", "historySyncError"].includes(state.notice?.key);
+  indicator("webui-state", state.refreshing ? "checkingState" : connectionError ? "notReadyState" : "readyState",
+    state.refreshing ? "warning" : connectionError ? "error" : "ok");
+  const job = state.history.find(active);
+  const uncertain = pendingBusyRecovery(state) || ["pollingError", "historySyncError"].includes(state.notice?.key);
+  indicator("command-state", job?.cancel_requested ? "cancelRequested" : job ? job.status :
+    state.submitting || state.busy ? "running" : uncertain || !state.context ? "notReadyState" : "readyState",
+    job || state.submitting || state.busy ? "warning" : uncertain || !state.context ? "error" : "ok");
 }
 function renderSupported() {
   el("supported-content").replaceChildren(...state.supported.map(model => make("p", `${model.canonical_model} (${model.model_id}) — ${model.webui_live ? `${model.transports.map(value => value.toUpperCase()).join(" / ")} · ${model.backend === "system" ? "System VISA" : model.backend}` : t("liveDenied")}`)));
 }
-function renderAll() { renderContext(false); renderCatalog(); renderHistory(); renderDetail(); renderSupported(); renderNotice(); basic.renderValues(); live.render(); }
+function renderAll() { renderContext(false); renderResourceOptions(); renderCatalog(); renderHistory(); renderDetail(); renderSupported(); renderNotice(); basic.renderValues(); live.render(); renderPresentation(); }
 function getSetting(key, fallback) { try { return localStorage.getItem(key) ?? fallback; } catch (_) { return fallback; } }
 function setSetting(key, value) { try { localStorage.setItem(key, value); } catch (_) {} }
 function theme(value) { document.documentElement.dataset.theme = ["system", "light", "dark"].includes(value) ? value : "system"; }
@@ -556,18 +603,81 @@ function updateHelpLink() {
   const page = el("locale").value === "zh-TW" ? "webui.zh-TW.html" : "webui.html";
   el("help-link").href = `/static/help/${page}?theme=${document.documentElement.dataset.theme}`;
 }
+function renderPresentation() {
+  text("locale-label", el("locale").value === "zh-TW" ? "繁體中文" : "English");
+  text("theme-label", t(el("theme").value));
+  text("theme-icon", ({ system: "◐", light: "☀", dark: "☾" })[el("theme").value]);
+  for (const id of ["device", "live", "basic"]) {
+    const expanded = !el(id + "-body").hidden;
+    text(id + "-toggle", expanded ? "−" : "+");
+    el(id + "-toggle").setAttribute("aria-expanded", String(expanded));
+    el(id + "-toggle").setAttribute("aria-label", t(expanded ? "collapsePanel" : "expandPanel"));
+  }
+  const expanded = el("advanced-command-toggle").dataset.expanded === "true";
+  el("advanced-commands").hidden = !expanded;
+  text("advanced-command-toggle", t(expanded ? "hideMore" : "showMore"));
+  el("advanced-command-toggle").setAttribute("aria-expanded", String(expanded));
+  el("device-options").setAttribute("aria-label", t("deviceOptions"));
+}
 el("locale").value = getSetting("eload-locale", "en") === "zh-TW" ? "zh-TW" : "en";
 el("theme").value = getSetting("eload-theme", "system");
-if (!el("theme").value) el("theme").value = "system";
-setLocale(el("locale").value); theme(el("theme").value); updateHelpLink();
-el("locale").addEventListener("change", () => { setLocale(el("locale").value); setSetting("eload-locale", el("locale").value); updateHelpLink(); renderAll(); });
-el("theme").addEventListener("change", () => { theme(el("theme").value); setSetting("eload-theme", el("theme").value); updateHelpLink(); });
-el("mode").addEventListener("change", changeContext);
-el("resource").addEventListener("change", changeContext);
+if (!["system","light","dark"].includes(el("theme").value)) el("theme").value = "system";
+for (const id of ["device", "live", "basic"]) el(id + "-body").hidden = false;
+function changeLocale() {
+  setLocale(el("locale").value); setSetting("eload-locale", el("locale").value); updateHelpLink(); renderAll();
+}
+function changeTheme() {
+  theme(el("theme").value); setSetting("eload-theme", el("theme").value); updateHelpLink(); renderPresentation();
+}
+el("locale").addEventListener("click", () => { el("locale").value = el("locale").value === "en" ? "zh-TW" : "en"; changeLocale(); });
+el("theme").addEventListener("click", () => {
+  const values = ["system","light","dark"];
+  el("theme").value = values[(values.indexOf(el("theme").value) + 1) % values.length]; changeTheme();
+});
+for (const id of ["device", "live", "basic"]) {
+  el(id + "-toggle").addEventListener("click", () => { el(id + "-body").hidden = !el(id + "-body").hidden; renderPresentation(); });
+}
+el("advanced-command-toggle").addEventListener("click", () => {
+  el("advanced-command-toggle").dataset.expanded = String(el("advanced-command-toggle").dataset.expanded !== "true");
+  renderPresentation();
+});
+const panels = [["supported","supported-panel"],["device-options","device-options-panel"]];
+function showDevicePanel(id = null) {
+  for (const [button, panel] of panels) {
+    el(panel).hidden = panel !== id;
+    el(button).setAttribute("aria-expanded", String(panel === id));
+  }
+}
+showDevicePanel();
+for (const [button, panel] of panels) el(button).addEventListener("click", () => {
+  if (!el(button).disabled) showDevicePanel(el(panel).hidden ? panel : null);
+});
+document.addEventListener?.("keydown", event => {
+  if (event.key === "Escape") showDevicePanel();
+});
+document.addEventListener?.("click", event => {
+  if (!panels.some(([button, panel]) => el(button).contains(event.target) || el(panel).contains(event.target))) showDevicePanel();
+});
+if (typeof ResizeObserver !== "undefined") {
+  const header = el("page-header");
+  const updateHeaderHeight = () => document.documentElement.style.setProperty("--header-height", (header.getBoundingClientRect().height + 4) + "px");
+  new ResizeObserver(updateHeaderHeight).observe(header); updateHeaderHeight();
+}
+setLocale(el("locale").value); theme(el("theme").value); updateHelpLink(); renderPresentation(); renderResourceOptions();
+el("mode").addEventListener("change", () => changeContext());
+el("resource").addEventListener("change", () => changeContext(true));
+el("resource-options").addEventListener("change", () => {
+  if (el("resource-options").disabled || !scannedResources.includes(el("resource-options").value)) return;
+  el("resource").value = el("resource-options").value;
+  return changeContext(true);
+});
 el("read").addEventListener("click", () => phase3.read(selected()));
-el("identify").addEventListener("click", () => submit("identify"));
-el("scan-device").addEventListener("click", () => submit("list-resources"));
-el("supported").addEventListener("click", () => el("supported-dialog").showModal());
+el("scan-device").addEventListener("click", async () => {
+  if (!available("list-resources")) return;
+  scanStatus = "scanning"; scannedResources = []; renderResourceOptions(); syncControls();
+  const job = await submit("list-resources");
+  if (!job && scanStatus === "scanning") { scanStatus = "scanFailed"; renderResourceOptions(); syncControls(); }
+});
 el("refresh").addEventListener("click", async () => {
   if (state.refreshing || state.updatingContext || state.submitting || state.polling) return;
   // A failed initial metadata request leaves no catalog to synchronize.

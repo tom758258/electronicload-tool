@@ -38,8 +38,8 @@
 <h1 id="electronic-load-tool-user-guide">Electronic Load Tool — User Guide</h1>
 <p>Electronic Load Tool WebUI is a local browser interface with nine command categories and 24 workspaces. This guide describes implemented operations; LIVE remains subject to the exact Core support policy.</p>
 <h2 id="install-and-start">Install and start</h2>
-<p>Install the WebUI extra and start the launcher:</p>
-<pre><code>pip install &quot;electronicload-tool[webui]&quot;
+<p>Use the wheel obtained from the project maintainer; run the command in the directory containing it (replace the filename if necessary). The package is not assumed to be available on PyPI.</p>
+<pre><code>python -m pip install &quot;./electronicload_tool-0.1.0-py3-none-any.whl[webui]&quot;
 electronicload-tool-webui-launcher
 </code></pre>
 <p>Alternatively run <code>electronicload-tool-webui</code> and open <code>http://127.0.0.1:8450</code>. Both entry points accept <code>--port</code> and <code>--version</code>. The launcher requires a graphical Python/Tk environment. It starts the server automatically, opens the browser after verifying its own server is ready, and keeps the running window available for Quit. With no explicit port, it may select another available local port; use the URL it displays. An occupied explicit port is reported instead of silently changed. If startup cannot complete, enter a port and select Start after the owned server has stopped. The WebUI binds only to numeric IPv4 loopback. Remote hosting is unsupported.</p>

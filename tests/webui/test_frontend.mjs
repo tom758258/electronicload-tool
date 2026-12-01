@@ -56,7 +56,7 @@ async function verify(tempDir) {
     created_at: "2026-01-01T00:00:00Z", started_at: "2026-01-01T00:00:00Z",
     finished_at: null, result: null, error: null };
   let failPoll = true, deferContext = false, releaseContext, mutations = 0, submissions = 0;
-  let contextReads = 0;
+  let contextReads = 0, identityJob = null, identifications = 0;
   let bootstrapFailure = "/api/health", allowSubmission = false, submittedGets = 0;
   let failContextPost = false, applyFailedContextPost = false, failContextGet = false;
   let deferContextPost = false, releaseContextPost;
@@ -172,6 +172,19 @@ async function verify(tempDir) {
       return response({ selected: !!folderChoice, folder_path: folderChoice });
     }
     if (extended && path === "/api/pc-output/open-folder") { folderOpen = JSON.parse(options.body).pc_output_dir; return response({ ok: true }); }
+    if (path === "/api/jobs" && options.method === "POST" && JSON.parse(options.body).command === "identify") {
+      const body = JSON.parse(options.body);
+      assert.equal(body.runtime.mode, "live");
+      assert.equal(body.runtime.resource, context.resource);
+      assert.equal(body.runtime.context_generation, context.context_generation);
+      identifications++;
+      context = { ...context, detected_model_id: model };
+      identityJob = { job_id: "identity", command: "identify", context: { ...context }, status: "completed",
+        created_at: "2026-01-01T00:00:02Z", started_at: "2026-01-01T00:00:02Z",
+        finished_at: "2026-01-01T00:00:03Z", result: { model_id: model }, error: null };
+      return response({ ok: true, job_id: "identity", status: "queued", status_url: "/api/jobs/identity" });
+    }
+    if (path === "/api/jobs/identity") return response(identityJob);
     if (extended && path === "/api/jobs" && options.method === "POST") {
       const body = JSON.parse(options.body);
       submitted.push({ ...body, raw: options.body });
@@ -224,14 +237,14 @@ async function verify(tempDir) {
       return response({ ok: true, job_id: job.job_id, status: "queued", status_url: `/api/jobs/${job.job_id}` });
     }
     if (path === "/api/jobs/completed" && options.method === "DELETE") {
-      job = otherJob = null;
+      job = otherJob = identityJob = null;
       if (activeJob?.status === "completed") activeJob = null;
       if (boundedHistory) boundedHistory = boundedHistory.filter(item => ["queued", "running"].includes(item.status));
       return response({ ok: true });
     }
     if (path === "/api/jobs") {
       if (failHistory) throw Error("History transport unavailable");
-      return response((boundedHistory ?? [activeJob, job, otherJob].filter(Boolean)).map(({ result, error, ...summary }) => summary));
+      return response((boundedHistory ?? [activeJob, job, otherJob, identityJob].filter(Boolean)).map(({ result, error, ...summary }) => summary));
     }
     if (boundedHistory && path.startsWith("/api/jobs/")) {
       const id = path.split("/").at(-1);
@@ -289,7 +302,6 @@ async function verify(tempDir) {
     assert.equal(el("mode").value, "");
     assert.equal(el("mode").disabled, true);
     assert.equal(el("read").disabled, true);
-    assert.equal(el("identify").disabled, true);
     assert.equal(el("supported").disabled, true);
     assert.equal(el("categories").children.length, 0);
     assert.equal(el("version").textContent, "");
@@ -308,7 +320,12 @@ async function verify(tempDir) {
   assert.equal(el("model").value, model);
   assert.equal(el("model").children[0].textContent, "IT8812C");
   assert.equal(el("supported-content").children.length, 1);
-  assert.equal(el("categories").children[0].textContent, "Measurement");
+  assert.equal(el("categories").children[0].textContent, "Input / Fixed");
+  assert.equal(el("advanced-commands").hidden, true);
+  el("advanced-command-toggle").events.click();
+  assert.equal(el("advanced-commands").hidden, false);
+  el("advanced-command-toggle").events.click();
+  assert.equal(el("advanced-commands").hidden, true);
   assert.equal(el("workspaces").children.length, 5);
   assert.equal(el("mode").value, "simulate");
   assert.equal(submissions, 0);
@@ -380,15 +397,15 @@ async function verify(tempDir) {
   el("mode").value = "live";
   await el("mode").events.change();
   assert.equal(el("read").disabled, true);
-  assert.equal(el("identify").disabled, true);
   assert.equal(el("scan-device").disabled, false);
   const resource = "USB0::0xFFFF::0x0001::SYNTHETIC::INSTR";
   el("resource").value = resource;
   await el("resource").events.change();
   assert.equal(context.resource, resource);
   assert.equal(el("read").disabled, false);
-  assert.equal(el("identify").disabled, false);
-  assert.equal(submissions, 0); // Selecting a resource never starts a LIVE job.
+  assert.equal(submissions, 0);
+  assert.equal(identifications, 1); // Explicit LIVE resource confirmation admits exactly one Identify.
+  assert.equal(el("detected").textContent, model);
   // A missing detail clears selection; reselecting a retained job still works.
   missingDetail = true;
   await el("history-rows").children[0].children.at(-1).children[0].events.click();
@@ -476,7 +493,6 @@ async function verify(tempDir) {
     assert.equal(el("mode").disabled, true);
     assert.equal(el("resource").disabled, true);
     assert.equal(el("read").disabled, true);
-    assert.equal(el("identify").disabled, true);
     assert.equal(el("refresh").disabled, false);
   };
   for (const applied of [false, true]) {
@@ -488,28 +504,23 @@ async function verify(tempDir) {
     assertUnknownContext();
     const mutationCount = mutations;
     const helpTheme = el("theme").value;
-    el("locale").value = "zh-TW";
-    el("locale").events.change();
+    if (el("locale").value !== "zh-TW") el("locale").events.click();
     assert.equal(el("device-status").textContent, "裝置情境尚未確認，請重新整理以同步。");
     assert.equal(el("workspace-reason").textContent, el("device-status").textContent);
     assert.equal(el("model-label").textContent, "型號");
     assert.equal(el("help-link").href, `/static/help/webui.zh-TW.html?theme=${helpTheme}`);
-    el("theme").value = "dark";
-    el("theme").events.change();
+    for (let i = 0; i < 3 && el("theme").value !== "dark"; i++) el("theme").events.click();
     assert.equal(el("help-link").href, "/static/help/webui.zh-TW.html?theme=dark");
-    el("locale").value = "en";
-    el("locale").events.change();
+    if (el("locale").value !== "en") el("locale").events.click();
     assert.equal(el("help-link").href, "/static/help/webui.html?theme=dark");
     assertUnknownContext();
     await el("read").events.click();
-    await el("identify").events.click();
     await el("refresh").events.click(); // GET still fails; remain unknown.
     assertUnknownContext();
     failContextPost = failContextGet = false;
     await el("refresh").events.click();
     assert.equal(el("mode").value, context.mode);
     assert.equal(el("read").disabled, applied);
-    assert.equal(el("identify").disabled, applied);
     assert.equal(mutations, mutationCount);
   }
   // An unconfirmed typed resource is not a confirmed selection.
@@ -604,11 +615,9 @@ async function verify(tempDir) {
   }
   allowSubmission = false;
   assert.equal(submissions, previousSubmissions + 3);
-  el("locale").value = "zh-TW";
-  el("locale").events.change();
+  if (el("locale").value !== "zh-TW") el("locale").events.click();
   assert.match(el("notice").textContent, /工作狀態已確認，但歷程尚未同步/);
-  el("locale").value = "en";
-  el("locale").events.change();
+  if (el("locale").value !== "en") el("locale").events.click();
   failHistory = false;
   await el("refresh").events.click();
   assert.equal(el("history-rows").children.length, 100);
@@ -624,10 +633,10 @@ async function verify(tempDir) {
   assert.equal(submissions, previousSubmissions + 3);
 
   // New controls use the same public jobs path, exact numeric tokens and shared drafts.
-  extended = true; boundedHistory = activeJob = otherJob = job = null;
+  extended = true; boundedHistory = activeJob = otherJob = job = identityJob = null;
   context = { ...context, context_generation: context.context_generation + 1 };
   await el("refresh").events.click();
-  el("categories").children[1].events.click();
+  el("categories").children.find(button => button.dataset.catalogId === fixtureCatalog[1].id).events.click();
   assert.equal(el("fixed-editor").hidden, false);
   el("basic-function").value = "CR"; el("basic-function").events.change();
   assert.equal(el("workspace-function").value, "CR");
@@ -694,15 +703,15 @@ async function verify(tempDir) {
   assert.equal(submitted.at(-1).command, "input-off");
   assert.deepEqual(submitted.at(-1).parameters, {});
   const appliedCount = submitted.length;
-  el("locale").value = "zh-TW"; el("locale").events.change();
-  el("theme").value = "light"; el("theme").events.change();
-  el("locale").value = "en"; el("locale").events.change();
+  if (el("locale").value !== "zh-TW") el("locale").events.click();
+  for (let i = 0; i < 3 && el("theme").value !== "light"; i++) el("theme").events.click();
+  if (el("locale").value !== "en") el("locale").events.click();
   assert.equal(el("workspace-setpoint").value, "1.25");
   assert.equal(submitted.length, appliedCount);
 
   // SSE is explicitly started, uses the session header, accepts fragmented frames,
   // and reconnects to the existing run after Refresh without another Start.
-  await el("monitor-start").events.click();
+  await el("monitor-toggle").events.click();
   await until(() => !!streamRead);
   assert.equal(monitorStarts, 1);
   const sample = { sequence: 1, timestamp: "2026-01-03T00:00:00Z",
@@ -734,7 +743,7 @@ async function verify(tempDir) {
   await el("refresh").events.click();
   await until(() => !!streamRead);
   assert.equal(monitorStarts, 1);
-  await el("monitor-stop").events.click();
+  await el("monitor-toggle").events.click();
   assert.match(el("monitor-status").textContent, /Monitor stopped/);
   assert.equal(el("sample-count").textContent, "1 / 5000");
   assert.equal(submitted.length, appliedCount);
@@ -756,11 +765,11 @@ async function verify(tempDir) {
   assert.equal(el("pc-output-dir").value, "existing");
   assert.equal(folderLocale, "en");
   folderChoice = "selected";
-  el("locale").value = "zh-TW"; el("locale").events.change();
+  if (el("locale").value !== "zh-TW") el("locale").events.click();
   await el("select-folder").events.click();
   assert.equal(folderLocale, "zh-TW");
   assert.equal(el("pc-output-dir").value, "selected");
-  el("locale").value = "en"; el("locale").events.change();
+  if (el("locale").value !== "en") el("locale").events.click();
   el("pc-output-dir").value = "";
   await el("open-folder").events.click();
   assert.equal(folderOpen, "data");
@@ -809,7 +818,7 @@ async function verify(tempDir) {
     finished_at: errorTime, status: "failed", result: null, error: { code: "later_error" } };
   boundedHistory = [failedFixed, newFixed, oldFixed];
   await el("refresh").events.click();
-  el("categories").children[1].events.click();
+  el("categories").children.find(button => button.dataset.catalogId === fixtureCatalog[1].id).events.click();
   assert.equal(el("result-fields").children[1].textContent, "0.2");
   assert.match(el("workspace-error").textContent, /later_error/);
   const newestFixed = { ...oldFixed, job_id: "newest-fixed", finished_at: "2026-01-05T00:00:01Z",
@@ -824,13 +833,13 @@ async function verify(tempDir) {
   const failedInput = { ...failedFixed, job_id: "failed-input", command: "input-off" };
   boundedHistory = [failedInput, newInput, oldInput];
   await el("refresh").events.click();
-  el("categories").children[0].events.click();
+  el("categories").children.find(button => button.dataset.catalogId === fixtureCatalog[0].id).events.click();
   el("workspaces").children[1].events.click();
   assert.equal(el("result-fields").children[1].textContent, "ON");
   assert.match(el("workspace-error").textContent, /later_error/);
   el("mode").value = "dry-run";
   await el("mode").events.change();
-  assert.equal(el("monitor-start").disabled, true);
+  assert.equal(el("monitor-toggle").disabled, true);
   assert.equal(el("sample-count").textContent, "0 / 5000");
   assert.equal(el("live-power").textContent, "— W");
   assertInput("UNKNOWN", null);
@@ -842,6 +851,7 @@ async function verify(tempDir) {
   await el("mode").events.change();
   el("resource").value = "ASRL999::INSTR";
   await el("resource").events.change();
+  assert.equal(identifications, 2);
   const beforeOn = submitted.length;
   let confirmationCalls = 0;
   globalThis.confirm = () => { confirmationCalls++; return false; };
@@ -867,7 +877,7 @@ async function verify(tempDir) {
   el("mode").value = "simulate";
   await el("mode").events.change();
   const select = (category, index) => {
-    el("categories").children[category].events.click();
+    el("categories").children.find(button => button.dataset.catalogId === fixtureCatalog[category].id).events.click();
     el("workspaces").children[index].events.click();
   };
   const currentFields = () => el("phase-current-fields").children.filter((_, i) => i % 2).map(node => node.textContent);
@@ -1065,7 +1075,7 @@ async function verify(tempDir) {
 
   // Deliver an actual frontend stream frame with a newer OFF observation
   // while the Timer workspace is selected. Do not start a software countdown.
-  await el("monitor-start").events.click();
+  await el("monitor-toggle").events.click();
   await until(() => !!streamRead);
   const expiry = { ...sample, timestamp: "2026-01-05T00:00:02Z", input_state: "OFF" };
   monitor = { ...monitor, revision: 2, last_success: expiry.timestamp, samples: [expiry] };
@@ -1074,7 +1084,7 @@ async function verify(tempDir) {
   await until(() => el("basic-input-value").textContent === "OFF" && !!streamRead);
   assertTimer();
   assertInput("OFF", expiry.timestamp);
-  await el("monitor-stop").events.click();
+  await el("monitor-toggle").events.click();
 
   const failedOff = { ...timerOn, context: { ...context }, job_id: "timer-input-off-failed",
     command: "input-off", status: "failed", finished_at: "2026-01-05T00:00:03Z",
@@ -1177,7 +1187,7 @@ async function verify(tempDir) {
   }
   const powered = { ...configuration, result: { ...configuration.result, input_state: "ON" } };
   await recover([powered]); select(2, 1);
-  await el("monitor-start").events.click();
+  await el("monitor-toggle").events.click();
   await until(() => !!streamRead);
   const offSample = { ...sample, timestamp: "2026-01-06T00:00:01Z", input_state: "OFF" };
   monitor = { ...monitor, revision: 2, last_success: offSample.timestamp, samples: [offSample] };
@@ -1186,10 +1196,10 @@ async function verify(tempDir) {
   await until(() => el("basic-input-value").textContent === "OFF" && !!streamRead);
   assert.equal(el("phase-current-heading").textContent, "Last Configuration Readback");
   assert.equal(panelFields()["Input State"], "ON");
-  el("locale").value = "zh-TW"; el("locale").events.change();
+  if (el("locale").value !== "zh-TW") el("locale").events.click();
   assert.equal(el("phase-current-heading").textContent, "最近設定讀回");
-  el("locale").value = "en"; el("locale").events.change();
-  await el("monitor-stop").events.click();
+  if (el("locale").value !== "en") el("locale").events.click();
+  await el("monitor-toggle").events.click();
   assert.equal(submitted.length, beforeSnapshots);
 
   // No foreground job is needed to deliver a LIVE monitor loss. The retained
@@ -1201,7 +1211,7 @@ async function verify(tempDir) {
   select(3, 0);
   assert.equal(el("dyn-active").textContent, "fixed");
   assert.equal(el("dyn-input").textContent, "OFF");
-  await el("monitor-start").events.click();
+  await el("monitor-toggle").events.click();
   await until(() => !!streamRead);
   monitor = { ...monitor, revision: 2, last_success: offSample.timestamp, samples: [offSample] };
   release = streamRead; streamRead = null;
@@ -1243,7 +1253,7 @@ async function verify(tempDir) {
   // replies. A stopped monitor can be restarted with a different monitor ID.
   const startIdentityMonitor = async () => {
     streamRead = null;
-    await el("monitor-start").events.click();
+    await el("monitor-toggle").events.click();
     await until(() => !!streamRead);
   };
   const loseIdentity = async time => {
@@ -1347,7 +1357,7 @@ async function verify(tempDir) {
   assert.match(el("protection-event-value").textContent, /"raw":1/);
   assert.equal(el("protection-input").textContent, "OFF");
   streamRead = null;
-  await el("monitor-start").events.click();
+  await el("monitor-toggle").events.click();
   await until(() => !!streamRead);
   for (const [sequence, input_state] of [[1, "ON"], [2, "OFF"]]) {
     const observation = { ...sample, sequence, input_state,
@@ -1358,7 +1368,7 @@ async function verify(tempDir) {
     await until(() => el("protection-input").textContent === input_state && !!streamRead);
     assert.equal(el("basic-input-value").textContent, input_state);
   }
-  await el("monitor-stop").events.click();
+  await el("monitor-toggle").events.click();
   for (const command of ["trace-configure", "protection-set", "protection-clear"]) {
     const refusal = { command, status: "failed", result: null,
       finished_at: "2026-01-07T00:00:08Z", error: { code: "input_not_off" } };
@@ -1412,7 +1422,7 @@ async function verify(tempDir) {
   await el("refresh").events.click();
   assert.match(el("protection-clear-warning").textContent, /Independently make the DUT safe/);
   streamRead = null;
-  await el("monitor-start").events.click();
+  await el("monitor-toggle").events.click();
   await until(() => !!streamRead);
   const monitorOff = { ...sample, sequence: 1, input_state: "OFF", timestamp: "2026-01-07T00:00:13Z" };
   const monitorOn = { ...monitorOff, sequence: 2, input_state: "ON", timestamp: "2026-01-07T00:00:14Z" };
@@ -1422,7 +1432,7 @@ async function verify(tempDir) {
   release({ done: false, value: new TextEncoder().encode("data: " + JSON.stringify(monitor) + "\n\n") });
   await until(() => el("protection-input").textContent === "ON" && !!streamRead);
   assert.equal(el("protection-clear-warning").textContent, "");
-  await el("monitor-stop").events.click();
+  await el("monitor-toggle").events.click();
   context = { ...context, protection_safety: { required: false, revision: 4 } };
   await el("refresh").events.click();
   assert.equal(el("protection-clear-warning").textContent, "");
@@ -1584,7 +1594,7 @@ async function verify(tempDir) {
   boundedHistory = [beforeLoad];
   await el("refresh").events.click();
   select(5, 0);
-  el("locale").value = "en"; el("locale").events.change();
+  if (el("locale").value !== "en") el("locale").events.click();
   assert.equal(el("basic-input-value").textContent, "OFF");
   const originalFetch = globalThis.fetch;
   let releaseAdmission, releaseFirstEvent, cancelled = 0, admissionFailure = null;
@@ -1739,23 +1749,23 @@ async function verify(tempDir) {
 
   // Localized details remain keys until rendering, including locale switches.
   select(6, 0);
-  el("locale").value = "zh-TW"; el("locale").events.change();
+  if (el("locale").value !== "zh-TW") el("locale").events.click();
   el("seq-file").files = [{ size: 2, arrayBuffer: async () => new Uint8Array([0xc3, 0x28]).buffer }];
   await el("seq-file").events.change();
   assert.match(el("notice").textContent, /序列檔案不是有效的 UTF-8/);
-  el("locale").value = "en"; el("locale").events.change();
+  if (el("locale").value !== "en") el("locale").events.click();
   assert.match(el("notice").textContent, /Sequence file is not valid UTF-8/);
   const duplicate = '{"version":1,"version":1,"loop_count":1,"steps":[]}';
   el("seq-file").files = [{ size: duplicate.length, arrayBuffer: async () => new TextEncoder().encode(duplicate).buffer }];
   await el("seq-file").events.change();
   assert.match(el("notice").textContent, /Invalid JSON/);
-  el("locale").value = "zh-TW"; el("locale").events.change();
+  if (el("locale").value !== "zh-TW") el("locale").events.click();
   assert.match(el("notice").textContent, /JSON 無效/);
   select(5, 0);
   el("wf-current").value = ""; el("wf-current").events.input();
   el("wf-start").events.click();
   assert.match(el("notice").textContent, /請輸入有效十進位數值/);
-  el("locale").value = "en"; el("locale").events.change();
+  if (el("locale").value !== "en") el("locale").events.click();
   assert.match(el("notice").textContent, /Enter a valid decimal number/);
 
   el("wf-current").value = "0.1"; el("wf-current").events.input();

@@ -4,10 +4,10 @@ Electronic Load Tool WebUI 是本機瀏覽器操作介面，包含 9 個指令�
 
 ## 安裝與啟動
 
-安裝 WebUI extra 並啟動 Launcher：
+請使用已向專案維護者取得的 wheel，於檔案所在資料夾執行以下指令（必要時替換檔名）；不假設套件已在 PyPI 發布。
 
 ```text
-pip install "electronicload-tool[webui]"
+python -m pip install "./electronicload_tool-0.1.0-py3-none-any.whl[webui]"
 electronicload-tool-webui-launcher
 ```
 
