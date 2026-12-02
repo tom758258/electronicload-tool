@@ -139,9 +139,10 @@ export function createTraceControls({ state, el, t, submit, available, notify, s
     if (job.command === "trace-status" && newer(time, readback)) readback = { value: result, time };
     if (newer(time, current)) {
       const { samples, visa, ...settings } = result;
+      if (job.command === "trace-start" && state.clearedResults?.has(job.job_id)) delete settings.sample_count;
       current = { value: settings, time };
     }
-    if (job.command === "trace-start" && Array.isArray(result.samples) && newer(time, capture)) {
+    if (job.command === "trace-start" && !state.clearedResults?.has(job.job_id) && Array.isArray(result.samples) && newer(time, capture)) {
       capture = { value: result, time, artifact: job.csv_artifact };
     }
   }
@@ -241,5 +242,10 @@ export function createTraceControls({ state, el, t, submit, available, notify, s
     finally { pendingCancel = null; syncControls(); }
   });
   return { contextChanged, recordJob, recordTrustLoss, sync,
+    hasCapture: () => !!capture,
+    clearCapture: () => {
+      if (capture && current?.time === capture.time && current.value) delete current.value.sample_count;
+      capture = null;
+    },
     retryValidation: () => { if (validation?.status === "unavailable" && context()) edited(true); } };
 }

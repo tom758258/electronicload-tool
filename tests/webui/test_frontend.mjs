@@ -857,12 +857,21 @@ async function verify(tempDir) {
   voltageChart.events.pointerleave();
   assert.equal(el("trend-voltage-hover").textContent, "");
   delete voltageChart.getBoundingClientRect;
+  assert.equal(el("monitor-clear-data").disabled, false);
+  const artifactBeforeClear = el("monitor-csv-artifact").textContent;
+  el("monitor-clear-data").events.click();
+  assert.equal(el("sample-count").textContent, "0 / 5000");
+  assert.equal(el("live-voltage").textContent, "6 V");
+  assert.equal(el("monitor-csv-artifact").textContent, artifactBeforeClear);
+  await el("refresh").events.click();
+  assert.equal(el("sample-count").textContent, "0 / 5000");
+  assert.equal(monitorStarts, 1);
   await el("monitor-toggle").events.click();
   assert.match(el("monitor-status").textContent, /Monitor stopped/);
   assert.equal(el("monitor-recording-folder-note").hidden, true);
   el("monitor-csv").checked = false; el("monitor-csv").events.change();
   assertMonitorPanels(true);
-  assert.equal(el("sample-count").textContent, "3 / 5000");
+  assert.equal(el("sample-count").textContent, "0 / 5000");
   assert.equal(el("live-voltage").textContent, "6 V");
   assert.equal(el("live-current").textContent, "0.1 A");
   assert.equal(el("live-power").textContent, "0.4 W");
@@ -2101,9 +2110,9 @@ async function verify(tempDir) {
   select(5, 0);
   el("wf-current").value = ""; el("wf-current").events.input();
   el("wf-start").events.click();
-  assert.match(el("notice").textContent, /請輸入有效十進位數值/);
+  assert.match(el("notice").textContent, /必填欄位尚未填寫/);
   if (el("locale").value !== "en") el("locale").events.click();
-  assert.match(el("notice").textContent, /Enter a valid decimal number/);
+  assert.match(el("notice").textContent, /Required field is missing/);
 
   el("wf-current").value = "0.1"; el("wf-current").events.input();
   admissionFailure = "lost"; await el("wf-start").events.click();
@@ -2975,6 +2984,16 @@ async function verifyJobSseAndNewEditors(tempDir) {
   assert.equal((await followJobStream("S", value => received.push(value.status))).status, "completed");
   assert.deepEqual(received, ["running", "completed"]);
   assert.equal(gets, 0);
+  const firstRow = { sample_index: 1, voltage_v: 5 };
+  const secondRow = { sample_index: 2, voltage_v: 5.1 };
+  const progress = [];
+  globalThis.fetch = async () => stream([
+    { ...running, command: "measure-log", progress_offset: 0, progress_samples: [firstRow] },
+    { ...running, command: "measure-log", progress_offset: 1, progress_samples: [secondRow] },
+    { ...terminal, command: "measure-log", result: { samples: [firstRow, secondRow] } },
+  ]);
+  await followJobStream("S", value => progress.push(value.progress_samples?.map(row => row.sample_index) || value.status));
+  assert.deepEqual(progress, [[1], [1, 2], "completed"]);
   globalThis.fetch = async path => {
     if (path.endsWith("/events")) return stream([running]);
     gets++; return { ok: true, json: async () => terminal };

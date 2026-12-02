@@ -113,6 +113,8 @@ function syncControls() {
   el("read").disabled = !available(selected()?.command);
   el("refresh").disabled = contextLocked || state.polling;
   el("clear").disabled = !context || contextLocked || state.polling || !!pendingBusyRecovery(state);
+  const clearResult = el("workspace-clear-result");
+  clearResult.disabled = !context || contextLocked || state.busy || state.polling || clearResult.dataset.hasResult !== "true";
   basic.sync(selected()); phase3.sync(selected()); dynamic.sync(selected());
   trace.sync(selected()); protection.sync(selected()); sequence.sync(selected()); workflows.sync(selected()); live.sync(); hideRepeatedResult();
 }
@@ -194,6 +196,16 @@ function renderWorkspace() {
   el("long-result-detail").replaceChildren();
   el("workspace-error-detail").hidden = true;
   delete el("workspace-error-detail").dataset.jobId;
+  const sampling = ["measure-log", "measure-until", "cc-timed-load", "cc-discharge", "trace-start"].includes(workspace.command);
+  const capture = workspace.id === "trace-capture";
+  const clearResult = el("workspace-clear-result");
+  clearResult.hidden = !sampling && !capture;
+  clearResult.dataset.hasResult = "false";
+  clearResult.disabled = true;
+  const running = state.activeWorkflow;
+  renderWorkflowSamples(el("workflow-running-samples"), running?.command === workspace.command &&
+    running.context.context_generation === state.context?.context_generation ? running.progress_samples : null,
+    running?.job_id, "wfRunningSamples", notify);
   if (!state.context) {
     renderWorkflowSamples(el("workflow-samples"), null);
     renderWorkflowSamples(el("workflow-later-samples"), null);
@@ -224,6 +236,7 @@ function renderWorkspace() {
   const partial = long ? entry.error?.error?.details : entry.error?.error?.details?.partial;
   const result = entry.success?.result || (partial && Object.keys(partial).length ? partial : null);
   const workflow = ["measure-log", "measure-until", "cc-timed-load", "cc-discharge"].includes(workspace.command);
+  clearResult.dataset.hasResult = String(!!(entry.success || entry.error || (capture && trace.hasCapture())));
   renderWorkflowSamples(el("workflow-samples"), workflow ? result?.samples : null,
     (entry.success || entry.error)?.job_id, "wfMeasurementResults", notify);
   renderWorkflowSamples(el("workflow-later-samples"), workflow && entry.success ? partial?.samples : null,
@@ -245,7 +258,8 @@ function renderWorkspace() {
       el("result-fields").append(make("dt", label), dd);
     }
   }
-  text("workspace-error", entry.error ? `${t(entry.error.status)}: ${errorText(entry.error.error, t)}` : "");
+  text("workspace-error", entry.error ? `${t(entry.error.status)}: ${entry.error.status === "cancelled" && entry.error.error?.code === "stopping" ? t("workflowStopped") : errorText(entry.error.error, t)}` : "");
+  el("workspace-error").className = entry.error?.status === "cancelled" ? "muted" : "error";
   if (entry.error && state.history.some(job => job.job_id === entry.error.job_id)) {
     el("workspace-error-detail").hidden = false;
     el("workspace-error-detail").dataset.jobId = entry.error.job_id;
@@ -474,7 +488,9 @@ function updateJob(job) {
     job = { ...job, cancel_requested: true };
   }
   acceptLongSnapshot(state, job);
-  const { result, error, ...summary } = job;
+  const { result, error, progress_samples, progress_offset, ...summary } = job;
+  if (active(job) && Array.isArray(progress_samples)) state.activeWorkflow = job;
+  else if (state.activeWorkflow?.job_id === job.job_id) state.activeWorkflow = null;
   // Enforce the local bound even if the following server history GET fails.
   state.history = retainHistory([summary, ...state.history.filter(item => item.job_id !== job.job_id)], state.limits.history);
   state.busy = active(job);
@@ -683,7 +699,7 @@ async function recoverHistoryViews(history, resume) {
       const slotKey = summary.command + ":" + (summary.status === "completed" ? "success" : "error");
       // Keep the newest result/partial result complete; replay older safety
       // evidence without downloading historical sample batches.
-      const evidenceOnly = workflow && fullWorkflowSlots.has(slotKey);
+      const evidenceOnly = workflow && (fullWorkflowSlots.has(slotKey) || state.clearedResults.has(summary.job_id));
       let result;
       try { result = await request(`/api/jobs/${encodeURIComponent(summary.job_id)}${evidenceOnly ? "?include_samples=false" : ""}`); }
       catch (err) {
@@ -703,7 +719,7 @@ async function recoverHistoryViews(history, resume) {
       if (!state.history.some(item => item.job_id === summary.job_id)) continue;
       const entry = state.results.get(resultKey(generation, summary.command)) || {};
       const slot = result.status === "completed" ? "success" : "error";
-      if (!evidenceOnly) {
+      if (!evidenceOnly && !state.clearedResults.has(result.job_id)) {
         if (workflow) fullWorkflowSlots.add(slotKey);
         if (!entry[slot] || compareJobs(state.history, result, entry[slot]) > 0) entry[slot] = result;
         state.results.set(resultKey(generation, summary.command), entry);
@@ -1018,6 +1034,19 @@ el("refresh").addEventListener("click", async () => {
   catch (err) { notify("requestError", errorNotice(err)); }
   finally { state.refreshing = false; syncControls(); }
 });
+el("workspace-clear-result").addEventListener("click", () => {
+  const workspace = selected();
+  if (!workspace || !state.context || el("workspace-clear-result").disabled) return;
+  const commands = workspace.commands || [workspace.command];
+  const generation = state.context.context_generation;
+  for (const job of state.history) {
+    if (!active(job) && job.context.context_generation === generation && commands.includes(job.command))
+      state.clearedResults.add(job.job_id);
+  }
+  for (const command of commands) state.results.delete(resultKey(generation, command));
+  if (workspace.id === "trace-capture") trace.clearCapture();
+  renderWorkspace();
+});
 el("clear").addEventListener("click", async () => {
   // Do not delete the evidence needed to reconcile an unresolved busy refusal.
   if (!state.context || state.refreshing || state.updatingContext || state.submitting ||
@@ -1031,6 +1060,7 @@ el("clear").addEventListener("click", async () => {
     state.history = state.history.filter(active);
     const ids = new Set(state.history.map(job => job.job_id));
     pruneResults(state, ids);
+    trace.clearCapture();
     if (state.detailId && !ids.has(state.detailId)) state.detailId = null;
     invalidateDetail();
     renderHistory(); renderWorkspace();

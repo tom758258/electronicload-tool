@@ -450,6 +450,10 @@ class JobManager:
                 and self._monitor.failed_resource_identity == resource_identity(job["context"]["resource"])
             )
         result = error = None
+        progress_rows = []
+        if job["command"] in commands.WORKFLOW_CSV_COMMANDS:
+            with self._cv:
+                job["progress_samples"] = progress_rows
         status = "failed"
         dispatched = False
         execution_evidence = {}
@@ -468,7 +472,9 @@ class JobManager:
             elif job["command"] in commands.LONG_COMMANDS:
                 dispatched = True
                 result = commands.execute(*args, parameters, long_args=trace_args, cancel=cancel,
-                                          execution_evidence=execution_evidence)
+                                          execution_evidence=execution_evidence,
+                                          **({"on_sample": progress_rows.append}
+                                             if job["command"] in commands.WORKFLOW_CSV_COMMANDS else {}))
             elif job["command"] in commands.SYSTEM_QUERY_JOBS:
                 result = commands.execute(*args, parameters,
                                           system_query_simulator=self._system_query_simulator)
@@ -503,6 +509,7 @@ class JobManager:
             error = {"code": "execution_failed", "message": "Command execution failed."}
         finally:
             with self._cv:
+                job.pop("progress_samples", None)
                 job.update(status=status, result=result, error=error, finished_at=timestamp(),
                            live_trust_lost=(status == "failed" and job["context"]["mode"] == "live"
                                             and (self._monitor.unsafe_live_error(error)
@@ -593,8 +600,18 @@ class JobManager:
 
     def stream_snapshot(self, job, previous):
         with self._cv:
-            marker = (job["status"], job.get("cancel_requested"))
-            return marker, deepcopy(job) if marker != previous else None
+            count = len(job.get("progress_samples", ()))
+            marker = (job["status"], job.get("cancel_requested"), count)
+            if marker == previous:
+                return marker, None
+            snapshot = {key: deepcopy(value) for key, value in job.items() if key != "progress_samples"}
+            if "progress_samples" in job:
+                # First snapshot/reconnect starts at zero. Subsequent frames carry
+                # only the new rows; the status GET remains a full recovery snapshot.
+                offset = previous[2] if previous and previous[0] == job["status"] else 0
+                snapshot.update(progress_offset=offset,
+                                progress_samples=deepcopy(job["progress_samples"][offset:count]))
+            return marker, snapshot
 
     def get(self, job_id, *, include_samples=True):
         with self._cv:
@@ -613,7 +630,7 @@ class JobManager:
 
     def history(self):
         with self._cv:
-            return [{k: deepcopy(v) for k, v in job.items() if k not in {"result", "error"}}
+            return [{k: deepcopy(v) for k, v in job.items() if k not in {"result", "error", "progress_samples"}}
                     for job in reversed(self._jobs.values())]
 
     def clear(self):

@@ -323,7 +323,7 @@ function Save-Report {
                 }
             }
             if ($entry.execution -ceq 'live' -and $entry.command -cin @('measure-log','measure-until','cc-timed-load','cc-discharge')) {
-                foreach ($field in @('input_control','samples')) {
+                foreach ($field in @('input_control','samples','maintain_evidence')) {
                     if ($null -ne $entry.response.result.$field) { $case[$field] = $entry.response.result.$field }
                 }
             }
@@ -498,8 +498,11 @@ function Invoke-OfflineProcess([string[]]$Arguments) {
     }
 }
 
-function Invoke-OfflineCommand([string]$Command, [string[]]$ExtraArgs = @()) {
-    $arguments = @('-c', 'from electronicload_tool_cli.cli import main; raise SystemExit(main())',
+function Invoke-OfflineCommand([string]$Command, [string[]]$ExtraArgs = @(), [switch]$MaintainOnTrial) {
+    $launcher = if ($MaintainOnTrial) {
+        'from electronicload_tool_cli.cli import main; raise SystemExit(main(workflow_maintain_on_trial=True))'
+    } else { 'from electronicload_tool_cli.cli import main; raise SystemExit(main())' }
+    $arguments = @('-c', $launcher,
         $Command, '--dry-run', '--json') + $ExtraArgs + $script:connectionArgs
     $execution = Invoke-OfflineProcess $arguments
     $plan = $execution.stdout | ConvertFrom-Json -ErrorAction Stop
@@ -617,7 +620,8 @@ function Invoke-LiveCommand([string]$Command, [string]$CaseName,
     if ($remaining -le 0) { throw 'Total CLI validation deadline expired.' }
     $launcher = 'from electronicload_tool_cli.cli import main; raise SystemExit(main())'
     $timerOn = $CaseName -ceq 'timer-on'
-    $workflowLoad = $Command -cin @('cc-timed-load', 'cc-discharge') -or
+    $maintainOnTrial = $CaseName -cin @('workflow-measure-log-maintain-on','workflow-measure-until-maintain-on')
+    $workflowLoad = $Command -cin @('cc-timed-load', 'cc-discharge') -or $maintainOnTrial -or
         ($Command -cin @('measure-log','measure-until') -and 'automatic' -cin $ExtraArgs)
     $isolatedSettings = $Command -ceq 'contributor-settings'
     $triggerFixedPrepare = $CaseName -ceq 'trigger-fixed-prepare'
@@ -631,6 +635,9 @@ function Invoke-LiveCommand([string]$Command, [string]$CaseName,
         $launcher = 'import sys; from electronicload_tool_cli.cli import main; raise SystemExit(main(timer_on_write_started=lambda ns: print("Timer INP ON write started:", ns, file=sys.stderr, flush=True)))'
     } elseif ($workflowLoad) {
         $launcher = 'import os, sys, threading; from electronicload_tool_cli.cli import main; stop=threading.Event(); threading.Thread(target=lambda: (os.read(sys.stdin.fileno(), 1), stop.set()), daemon=True).start(); raise SystemExit(main(contributor_stop=stop, workflow_on_write_started=lambda ns: print("Workflow INP ON write started:", ns, file=sys.stderr, flush=True)))'
+        if ($maintainOnTrial) {
+            $launcher = $launcher.Replace('main(contributor_stop=stop,', 'main(workflow_maintain_on_trial=True, contributor_stop=stop,')
+        }
     } elseif ($baselineHandoff) {
         $launcher = @'
 import os, sys, threading
@@ -1111,6 +1118,15 @@ function Confirm-WorkflowLoad([string]$CaseName) {
         $entry.error_diagnostics.message = 'Automatic Workflow evidence is insufficient.'
         Fail-Case $CaseName 'workflow_load_unconfirmed' 'Automatic Workflow evidence is insufficient.'
     }
+    if ($CaseName -cin @('workflow-measure-log-maintain-on','workflow-measure-until-maintain-on')) {
+        if ($result.input_control -cne 'maintain' -or
+            $result.maintain_evidence.initial_input_state -cne 'ON' -or
+            $result.maintain_evidence.final_input_state -cne 'ON' -or
+            $result.sample_count -lt 1 -or @($result.samples).Count -ne $result.sample_count -or
+            @($result.samples | Where-Object { $null -eq $_.current_a -or [Math]::Abs($_.current_a - 0.1) -gt 0.01 }).Count) {
+            Fail-Case $CaseName 'workflow_load_unconfirmed' 'Maintain measurement did not preserve Input ON.'
+        }
+    }
     if ($CaseName -cin @('workflow-measure-log-automatic','workflow-measure-until-automatic')) {
         if ($result.input_control -cne 'automatic' -or $result.sample_count -lt 1 -or
             @($result.samples).Count -ne $result.sample_count -or
@@ -1585,7 +1601,7 @@ function Confirm-OperatorStart([string[]]$Modes, $Isolated, [bool]$ConnectedTria
         Write-Host '- Input Timer: prepare the independent 10 s hardware cutoff for the actual SCPI Input ON write of the 5 s Timer trial. It must not intervene during the 6 s observation.'
     }
     if ('workflow' -in $Modes) {
-        Write-Host '- Workflow: use the dedicated 5 V / 0.8 A source and 0.1 A CC trials. Prepare the independent 10 s hardware cutoff for each Timed Load and Discharge SCPI Input ON write, including OFF confirmation.'
+        Write-Host '- Workflow: use the dedicated 5 V / 0.8 A source and 0.1 A CC trials. Prepare the independent 10 s hardware cutoff for each powered Workflow trial, including Automatic and Maintain-ON fixtures and OFF confirmation.'
     }
     if ('input-timer' -in $Modes -or 'workflow' -in $Modes) {
         Write-Host '- The cutoff must be armed for every selected Timer/Workflow load trial, including any required automatic rearming between trials. Its clock must start no later than the actual SCPI ON write, not at this Enter, and include OFF confirmation. Do not manually change the source or load or intervene during the observation except for safety. Cancel if this setup cannot enforce the limit for every trial without a readiness pause.'
@@ -2597,7 +2613,16 @@ try {
               args=$scope + @('--input-control','automatic','--confirm','--interval-s','0.5','--metric','current',
                 '--operator','ge','--threshold','0.09','--timeout-s','5');
               execution='live';workflow_load=$true;expected=@{stop_reason='condition_met';input_state='OFF'};
-              condition='Use existing verified Fixed CC Low 0.1 A; stop when measured current reaches the condition; independent cutoff within 10 s'}
+              condition='Use existing verified Fixed CC Low 0.1 A; stop when measured current reaches the condition; independent cutoff within 10 s'},
+            @{name='workflow-measure-log-maintain-on';command='measure-log';
+              args=$scope + @('--input-control','maintain','--confirm','--interval-s','0.5','--count','2');
+              execution='live';workflow_load=$true;maintain_on_trial=$true;expected=@{stop_reason='completed';sample_count=2;input_state='OFF'};
+              condition='Existing verified Fixed CC Low 0.1 A; bounded fixture owns ON and OFF; Maintain must observe ON before and after sampling; independent cutoff within 10 s'},
+            @{name='workflow-measure-until-maintain-on';command='measure-until';
+              args=$scope + @('--input-control','maintain','--confirm','--interval-s','0.5','--metric','current',
+                '--operator','ge','--threshold','0.09','--timeout-s','2');
+              execution='live';workflow_load=$true;maintain_on_trial=$true;expected=@{stop_reason='condition_met';input_state='OFF'};
+              condition='Existing verified Fixed CC Low 0.1 A; bounded fixture owns ON and OFF; Maintain must observe ON before and after sampling; independent cutoff within 10 s'}
         )
     }
     if ('measurement-extensions' -in $selectedModes) {
@@ -2923,9 +2948,9 @@ try {
     foreach ($step in $allSteps) {
         if ($step.command -in @('operator-observation','automatic-observation')) { continue }
         $extras = @($step.args)
-        $key = ConvertTo-Json -InputObject (@($step.command) + $extras) -Compress
+        $key = ConvertTo-Json -InputObject (@($step.command) + $extras + @([bool]$step.maintain_on_trial)) -Compress
         if (-not $offlinePlans.ContainsKey($key)) {
-            $offlinePlans[$key] = Invoke-OfflineCommand $step.command $extras
+            $offlinePlans[$key] = Invoke-OfflineCommand $step.command $extras -MaintainOnTrial:([bool]$step.maintain_on_trial)
         }
         $plan = $offlinePlans[$key]
         if ($step.execution -ceq 'live') {

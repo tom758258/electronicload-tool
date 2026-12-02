@@ -158,7 +158,7 @@ export function modeEvidenceMissing(state, time, job, scope = "mode") {
       compareJobOrder(state.history || [], gap, job)) >= 0));
 }
 export function createState() {
-  return { controls: createControlState(), context: null, groups: [], models: [], supported: [], history: [], results: new Map(),
+  return { controls: createControlState(), context: null, groups: [], models: [], supported: [], history: [], results: new Map(), clearedResults: new Set(), activeWorkflow: null,
     limits: { history: 0, monitor_samples: 0 },
     category: null, workspace: null, detail: null, detailId: null, detailRequest: 0, busy: false,
     updatingContext: false, polling: false, submitting: false, refreshing: false, notice: null, pendingLong: null, busyRecovery: null, modeEvidenceGaps: [] };
@@ -169,7 +169,7 @@ export function retainHistory(history, limit) {
 }
 export function resultKey(generation, command) { return `${generation}:${command}`; }
 export function recordResult(state, job) {
-  if (!["completed", "failed", "cancelled"].includes(job.status)) return;
+  if (!["completed", "failed", "cancelled"].includes(job.status) || state.clearedResults?.has(job.job_id)) return;
   const key = resultKey(job.context.context_generation, job.command);
   const entry = state.results.get(key) || {};
   if (job.status === "completed") { entry.success = job; entry.error = null; }
@@ -181,6 +181,7 @@ export function recordResult(state, job) {
   pruneResults(state, ids);
 }
 export function pruneResults(state, ids) {
+  for (const id of state.clearedResults || []) if (!ids.has(id)) state.clearedResults.delete(id);
   for (const [key, entry] of state.results) {
     if (entry.success && !ids.has(entry.success.job_id)) delete entry.success;
     if (entry.error && !ids.has(entry.error.job_id)) delete entry.error;

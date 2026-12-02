@@ -400,6 +400,47 @@ def test_system_query_simulator_is_persistent_and_separate(monkeypatch):
     finally:
         assert manager.shutdown()
 
+def test_workflow_running_samples_are_incremental(manager, monkeypatch):
+    current = context(manager, "simulate")
+    entered, advance, second, release = Event(), Event(), Event(), Event()
+    rows = [{"sample_index": 1, "voltage_v": 5.0}, {"sample_index": 2, "voltage_v": 5.1}]
+
+    def execute(command, snapshot, simulator, parameters, *, on_sample, **kwargs):
+        on_sample(rows[0])
+        entered.set()
+        assert advance.wait(3)
+        on_sample(rows[1])
+        second.set()
+        assert release.wait(3)
+        return {"samples": rows, "sample_count": 2}
+
+    monkeypatch.setattr(commands, "execute", execute)
+    admitted = manager.submit({
+        "command": "measure-log", "parameters": {"interval_s": 1, "count": 2},
+        "runtime": {"mode": "simulate", "backend": "system",
+                    "planning_model_id": current["planning_model_id"],
+                    "context_generation": current["context_generation"]},
+    })
+    job_id = admitted["job_id"]
+    try:
+        assert entered.wait(1)
+        ref = manager.subscribe_job(job_id)
+        marker, snapshot = manager.stream_snapshot(ref, None)
+        assert snapshot["progress_offset"] == 0 and snapshot["progress_samples"] == rows[:1]
+        assert "progress_samples" not in manager.history()[0]
+        advance.set()
+        assert second.wait(1)
+        marker, snapshot = manager.stream_snapshot(ref, marker)
+        assert snapshot["progress_offset"] == 1 and snapshot["progress_samples"] == rows[1:]
+        assert manager.get(job_id)["progress_samples"] == rows
+    finally:
+        advance.set()
+        release.set()
+    final = finish(manager, job_id)
+    assert final["status"] == "completed" and final["result"]["samples"] == rows
+    assert "progress_samples" not in final
+
+
 @pytest.mark.parametrize("csv_close_error", [False, True])
 def test_trace_cancel_waits_for_cleanup_and_retained_terminal(manager, monkeypatch, tmp_path, csv_close_error):
     current = context(manager, "simulate")

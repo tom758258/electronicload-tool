@@ -6,13 +6,20 @@ const terminal = job => ["completed", "failed", "cancelled"].includes(job.status
 // job, and a lost stream must never cause another POST of the command.
 export async function followJobStream(jobId, onUpdate) {
   const path = "/api/jobs/" + encodeURIComponent(jobId);
-  let marker, finalJob;
+  let marker, finalJob, progress = [];
   function accept(job) {
     if (!job || job.job_id !== jobId || (!active(job) && !terminal(job))) {
       throw new Error("Invalid job snapshot.");
     }
     if (finalJob) return;
-    const next = job.status + ":" + Boolean(job.cancel_requested);
+    if (Array.isArray(job.progress_samples)) {
+      const offset = job.progress_offset ?? 0;
+      if (offset === 0) progress = job.progress_samples.slice();
+      else if (offset === progress.length) progress = progress.concat(job.progress_samples);
+      else throw Error("Missing Workflow progress rows.");
+      job = { ...job, progress_samples: progress };
+    }
+    const next = job.status + ":" + Boolean(job.cancel_requested) + ":" + (job.progress_samples?.length ?? 0);
     if (next !== marker) {
       onUpdate(job);
       marker = next;

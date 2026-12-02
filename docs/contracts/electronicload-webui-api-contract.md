@@ -323,9 +323,16 @@ are unchanged.
 
 The foreground SSE route uses the same local Host/Origin/session boundary as
 status reads. It starts with the current retained snapshot, sends snapshots
-when status or cancellation request changes, and ends after terminal status;
+when status or cancellation request changes or new valid Workflow rows arrive, and ends after terminal status;
 heartbeat comments may appear. A late subscription receives the retained
-terminal. Existing subscribers retain their bounded reference until disconnect,
+terminal. An active sampling Workflow includes `progress_samples` (bounded by
+its 10000-sample limit). The first SSE snapshot includes the retained rows with
+`progress_offset: 0`; subsequent snapshots include only the new rows and their
+zero-based offset. A reconnect begins again at offset zero, and status GET
+returns the entire active `progress_samples` array for recovery. Active sample
+publication performs no additional instrument reads. The terminal `result.samples`
+or `error.details.samples` is authoritative and unchanged; no progress array
+is retained after completion. History summaries exclude active progress rows. Existing subscribers retain their bounded reference until disconnect,
 including if another client clears completed history. At most four Job and
 Monitor SSE responses may be concurrent; excess subscriptions return 503.
 A client reconciles an interrupted stream with the status GET and retries

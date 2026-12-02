@@ -3013,7 +3013,8 @@ def assert_selected_modes_plan(result, mode, connection, resource, plan_only, sl
     expected_extensions = {
         'workflow': ('workflow-measure-log', 'workflow-measure-until',
                      'workflow-cc-timed-load', 'workflow-cc-discharge',
-                     'workflow-measure-log-automatic', 'workflow-measure-until-automatic'),
+                     'workflow-measure-log-automatic', 'workflow-measure-until-automatic',
+                     'workflow-measure-log-maintain-on', 'workflow-measure-until-maintain-on'),
         'measurement-extensions': ('measurement-extensions-min-max', 'measurement-extensions-discharge',
                                    'measurement-extensions-average'),
         'auxiliary-controls': ('auxiliary-controls-von', 'auxiliary-controls-short', 'auxiliary-controls-slew'),
@@ -3097,7 +3098,8 @@ def assert_selected_modes_plan(result, mode, connection, resource, plan_only, sl
     if 'workflow' in selected:
         assert cases['workflow-measure-log']['queries'][:2] == ['*IDN?', 'INP:STAT?']
         assert cases['workflow-measure-until']['queries'] == ['*IDN?', 'INP:STAT?', 'MEAS:VOLT?']
-        for name in ('workflow-cc-timed-load', 'workflow-cc-discharge'):
+        for name in ('workflow-cc-timed-load', 'workflow-cc-discharge',
+                     'workflow-measure-log-maintain-on', 'workflow-measure-until-maintain-on'):
             assert {'INP ON', 'INP OFF'} <= set(cases[name]['planned_writes'])
             assert {'*IDN?', 'INP:STAT?', 'FUNC:MODE?', 'FUNC?', 'CURR:RANG?', 'CURR?', 'TRAN?',
                     'INP:SHOR:STAT?', 'INP:TIM?'} <= set(cases[name]['queries'])

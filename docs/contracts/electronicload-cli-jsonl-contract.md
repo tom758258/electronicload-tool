@@ -18,7 +18,7 @@ second independent schema.
 ## Single-response JSON
 
 Use `--json` for a standalone instrument or discovery command. Sequence
-and the four basic workflows produce JSON results without requiring that flag. Basic workflows additionally accept explicit `--text` for human-readable terminal tables; it is mutually exclusive with `--json`.
+and the four basic workflows produce JSON results without requiring that flag. Basic workflows additionally accept explicit `--text` for human-readable terminal tables; it is mutually exclusive with `--json`. Text mode prints accepted samples during execution, independent of CSV, then the final summary; machine-mode output remains unchanged.
 Request help/version separately. Standalone JSON emits one object, not a stream.
 
 ```json

@@ -53,8 +53,8 @@ class _Parser(argparse.ArgumentParser):
         super().error(message)
 
 
-def _print_workflow_samples(result, *, stream=None):
-    samples = result.get("samples", [])
+def _print_workflow_samples(result, *, stream=None, include_samples=True):
+    samples = result.get("samples", []) if include_samples else []
     fields = tuple(dict.fromkeys(key for row in samples for key in row))
     if fields:
         print("\t".join(fields), file=stream)
@@ -65,14 +65,14 @@ def _print_workflow_samples(result, *, stream=None):
             print(f"{key}: {json.dumps(value) if isinstance(value, (list, dict)) else value}", file=stream)
 
 
-def _emit_error(error: LoadError, command: str | None, mode: str, json_output: bool) -> int:
+def _emit_error(error: LoadError, command: str | None, mode: str, json_output: bool, *, streamed=False) -> int:
     if json_output:
         print(json.dumps({"ok": False, "command": command, "mode": mode, "error": error.as_dict()}))
     else:
         print(f"{error.code}: {error}", file=sys.stderr)
         if error.details:
             if command in WORKFLOW_COMMANDS and "samples" in error.details:
-                _print_workflow_samples(error.details, stream=sys.stderr)
+                _print_workflow_samples(error.details, stream=sys.stderr, include_samples=not streamed)
             else:
                 print(json.dumps(error.details), file=sys.stderr)
     return error.exit_code
@@ -98,9 +98,47 @@ def _show_settings_baseline(settings):
     print("Settings recovery baseline (private):", json.dumps(settings, default=str), file=sys.stderr, flush=True)
 
 
+class _TextSampleOutput:
+    """Decouple terminal I/O from instrument timing; at most MAX_SAMPLES rows."""
+
+    def __init__(self, command, arguments, mode):
+        from queue import SimpleQueue
+        from threading import Thread
+
+        quantities = (arguments["metric"],) if command == "measure-until" else tuple(BASIC_MEASUREMENTS)
+        if command == "cc-timed-load" and mode == "live" and "interval_s" not in arguments:
+            quantities = ("current",)
+        self.fields = ("sample_index", "elapsed_s", *(BASIC_MEASUREMENTS[item][0] for item in quantities))
+        if command == "cc-discharge":
+            self.fields += ("capacity_ah",)
+        self.queue = SimpleQueue()
+        self.written = False
+        self.thread = Thread(target=self._run, daemon=True)
+        self.thread.start()
+
+    def _run(self):
+        while (row := self.queue.get()) is not None:
+            try:
+                if not self.written:
+                    print("\t".join(self.fields), flush=True)
+                    self.written = True
+                print("\t".join(str(row.get(key, "")) for key in self.fields), flush=True)
+            except OSError:
+                # Never propagate a terminal sink failure into instrument I/O.
+                return
+
+    def publish(self, row):
+        self.queue.put(row)
+
+    def close(self):
+        self.queue.put(None)
+        self.thread.join()
+
+
 def main(argv: list[str] | None = None, *, timer_on_write_started: Callable[[int], None] | None = None,
          workflow_on_write_started: Callable[[int], None] | None = None, contributor_stop=None,
-         settings_on_baseline=_show_settings_baseline) -> int:
+         settings_on_baseline=_show_settings_baseline, workflow_maintain_on_trial=False) -> int:
+    text_samples = None
     argv = list(sys.argv[1:] if argv is None else argv)
     json_output = ("--json" in argv or
                    (argv and argv[0] in (SEQUENCE_COMMAND, *WORKFLOW_COMMANDS)
@@ -425,10 +463,18 @@ def main(argv: list[str] | None = None, *, timer_on_write_started: Callable[[int
             required, optional = WORKFLOW_ARGUMENTS[args.command]
             arguments = {field: getattr(args, field) for field in (*required, *optional)
                          if hasattr(args, field)}
-            result = workflow_execute(args.command, mode=mode, model_id=args.model,
-                                      backend=args.backend, resource=args.resource, arguments=arguments,
-                                      hardware_validation=scope, asrl=asrl, stop=contributor_stop,
-                                      on_write_started=workflow_on_write_started)
+            if args.text and mode != "dry-run":
+                text_samples = _TextSampleOutput(args.command, arguments, mode)
+            try:
+                result = workflow_execute(args.command, mode=mode, model_id=args.model,
+                                          backend=args.backend, resource=args.resource, arguments=arguments,
+                                          hardware_validation=scope, asrl=asrl, stop=contributor_stop,
+                                          on_write_started=workflow_on_write_started,
+                                          **({"on_sample": text_samples.publish} if text_samples else {}),
+                                          **({"maintain_on_trial": True} if workflow_maintain_on_trial else {}))
+            finally:
+                if text_samples is not None:
+                    text_samples.close()
             args.json = not args.text
         elif args.command == TRIGGER_OBSERVATION_COMMAND:
             try:
@@ -531,7 +577,7 @@ def main(argv: list[str] | None = None, *, timer_on_write_started: Callable[[int
                                   serial_options=SerialOptions(**serial) if serial and asrl is None else None,
                                   asrl=asrl, standalone_cli=True)
     except LoadError as exc:
-        return _emit_error(exc, command, mode, json_output)
+        return _emit_error(exc, command, mode, json_output, streamed=text_samples is not None)
     except KeyboardInterrupt:
         return _emit_error(LoadError("interrupted", "Request interrupted.", 3),
                            command, mode, json_output)
@@ -559,7 +605,7 @@ def main(argv: list[str] | None = None, *, timer_on_write_started: Callable[[int
             print(f"Current: {result['current_a']:g} A")
             print(f"Power: {result['power_w']:g} W")
         elif args.command in WORKFLOW_COMMANDS:
-            _print_workflow_samples(result)
+            _print_workflow_samples(result, include_samples=text_samples is None)
         else:
             for key, value in result.items():
                 print(f"{key}: {json.dumps(value) if isinstance(value, (list, dict)) else value}")

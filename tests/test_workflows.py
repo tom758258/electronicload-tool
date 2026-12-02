@@ -594,11 +594,13 @@ def test_workflow_contributor_cli_uses_one_readonly_visa_session(fake_visa, caps
                                        "product_lost", "product_cr_origin",
                                        "full_latency", "full_no_budget", "full_lost",
                                        "automatic_log", "automatic_until", "automatic_stop",
-                                       "automatic_timeout", "automatic_lost", "automatic_late_off"])
+                                       "automatic_timeout", "automatic_lost", "automatic_late_off",
+                                       "maintain_log", "maintain_until"])
 def test_contributor_cc_owns_bounded_on_and_cleanup(clock, monkeypatch, capsys, tmp_path, scenario):
     product = scenario.startswith("product_")
     scenario = scenario.removeprefix("product_")
-    automatic = scenario.startswith("automatic_")
+    maintain = scenario.startswith("maintain_")
+    automatic = scenario.startswith("automatic_") or maintain
     full = scenario.startswith("full_")
     csv_requested = full or (not product and scenario == "capacity")
 
@@ -702,15 +704,15 @@ def test_contributor_cc_owns_bounded_on_and_cleanup(clock, monkeypatch, capsys, 
     if csv_requested:
         settings += ["--csv", str(csv_path)]
     if automatic:
-        command = "measure-log" if scenario == "automatic_log" else "measure-until"
-        settings = ["--input-control", "automatic", "--interval-s", "0.5"]
+        command = "measure-log" if scenario in {"automatic_log", "maintain_log"} else "measure-until"
+        settings = ["--input-control", "maintain" if maintain else "automatic", "--interval-s", "0.5"]
         settings += (["--count", "2"] if command == "measure-log" else
                      ["--metric", "current", "--operator", "ge", "--threshold",
                       "0.2" if scenario in {"automatic_stop", "automatic_timeout"} else "0.09",
                       "--timeout-s", "2"])
     args = [command, "--resource", RESOURCE, *([] if product else ["--hardware-validation", "workflow"]),
             *settings, "--json"]
-    assert main(args) == 2
+    assert main(args, workflow_maintain_on_trial=maintain) == 2
     assert json.loads(capsys.readouterr().out)["error"]["code"] == "confirmation_required"
     assert not opened
     if product and scenario == "capacity":
@@ -719,7 +721,8 @@ def test_contributor_cc_owns_bounded_on_and_cleanup(clock, monkeypatch, capsys, 
         assert main([*args, "--csv", str(csv_path), "--confirm"]) == 2
         assert json.loads(capsys.readouterr().out)["error"]["code"] == "unsupported_live_scope"
         assert not opened and not csv_path.exists()
-    status = main([*args, "--confirm"], contributor_stop=clock, workflow_on_write_started=reported_start.append)
+    status = main([*args, "--confirm"], contributor_stop=clock, workflow_on_write_started=reported_start.append,
+                  workflow_maintain_on_trial=maintain)
     outcome = json.loads(capsys.readouterr().out)
     assert opened == [RESOURCE]
     if scenario == "cr_origin":
@@ -792,7 +795,11 @@ def test_contributor_cc_owns_bounded_on_and_cleanup(clock, monkeypatch, capsys, 
     assert result["input_state"] == "OFF" and result["cleanup"]["off_confirmed"]
     assert result["off_confirmed_ns"] - result["on_write_started_ns"] <= 10**10
     if automatic:
-        assert result["input_control"] == "automatic"
+        assert result["input_control"] == ("maintain" if maintain else "automatic")
+        if maintain:
+            assert result["maintain_evidence"] == {"initial_input_state": "ON", "final_input_state": "ON"}
+            on, off = fake.calls.index("INP ON"), fake.calls.index("INP OFF")
+            assert all(call.endswith("?") or call == "SYST:REM" for call in fake.calls[on + 1:off])
         assert result["stop_reason"] == ("completed" if command == "measure-log" else "condition_met")
         assert result["sample_count"] == len(result["samples"]) == (2 if command == "measure-log" else 1)
         assert all(row["current_a"] == 0.1 for row in result["samples"])
@@ -904,3 +911,12 @@ def test_workflow_text_output_without_csv(capsys):
     assert main(["measure-log", "--simulate", "--interval-s", "0.001", "--count", "1", "--text"]) == 0
     output = capsys.readouterr().out
     assert "sample_index" in output and "voltage_v" in output and "sample_count" in output
+    assert output.count("sample_index") == 1
+
+
+def test_workflow_sample_callback_matches_final_result(clock):
+    rows = []
+    result = workflows.execute("measure-log", mode="simulate",
+                               arguments={"interval_s": "0.5", "count": 2},
+                               stop=clock, on_sample=rows.append)
+    assert rows == result["samples"] and len(rows) == 2

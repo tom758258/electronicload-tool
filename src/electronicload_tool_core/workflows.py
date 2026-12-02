@@ -648,7 +648,7 @@ def _run(session, command, settings, stop, result, quantities, record_row, *, re
 
 def execute(command, *, mode="live", arguments, model_id=MODEL_ID, backend="system",
             resource=None, simulator=None, stop=None, hardware_validation=None, asrl=None,
-            on_write_started=None, execution_evidence=None):
+            on_write_started=None, execution_evidence=None, on_sample=None, maintain_on_trial=False):
     settings = validate_arguments(command, arguments, mode=mode)
     if model_id != MODEL_ID:
         raise LoadError("unsupported_model", "The requested model profile is not registered.")
@@ -662,6 +662,18 @@ def execute(command, *, mode="live", arguments, model_id=MODEL_ID, backend="syst
     validate_request_connection(resource, backend, mode=mode, asrl=asrl, allowed=True)
     physical_cc = (contributor or mode == "live") and command in CC_COMMANDS
     automatic = settings.get("input_control") == "automatic"
+    if maintain_on_trial:
+        if (not contributor or command not in MEASUREMENT_COMMANDS
+                or settings.get("input_control") != "maintain" or "csv" in settings):
+            raise LoadError("unsupported_live_scope", "Maintain-ON trial is contributor-only.")
+        # Only the two fixed, short script cases may use the powered envelope.
+        expected = ({"interval_s": Decimal("0.5"), "count": 2} if command == "measure-log"
+                    else {"interval_s": Decimal("0.5"), "metric": "current", "operator": "ge",
+                          "threshold": Decimal("0.09"), "timeout_s": Decimal(2)})
+        if {key: value for key, value in settings.items()
+                if key not in {"input_control", "confirm_input_on"}} != expected:
+            raise LoadError("unsupported_live_scope", "Maintain-ON trial requires the exact bounded settings.")
+        _validate_automatic_candidate(command, settings, mode)
     if physical_cc:
         _validate_contributor_cc(command, settings, mode, contributor=contributor)
     if automatic and (contributor or mode == "live"):
@@ -679,20 +691,24 @@ def execute(command, *, mode="live", arguments, model_id=MODEL_ID, backend="syst
     marker = {"validation_only": True, "validation_scope": hardware_validation} if contributor else {}
     if mode == "dry-run":
         queries = list(QUERIES["input-state"])
-        if contributor_cc or (contributor and automatic):
+        if contributor_cc or (contributor and (automatic or maintain_on_trial)):
             queries += ["FUNC:MODE?", "FUNC?", "CURR:RANG?", "CURR?", "TRAN?", "INP:SHOR:STAT?", "INP:TIM?"]
+        if maintain_on_trial:
+            queries += ["*IDN?", "INP:STAT?"]
         queries += [BASIC_MEASUREMENTS[item][1] for item in quantities]
+        if maintain_on_trial:
+            queries += ["INP:STAT?"]
         return {"arguments": {key: str(value) if isinstance(value, Decimal) else value
                               for key, value in settings.items() if key not in {"confirm_input_on", "csv"}},
                 "csv_requested": "csv" in settings, "hardware_access": False,
-                "input_on_requires_confirmation": requires_input_on(command, settings), **marker,
+                "input_on_requires_confirmation": requires_input_on(command, settings) or maintain_on_trial, **marker,
                 **({"queries": queries} if contributor else {}),
                 **({"planned_writes": ["SYST:REM", "FUNC:MODE FIX", "FUNC CURR", "CURR:RANG 0.1", "CURR 0.1",
                                        "SYST:REM", "INP ON", "SYST:REM", "INP OFF"],
                     "max_input_on_s": CONTRIBUTOR_MAX_ON_SECONDS} if contributor_cc else {}),
                 **({"planned_writes": ["SYST:REM", "INP ON", "SYST:REM", "INP OFF"],
                     "max_input_on_s": CONTRIBUTOR_MAX_ON_SECONDS}
-                   if contributor and automatic else {}),
+                   if contributor and (automatic or maintain_on_trial) else {}),
                 **({"operator_current_trace_required": False,
                     "load_evidence_source": "instrument_current_samples",
                     "sample_interval_s": float(CONTRIBUTOR_INTERVAL)}
@@ -703,11 +719,13 @@ def execute(command, *, mode="live", arguments, model_id=MODEL_ID, backend="syst
     result = {"stop_reason": None, "samples": [], "sample_count": 0, "last_measurement": None, **marker}
     if command in CC_COMMANDS:
         result.update(current_a=float(settings["current"]), range=settings["range"])
-    if requires_input_on(command, settings):
+    if requires_input_on(command, settings) or maintain_on_trial:
         result.update(input_state="UNKNOWN",
                       cleanup={"required": False, "attempted": False, "off_confirmed": False})
     if automatic:
         result["input_control"] = "automatic"
+    if maintain_on_trial:
+        result["input_control"] = "maintain"
     if command == "cc-timed-load":
         result["duration_s"] = float(settings["duration_s"])
         if physical_cc:
@@ -725,6 +743,8 @@ def execute(command, *, mode="live", arguments, model_id=MODEL_ID, backend="syst
 
         def record_row(row):
             result["samples"].append(row)
+            if on_sample is not None:
+                on_sample(row)
             if output_row is not None:
                 output_row(row)
 
@@ -735,10 +755,35 @@ def execute(command, *, mode="live", arguments, model_id=MODEL_ID, backend="syst
                  execution_evidence=execution_evidence)
             return
         with open_request_session(resource, asrl, open_session, model_id=model_id) as (session, runtime):
-            _run(session, command, settings, stop, result, quantities, record_row, require_input_off=True,
-                 on_write_started=on_write_started, product_live=not contributor,
-                 execution_evidence=execution_evidence,
-                 allow_existing_on=contributor and settings.get("input_control") == "maintain")
+            if maintain_on_trial:
+                bounded = _BoundedCCSession(session)
+
+                def observe_maintain():
+                    # The inner call is the real Maintain read-only path. The
+                    # outer validation fixture owns the only ON/OFF writes.
+                    inner = {"stop_reason": None, "sample_count": 0, "last_measurement": None}
+                    bounded.sample_deadline = result["on_write_started_ns"] / 1e9 + CONTRIBUTOR_TIMED_SECONDS
+                    try:
+                        _run(bounded, command, settings, stop, inner, quantities, record_row,
+                             require_input_off=True, allow_existing_on=True)
+                        before = inner["input_state"]
+                        after = read_measurement(bounded, "input-state")["input_state"]
+                        result["maintain_evidence"] = {"initial_input_state": before, "final_input_state": after}
+                        if before != "ON" or after != "ON":
+                            raise LoadError("workflow_load_unconfirmed", "Maintain trial did not retain Input ON.", 3)
+                        return inner["stop_reason"]
+                    finally:
+                        result.update(sample_count=inner["sample_count"], last_measurement=inner["last_measurement"])
+                        bounded.sample_deadline = None
+
+                _run_cc(bounded, {**settings, "input_control": "automatic"}, stop, result,
+                        observe_maintain, on_write_started=on_write_started,
+                        execution_evidence=execution_evidence)
+            else:
+                _run(session, command, settings, stop, result, quantities, record_row, require_input_off=True,
+                     on_write_started=on_write_started, product_live=not contributor,
+                     execution_evidence=execution_evidence,
+                     allow_existing_on=contributor and settings.get("input_control") == "maintain")
         result["visa"] = runtime
 
     started = monotonic()

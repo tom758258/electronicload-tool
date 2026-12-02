@@ -120,7 +120,7 @@ function drawChart(chart, samples, key, name, unit, t) {
 export function createLiveData({ state, el, t, notify, onSample, onTrustLoss, onSafety }) {
   let generation = null, snapshot = null, samples = [], stream = null, pending = false, epoch = 0;
   let disconnected = false, syncing = false, lastTrustLoss = null;
-  let csvEnabled = false, csvFilename = "";
+  let csvEnabled = false, csvFilename = "", clearedThrough = 0;
   const pointers = new Map();
   const current = () => !!state.context && state.context.context_generation === generation && (state.context.mode === "simulate" ||
     (state.context.mode === "live" && !!state.context.resource));
@@ -144,6 +144,7 @@ export function createLiveData({ state, el, t, notify, onSample, onTrustLoss, on
     button.setAttribute("aria-pressed", String(running));
     const csvLocked = !current() || locked || pending || running || disconnected;
     const artifact = snapshot?.csv_artifact;
+    el("monitor-clear-data").disabled = !current() || locked || !samples.length;
     el("monitor-csv").checked = running ? !!artifact : csvEnabled;
     el("monitor-csv").disabled = csvLocked;
     // Keep the settings visible inside the popover, even when CSV is unchecked.
@@ -238,7 +239,7 @@ export function createLiveData({ state, el, t, notify, onSample, onTrustLoss, on
   function setContext() {
     const next = state.context?.context_generation ?? null;
     if (generation !== next || !current()) {
-      ++epoch; closeStream(); generation = next; snapshot = null; samples = []; pointers.clear();
+      ++epoch; closeStream(); generation = next; snapshot = null; samples = []; clearedThrough = 0; pointers.clear();
       pending = false; disconnected = false; syncing = false; lastTrustLoss = null;
       el("sample-rows").replaceChildren();
       render();
@@ -246,10 +247,10 @@ export function createLiveData({ state, el, t, notify, onSample, onTrustLoss, on
   }
   function accept(value) {
     if (!current() || value.context_generation !== generation) return;
-    if (snapshot?.monitor_id !== value.monitor_id) samples = [];
+    if (snapshot?.monitor_id !== value.monitor_id) { samples = []; clearedThrough = 0; }
     else if (snapshot && value.revision < snapshot.revision) return;
     snapshot = value;
-    samples = retainSamples(samples, value.samples || [], state.limits.monitor_samples);
+    samples = retainSamples(samples, (value.samples || []).filter(row => row.sequence > clearedThrough), state.limits.monitor_samples);
     disconnected = false;
     onSafety?.(value.protection_safety, generation);
     if (samples.length) onSample(samples.at(-1));
@@ -329,6 +330,12 @@ export function createLiveData({ state, el, t, notify, onSample, onTrustLoss, on
   });
   el("monitor-filename").addEventListener("input", () => {
     if (!el("monitor-filename").disabled) csvFilename = el("monitor-filename").value;
+  });
+  el("monitor-clear-data").addEventListener("click", () => {
+    if (el("monitor-clear-data").disabled || !samples.length) return;
+    clearedThrough = samples.at(-1).sequence;
+    samples = []; pointers.clear();
+    render();
   });
   el("monitor-toggle").addEventListener("click", () => action(!snapshot?.active));
   for (const id of monitorPanels) {

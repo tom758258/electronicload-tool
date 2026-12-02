@@ -80,12 +80,15 @@ export function renderWorkflowSamples(target, rows, key, title, notify, translat
     const oldCount = view.rows.length;
     const top = view.wrap.scrollTop || 0;
     const follow = oldCount > 0 && view.wrap.scrollHeight - top - view.wrap.clientHeight <= 4;
-    const tableRows = rows.map(item => {
+    const appendOnly = oldCount > 0 && rows.length > oldCount &&
+      rows[oldCount - 1]?.sample_index === view.rows[oldCount - 1]?.sample_index;
+    const tableRows = (appendOnly ? rows.slice(oldCount) : rows).map(item => {
       const tr = node("tr");
       tr.append(...fields.map(field => node("td", resultText(item[field], field, translate))));
       return tr;
     });
-    view.body.replaceChildren(...tableRows);
+    if (appendOnly) view.body.append(...tableRows);
+    else view.body.replaceChildren(...tableRows);
     view.wrap.scrollTop = follow ? view.wrap.scrollHeight : top;
   }
   view.rows = rows;

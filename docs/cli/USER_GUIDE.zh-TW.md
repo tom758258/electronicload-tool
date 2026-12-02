@@ -202,7 +202,7 @@ electronicload-tool sequence --file sequence.json --simulate --confirm
 選擇工作流程指令、輸入設定及選用 CSV 路徑，核對適用條件後開始。Stop 是合作式停止，不是獨立截止。查看終態原因、筆數、完整樣本、最近量測及清理證據。取樣立即開始，跳過錯過週期，每次最多 10000 筆（時間模式亦然）。Measure Until 的 lt/le 為小於／小於等於，gt/ge 為大於／大於等於，門檻單位依量測項目。量測記錄與條件量測預設維持 Input 狀態；Simulate 可選自動 Input ON/OFF，沿用既有 Fixed 設定，須確認，結束嘗試並確認 OFF。目前 Product LIVE 仍須初始 OFF，不開放自動控制。定時負載在 Simulate 依間隔量測 V/A/W，預設 1 秒，最多保留 10000 筆但仍等到指定時間；現有 LIVE 定時負載僅回傳已驗證的電流樣本；放電依相鄰電流及時間計算 Ah，初始 0 Ah，可能於下次電流或功率查詢前結束。上述 LIVE 有載限制與獨立截止措施仍強制適用。固定模擬電源可能永遠不達低電壓截止。
 
 
-CSV 記錄樣本索引、經過秒數及適用量測值，放電另有容量欄。失敗時取樣 CSV 可能保留不完整資料，有載輸出受已確認清理條件限制；不覆寫，Dry-run 不建檔。支援 CSV 的工作流程以 `--csv PATH` 提供明確路徑；不需檔案時省略此選項。預設輸出 JSON（含 samples），`--text` 顯示完整量測表格。Simulate 的量測記錄／條件量測可使用 `--input-control automatic --confirm`。
+CSV 記錄樣本索引、經過秒數及適用量測值，放電另有容量欄。失敗時取樣 CSV 可能保留不完整資料，有載輸出受已確認清理條件限制；不覆寫，Dry-run 不建檔。支援 CSV 的工作流程以 `--csv PATH` 提供明確路徑；不需檔案時省略此選項。預設輸出 JSON（含 samples），`--text` 在執行期間逐筆輸出有效樣本（不論是否輸出 CSV），結束後顯示摘要。機器 JSON 及 Worker 仍使用終態結果。Simulate 的量測記錄／條件量測可使用 `--input-control automatic --confirm`。
 
 ```text
 electronicload-tool measure-log --simulate --interval-s 1 --count 60 --csv data/log.csv
