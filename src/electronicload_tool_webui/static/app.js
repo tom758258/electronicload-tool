@@ -192,7 +192,7 @@ function renderWorkspace() {
   const result = entry.success?.result || (partial && Object.keys(partial).length ? partial : null);
   const resultMode = (entry.success || entry.error)?.context.mode;
   text("workspace-message", !result ? t("noResult") : !entry.success ? t("partialResult")
-    : t(resultMode === "dry-run" ? "plan" : resultMode === "live" ? "physicalResult" : "simulated") + (workspace.id === "input-control" && ["input-on","input-off"].includes(entry.success?.command) ? " · " + t("lastInputAction") : ""));
+    : t(resultMode === "dry-run" ? "plan" : resultMode === "live" ? "physicalResult" : "simulated") + (workspace.id === "input-control" && ["input-on","input-off"].includes(entry.success?.command) ? " · " + t("lastInputAction") + ": " + t(entry.success.command === "input-on" ? "inputOn" : "inputOff") : ""));
   el("result-fields").replaceChildren();
   if (result) {
     for (const [key, value] of Object.entries(result)) {

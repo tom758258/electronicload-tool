@@ -903,7 +903,12 @@ async function verify(tempDir) {
   boundedHistory = [equalFailure, equalOff, newInput, oldInput];
   await el("refresh").events.click();
   assert.equal(el("result-fields").children[1].textContent, "OFF");
+  assert.equal(el("result-fields").children[1].hidden, true);
+  assert.match(el("workspace-message").textContent, /historical result\): Input OFF/);
   assert.match(el("workspace-error").textContent, /operation could not be completed/i);
+  if (el("locale").value !== "zh-TW") el("locale").events.click();
+  assert.match(el("workspace-message").textContent, /關閉負載輸入/);
+  if (el("locale").value !== "en") el("locale").events.click();
   el("mode").value = "dry-run";
   await el("mode").events.change();
   assert.equal(el("monitor-toggle").disabled, true);
@@ -2137,7 +2142,7 @@ async function verifyDynamic(tempDir) {
       { ...transientTrigger, command: "transient-enable" }, transientRead];
     if (mode === "simulate") cases.push(inactiveSave);
     for (const positive of cases) {
-      for (const reverse of [false, true]) {
+      for (const [reverse, sameTime] of [[false, false], [true, false], [false, true], [true, true]]) {
         for (const recover of [false, true]) {
           const shared = { context: { ...ctx, mode }, controls: createControlState(gen) };
           const options = { state: shared, el, t: key => key, submit: () => assert.fail("Evidence must not submit a job"),
@@ -2145,11 +2150,13 @@ async function verifyDynamic(tempDir) {
           const basic = createBasicControls(options), phase3 = createPhase3Controls(options);
           basic.contextChanged(); phase3.contextChanged();
           const dynamic = createDynamicEvidence();
-          const history = [oldFixed, positive, ...(recover ? [newFixed] : [])];
-          if (reverse) history.reverse();
-          for (const entry of history) {
-            const job = { ...entry, context: shared.context };
-            basic.recordJob(job); phase3.recordJob(job); recordDynamicEvidence(dynamic, job);
+          const history = [oldFixed, positive, ...(recover ? [newFixed] : [])].map((entry, index) => ({
+            ...entry, job_id: "mode-" + index, context: shared.context,
+            finished_at: sameTime ? oldFixed.finished_at : entry.finished_at
+          }));
+          shared.history = [...history].reverse();
+          for (const job of reverse ? shared.history : history) {
+            basic.recordJob(job); phase3.recordJob(job); recordDynamicEvidence(dynamic, job, shared.history);
           }
           phase3.sync({ id: "cr-led-setup" });
           const fields = el("phase-current-fields").children.map(node => node.textContent);
@@ -2382,21 +2389,53 @@ async function verifyDynamic(tempDir) {
   assert.equal(el("dyn-transient-enable").textContent, "dynEnableTransient");
   const toggleOnJob = { ...setup, job_id: "transient-on", context: state.context, command: "transient-enable",
     finished_at: "2026-01-02T00:00:01Z", result: { enabled:true } };
+  const firstReadJob = { ...setup, job_id: "transient-first-read", command: "transient-status",
+    context: state.context, finished_at: toggleOnJob.finished_at };
+  state.history = [firstReadJob];
+  editor.recordJob(firstReadJob);
+  state.history.unshift(toggleOnJob);
   editor.recordJob(toggleOnJob); select("transient-setup");
   assert.equal(el("dyn-transient-enable").textContent, "dynDisableTransient");
   assert.equal(el("dyn-transient-disable").hidden, true);
   el("dyn-transient-enable").events.click();
   assert.equal(submitted.at(-1).command, "transient-disable");
   const toggleFailedJob = { ...toggleOnJob, job_id: "transient-failed", command: "transient-disable", status:"failed", result:null,
-    finished_at: "2026-01-02T00:00:02Z", error:{code:"query_failed"} };
+    error:{code:"query_failed"} };
+  state.history.unshift(toggleFailedJob);
   editor.recordJob(toggleFailedJob); select("transient-setup");
   assert.equal(el("dyn-transient-enable").disabled, true);
   el("dyn-transient-enable").events.click();
   assert.equal(submitted.length, beforeToggle + 2);
-  // Restore a newer explicit observation and retain the existing draft checks.
-  editor.recordJob({ ...setup, context: state.context, command:"transient-status", finished_at:"2026-01-02T00:00:03Z" });
-  select("transient-setup");
-  assert.equal(el("dyn-transient-enable").textContent,"dynEnableTransient");
+  // Same-time recovery must agree across toggle, Active Mode, readback/draft
+  // and failure presentation, not just the action button.
+  const enabledRead = { ...firstReadJob, job_id: "transient-enabled-read",
+    result: { ...setup.result, enabled: true, configuration: { ...setup.result.configuration, level_a_a: 0.3 } } };
+  state.history.unshift(enabledRead);
+  editor.recordJob(enabledRead); select("transient-setup");
+  assert.equal(el("dyn-transient-enable").textContent, "dynDisableTransient");
+  assert.equal(el("dyn-active").textContent, "resultTransient");
+  assert.equal(el("dyn-failure").textContent, "");
+  el("dyn-use-readback").events.click(); await waitValidation();
+  assert.equal(el("dyn-transient-level_a").value, "0.3");
+  const disabledRead = { ...enabledRead, job_id: "transient-disabled-read",
+    result: { ...enabledRead.result, enabled: false } };
+  state.history.unshift(disabledRead);
+  editor.recordJob(disabledRead); select("transient-setup");
+  assert.equal(el("dyn-transient-enable").textContent, "dynEnableTransient");
+  assert.equal(el("dyn-active").textContent, "UNKNOWN");
+  assert.equal(el("dyn-failure").textContent, "");
+  for (const order of [state.history, [...state.history].reverse()]) {
+    const evidence = createDynamicEvidence();
+    order.forEach(job => recordDynamicEvidence(evidence, job, state.history));
+    assert.equal(evidence.active.value, null);
+    assert.equal(evidence.transient.current.value.enabled, false);
+    assert.equal(evidence.transient.readback.value.configuration.level_a_a, 0.3);
+  }
+  const ambiguous = createDynamicEvidence();
+  recordDynamicEvidence(ambiguous, enabledRead);
+  recordDynamicEvidence(ambiguous, disabledRead);
+  assert.equal(ambiguous.transient.current.value, null);
+  assert.equal(ambiguous.active.value, null);
   el("dyn-transient-goto").events.click();
   assert.equal(navigations, 1);
   assert.equal(el("dyn-trigger-interval_s-field").hidden, false);

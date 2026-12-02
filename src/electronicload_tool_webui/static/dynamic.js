@@ -12,7 +12,9 @@ const fromReadback = { transient: transientDraft, list: listDraft, trigger: valu
 const fixedCommands = new Set(["set-cc", "set-cv", "set-cr", "set-cw", "set-cr-led"]);
 const sourceHints = { BUS: "dynBus", HOLD: "dynHold", TIMER: "dynTimer", EXTERNAL: "dynExternal" };
 const timeText = time => time ? new Date(time).toLocaleString() : "—";
-const latest = (time, entry) => !entry || compareTimestamps(time, entry.time) > 0;
+// Use the same proven Job order for current and historical dynamic evidence.
+const compareObservation = (history, a, b) => !b ? 1 :
+  compareTimestamps(a.time, b.time) || compareJobOrder(history, a.job, b.job);
 
 function owner(command) {
   if (command.startsWith("transient-") || command.startsWith("set-transient-")) return "transient";
@@ -23,25 +25,39 @@ function owner(command) {
 export function createDynamicEvidence() {
   return { transient: {}, list: {}, trigger: {}, active: null, excludedAt: {} };
 }
-function setEvidence(entry, field, value, time) {
-  if (latest(time, entry[field])) entry[field] = { value, time };
+function setEvidence(entry, field, value, time, job, history) {
+  const old = entry[field], next = { value, time, job };
+  const order = compareObservation(history, next, old);
+  if (order > 0) entry[field] = next;
+  else if (order === 0 && field === "current" &&
+      (value == null || ["enabled", "selected", "source"].some(key => old.value?.[key] !== value?.[key]))) {
+    // Conflicting current observations without proven order cannot choose a toggle.
+    entry[field] = { ...next, value: null };
+  } else if (order === 0 && field === "dispatch" && value == null) {
+    entry[field] = next;
+  }
 }
-function activeEvidence(evidence, mode, time) {
-  if (latest(time, evidence.active)) {
+function activeEvidence(evidence, mode, time, job, history) {
+  const next = { value: mode, time, job };
+  const order = compareObservation(history, next, evidence.active);
+  if (order > 0) {
     // A newer partial mode observation excludes only the mode it disproves.
     const excluded = mode && evidence.excludedAt[mode];
-    const contradicted = excluded && compareTimestamps(excluded, time) > 0;
-    evidence.active = { value: contradicted ? null : mode, time };
+    const contradicted = excluded && compareObservation(history, excluded, next) >= 0;
+    evidence.active = { ...next, value: contradicted ? null : mode };
+  } else if (order === 0 && evidence.active.value !== mode) {
+    evidence.active = { ...next, value: null };
   }
 }
-function excludeMode(evidence, mode, time) {
-  if (!evidence.excludedAt[mode] || compareTimestamps(time, evidence.excludedAt[mode]) > 0) {
-    evidence.excludedAt[mode] = time;
+function excludeMode(evidence, mode, time, job, history) {
+  const next = { time, job };
+  if (compareObservation(history, next, evidence.excludedAt[mode]) > 0) {
+    evidence.excludedAt[mode] = next;
   }
-  if (evidence.active?.value === mode && compareTimestamps(time, evidence.active.time) > 0) {
-    // Keep the prior observation time so newest-first recovery can still
+  if (evidence.active?.value === mode && compareObservation(history, next, evidence.active) >= 0) {
+    // Keep the prior observation order so newest-first recovery can still
     // restore an intervening, compatible Transient/Fixed confirmation.
-    evidence.active = { value: null, time: evidence.active.time };
+    evidence.active = { ...evidence.active, value: null };
   }
 }
 function normalize(kind, command, result, mode) {
@@ -57,33 +73,23 @@ function normalize(kind, command, result, mode) {
   }
   return value;
 }
-function setTransientCurrent(evidence, value, time, job = null, history = []) {
-  const old = evidence.transient.current;
-  const order = old ? compareTimestamps(time, old.time) || compareJobOrder(history, job, old.job) : 1;
-  if (order > 0) evidence.transient.current = { value, time, job };
-  else if (order === 0 && (value == null || old.value?.enabled !== value?.enabled)) {
-    evidence.transient.current = { value: null, time, job };
-  }
-}
 export function recordDynamicTrustLoss(evidence, time, job = null, history = []) {
-  activeEvidence(evidence, null, time);
-  setTransientCurrent(evidence, null, time, job, history);
-  for (const kind of ["list", "trigger"]) setEvidence(evidence[kind], "current", null, time);
+  activeEvidence(evidence, null, time, job, history);
+  for (const kind of ["transient", "list", "trigger"]) setEvidence(evidence[kind], "current", null, time, job, history);
 }
 export function recordDynamicEvidence(evidence, job, history = []) {
   if (!job.finished_at || !["simulate", "live"].includes(job.context.mode)
       || !["completed", "failed", "cancelled"].includes(job.status)) return;
   const { command, finished_at: time } = job;
   if (job.load_mutation_possible) {
-    activeEvidence(evidence, null, time);
-    setTransientCurrent(evidence, null, time, job, history);
-    setEvidence(evidence.list, "current", null, time);
+    activeEvidence(evidence, null, time, job, history);
+    setEvidence(evidence.transient, "current", null, time, job, history);
+    setEvidence(evidence.list, "current", null, time, job, history);
   }
   const kind = owner(command), ok = job.status === "completed";
   const result = ok ? job.result : job.error?.details?.partial;
   const mode = job.context.mode;
-  const setCurrent = (id, value) => id === "transient" ? setTransientCurrent(evidence, value, time, job, history)
-    : setEvidence(evidence[id], "current", value, time);
+  const setCurrent = (id, value) => setEvidence(evidence[id], "current", value, time, job, history);
   const invalidate = id => setCurrent(id, null);
   if (kind) {
     const entry = evidence[kind];
@@ -91,74 +97,69 @@ export function recordDynamicEvidence(evidence, job, history = []) {
       const value = normalize(kind, command, result, mode);
       setCurrent(kind, value);
       if (command === readers[kind] || (command === "list-recall" && result.configuration)) {
-        setEvidence(entry, "readback", value, time);
+        setEvidence(entry, "readback", value, time, job, history);
       }
-      if (command.startsWith("set-") || command === "trigger-configure") setEvidence(entry, "applied", value, time);
+      if (command.startsWith("set-") || command === "trigger-configure") setEvidence(entry, "applied", value, time, job, history);
       if (["transient-trigger", "list-trigger"].includes(command)) {
         setEvidence(entry, "dispatch", {
           time: result.trigger_dispatched_at_utc ?? result.last_trigger?.accepted_at_utc ?? time,
           source: result.last_trigger?.source ?? null,
-        }, time);
+        }, time, job, history);
       }
       if (["list-save", "list-recall"].includes(command) && result.slot != null) {
-        setEvidence(entry, "slotAction", { command, slot: result.slot }, time);
+        setEvidence(entry, "slotAction", { command, slot: result.slot }, time, job, history);
       }
       if (command.startsWith("set-transient-") || ["set-list-cc", "list-recall"].includes(command)) {
-        setEvidence(entry, "dispatch", null, time);
+        setEvidence(entry, "dispatch", null, time, job, history);
       }
     } else if (!ok) {
-      if (kind === "transient") {
-        const old = entry.failure;
-        if (!old || (compareTimestamps(time, old.time) || compareJobOrder(history, job, old.job)) > 0) {
-          entry.failure = { value: job.error || {}, time, job };
-        }
-      } else setEvidence(entry, "failure", job.error || {}, time);
+      setEvidence(entry, "failure", job.error || {}, time, job, history);
       invalidate(kind);
-      if (["transient-trigger", "list-trigger"].includes(command)) setEvidence(entry, "dispatch", null, time);
+      if (["transient-trigger", "list-trigger"].includes(command)) setEvidence(entry, "dispatch", null, time, job, history);
     }
   }
   if (ok && result) {
     if (command.startsWith("set-transient-")) {
       if (mode === "live") invalidate("trigger"); // Native setup may establish HOLD.
       setCurrent("list", { selected: false }, time);
-      activeEvidence(evidence, "fixed", time); // Setup has confirmed disabled Transient.
+      activeEvidence(evidence, "fixed", time, job, history); // Setup has confirmed disabled Transient.
     } else if (command === "transient-enable" ||
         (["transient-status", "transient-trigger"].includes(command) && result.enabled === true)) {
-      activeEvidence(evidence, "transient", time);
+      activeEvidence(evidence, "transient", time, job, history);
       setCurrent("list", { selected: false }, time);
     } else if (command === "transient-status" && result.enabled === false) {
       // Disabled Transient excludes only Transient, not Fixed or LIST.
-      excludeMode(evidence, "transient", time);
+      excludeMode(evidence, "transient", time, job, history);
     } else if (command === "transient-disable") {
       // LIVE disable does not read the selection or all settings.
-      activeEvidence(evidence, mode === "simulate" ? "fixed" : null, time);
+      activeEvidence(evidence, mode === "simulate" ? "fixed" : null, time, job, history);
     } else if (["set-list-cc", "list-recall", "list-trigger"].includes(command)) {
-      activeEvidence(evidence, "list", time);
+      activeEvidence(evidence, "list", time, job, history);
       setCurrent("transient", { enabled: false }, time);
     } else if (["list-status", "list-save"].includes(command)) {
       if (result.selected === true) {
-        activeEvidence(evidence, "list", time);
+        activeEvidence(evidence, "list", time, job, history);
         invalidate("transient");
       } else if (result.selected === false) {
         // FIX is also used by LIVE enabled Transient; simulated TRAN can be
         // disabled. The LIST result only proves that LIST is not selected.
-        excludeMode(evidence, "list", time);
-      } else activeEvidence(evidence, null, time);
+        excludeMode(evidence, "list", time, job, history);
+      } else activeEvidence(evidence, null, time, job, history);
     } else if (command === "list-exit") {
-      activeEvidence(evidence, "fixed", time);
+      activeEvidence(evidence, "fixed", time, job, history);
       invalidate("transient");
     } else if (fixedCommands.has(command) || command === "fixed-status" || (command === "cr-led-status" && result.fixed_cr === true)) {
-      activeEvidence(evidence, "fixed", time);
+      activeEvidence(evidence, "fixed", time, job, history);
       setCurrent("list", { selected: false }, time);
       setCurrent("transient", { enabled: false }, time);
       if (fixedCommands.has(command)) {
-        setEvidence(evidence.transient, "dispatch", null, time);
-        setEvidence(evidence.list, "dispatch", null, time);
+        setEvidence(evidence.transient, "dispatch", null, time, job, history);
+        setEvidence(evidence.list, "dispatch", null, time, job, history);
       }
     } else if (command === "readback") {
       const active = result.active_mode;
       if (["fixed", "list", "transient"].includes(active)) {
-        activeEvidence(evidence, active, time);
+        activeEvidence(evidence, active, time, job, history);
         setCurrent("list", { selected: active === "list",
           ...(active === "list" ? { configuration: result.configuration } : {}) }, time);
         setCurrent("transient", { enabled: result.transient_enabled,
@@ -166,13 +167,13 @@ export function recordDynamicEvidence(evidence, job, history = []) {
       }
     } else if (command === "input-on") {
       if (result.function_mode === "LIST") {
-        activeEvidence(evidence, "list", time);
+        activeEvidence(evidence, "list", time, job, history);
         const configuration = result.configuration ?? { range: result.range,
           repeat_count: result.repeat_count, steps: result.steps };
         setCurrent("list", { selected: true, configuration }, time);
         setCurrent("transient", { enabled: false }, time);
       } else if (result.enabled === true || result.function_mode === "TRAN") {
-        activeEvidence(evidence, "transient", time);
+        activeEvidence(evidence, "transient", time, job, history);
         const value = normalize("transient", command, result, mode);
         if (mode === "simulate") {
           const fn = { CURR: "CC", VOLT: "CV", RES: "CR", POW: "CW" }[result.function];
@@ -183,25 +184,25 @@ export function recordDynamicEvidence(evidence, job, history = []) {
         } else setCurrent("transient", value, time);
         setCurrent("list", { selected: false }, time);
       } else if (["FIX", "FIXED"].includes(result.function_mode)) {
-        activeEvidence(evidence, "fixed", time);
+        activeEvidence(evidence, "fixed", time, job, history);
         setCurrent("list", { selected: false }, time);
         setCurrent("transient", { enabled: false }, time);
       }
     }
   } else if (!ok) {
     if (command === "fixed-status" && result?.active_mode === "fixed") {
-      activeEvidence(evidence, "fixed", time);
+      activeEvidence(evidence, "fixed", time, job, history);
       setCurrent("list", { selected: false }, time);
       setCurrent("transient", { enabled: false }, time);
     }
     if (command === "fixed-status" && ["list", "transient"].includes(job.error?.details?.active_mode)) {
       const active = job.error.details.active_mode;
-      activeEvidence(evidence, active, time);
+      activeEvidence(evidence, active, time, job, history);
       setCurrent("list", { selected: active === "list" }, time);
       setCurrent("transient", { enabled: active === "transient" }, time);
     }
     if (uncertainFixedMutation(job) || (dynamicModeMutations.has(command) && uncertainDynamicMutation(job))) {
-      activeEvidence(evidence, null, time);
+      activeEvidence(evidence, null, time, job, history);
       invalidate("transient"); invalidate("list");
     }
     if (mode === "live" && command.startsWith("set-transient-")) invalidate("trigger");
@@ -424,8 +425,7 @@ export function createDynamicControls({ state, el, t, submit, available, notify,
   function transientToggleValue() {
     if (!context() || pendingLoadMutation(state)) return null;
     const entry = evidence.transient;
-    if (!entry.current?.value || (entry.failure && (compareTimestamps(entry.failure.time, entry.current.time) ||
-        compareJobOrder(state.history || [], entry.failure.job, entry.current.job)) >= 0)) return null;
+    if (!entry.current?.value || (entry.failure && compareObservation(state.history || [], entry.failure, entry.current) >= 0)) return null;
     return typeof entry.current.value.enabled === "boolean" ? entry.current.value.enabled : null;
   }
   function syncTransientToggle() {
@@ -454,7 +454,7 @@ export function createDynamicControls({ state, el, t, submit, available, notify,
     text("dyn-current-time", t("lastConfirmed") + ": " + (e.current?.value != null ? timeText(e.current.time) : "—"));
     renderResultPairs(el("dyn-readback"), e.readback?.value, "—", t); text("dyn-readback-time", timeText(e.readback?.time));
     renderResultPairs(el("dyn-applied"), e.applied?.value, "—", t); text("dyn-applied-time", timeText(e.applied?.time));
-    const failure = e.failure && (!e.current?.value || compareTimestamps(e.failure.time, e.current.time) >= 0);
+    const failure = e.failure && (!e.current?.value || compareObservation(state.history || [], e.failure, e.current) >= 0);
     text("dyn-failure", failure ? t("dynLastError") + ": " + errorText(e.failure.value, t) : "");
     text("dyn-active", context() && !pending ? resultText(evidence.active?.value ?? "UNKNOWN", "active_mode", t) : "UNKNOWN");
     text("dyn-active-time", context() && evidence.active?.value ? timeText(evidence.active.time) : "—");

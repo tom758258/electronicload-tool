@@ -65,15 +65,15 @@ export function createPhase3Controls({ state, el, t, submit, available, notify }
   const record = (id, slot, value, time) => {
     const entry = get(id);
     const next = { value, time };
-    if (id === "average-setup" || specs[id]?.actions) {
+    if (id === "average-setup" || id === "cr-led-setup" || specs[id]?.actions) {
       next.job = observationJob;
       if (slot === "failure" && entry.current && compareObservation(next, entry.current) < 0) return;
       // Equal-time contradictory toggle observations without provable order
       // cannot safely choose an action. Require a fresh read instead.
-      if (specs[id]?.actions && slot === "current" && entry.current &&
+      const stateKey = id === "cr-led-setup" ? "fixed_cr" : id === "short-control" ? "short_state" : "enabled";
+      if ((specs[id]?.actions || id === "cr-led-setup") && slot === "current" && entry.current &&
           compareObservation(next, entry.current) === 0 &&
-          next.value?.[id === "short-control" ? "short_state" : "enabled"] !==
-            entry.current.value?.[id === "short-control" ? "short_state" : "enabled"]) {
+          next.value?.[stateKey] !== entry.current.value?.[stateKey]) {
         entry.current = { ...next, value: null };
         return;
       }
@@ -305,7 +305,7 @@ export function createPhase3Controls({ state, el, t, submit, available, notify }
     const entry = state.context && generation === state.context.context_generation ? entries[selectedId] : null;
     const value = entry?.current?.value;
     const stale = (pendingLoadMutation(state) && (selectedId === "cr-led-setup" || !!spec.metrics)) ||
-      (entry?.failure && (selectedId === "average-setup" || spec.actions ? compareObservation(entry.failure, entry.current) >= 0 : newer(entry.failure.time, entry.current)));
+      (entry?.failure && (selectedId === "average-setup" || selectedId === "cr-led-setup" || spec.actions ? compareObservation(entry.failure, entry.current) >= 0 : newer(entry.failure.time, entry.current)));
     const partial = selectedId === "system-information" && !!entry?.failure &&
       entry.failure.time === entry.current?.time;
     const queue = selectedId === "scpi-error-queue";

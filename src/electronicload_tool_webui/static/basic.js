@@ -55,8 +55,17 @@ export function createBasicControls({ state, el, t, submit, available, notify })
   }
   const update = (field, value, time) => {
     const data = confirmed();
-    if (data && time && (field === "measured" ? newerEvidence(time, data[field]) : later(time, data[field]?.time))) {
+    if (!data || !time) return;
+    const previous = data[field];
+    if (newerEvidence(time, previous)) {
       data[field] = rememberEvidence({ value, time });
+    } else if (field === "fixed" && previous?.value && compareTimestamps(time, previous.time) === 0 &&
+        orderedAfter(previous) === null && (value == null ||
+          ["function", "range", "current_a", "voltage_v", "resistance_ohm", "power_w",
+            "configured", "rise_slew_a_per_us", "fall_slew_a_per_us"].some(key => previous.value[key] !== value[key]))) {
+      // Invalidation or conflicting Fixed evidence at an unordered equal time
+      // must not leave a stale setting presented as current.
+      data[field] = rememberEvidence({ value: null, time });
     }
   };
   function compareEvidence(a, b) {
