@@ -2016,7 +2016,10 @@ async function verifyDynamic(tempDir) {
   const infinite = settings.previewSeries(settings.listRequest({ ...draft, repeat_count: "65536" }), true);
   assert.equal(infinite.infinite, true);
   assert.equal(infinite.total, null);
-  for (const source of ["MANUAL", "BUS", "HOLD", "TIMER", "EXTERNAL"]) {
+  // MANUAL remains a possible instrument readback, not an editable WebUI source.
+  assert.throws(() => settings.triggerRequest({ source: "MANUAL", interval_s: "" }), /Invalid source/);
+  assert.equal(settings.triggerDraft({ source: "MANUAL" }), null);
+  for (const source of ["BUS", "HOLD", "TIMER", "EXTERNAL"]) {
     const req = settings.triggerRequest({ source, interval_s: "0.01000000000000001" });
     assert.equal("interval_s" in req.parameters, source === "TIMER");
     assert.equal(softwareSourceAvailable(source, transientCapabilities.software_sources.live), source === "HOLD");
