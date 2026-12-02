@@ -522,7 +522,8 @@ const words = {
   inputAutoHint: ["Timed Load, Discharge Test and Sequence Editor (with an Input ON step) can enable the load after confirmation. For other commands, use Input ON/OFF manually when loading is needed.","定時負載、放電測試及序列編輯器（含 Input ON 步驟時）可在確認後自行啟用負載。其餘命令如需帶載，請手動控制 Input ON/OFF。"],
   inputAutoOffHint: ["The input timer and instrument protection may switch the load off. Verify the actual Input state.","輸入計時器及儀器保護機制可能自動關閉負載，請確認實際 Input 狀態。"],
   wfDischargeCsvLive: ["Discharge Test CSV is unavailable in LIVE. Simulate can export CSV; Dry-run only previews it.","放電測試的 LIVE 模式不支援 CSV；Simulate 可輸出 CSV，Dry-run 僅預演。"],
-  pcFolderHint: ["Blank uses data. Live Data does not create files.","留白使用 data。即時資料不建立檔案。"],
+  pcFolderHint: ["This is the only PC-side output location setting in this tool. All CSV output commands use this folder. Leave it blank to use the data folder. Live Data does not create files.","這是本工具唯一的 PC 端輸出位置設定；所有 CSV 輸出指令都使用此資料夾。留空時預設使用 data 資料夾。即時資料不建立檔案。"],
+  pcFolderPlaceholder: ["Default","預設"],
   lastReadback: ["Last Readback","最近讀回"],
   lastConfigurationReadback: ["Last Configuration Readback","最近設定讀回"],
   lastConfirmed: ["Last Confirmed","最近確認"],
@@ -704,4 +705,5 @@ export function setLocale(value) {
   locale = value === "zh-TW" ? value : "en";
   document.documentElement.lang = locale;
   document.querySelectorAll("[data-i18n]").forEach(el => { el.textContent = t(el.dataset.i18n); });
+  document.querySelectorAll("[data-i18n-placeholder]").forEach(el => { el.placeholder = t(el.dataset.i18nPlaceholder); });
 }
