@@ -600,6 +600,7 @@ def test_contributor_cc_owns_bounded_on_and_cleanup(clock, monkeypatch, capsys, 
     scenario = scenario.removeprefix("product_")
     automatic = scenario.startswith("automatic_")
     full = scenario.startswith("full_")
+    csv_requested = full or (not product and scenario == "capacity")
 
     class PhysicalLoad(ValidationFake):
         query_delay = 0.25 if scenario == "full_no_budget" else 0.15
@@ -697,8 +698,8 @@ def test_contributor_cc_owns_bounded_on_and_cleanup(clock, monkeypatch, capsys, 
     settings = ["--current", "0.1", *settings]
     csv_path = tmp_path / "physical.csv"
     if full:
-        settings += ["--interval-s", "1", "--csv", str(csv_path)]
-    if scenario == "capacity":
+        settings += ["--interval-s", "1"]
+    if csv_requested:
         settings += ["--csv", str(csv_path)]
     if automatic:
         command = "measure-log" if scenario == "automatic_log" else "measure-until"
@@ -712,6 +713,12 @@ def test_contributor_cc_owns_bounded_on_and_cleanup(clock, monkeypatch, capsys, 
     assert main(args) == 2
     assert json.loads(capsys.readouterr().out)["error"]["code"] == "confirmation_required"
     assert not opened
+    if product and scenario == "capacity":
+        # The previously validated Product case must remain usable without CSV,
+        # while the new CSV combination is still contributor-only.
+        assert main([*args, "--csv", str(csv_path), "--confirm"]) == 2
+        assert json.loads(capsys.readouterr().out)["error"]["code"] == "unsupported_live_scope"
+        assert not opened and not csv_path.exists()
     status = main([*args, "--confirm"], contributor_stop=clock, workflow_on_write_started=reported_start.append)
     outcome = json.loads(capsys.readouterr().out)
     assert opened == [RESOURCE]
@@ -790,7 +797,7 @@ def test_contributor_cc_owns_bounded_on_and_cleanup(clock, monkeypatch, capsys, 
         assert result["sample_count"] == len(result["samples"]) == (2 if command == "measure-log" else 1)
         assert all(row["current_a"] == 0.1 for row in result["samples"])
         return
-    if full or scenario == "capacity":
+    if csv_requested:
         with csv_path.open(encoding="utf-8", newline="") as file:
             rows = list(csv.DictReader(file))
         assert result["csv_written"] and len(rows) == result["sample_count"] == len(result["samples"])
