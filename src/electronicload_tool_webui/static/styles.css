@@ -279,6 +279,7 @@ details > summary::after { content:""; display:inline-grid; place-items:center; 
 .trend-panel { display:flex; flex-direction:column; min-height:0; }
 .trend-svg { flex:1; height:0; min-height:0; }
 .trend-hover { flex:none; }
+.trend-empty { flex:1; min-height:0; margin:0; padding:12px 10px 0; }
 #chart-empty { align-self:center; text-align:center; }
 .history-scroll { max-height:220px; overflow:auto; }
 .history-scroll thead th { position:sticky; top:0; background:var(--panel); z-index:1; }

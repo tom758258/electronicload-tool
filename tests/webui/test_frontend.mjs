@@ -740,9 +740,34 @@ async function verify(tempDir) {
 
   // SSE is explicitly started, uses the session header, accepts fragmented frames,
   // and reconnects to the existing run after Refresh without another Start.
+  const monitorPanels = ["trend", "statistics", "samples"];
+  const assertMonitorPanels = locked => {
+    for (const id of monitorPanels) {
+      assert.equal(el(id + "-summary").attributes["aria-disabled"], String(locked));
+      if (locked) {
+        assert.equal(el(id + "-panel").open, false);
+        let prevented = false;
+        el(id + "-summary").events.click({ preventDefault: () => { prevented = true; } });
+        assert.equal(prevented, true);
+      }
+    }
+  };
+  assertMonitorPanels(true);
+  const beforeMonitorValues = ["live-voltage", "live-current", "live-power"].map(id => el(id).textContent);
   await el("monitor-toggle").events.click();
   await until(() => !!streamRead);
   assert.equal(monitorStarts, 1);
+  assertMonitorPanels(false);
+  for (const id of monitorPanels) assert.equal(el(id + "-panel").open, false);
+  assert.deepEqual(["live-voltage", "live-current", "live-power"].map(id => el(id).textContent), beforeMonitorValues);
+  el("trend-panel").open = true; el("trend-panel").events.toggle();
+  for (const name of ["voltage", "current", "power"]) {
+    assert.equal(el("trend-" + name + "-empty").hidden, false);
+    assert.equal(el("trend-" + name).hidden, true);
+  }
+  el("trend-show-current").checked = false; el("trend-show-current").events.change();
+  el("trend-show-current").checked = true; el("trend-show-current").events.change();
+  assert.equal(el("trend-current-empty").hidden, false);
   const sample = { sequence: 1, timestamp: "2026-01-03T00:00:00Z",
     voltage_v: 5, current_a: 0.1, power_w: 0.4, input_state: "OFF" };
   monitor = { ...monitor, revision: 2, last_success: sample.timestamp, samples: [sample] };
@@ -776,13 +801,13 @@ async function verify(tempDir) {
   assert.equal(el("sample-rows").children.length, 1);
   release = streamRead; streamRead = null; release({ done: true });
   await until(() => el("monitor-status").textContent.includes("Stream disconnected"));
+  assertMonitorPanels(true);
   await el("refresh").events.click();
   await until(() => !!streamRead);
   assert.equal(monitorStarts, 1);
-  await el("monitor-toggle").events.click();
-  assert.match(el("monitor-status").textContent, /Monitor stopped/);
-  assert.equal(el("sample-count").textContent, "1 / 5000");
-  assert.equal(submitted.length, appliedCount);
+  assertMonitorPanels(false);
+  for (const id of monitorPanels) assert.equal(el(id + "-panel").open, false);
+  el("trend-panel").open = true; el("trend-panel").events.toggle();
   monitor = { ...monitor, revision: monitor.revision + 1, samples: [
     sample, { ...sample, sequence: 2, timestamp: "2026-01-03T00:00:01Z", voltage_v: 5.00000001 },
   ] };
@@ -800,6 +825,14 @@ async function verify(tempDir) {
   voltageChart.events.pointerleave();
   assert.equal(el("trend-voltage-hover").textContent, "");
   delete voltageChart.getBoundingClientRect;
+  await el("monitor-toggle").events.click();
+  assert.match(el("monitor-status").textContent, /Monitor stopped/);
+  assertMonitorPanels(true);
+  assert.equal(el("sample-count").textContent, "3 / 5000");
+  assert.equal(el("live-voltage").textContent, "6 V");
+  assert.equal(el("live-current").textContent, "0.1 A");
+  assert.equal(el("live-power").textContent, "0.4 W");
+  assert.equal(submitted.length, appliedCount);
   const { retainSamples, statistics, chartBounds, plottedRuns, chartFraction } = await import(pathToFileURL(join(tempDir, "live-data.js")).href);
   assert.deepEqual(chartBounds(0, 0), [-0.01, 0.01]);
   for (const width of [180,214,400]) {

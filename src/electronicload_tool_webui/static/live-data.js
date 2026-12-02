@@ -92,7 +92,7 @@ function drawChart(chart, samples, key, name, unit, t) {
   const { width, height } = chartSize(chart);
   chart.setAttribute("viewBox", "0 0 " + width + " " + height);
   const { min, max, count } = statistics(samples, key);
-  if (!count) { chart.append(svg("text", { x: 10, y: 30 }, t("noSamples"))); return; }
+  if (!count) return;
   const times = samples.map(s => Date.parse(s.timestamp));
   const start = Math.min(...times), end = Math.max(...times);
   const right = width - chartRight, top = 12, bottom = height - 26;
@@ -123,12 +123,14 @@ export function createLiveData({ state, el, t, notify, onSample, onTrustLoss, on
   const pointers = new Map();
   const current = () => !!state.context && state.context.context_generation === generation && (state.context.mode === "simulate" ||
     (state.context.mode === "live" && !!state.context.resource));
+  const monitorUsable = () => current() && !!snapshot?.active && !disconnected && snapshot.status !== "stopping";
+  const monitorPanels = ["trend", "statistics", "samples"];
   function closeStream() { if (stream) stream.abort(); stream = null; }
   function sync() {
     const locked = state.updatingContext || state.refreshing || syncing;
     const running = !!snapshot?.active;
-    const usable = current() && running && !disconnected && snapshot.status !== "stopping";
-    for (const id of ["statistics", "samples"]) {
+    const usable = monitorUsable();
+    for (const id of monitorPanels) {
       const panel = el(id + "-panel");
       panel.className = "subpanel" + (usable ? "" : " monitor-locked");
       el(id + "-summary").setAttribute("aria-disabled", String(!usable));
@@ -165,17 +167,30 @@ export function createLiveData({ state, el, t, notify, onSample, onTrustLoss, on
     sync();
   }
   function renderCharts() {
+    if (!monitorUsable() || !el("trend-panel").open) {
+      pointers.clear();
+      for (const [, name] of quantities) el("trend-" + name + "-hover").textContent = "";
+      return;
+    }
     const visible = quantities.filter(([, name]) => el("trend-show-" + name).checked);
     el("chart-empty").hidden = visible.length > 0;
     el("chart-empty").textContent = t("chartChoose");
+    // Apply all visibility changes before measuring any plot. The outer
+    // container has a fixed height even when individual plot sizes change.
+    for (const [key, name] of quantities) {
+      const panel = el("trend-" + name + "-panel"), chart = el("trend-" + name);
+      const empty = el("trend-" + name + "-empty");
+      panel.hidden = !el("trend-show-" + name).checked;
+      chart.hidden = !samples.some(sample => finite(sample[key]));
+      empty.hidden = !chart.hidden;
+      empty.textContent = t("noSamples");
+    }
     for (const [key, name, unit] of quantities) {
       const panel = el("trend-" + name + "-panel"), chart = el("trend-" + name);
-      panel.hidden = !el("trend-show-" + name).checked;
-      if (!panel.hidden) drawChart(chart, samples, key, name, unit, t);
-      else chart.replaceChildren();
-      if (panel.hidden) pointers.delete(name);
+      if (!panel.hidden && !chart.hidden) drawChart(chart, samples, key, name, unit, t);
+      else { chart.replaceChildren(); pointers.delete(name); }
       const pointer = pointers.get(name);
-      if (pointer && !panel.hidden) hoverChart(pointer, key, name, unit);
+      if (pointer) hoverChart(pointer, key, name, unit);
       else el("trend-" + name + "-hover").textContent = "";
     }
   }
@@ -287,15 +302,20 @@ export function createLiveData({ state, el, t, notify, onSample, onTrustLoss, on
     });
     chart.addEventListener("pointerleave", () => { pointers.delete(name); el("trend-" + name + "-hover").textContent = ""; });
   }
-  if (typeof ResizeObserver !== "undefined") new ResizeObserver(renderCharts).observe(el("trend-chart"));
+  if (typeof ResizeObserver !== "undefined") {
+    const observer = new ResizeObserver(renderCharts);
+    observer.observe(el("trend-chart"));
+    for (const [, name] of quantities) observer.observe(el("trend-" + name + "-panel"));
+  }
   el("monitor-toggle").addEventListener("click", () => action(!snapshot?.active));
-  for (const id of ["statistics", "samples"]) {
+  for (const id of monitorPanels) {
     el(id + "-summary").addEventListener("click", event => {
-      if (!current() || !snapshot?.active || disconnected || snapshot.status === "stopping") event.preventDefault();
+      if (!monitorUsable()) event.preventDefault();
     });
     el(id + "-panel").addEventListener("toggle", () => {
-      if (!current() || !snapshot?.active || disconnected || snapshot.status === "stopping") el(id + "-panel").open = false;
-      else if (id === "samples") renderSamples();
+      if (!monitorUsable()) el(id + "-panel").open = false;
+      if (id === "trend") renderCharts();
+      else if (id === "samples" && monitorUsable()) renderSamples();
     });
   }
   return { setContext, refresh, sync, render,

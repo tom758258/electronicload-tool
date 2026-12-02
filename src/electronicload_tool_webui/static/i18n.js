@@ -105,7 +105,7 @@ const words = {
   "err.workflow_timeout": ["The workflow reached its time limit before its condition was met.","工作流程在條件成立前已達時間限制。"],
   "err.generic": ["The operation could not be completed. See Result Detail for the original error.","無法完成操作，請查看結果詳情中的原始錯誤。"],
 
-  monitorRequired: ["Available while monitoring is enabled.","監控開啟後才能使用此功能。"],
+  monitorRequired: ["Available while monitoring is enabled.","監看開啟後才能使用此功能。"],
   pcOutputShared: ["Configure in Basic Commands.","請至基本命令統一設定。"],
   pcOutputDefault: ["Default (data)","預設 (data)"],
   notApplicable: ["Not applicable","不適用"],
