@@ -1,4 +1,4 @@
-import { compareTimestamps, compareJobOrder, createControlState, uncertainFixedMutation, uncertainDynamicMutation, dynamicModeMutations, dynamicModeEvidence, liveTrustLost, longCommands, pendingLoadMutation, currentInputValue } from "./state.js";
+import { compareTimestamps, compareJobOrder, createControlState, uncertainFixedMutation, uncertainDynamicMutation, dynamicModeMutations, dynamicModeEvidence, liveTrustLost, longCommands, pendingLoadMutation, currentInputValue, modeEvidenceMissing } from "./state.js";
 import { decimalToken } from "./api.js";
 import { resultText } from "./presentation.js";
 
@@ -266,6 +266,10 @@ export function createBasicControls({ state, el, t, submit, available, notify })
       dt.textContent = t(key); dd.textContent = String(value ?? "—"); fields.append(dt, dd);
     }
   }
+  function currentFixed() {
+    const entry = confirmed()?.fixed;
+    return modeEvidenceMissing(state, entry?.time, entry && evidenceJobs.get(entry)) ? null : entry;
+  }
   function renderValues() {
     const data = confirmed(), pending = pendingLoadMutation(state);
     for (const prefix of ["basic", "workspace", "live"]) {
@@ -281,8 +285,9 @@ export function createBasicControls({ state, el, t, submit, available, notify })
     write("workspace-input-current", data ? currentInputValue(state) : "UNKNOWN");
     write("measure-stale", measurementTime.includes(t("stale")) ? t("staleState") : "");
     write("measure-time", measurementTime);
-    renderFixed("fixed-current-fields", pending ? null : data?.fixed, data ? currentInputValue(state) : "UNKNOWN");
-    write("fixed-current-time", showTime(data?.fixed?.time) + (pending ? " · " + t("stale") : ""));
+    const fixed = currentFixed();
+    renderFixed("fixed-current-fields", pending ? null : fixed, data ? currentInputValue(state) : "UNKNOWN");
+    write("fixed-current-time", showTime(fixed?.time) + (pending || (data?.fixed && !fixed) ? " · " + t("stale") : ""));
     write("fixed-applied-time", showTime(data?.applied?.time));
     write("fixed-readback-time", showTime(data?.readback?.time));
     renderFixed("fixed-applied-fields", data?.applied);
@@ -351,5 +356,5 @@ export function createBasicControls({ state, el, t, submit, available, notify })
     renderDraft();
   });
   renderDraft();
-  return { recordJob, recordMonitor, recordTrustLoss, contextChanged, renderValues, sync };
+  return { recordJob, recordMonitor, recordTrustLoss, contextChanged, currentFixed, renderValues, sync };
 }

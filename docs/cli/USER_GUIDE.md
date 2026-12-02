@@ -147,7 +147,7 @@ electronicload-tool transient-disable --dry-run
 For a programmed multi-step native CC load, edit each current (A), slew (A/µs) and width (s). The single range must satisfy every step. Width 0.00002–3600 s, 2–84 steps, repeat 1–65536; 65536 denotes infinite but LIVE Apply/Recall require finite repetitions. Example offline document `list.json`:
 
 
-Use Load JSON or create the draft, then Apply with Input OFF, Read, configure a supported Trigger and explicitly enable Input only if the Core permits. Save JSON is a PC download; Save Slot overwrites a selected instrument slot (1–7) after confirmation, using the working buffer, not draft. Recall changes the instrument buffer; use Read to verify. Trigger dispatch does not report actual current step; stop loading with Input OFF and use Exit LIST separately.
+Create or edit a UTF-8 JSON file on the PC and supply it to `set-list-cc --file list.json`, or pass the complete configuration using `--arguments-json`. With Input OFF, apply the configuration in the intended execution mode and verify with `list-status`. Configure a supported Trigger with `trigger-configure` and explicitly enable Input with the applicable confirmation only if Core permits. Keep the JSON file for reuse. `list-save --slot N` overwrites the selected instrument slot (1–7) using the working buffer, not the PC file; verify the target before issuing the command. `list-recall --slot N` changes the instrument buffer; verify with `list-status`. `list-trigger` dispatch does not report the actual current step; use `input-off` to stop loading and `list-exit` separately.
 
 ```json
 {"range":"auto","repeat_count":1,"steps":[{"current_a":0.5,"slew_a_per_us":0.1,"width_s":1},{"current_a":1,"slew_a_per_us":0.2,"width_s":2}]}

@@ -1,5 +1,5 @@
 import { resultText } from "./presentation.js";
-import { compareTimestamps, compareJobOrder, uncertainFixedMutation, uncertainDynamicMutation, dynamicModeMutations, dynamicModeEvidence, liveTrustLost, pendingLoadMutation } from "./state.js";
+import { compareTimestamps, compareJobOrder, uncertainFixedMutation, uncertainDynamicMutation, dynamicModeMutations, dynamicModeEvidence, liveTrustLost, pendingLoadMutation, modeEvidenceMissing } from "./state.js";
 import { decimalToken } from "./api.js";
 
 // Presentation only. Core owns validation, safety, and instrument state.
@@ -303,8 +303,10 @@ export function createPhase3Controls({ state, el, t, submit, available, notify }
     el("phase-use-readback").hidden = !spec?.apply;
     if (!spec) return;
     const entry = state.context && generation === state.context.context_generation ? entries[selectedId] : null;
-    const value = entry?.current?.value;
-    const stale = (pendingLoadMutation(state) && (selectedId === "cr-led-setup" || !!spec.metrics)) ||
+    const missingMode = selectedId === "cr-led-setup" &&
+      modeEvidenceMissing(state, entry?.current?.time, entry?.current?.job);
+    const value = missingMode ? null : entry?.current?.value;
+    const stale = missingMode || (pendingLoadMutation(state) && (selectedId === "cr-led-setup" || !!spec.metrics)) ||
       (entry?.failure && (selectedId === "average-setup" || selectedId === "cr-led-setup" || spec.actions ? compareObservation(entry.failure, entry.current) >= 0 : newer(entry.failure.time, entry.current)));
     const partial = selectedId === "system-information" && !!entry?.failure &&
       entry.failure.time === entry.current?.time;
@@ -319,7 +321,7 @@ export function createPhase3Controls({ state, el, t, submit, available, notify }
     const configurationReadback = selectedId === "configuration-readback";
     text("phase-current-heading", t(measurement ? "measurementValues" : selectedId === "system-information" ? "systemInfo"
       : configurationReadback ? "lastConfigurationReadback" : "currentState"));
-    text("phase-current-time", [t(configurationReadback ? "lastReadback" : "lastConfirmed") + ": " + timeText(entry?.current?.time),
+    text("phase-current-time", [t(configurationReadback ? "lastReadback" : "lastConfirmed") + ": " + timeText(missingMode ? null : entry?.current?.time),
       spec.apply ? t("lastReadback") + ": " + timeText(entry?.readback?.time) : ""].filter(Boolean).join(" · "));
     el("phase-stale").hidden = !stale && !partial;
     text("phase-stale", t(partial ? "partialResult" : "staleState"));

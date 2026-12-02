@@ -1,6 +1,6 @@
 import { renderResultPairs, resultText, errorText } from "./presentation.js";
 import { request, jobBodyFits, validationFailure } from "./api.js";
-import { compareTimestamps, compareJobOrder, uncertainDynamicMutation, uncertainFixedMutation, dynamicModeMutations, liveTrustLost, pendingLoadMutation, currentInputValue } from "./state.js";
+import { compareTimestamps, compareJobOrder, uncertainDynamicMutation, uncertainFixedMutation, dynamicModeMutations, liveTrustLost, pendingLoadMutation, currentInputValue, modeEvidenceMissing } from "./state.js";
 import { initialTransient, initialList, blankStep, integerToken, transientFields, transientRequest,
   listRequest, triggerRequest, transientDraft, listDraft, triggerDraft, parseListJson, saveListJson,
   previewSeries, stepFields, units, LIST_FILE_LIMIT } from "./dynamic-settings.js";
@@ -428,7 +428,8 @@ export function createDynamicControls({ state, el, t, submit, available, notify,
   function transientToggleValue() {
     if (!context() || pendingLoadMutation(state)) return null;
     const entry = evidence.transient;
-    if (!entry.current?.value || (entry.failure && compareObservation(state.history || [], entry.failure, entry.current) >= 0)) return null;
+    if (modeEvidenceMissing(state, entry.current?.time, entry.current?.job) ||
+        !entry.current?.value || (entry.failure && compareObservation(state.history || [], entry.failure, entry.current) >= 0)) return null;
     return typeof entry.current.value.enabled === "boolean" ? entry.current.value.enabled : null;
   }
   function syncTransientToggle() {
@@ -453,14 +454,16 @@ export function createDynamicControls({ state, el, t, submit, available, notify,
     syncTransientToggle();
     const e = context() ? evidence[selected] : {};
     const pending = pendingLoadMutation(state), pendingSettings = pending && selected !== "trigger";
-    renderResultPairs(el("dyn-current"), pendingSettings ? null : e.current?.value, t("dynUnknown"), t);
-    text("dyn-current-time", t("lastConfirmed") + ": " + (e.current?.value != null ? timeText(e.current.time) : "—"));
+    const missingMode = selected !== "trigger" && modeEvidenceMissing(state, e.current?.time, e.current?.job);
+    renderResultPairs(el("dyn-current"), pendingSettings || missingMode ? null : e.current?.value, t("dynUnknown"), t);
+    text("dyn-current-time", t("lastConfirmed") + ": " + (!missingMode && e.current?.value != null ? timeText(e.current.time) : "—"));
     renderResultPairs(el("dyn-readback"), e.readback?.value, "—", t); text("dyn-readback-time", timeText(e.readback?.time));
     renderResultPairs(el("dyn-applied"), e.applied?.value, "—", t); text("dyn-applied-time", timeText(e.applied?.time));
     const failure = e.failure && compareObservation(state.history || [], e.failure, e.confirmed) >= 0;
     text("dyn-failure", failure ? t("dynLastError") + ": " + errorText(e.failure.value, t) : "");
-    text("dyn-active", context() && !pending ? resultText(evidence.active?.value ?? "UNKNOWN", "active_mode", t) : "UNKNOWN");
-    text("dyn-active-time", context() && evidence.active?.value ? timeText(evidence.active.time) : "—");
+    const activeKnown = context() && !pending && !modeEvidenceMissing(state, evidence.active?.time, evidence.active?.job);
+    text("dyn-active", activeKnown ? resultText(evidence.active?.value ?? "UNKNOWN", "active_mode", t) : "UNKNOWN");
+    text("dyn-active-time", activeKnown && evidence.active?.value ? timeText(evidence.active.time) : "—");
     const input = context() && state.controls.generation === generation ? state.controls.input : null;
     text("dyn-input", context() && state.controls.generation === generation ? currentInputValue(state) : "UNKNOWN"); text("dyn-input-time", timeText(input?.confirmedTime));
     el("dyn-dispatch-panel").hidden = selected === "trigger";

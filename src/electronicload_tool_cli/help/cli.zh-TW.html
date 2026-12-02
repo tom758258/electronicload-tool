@@ -131,7 +131,7 @@ electronicload-tool transient-disable --dry-run
 </code></pre>
 <h2 id="list-編輯器">LIST 編輯器</h2>
 <p>儀器原生多步 CC 設定：編輯各步電流 A、斜率 A/µs、寬度 s，所有步驟必須符合單一量程。寬度 0.00002–3600 秒、2–84 步、重複 1–65536，65536 為無限次，但 LIVE Apply/Recall 只允許有限次。離線範例 <code>list.json</code>：</p>
-<p>Load JSON 或建立草稿，Input OFF 下套用、讀回，再設定支援的 Trigger；僅 Core 允許時明確開啟負載。Save JSON 是 PC 下載；Save Slot 確認後覆寫儀器所選 Slot（1–7），使用工作緩衝區而非草稿。Recall 改變緩衝區，應讀取核對。觸發派送不回報實際目前步驟；以 Input OFF 停止帶載，另行 Exit LIST。</p>
+<p>在 PC 建立或編輯 UTF-8 JSON 檔，使用 <code>set-list-cc --file list.json</code> 傳入，或以 <code>--arguments-json</code> 傳入完整設定。在 Input OFF 下依所需執行模式套用，並以 <code>list-status</code> 核對。使用 <code>trigger-configure</code> 設定支援的觸發來源；僅 Core 允許且符合適用確認時明確開啟負載。保留 JSON 檔供日後使用。<code>list-save --slot N</code> 使用工作緩衝區而非 PC 檔案覆寫儀器所選 Slot（1–7），送出指令前請確認目標。<code>list-recall --slot N</code> 改變儀器緩衝區，以 <code>list-status</code> 核對。<code>list-trigger</code> 派送觸發不回報實際目前步驟；以 <code>input-off</code> 停止帶載，另行執行 <code>list-exit</code>。</p>
 <pre><code>{&quot;range&quot;:&quot;auto&quot;,&quot;repeat_count&quot;:1,&quot;steps&quot;:[{&quot;current_a&quot;:0.5,&quot;slew_a_per_us&quot;:0.1,&quot;width_s&quot;:1},{&quot;current_a&quot;:1,&quot;slew_a_per_us&quot;:0.2,&quot;width_s&quot;:2}]}
 </code></pre>
 <pre><code>electronicload-tool set-list-cc --dry-run --file list.json

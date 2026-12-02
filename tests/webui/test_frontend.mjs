@@ -61,7 +61,7 @@ async function verify(tempDir) {
   let failContextPost = false, applyFailedContextPost = false, failContextGet = false;
   let deferContextPost = false, releaseContextPost;
   let failHistory = false, deferDetailFailure = false, releaseDetailFailure, completedGets = 0;
-  let missingDetail = false;
+  let missingDetail = false, missingModeDetail = null;
   let activeJob = null, otherJob = null, releaseHistorical, releaseActive;
   let deferHistorical = false, deferActive = false, failHistorical = false;
   let boundedHistory = null, releaseEvicted, deferEvicted = false;
@@ -122,7 +122,7 @@ async function verify(tempDir) {
           workspaces: [workspace("protection-setup", "protection-status",
             ["protection-status", "protection-set", "protection-clear"])] },
         { id: "workflows", label: "Workflows", label_zh: "工作流程", workspaces: [
-          workspace("timed-load", "cc-timed-load"), workspace("sequence-editor", "sequence")] }]);
+          workspace("timed-load", "cc-timed-load"), workspace("sequence-editor", "sequence"), workspace("measure-log", "measure-log")] }]);
     if (path === "/api/context" && options.method === "POST") {
       mutations++;
       const request = JSON.parse(options.body);
@@ -248,6 +248,8 @@ async function verify(tempDir) {
       const id = path.split("/").at(-1);
       const item = boundedHistory.find(entry => entry.job_id === id);
       if (!item) return { ok: false, status: 404, json: async () => ({ error: { message: "Job is not available." } }) };
+      if (missingModeDetail?.id === id) return { ok: false, status: missingModeDetail.status,
+        json: async () => ({ error: { message: "Mode detail unavailable." } }) };
       if (id === "bounded-active" && deferActive) {
         deferActive = false;
         await new Promise(resolve => { releaseActive = resolve; });
@@ -1298,6 +1300,43 @@ async function verify(tempDir) {
     assert.equal(panelFields()["Resistance (Ω)"], "7");
     assert.ok(el("fixed-current-fields").children.some(node => node.textContent === "7 Ω"));
   }
+  // Missing retained mode details must not turn an old readback into Current.
+  // Keep the real History summary, refuse only its detail, then recover it.
+  for (const [command, positive, negative] of [
+    ["transient-status", { enabled: true }, { enabled: false }],
+    ["list-status", { selected: true }, { selected: false }],
+    ["set-list-cc", { function_mode: "LIST" }, null],
+  ]) {
+    const old = { command: "fixed-status", result: crFixedRead, finished_at: newerTime };
+    const seen = { command, result: positive, finished_at: newerTime, job_id: "missing-mode" };
+    const excluded = negative && { command, result: negative, finished_at: newerTime };
+    const items = [excluded, seen, old].filter(Boolean);
+    for (const status of [503, 404]) {
+      missingModeDetail = { id: "missing-mode", status };
+      const before = submitted.length;
+      await recover(items); select(1, 3);
+      assert.equal(el("fixed-current-fields").children.length, 0);
+      assert.equal(panelFields()["Resistance (Ω)"], "—");
+      assert.equal(el("phase-stale").hidden, false);
+      select(1, 0);
+      assert.equal(el("use-readback").disabled, false);
+      select(3, 0);
+      assert.equal(el("dyn-active").textContent, "UNKNOWN");
+      assert.match(el("notice").textContent, /mode history details/);
+      missingModeDetail = null;
+      await el("refresh").events.click();
+      assert.equal(el("dyn-active").textContent, excluded ? "UNKNOWN" : "LIST");
+      assert.equal(el("fixed-current-fields").children.length, 0);
+      assert.equal(submitted.length, before);
+    }
+    // A newer explicit Fixed observation supersedes the missing older detail.
+    missingModeDetail = { id: "missing-mode", status: 503 };
+    const restored = { ...old, result: { ...crFixedRead, resistance_ohm: 7 } };
+    await recover([restored, ...items]); select(1, 3);
+    assert.equal(panelFields()["Fixed CR"], "ON");
+    assert.equal(panelFields()["Resistance (Ω)"], "7");
+    missingModeDetail = null;
+  }
   // All ordinary Fixed mutations have the same uncertain cleanup boundary;
   // no completed_steps are guaranteed if the session fails while closing.
   for (const command of ["set-cc", "set-cv", "set-cr", "set-cw"]) {
@@ -1786,6 +1825,33 @@ async function verify(tempDir) {
     }
     return originalFetch(path, options);
   };
+  // A CSV admission refusal has no Job detail. Preserve the draft and give
+  // actionable instructions in both languages without leaking raw paths.
+  const loadFetch = globalThis.fetch;
+  globalThis.fetch = async (path, options) => {
+    if (path === "/api/jobs" && options.method === "POST") {
+      const body = JSON.parse(options.body);
+      assert.equal(body.command, "measure-log");
+      assert.equal(body.parameters.csv_output.filename, "nested/name.csv");
+      return { ok: false, status: 400, json: async () => ({ error: {
+        code: "invalid_request", message: "Use a single valid .csv filename." } }) };
+    }
+    return loadFetch(path, options);
+  };
+  select(5, 2);
+  el("wf-count").value = "1"; el("wf-count").events.input();
+  el("wf-filename").value = "nested/name.csv"; el("wf-filename").events.input();
+  const historyBeforeCsv = el("history-rows").children.length;
+  await el("wf-start").events.click();
+  assert.match(el("notice").textContent, /single valid .csv filename/);
+  assert.doesNotMatch(el("notice").textContent, /Result Detail/);
+  assert.equal(el("history-rows").children.length, historyBeforeCsv);
+  assert.equal(el("wf-filename").value, "nested/name.csv");
+  el("locale").events.click();
+  assert.match(el("notice").textContent, /有效 .csv 檔名/);
+  el("locale").events.click();
+  globalThis.fetch = loadFetch;
+  select(5, 0);
   globalThis.confirm = () => true;
   el("wf-current").value = "0.1"; el("wf-current").events.input();
   el("wf-duration_s").value = "5"; el("wf-duration_s").events.input();

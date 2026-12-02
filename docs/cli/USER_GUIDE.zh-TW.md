@@ -147,7 +147,7 @@ electronicload-tool transient-disable --dry-run
 儀器原生多步 CC 設定：編輯各步電流 A、斜率 A/µs、寬度 s，所有步驟必須符合單一量程。寬度 0.00002–3600 秒、2–84 步、重複 1–65536，65536 為無限次，但 LIVE Apply/Recall 只允許有限次。離線範例 `list.json`：
 
 
-Load JSON 或建立草稿，Input OFF 下套用、讀回，再設定支援的 Trigger；僅 Core 允許時明確開啟負載。Save JSON 是 PC 下載；Save Slot 確認後覆寫儀器所選 Slot（1–7），使用工作緩衝區而非草稿。Recall 改變緩衝區，應讀取核對。觸發派送不回報實際目前步驟；以 Input OFF 停止帶載，另行 Exit LIST。
+在 PC 建立或編輯 UTF-8 JSON 檔，使用 `set-list-cc --file list.json` 傳入，或以 `--arguments-json` 傳入完整設定。在 Input OFF 下依所需執行模式套用，並以 `list-status` 核對。使用 `trigger-configure` 設定支援的觸發來源；僅 Core 允許且符合適用確認時明確開啟負載。保留 JSON 檔供日後使用。`list-save --slot N` 使用工作緩衝區而非 PC 檔案覆寫儀器所選 Slot（1–7），送出指令前請確認目標。`list-recall --slot N` 改變儀器緩衝區，以 `list-status` 核對。`list-trigger` 派送觸發不回報實際目前步驟；以 `input-off` 停止帶載，另行執行 `list-exit`。
 
 ```json
 {"range":"auto","repeat_count":1,"steps":[{"current_a":0.5,"slew_a_per_us":0.1,"width_s":1},{"current_a":1,"slew_a_per_us":0.2,"width_s":2}]}

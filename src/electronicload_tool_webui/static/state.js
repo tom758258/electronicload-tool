@@ -135,11 +135,17 @@ export function createControlState(generation = null) {
   return { generation, draft: createDraft(), input: null, measured: null, fixed: null,
     applied: null, readback: null };
 }
+// A missing retained mode detail is not a hardware failure or a new observation.
+export function modeEvidenceMissing(state, time, job) {
+  return (state.modeEvidenceGaps || []).some(gap => sameOrigin(gap, state.context) &&
+    (!time || (compareTimestamps(gap.finished_at, time) ||
+      compareJobOrder(state.history || [], gap, job)) >= 0));
+}
 export function createState() {
   return { controls: createControlState(), context: null, groups: [], models: [], supported: [], history: [], results: new Map(),
     limits: { history: 0, monitor_samples: 0 },
     category: null, workspace: null, detail: null, detailId: null, detailRequest: 0, busy: false,
-    updatingContext: false, polling: false, submitting: false, refreshing: false, notice: null, pendingLong: null, busyRecovery: null };
+    updatingContext: false, polling: false, submitting: false, refreshing: false, notice: null, pendingLong: null, busyRecovery: null, modeEvidenceGaps: [] };
 }
 export function retainHistory(history, limit) {
   let finished = 0;

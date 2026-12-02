@@ -13,7 +13,7 @@ import { createProtectionControls } from "./protection.js";
 import { createSequenceControls } from "./sequence.js";
 import { createWorkflowControls, createLongStop } from "./workflows.js";
 import { longCommands, pendingLoadMutation, pendingLongSubmission, beginLongSubmission, acceptLongSubmission,
-  rejectLongSubmission, reconcileLongHistory, acceptLongSnapshot, pendingBusyRecovery } from "./state.js";
+  rejectLongSubmission, reconcileLongHistory, acceptLongSnapshot, pendingBusyRecovery, dynamicModeMutations } from "./state.js";
 
 const el = id => document.getElementById(id);
 const state = createState();
@@ -54,6 +54,22 @@ initializePcOutput(el, notify, () => { trace.sync(selected()); workflows.sync(se
 function make(tag, value) { const node = document.createElement(tag); node.textContent = value; return node; }
 function selected() { return state.groups.find(g => g.id === state.category)?.workspaces.find(w => w.id === state.workspace); }
 function errorNotice(error) { return error?.code ? { translationKey: "err." + error.code } : error.message; }
+function admissionErrorNotice(error, parameters) {
+  if (error.code === "invalid_request" && parameters.csv_output) {
+    if (["CSV filename must be a valid filename.", "Use a single valid .csv filename."].includes(error.message)) {
+      return { translationKey: "csvFilenameRejected" };
+    }
+    if (["CSV target must not redirect outside the selected root.", "PC output path is not a directory.",
+      "Invalid CSV output path.", "PC output folder must be a valid path string.",
+      "PC output folder must contain valid Unicode.", "PC output folder contains a null character.",
+      "Windows device paths are not output folders.", "Invalid PC output folder path."].includes(error.message)) {
+      return { translationKey: "csvFolderRejected" };
+    }
+  }
+  const key = "err." + error.code;
+  // A rejected request has no Job or Result Detail; do not expose raw paths.
+  return t(key) !== key ? { translationKey: key } : { translationKey: "admissionCheckSettings" };
+}
 function notify(key, detail = "") {
   state.notice = key ? { key, detail } : null;
   renderNotice();
@@ -273,8 +289,8 @@ function hideRepeatedResult() {
     let duplicate = valid(content(value)) && (seen.has(signature(label, value)) ||
       (raw != null && typeof raw === "object" && seen.has(label.textContent + "\u0001" + resultText(raw, key, t))));
     // Fixed evidence is formatted as Setpoint + unit, not the raw protocol field.
-    if (workspace === "fixed-mode" && state.controls.fixed?.value && !pendingLoadMutation(state)) {
-      const fixed = state.controls.fixed.value;
+    if (workspace === "fixed-mode" && basic.currentFixed()?.value && !pendingLoadMutation(state)) {
+      const fixed = basic.currentFixed().value;
       if (["current_a","voltage_v","resistance_ohm","power_w"].includes(key) && raw != null &&
           fixed[key] != null && String(fixed[key]) === String(raw)) duplicate = true;
       if (key === "function" && ({CURR:"CC",VOLT:"CV",RES:"CR",POW:"CW"}[raw] || raw) === fixed.function) duplicate = true;
@@ -606,6 +622,13 @@ async function recoverHistoryViews(history, resume) {
   if (resume && state.context) {
     const generation = state.context.context_generation;
     const found = new Set();
+    const previousGaps = state.modeEvidenceGaps.filter(item =>
+      item.context.context_generation === generation && item.context.mode === state.context.mode);
+    // Retained gaps can be resolved on Refresh. Preserve the newest already
+    // observed gap that aged out, so older cached Current does not reappear.
+    const evicted = previousGaps.filter(gap => !history.some(item => item.job_id === gap.job_id))
+      .sort((a, b) => compareJobs(history, b, a))[0];
+    const gaps = evicted ? [evicted] : [];
     for (const summary of history) {
       if (summary.context.context_generation !== generation || active(summary)) continue;
       const key = `${summary.command}:${summary.status}`;
@@ -616,14 +639,23 @@ async function recoverHistoryViews(history, resume) {
         "list-status", "list-save", "list-trigger", "input-on"].includes(summary.command);
       // Protection evidence is per field and event consumption is independent
       // of ordinary reads. Older retained failures can also carry trust loss.
-      const replayEvidence = modeReadback || summary.live_trust_lost === true ||
+      const modeEvidence = ["live", "simulate"].includes(summary.context.mode) &&
+        (modeReadback || dynamicModeMutations.has(summary.command) ||
+          ["fixed-status", "cr-led-status", "set-cc", "set-cv", "set-cr", "set-cw", "set-cr-led"].includes(summary.command));
+      const replayEvidence = modeReadback || previousGaps.some(gap => gap.job_id === summary.job_id) || summary.live_trust_lost === true ||
         summary.command.startsWith("protection-") || longCommands.has(summary.command) || summary.status === "failed";
       if (!replayEvidence && found.has(key)) continue;
       found.add(key);
       let result;
       try { result = await request(`/api/jobs/${encodeURIComponent(summary.job_id)}`); }
       catch (err) {
-        if (err.status !== 404) notify("requestError", errorNotice(err));
+        if (state.context?.context_generation !== generation) return false;
+        // An evicted job is different from a missing detail for a retained job.
+        // Leave the existing long-job / trust reconciliation boundary intact.
+        if (modeEvidence && state.history.some(item => item.job_id === summary.job_id)) {
+          gaps.push(summary);
+          notify("modeHistoryUnconfirmed");
+        } else if (err.status !== 404) notify("requestError", errorNotice(err));
         // Do not release a busy reconciliation on missing load/trust evidence.
         if (longCommands.has(summary.command) || summary.live_trust_lost ||
             ["input-on", "input-off", "input-state"].includes(summary.command)) recovered = false;
@@ -642,6 +674,8 @@ async function recoverHistoryViews(history, resume) {
       dynamic.recordJob(result);
       trace.recordJob(result); protection.recordJob(result);
     }
+    state.modeEvidenceGaps = gaps;
+    if (!gaps.length && state.notice?.key === "modeHistoryUnconfirmed") notify(null);
     for (const entry of state.results.values()) {
       if (entry.success && entry.error && compareJobs(state.history, entry.success, entry.error) > 0) delete entry.error;
     }
@@ -667,7 +701,8 @@ async function submitOnce(command, parameters = {}, numeric = []) {
     state.submitting = false;
     state.busy = busy;
     syncControls();
-    notify("requestError", errorNotice(err));
+    if (err.status === 400) notify("requestRejected", admissionErrorNotice(err, parameters));
+    else notify("requestError", errorNotice(err));
     try { await reloadHistory(); } catch (_) { state.busy = true; }
   } finally { state.submitting = false; syncControls(); }
 }
