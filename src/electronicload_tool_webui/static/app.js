@@ -634,6 +634,7 @@ async function recoverHistoryViews(history, resume) {
   if (resume && state.context) {
     const generation = state.context.context_generation;
     const found = new Set();
+    const fullWorkflowSlots = new Set();
     const previousGaps = state.modeEvidenceGaps.filter(item =>
       item.context.context_generation === generation && item.context.mode === state.context.mode);
     // Retain at most the newest evicted gap per affected evidence scope.
@@ -657,8 +658,13 @@ async function recoverHistoryViews(history, resume) {
         summary.command.startsWith("protection-") || longCommands.has(summary.command) || summary.status === "failed";
       if (!replayEvidence && found.has(key)) continue;
       found.add(key);
+      const workflow = ["measure-log", "measure-until", "cc-timed-load", "cc-discharge"].includes(summary.command);
+      const slotKey = summary.command + ":" + (summary.status === "completed" ? "success" : "error");
+      // Keep the newest result/partial result complete; replay older safety
+      // evidence without downloading historical sample batches.
+      const evidenceOnly = workflow && fullWorkflowSlots.has(slotKey);
       let result;
-      try { result = await request(`/api/jobs/${encodeURIComponent(summary.job_id)}`); }
+      try { result = await request(`/api/jobs/${encodeURIComponent(summary.job_id)}${evidenceOnly ? "?include_samples=false" : ""}`); }
       catch (err) {
         if (state.context?.context_generation !== generation) return false;
         // An evicted job is different from a missing detail for a retained job.
@@ -676,8 +682,11 @@ async function recoverHistoryViews(history, resume) {
       if (!state.history.some(item => item.job_id === summary.job_id)) continue;
       const entry = state.results.get(resultKey(generation, summary.command)) || {};
       const slot = result.status === "completed" ? "success" : "error";
-      if (!entry[slot] || compareJobs(state.history, result, entry[slot]) > 0) entry[slot] = result;
-      state.results.set(resultKey(generation, summary.command), entry);
+      if (!evidenceOnly) {
+        if (workflow) fullWorkflowSlots.add(slotKey);
+        if (!entry[slot] || compareJobs(state.history, result, entry[slot]) > 0) entry[slot] = result;
+        state.results.set(resultKey(generation, summary.command), entry);
+      }
       acceptLongSnapshot(state, result);
       basic.recordJob(result);
       phase3.recordJob(result);

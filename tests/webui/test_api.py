@@ -1,5 +1,6 @@
 """WebUI public HTTP contracts, with the repository's no-hardware fixture."""
 
+from concurrent.futures import ThreadPoolExecutor
 from threading import Event
 from time import monotonic, sleep
 import re
@@ -298,6 +299,42 @@ def test_monitor_endpoints_and_session_scope(client):
     assert client.get("/api/monitor").json()["samples"] == []
     assert client.get(events).status_code == 404
     assert client.post("/api/monitor/start", json=payload).status_code == 409
+
+
+def test_monitor_csv_path_preparation_does_not_block_admission_or_stop(client, monkeypatch, tmp_path):
+    from electronicload_tool_webui import jobs
+
+    sim = select_mode(client, "simulate")
+    entered, release = Event(), Event()
+    resolve = jobs.csv_path
+
+    def slow_path(*args, **kwargs):
+        entered.set()
+        assert release.wait(10)
+        return resolve(*args, **kwargs)
+
+    monkeypatch.setattr(jobs, "csv_path", slow_path)
+    generation = {"context_generation": sim["context_generation"]}
+    body = payload(sim, "measure-log")
+    body["parameters"] = {"interval_s": 1, "count": 100}
+    with ThreadPoolExecutor(max_workers=3) as executor:
+        start = executor.submit(client.post, "/api/monitor/start", json={
+            **generation, "csv_output": {"pc_output_dir": str(tmp_path), "filename": "monitor.csv"}})
+        try:
+            assert entered.wait(3)
+            admitted = executor.submit(client.post, "/api/jobs", json=body).result(timeout=3)
+            assert admitted.status_code == 202
+            job_id = admitted.json()["job_id"]
+            stopped = executor.submit(client.post, f"/api/jobs/{job_id}/cancel",
+                                      json=generation).result(timeout=3)
+            assert stopped.status_code == 202
+        finally:
+            release.set()
+        started = start.result(timeout=5)
+    assert started.status_code == 200, started.text
+    assert client.post("/api/monitor/stop", json={
+        **generation, "monitor_id": started.json()["monitor_id"]}).status_code == 200
+    wait_monitor(client, lambda snapshot: not snapshot["active"])
 
 
 def test_pc_output_folder_explicit_requests(client, monkeypatch, tmp_path):
@@ -1146,11 +1183,21 @@ def test_sequence_workflows_use_shared_simulator_and_csv(client, tmp_path, monke
     assert log["status"] == "completed", log
     assert log["result"]["sample_count"] == 2 and log["result"]["last_measurement"]["current_a"] == 0.1
     assert log["csv_artifact"] == {"filename": "log.csv", "status": "complete"}
+    url = f'/api/jobs/{log["job_id"]}'
+    summary = client.get(url + "?include_samples=false").json()
+    assert summary == {**log, "result": {k: v for k, v in log["result"].items() if k != "samples"}}
+    assert client.get(url).json() == log
     file = tmp_path / "runs" / "log.csv"
     original = file.read_bytes()
     assert b"sample_index,elapsed_s,voltage_v,current_a,power_w" in original
     duplicate = terminal(client, "measure-log", sim, {"interval_s": 0.001, "count": 1, "csv_output": output})
     assert duplicate["error"]["code"] == "workflow_csv_exists" and file.read_bytes() == original
+    url = f'/api/jobs/{duplicate["job_id"]}'
+    detail = duplicate["error"]["details"]
+    summary = client.get(url + "?include_samples=false").json()
+    assert summary == {**duplicate, "error": {**duplicate["error"], "details": {
+        k: v for k, v in detail.items() if k != "samples"}}}
+    assert client.get(url).json() == duplicate
     until = terminal(client, "measure-until", sim, {"metric": "current", "operator": "ge",
                      "threshold": 0.1, "interval_s": 0.001, "timeout_s": 1})
     assert until["status"] == "completed" and until["result"]["stop_reason"] == "condition_met"

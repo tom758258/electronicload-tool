@@ -151,6 +151,7 @@ export function createLiveData({ state, el, t, notify, onSample, onTrustLoss, on
     if (el("monitor-filename").value !== shownFilename) el("monitor-filename").value = shownFilename;
     el("monitor-filename").disabled = csvLocked || !csvEnabled;
     el("monitor-output-root").textContent = el("pc-output-dir").value.trim() || t("pcOutputDefault");
+    el("monitor-recording-folder-note").hidden = !running || !artifact;
     el("monitor-csv-artifact").textContent = artifact ?
       artifact.filename + " · " + t("csv_" + artifact.status) + " · " + artifact.rows_written + " " + t("resultRows") : "";
   }

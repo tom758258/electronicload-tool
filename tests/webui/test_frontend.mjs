@@ -65,6 +65,7 @@ async function verify(tempDir) {
   let activeJob = null, otherJob = null, releaseHistorical, releaseActive;
   let deferHistorical = false, deferActive = false, failHistorical = false;
   let boundedHistory = null, releaseEvicted, deferEvicted = false;
+  const historyDetailRequests = [];
   let extended = false, submitted = [], monitor = null, monitorStarts = 0, streamRead = null;
   let folderChoice = null, folderOpen = null, folderLocale = null;
   let fixedReadback = null, fixedReadError = false, auxiliaryFailure = false, systemFailure = false, configurationOverride = null;
@@ -150,8 +151,10 @@ async function verify(tempDir) {
     }
     if (extended && path === "/api/monitor/start") {
       monitorStarts++;
-      assert.equal(JSON.parse(options.body).context_generation, context.context_generation);
-      monitor = { context_generation: context.context_generation, monitor_id: "monitor-" + monitorStarts, active: true, status: "running", revision: 1, samples: [] };
+      const body = JSON.parse(options.body);
+      assert.equal(body.context_generation, context.context_generation);
+      monitor = { context_generation: context.context_generation, monitor_id: "monitor-" + monitorStarts, active: true, status: "running", revision: 1, samples: [],
+        ...(body.csv_output ? { csv_artifact: { filename: body.csv_output.filename, status: "recording", rows_written: 0 } } : {}) };
       return response(monitor);
     }
     if (extended && path === "/api/monitor/stop") {
@@ -246,7 +249,8 @@ async function verify(tempDir) {
       return response((boundedHistory ?? [activeJob, job, otherJob, identityJob].filter(Boolean)).map(({ result, error, ...summary }) => summary));
     }
     if (boundedHistory && path.startsWith("/api/jobs/")) {
-      const id = path.split("/").at(-1);
+      const [id, query] = path.split("/").at(-1).split("?");
+      historyDetailRequests.push(path);
       const item = boundedHistory.find(entry => entry.job_id === id);
       if (!item) return { ok: false, status: 404, json: async () => ({ error: { message: "Job is not available." } }) };
       if (missingModeDetail?.id === id) return { ok: false, status: missingModeDetail.status,
@@ -261,6 +265,15 @@ async function verify(tempDir) {
         const snapshot = JSON.parse(JSON.stringify(item));
         await new Promise(resolve => { releaseEvicted = resolve; });
         return response(snapshot);
+      }
+      if (query === "include_samples=false") {
+        const slim = { ...item };
+        if (item.result) { const { samples, ...result } = item.result; slim.result = result; }
+        if (item.error?.details) {
+          const { samples, ...details } = item.error.details;
+          slim.error = { ...item.error, details };
+        }
+        return response(slim);
       }
       return response(item);
     }
@@ -757,9 +770,18 @@ async function verify(tempDir) {
   };
   assertMonitorPanels(true);
   const beforeMonitorValues = ["live-voltage", "live-current", "live-power"].map(id => el(id).textContent);
+  el("pc-output-dir").value = "folder-A"; el("pc-output-dir").events.input();
+  el("monitor-csv").checked = true; el("monitor-csv").events.change();
+  el("monitor-filename").value = "monitor.csv"; el("monitor-filename").events.input();
   await el("monitor-toggle").events.click();
   await until(() => !!streamRead);
   assert.equal(monitorStarts, 1);
+  assert.equal(el("monitor-filename").disabled, true);
+  assert.equal(el("monitor-recording-folder-note").hidden, false);
+  el("pc-output-dir").value = "folder-B"; el("pc-output-dir").events.input();
+  assert.equal(el("monitor-output-root").textContent, "folder-B");
+  assert.equal(el("monitor-recording-folder-note").hidden, false);
+  assert.match(el("monitor-csv-artifact").textContent, /monitor\.csv/);
   assertMonitorPanels(false);
   for (const id of monitorPanels) assert.equal(el(id + "-panel").open, false);
   assert.deepEqual(["live-voltage", "live-current", "live-power"].map(id => el(id).textContent), beforeMonitorValues);
@@ -830,6 +852,8 @@ async function verify(tempDir) {
   delete voltageChart.getBoundingClientRect;
   await el("monitor-toggle").events.click();
   assert.match(el("monitor-status").textContent, /Monitor stopped/);
+  assert.equal(el("monitor-recording-folder-note").hidden, true);
+  el("monitor-csv").checked = false; el("monitor-csv").events.change();
   assertMonitorPanels(true);
   assert.equal(el("sample-count").textContent, "3 / 5000");
   assert.equal(el("live-voltage").textContent, "6 V");
@@ -2032,6 +2056,20 @@ async function verify(tempDir) {
   assert.equal(el("load-safety-warning").textContent, "");
   assert.equal(el("basic-input-value").textContent, "OFF");
   assert.equal(el("wf-start").disabled, false);
+  // History retains complete latest samples, but older jobs replay evidence only.
+  const recoveryHistory = boundedHistory;
+  const newestWorkflow = { ...historicalOff, context: { ...context }, job_id: "newest-workflow",
+    command: "measure-log", finished_at: "2026-01-03T00:00:09Z",
+    result: { sample_count: 1, samples: [{ sample_index: 1, voltage_v: 5 }], last_measurement: { voltage_v: 5 } } };
+  boundedHistory = [newestWorkflow, { ...newestWorkflow, job_id: "older-workflow",
+    finished_at: "2026-01-03T00:00:08Z" }, ...recoveryHistory];
+  historyDetailRequests.length = 0;
+  await el("refresh").events.click();
+  assert.ok(historyDetailRequests.includes("/api/jobs/newest-workflow"));
+  assert.ok(historyDetailRequests.includes("/api/jobs/older-workflow?include_samples=false"));
+  assert.ok(!historyDetailRequests.includes("/api/jobs/older-workflow"));
+  boundedHistory = recoveryHistory;
+  await el("refresh").events.click();
   // Context change resets drafts; restore only the explicit test input.
   el("wf-duration_s").value = "5"; el("wf-duration_s").events.input();
 

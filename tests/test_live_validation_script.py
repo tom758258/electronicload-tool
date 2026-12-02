@@ -1133,6 +1133,40 @@ catch {
     assert evidence['statuses'] == ['FAIL'] + (['NOT RUN'] * 3 if scenario == 'Timer' else [])
 
 
+@pytest.mark.parametrize('scenario', ['timed-full', 'timed-missing', 'discharge-partial'])
+def test_workflow_csv_evidence_requires_full_timed_samples(run_script, tmp_path, scenario):
+    path = tmp_path / 'workflow.csv'
+    discharge = scenario == 'discharge-partial'
+    partial = scenario != 'timed-full'
+    path.write_text('sample_index,elapsed_s,voltage_v,current_a,power_w'
+                    + (',capacity_ah' if discharge else '') + '\n'
+                    + ('1,0.5,5,0.1,' + (',0.0001' if discharge else '') if partial
+                       else '1,0.5,5,0.1,0.5') + '\n', encoding='utf-8')
+    result = run_script(['-Scenario', scenario], extra_env={'WORKFLOW_CSV': str(path)}, harness="""
+$name = if ($Scenario -eq 'discharge-partial') { 'workflow-cc-discharge' } else { 'workflow-cc-timed-load' }
+$row = @{sample_index=1;elapsed_s=0.5;voltage_v=5;current_a=0.1}
+if ($Scenario -eq 'timed-full') { $row.power_w = 0.5 }
+if ($Scenario -eq 'discharge-partial') { $row.capacity_ah = 0.0001 }
+$entry = [ordered]@{name=$name;status='NOT RUN';arguments=@('--csv',$env:WORKFLOW_CSV);
+    response=@{result=@{input_state='OFF';cleanup=@{off_confirmed=$true};sample_count=1;
+        samples=@($row);csv_written=$true;load_duration_confirmed=$true;
+        load_evidence_source='instrument_current_samples';load_evidence_tail_ns=0L;
+        load_evidence_resolution_ns=1000000000L;current_samples=@(1,2);
+        stop_reason='capacity_cutoff';capacity_ah=0.0001}}}
+$script:report = @{results=@($entry)}
+try { Confirm-WorkflowLoad $name } catch {
+    if ($entry.error_code -cne 'workflow_csv_mismatch') { throw }
+}
+@{status=$entry.status;code=$entry.error_code;csv_complete=$entry.workflow_csv_complete} | ConvertTo-Json -Compress
+""")
+    assert result.returncode == 0, result.stdout + result.stderr
+    evidence = json.loads(result.stdout.splitlines()[-1])
+    if scenario == 'timed-missing':
+        assert evidence == {'status': 'FAIL', 'code': 'workflow_csv_mismatch', 'csv_complete': None}
+    else:
+        assert evidence == {'status': 'PASS', 'code': None, 'csv_complete': True}
+
+
 @pytest.mark.parametrize('scenario', ['minimal', 'debug', 'debug-failure'])
 def test_workflow_csv_finalizer_preserves_reporting(run_script, tmp_path, scenario):
     # Use the same real outer finally block as the deadline/cleanup harnesses.

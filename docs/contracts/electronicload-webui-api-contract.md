@@ -213,6 +213,11 @@ admission. Status progresses through `queued`, `running`, `completed`,
 `failed` or `cancelled` (eligible cooperative Stop/Cancel only). Subscribe to the events URL for
 snapshots; the status URL remains available for recovery. The full job contains
 `command`, `context`, creation/start/finish timestamps, `result` and `error`.
+For history evidence recovery, `GET /api/jobs/{job_id}?include_samples=false`
+omits only the basic Workflow `result.samples` or `error.details.samples` array.
+All other evidence and status fields remain unchanged. The default status URL,
+explicit Job Detail and event stream still return the complete job; the projection
+does not modify retained results or the CSV artifact.
 A Core `live_access` field describes Core policy, not WebUI permission.
 Failures preserve structured Core errors where serializable; unexpected
 execution errors use a safe summary. Dry-run results are plans, not readings.

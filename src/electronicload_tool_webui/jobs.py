@@ -595,11 +595,20 @@ class JobManager:
             marker = (job["status"], job.get("cancel_requested"))
             return marker, deepcopy(job) if marker != previous else None
 
-    def get(self, job_id):
+    def get(self, job_id, *, include_samples=True):
         with self._cv:
             if job_id not in self._jobs:
                 raise RequestError(404, "job_not_found", "Job is not available.")
-            return deepcopy(self._jobs[job_id])
+            job = self._jobs[job_id]
+            if not include_samples and job["command"] in commands.WORKFLOW_CSV_COMMANDS:
+                # Replay safety evidence without copying historical sample arrays.
+                job = dict(job)
+                if isinstance(job.get("result"), dict):
+                    job["result"] = {k: v for k, v in job["result"].items() if k != "samples"}
+                if isinstance(job.get("error"), dict) and isinstance(job["error"].get("details"), dict):
+                    job["error"] = {**job["error"], "details": {
+                        k: v for k, v in job["error"]["details"].items() if k != "samples"}}
+            return deepcopy(job)
 
     def history(self):
         with self._cv:

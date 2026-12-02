@@ -1138,11 +1138,16 @@ function Confirm-WorkflowLoad([string]$CaseName) {
                 $value = $samples[$i].$field
                 $cell = $rows[$i].$field
                 if ($null -eq $value) {
+                    # Only discharge can legitimately stop partway through a row.
+                    if ($CaseName -ceq 'workflow-cc-timed-load' -or $field -cin @('sample_index','elapsed_s','capacity_ah')) {
+                        Fail-Case $CaseName 'workflow_csv_mismatch' 'Required Workflow measurement is missing.'
+                    }
                     if ($cell -ne '') { Fail-Case $CaseName 'workflow_csv_mismatch' 'Unexpected CSV measurement.' }
                 } else {
                     $parsed = 0.0
                     if (-not [double]::TryParse($cell, [Globalization.NumberStyles]::Float,
-                            [Globalization.CultureInfo]::InvariantCulture, [ref]$parsed) -or $parsed -ne [double]$value) {
+                            [Globalization.CultureInfo]::InvariantCulture, [ref]$parsed) -or
+                            [double]::IsNaN($parsed) -or [double]::IsInfinity($parsed) -or $parsed -ne [double]$value) {
                         Fail-Case $CaseName 'workflow_csv_mismatch' 'Workflow CSV differs from JSON measurements.'
                     }
                 }

@@ -61,7 +61,8 @@
       <div class="control-panel dynamic-panel" id="monitor-csv-panel">
         <label class="csv-toggle"><input type="checkbox" id="monitor-csv"><span data-i18n="monitorCsv">CSV Recording</span></label>
         <div id="monitor-csv-settings" hidden>
-          <p class="pc-output-note-box"><span data-i18n="traceOutputFolder">PC output folder</span>: <span id="monitor-output-root"></span> <span data-i18n="pcOutputShared">Configure in Basic Commands.</span></p>
+          <p class="pc-output-note-box"><span data-i18n="monitorNextFolder">PC output folder for next Start</span>: <span id="monitor-output-root"></span> <span data-i18n="pcOutputShared">Configure in Basic Commands.</span></p>
+          <p id="monitor-recording-folder-note" class="muted" data-i18n="monitorRecordingFolder" hidden>The current recording stays in the folder selected when it started.</p>
           <label><span data-i18n="traceFilename">Filename (.csv, optional)</span><input id="monitor-filename"><small class="field-help" data-i18n="field.filename">Optional CSV filename; blank uses the automatically generated name. Existing files are not overwritten.</small></label>
           <p class="muted" data-i18n="monitorCsvHint">CSV records valid samples continuously; the display retains only 5000.</p>
         </div><p id="monitor-csv-artifact" class="muted" role="status"></p>

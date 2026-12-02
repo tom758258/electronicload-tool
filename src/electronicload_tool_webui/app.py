@@ -177,8 +177,8 @@ def create_app(port: int, *, instance_id: str | None = None, manager: JobManager
         return {"ok": True}
 
     @app.get("/api/jobs/{job_id}")
-    def get(job_id: str):
-        return jobs.get(job_id)
+    def get(job_id: str, include_samples: bool = True):
+        return jobs.get(job_id, include_samples=include_samples)
 
     @app.post("/api/jobs/{job_id}/cancel", status_code=202)
     async def cancel_job(job_id: str, request: Request):
@@ -212,7 +212,9 @@ def create_app(port: int, *, instance_id: str | None = None, manager: JobManager
 
     @app.post("/api/monitor/start")
     async def start_monitor(request: Request):
-        return jobs.start_monitor(await read_object(request))
+        payload = await read_object(request)
+        # Filesystem resolution must not stall foreground admission or Stop.
+        return await asyncio.to_thread(jobs.start_monitor, payload)
 
     @app.post("/api/monitor/stop")
     async def stop_monitor(request: Request):

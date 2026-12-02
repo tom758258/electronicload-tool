@@ -331,7 +331,9 @@ CSV. No native Common streaming or per-sample JSONL is advertised.
 | TRACE `data` | `read_timestamp_utc_plus_8`, `sample_index`, selected measurement columns. |
 | TRACE `full` | Data columns plus `source`, `points`, `interval_s`, `sample_count`. |
 | TRACE optional time columns | `estimated_elapsed_s`, `estimated_delta_t_s`; estimated delta blank for first sample. |
-| Measure Log / Until / Discharge | `sample_index`, `elapsed_s`, measured columns, plus `capacity_ah` for discharge. Partial sample leaves unmeasured columns blank. |
+| Measure Log / Until | `sample_index`, `elapsed_s`, measured columns (all V/A/W for Log; selected metric for Until). |
+| Timed Load | `sample_index`, `elapsed_s`, `voltage_v`, `current_a`, `power_w` in Simulate; Product LIVE CSV remains unavailable. |
+| Discharge | `sample_index`, `elapsed_s`, `voltage_v`, `current_a`, `power_w`, `capacity_ah`. Partial cutoff sample leaves unmeasured columns blank. Product LIVE CSV remains unavailable. |
 
 See [TRACE CSV](../cli/README.md#trace) and [Basic Workflows CSV](../cli/README.md#basic-workflows)
 for exact selection and creation rules. Relative paths use the running process
