@@ -1,3 +1,4 @@
+import { resultText } from "./presentation.js";
 import { decimalToken } from "./api.js";
 import { compareTimestamps, liveTrustLost, pendingLoadMutation, currentInputValue } from "./state.js";
 
@@ -95,8 +96,13 @@ export function createProtectionControls({ state, el, t, submit, available, capa
   function sync(workspace) {
     syncWorkspace = workspace;
     selected = workspace?.id === "protection-setup";
+    const clearSelected = workspace?.id === "clear-protection";
+    el("protection-clear-editor").hidden = !clearSelected;
     el("protection-editor").hidden = el("protection-apply").hidden = !selected;
-    if (!selected) return;
+    el("protection-result-evidence").hidden = !(selected || clearSelected);
+    el("protection-use-readback").hidden = !selected;
+    el("protection-current").hidden = !selected;
+    if (!selected && !clearSelected) return;
     const limits = capabilities("protection-setup");
     el("protection-max-hint").textContent = limits ? t("protectionMaxHint")
       .replace("{write}", limits.hardware_power_write_max).replace("{read}", limits.hardware_power_readback_max)
@@ -112,13 +118,13 @@ export function createProtectionControls({ state, el, t, submit, available, capa
       const dt = document.createElement("dt"), dd = document.createElement("dd");
       dt.textContent = t(field);
       const value = state.context ? current[field]?.value : null;
-      dd.textContent = value == null ? t("dynUnknown") : String(value) + " · " + current[field].time;
+      dd.textContent = value == null ? t("dynUnknown") : resultText(value, field, t);
       table.push(dt, dd);
     }
     el("protection-current").replaceChildren(...table);
     syncInput();
-    el("protection-condition").textContent = state.context && !pendingLoadMutation(state) && condition?.value ? JSON.stringify(condition.value) + " · " + condition.time : t("dynUnknown");
-    el("protection-event-value").textContent = state.context && events?.value ? JSON.stringify(events.value) + " · " + events.time : t("dynUnknown");
+    el("protection-condition").textContent = state.context && !pendingLoadMutation(state) && condition?.value ? resultText(condition.value, "", t) : t("dynUnknown");
+    el("protection-event-value").textContent = state.context && events?.value ? resultText(events.value, "", t) : t("dynUnknown");
   }
   for (const field of fields) {
     for (const event of ["input", "change"]) el("prot-" + field).addEventListener(event, () => {

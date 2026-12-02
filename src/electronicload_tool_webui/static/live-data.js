@@ -34,62 +34,126 @@ function svg(tag, attrs, label) {
   if (label !== undefined) node.textContent = label;
   return node;
 }
-function drawChart(chart, samples) {
+// Display bounds only. Never round or modify the stored sample values.
+export function chartBounds(min, max) {
+  const magnitude = Math.max(Math.abs(min), Math.abs(max));
+  if (min === max) {
+    const pad = magnitude === 0 ? 0.01 : Math.max(magnitude * 0.01, Number.MIN_VALUE);
+    return [min - pad, max + pad];
+  }
+  const pad = Math.max((max - min) * 0.1, magnitude * Number.EPSILON * 4);
+  return [min - pad, max + pad];
+}
+
+// Keep the first/last and exact extrema in each pixel bucket. Invalid samples
+// terminate the run so decimation cannot draw through a missing observation.
+export function plottedRuns(samples, key, width) {
+  const runs = []; let run = [];
+  const flush = () => {
+    if (!run.length) return;
+    if (run.length <= width * 2) { runs.push(run); run = []; return; }
+    const selected = new Set([0, run.length - 1]);
+    const buckets = Math.max(1, Math.floor(width));
+    for (let bucket = 0; bucket < buckets; bucket++) {
+      const start = Math.floor(bucket * run.length / buckets);
+      const end = Math.floor((bucket + 1) * run.length / buckets);
+      let min = start, max = start;
+      for (let i = start + 1; i < end; i++) {
+        if (samples[run[i]][key] < samples[run[min]][key]) min = i;
+        if (samples[run[i]][key] > samples[run[max]][key]) max = i;
+      }
+      selected.add(min); selected.add(max);
+    }
+    runs.push([...selected].sort((a, b) => a - b).map(i => run[i])); run = [];
+  };
+  samples.forEach((sample, index) => { if (finite(sample[key])) run.push(index); else flush(); });
+  flush(); return runs;
+}
+const chartLeft = 92, chartRight = 12;
+function chartSize(chart) {
+  const rect = chart.getBoundingClientRect?.();
+  return { width: Math.max(240, Math.round(rect?.width || 780)), height: Math.max(134, Math.round(rect?.height || 134)) };
+}
+export function chartFraction(chart, clientX, clientY) {
+  const rect = chart.getBoundingClientRect?.();
+  if (!rect || !rect.width) return null;
+  const size = chartSize(chart), viewBox = chart.viewBox?.baseVal;
+  const width = viewBox?.width || size.width, height = viewBox?.height || size.height;
+  const actualHeight = rect.height || height;
+  const scale = Math.min(rect.width / width, actualHeight / height);
+  const x = (clientX - rect.left - (rect.width - width * scale) / 2) / scale;
+  const y = (clientY - (rect.top || 0) - (actualHeight - height * scale) / 2) / scale;
+  if (Number.isFinite(clientY) && (y < 0 || y > height)) return null;
+  const fraction = (x - chartLeft) / (width - chartLeft - chartRight);
+  return fraction < -1e-9 || fraction > 1 + 1e-9 ? null : Math.max(0, Math.min(1, fraction));
+}
+function drawChart(chart, samples, key, name, unit, t) {
   chart.replaceChildren();
-  if (!samples.length) return;
+  const { width, height } = chartSize(chart);
+  chart.setAttribute("viewBox", "0 0 " + width + " " + height);
+  const { min, max, count } = statistics(samples, key);
+  if (!count) return;
   const times = samples.map(s => Date.parse(s.timestamp));
   const start = Math.min(...times), end = Math.max(...times);
-  const x = i => 100 + (end === start ? 0.5 : (times[i] - start) / (end - start)) * 660;
-  quantities.forEach(([key, name, unit], index) => {
-    const { min, max, count } = statistics(samples, key);
-    if (!count) return;
-    const magnitude = Math.max(Math.abs(min), Math.abs(max));
-    const pad = max === min ? Math.max(magnitude * 0.01, 1e-9)
-      : Math.max((max - min) * 0.1, magnitude * Number.EPSILON * 4);
-    const low = min - pad, high = max + pad, top = 8 + index * 100, bottom = top + 80;
-    const y = value => bottom - (value - low) / (high - low) * (bottom - top);
-    chart.append(svg("text", { x: 4, y: top + 14 }, unit));
-    const ticks = [low, (low + high) / 2, high];
-    const labels = axisLabels(ticks);
-    ticks.forEach((value, index) => {
-      chart.append(svg("line", { x1: 100, x2: 760, y1: y(value), y2: y(value), class: "chart-grid" }),
-        svg("text", { x: 95, y: y(value) + 4, "text-anchor": "end" }, labels[index]));
-    });
-    let path = "", connected = false;
-    samples.forEach((sample, i) => {
-      if (!finite(sample[key])) { connected = false; return; }
-      path += (connected ? " L " : " M ") + x(i) + " " + y(sample[key]);
-      connected = true;
-    });
-    chart.append(svg("path", { d: path, class: "chart-series chart-" + name }));
-    if (count === 1) {
-      const i = samples.findIndex(sample => finite(sample[key]));
-      chart.append(svg("circle", { cx: x(i), cy: y(samples[i][key]), r: 3, class: "chart-" + name, fill: "none" }));
-    }
+  const right = width - chartRight, top = 12, bottom = height - 26;
+  const x = i => chartLeft + (end === start ? 0.5 : (times[i] - start) / (end - start)) * (right - chartLeft);
+  const [low, high] = chartBounds(min, max);
+  const y = value => bottom - (value - low) / (high - low) * (bottom - top);
+  const ticks = [low, low + (high - low) / 2, high];
+  const labels = axisLabels(ticks);
+  ticks.forEach((value, index) => {
+    chart.append(svg("line", { x1: chartLeft, x2: right, y1: y(value), y2: y(value), class: "chart-grid" }),
+      svg("text", { x: chartLeft - 5, y: y(value) + 4, "text-anchor": "end" }, labels[index]));
   });
-  chart.append(svg("text", { x: 100, y: 320 }, new Date(start).toLocaleTimeString()),
-    svg("text", { x: 760, y: 320, "text-anchor": "end" }, new Date(end).toLocaleTimeString()));
+  const runs = plottedRuns(samples, key, right - chartLeft);
+  for (const run of runs) {
+    let path = "";
+    run.forEach((i, j) => { path += (j ? " L " : " M ") + x(i) + " " + y(samples[i][key]); });
+    if (run.length === 1) {
+      const i = run[0];
+      chart.append(svg("circle", { cx: x(i), cy: y(samples[i][key]), r: 3, class: "chart-" + name, fill: "none" }));
+    } else chart.append(svg("path", { d: path, class: "chart-series chart-" + name }));
+  }
+  chart.append(svg("text", { x: chartLeft, y: height - 5 }, new Date(start).toLocaleTimeString()));
+  if (end !== start) chart.append(svg("text", { x: right, y: height - 5, "text-anchor": "end" }, new Date(end).toLocaleTimeString()));
 }
 export function createLiveData({ state, el, t, notify, onSample, onTrustLoss, onSafety }) {
   let generation = null, snapshot = null, samples = [], stream = null, pending = false, epoch = 0;
   let disconnected = false, syncing = false, lastTrustLoss = null;
+  const pointers = new Map();
   const current = () => !!state.context && state.context.context_generation === generation && (state.context.mode === "simulate" ||
     (state.context.mode === "live" && !!state.context.resource));
+  const monitorUsable = () => current() && !!snapshot?.active && !disconnected && snapshot.status !== "stopping";
+  const monitorPanels = ["trend", "statistics", "samples"];
   function closeStream() { if (stream) stream.abort(); stream = null; }
   function sync() {
     const locked = state.updatingContext || state.refreshing || syncing;
-    el("monitor-start").disabled = !current() || locked || pending || disconnected || !!snapshot?.active || !state.context?.monitor_allowed;
-    el("monitor-stop").disabled = !current() || locked || pending || !snapshot?.active || snapshot.status === "stopping";
+    const running = !!snapshot?.active;
+    const usable = monitorUsable();
+    for (const id of monitorPanels) {
+      const panel = el(id + "-panel");
+      panel.className = "subpanel" + (usable ? "" : " monitor-locked");
+      el(id + "-summary").setAttribute("aria-disabled", String(!usable));
+      if (!usable) panel.open = false;
+    }
+    const button = el("monitor-toggle");
+    button.disabled = !current() || locked || pending || (running ? snapshot.status === "stopping" : disconnected || !state.context?.monitor_allowed);
+    button.textContent = t(running ? (snapshot.status === "stopping" ? "monitor_stopping" : "stopMonitor") : "startMonitor");
+    button.className = running ? "danger" : "secondary";
+    button.setAttribute("aria-pressed", String(running));
   }
   function render() {
     const status = current() ? (snapshot?.status ?? "idle") : "unavailable";
+    el("live-state-text").textContent = t(disconnected ? "monitorDisconnected" : snapshot?.error ? "failed" : status === "unavailable" || status === "stopped" ? "monitor_idle" : snapshot?.stale && status === "running" ? "stale" : "monitor_" + status);
+    el("live-state").className = "state-indicator state-" + (disconnected || snapshot?.error ? "error" :
+      snapshot?.stale || ["busy","stopping"].includes(status) ? "warning" : status === "running" ? "ok" : "idle");
     el("monitor-status").textContent = [t("monitor_" + status),
       snapshot?.stale || disconnected ? t("stale") : "",
       disconnected ? t("monitorDisconnected") : "", snapshot?.error || ""].filter(Boolean).join(" · ");
-    el("monitor-last-update").textContent = snapshot?.last_success ? new Date(snapshot.last_success).toLocaleString() : "—";
-    el("chart-empty").hidden = samples.length !== 0;
+    el("monitor-status").hidden = !(disconnected || snapshot?.error || snapshot?.stale);
+    renderCharts();
     el("sample-count").textContent = samples.length + " / " + (state.limits.monitor_samples || "—");
-    drawChart(el("trend-chart"), samples);
+
     const rows = [];
     for (const [key, name, unit] of quantities) {
       const stat = statistics(samples, key), row = document.createElement("tr");
@@ -101,6 +165,49 @@ export function createLiveData({ state, el, t, notify, onSample, onTrustLoss, on
     el("statistics-rows").replaceChildren(...rows);
     renderSamples();
     sync();
+  }
+  function renderCharts() {
+    if (!monitorUsable() || !el("trend-panel").open) {
+      pointers.clear();
+      for (const [, name] of quantities) el("trend-" + name + "-hover").textContent = "";
+      return;
+    }
+    const visible = quantities.filter(([, name]) => el("trend-show-" + name).checked);
+    el("chart-empty").hidden = visible.length > 0;
+    el("chart-empty").textContent = t("chartChoose");
+    // Apply all visibility changes before measuring any plot. The outer
+    // container has a fixed height even when individual plot sizes change.
+    for (const [key, name] of quantities) {
+      const panel = el("trend-" + name + "-panel"), chart = el("trend-" + name);
+      const empty = el("trend-" + name + "-empty");
+      panel.hidden = !el("trend-show-" + name).checked;
+      chart.hidden = !samples.some(sample => finite(sample[key]));
+      empty.hidden = !chart.hidden;
+      empty.textContent = t("noSamples");
+    }
+    for (const [key, name, unit] of quantities) {
+      const panel = el("trend-" + name + "-panel"), chart = el("trend-" + name);
+      if (!panel.hidden && !chart.hidden) drawChart(chart, samples, key, name, unit, t);
+      else { chart.replaceChildren(); pointers.delete(name); }
+      const pointer = pointers.get(name);
+      if (pointer) hoverChart(pointer, key, name, unit);
+      else el("trend-" + name + "-hover").textContent = "";
+    }
+  }
+  function hoverChart(event, key, name, unit) {
+    const chart = el("trend-" + name), hint = el("trend-" + name + "-hover");
+    const rect = chart.getBoundingClientRect?.();
+    if (!rect || !samples.length || event.clientX < rect.left || event.clientX > rect.left + rect.width ||
+        (Number.isFinite(event.clientY) && (event.clientY < rect.top || event.clientY > rect.top + rect.height))) { hint.textContent = ""; return; }
+    const fraction = chartFraction(chart, event.clientX, event.clientY);
+    if (fraction === null) { hint.textContent = ""; return; }
+    const times = samples.map(s => Date.parse(s.timestamp));
+    const first = Math.min(...times), last = Math.max(...times);
+    const target = first + fraction * (last - first);
+    let index = 0;
+    for (let i = 1; i < times.length; i++) if (Math.abs(times[i] - target) < Math.abs(times[index] - target)) index = i;
+    const sample = samples[index];
+    hint.textContent = new Date(sample.timestamp).toLocaleString() + " · " + format(sample[key]) + " " + unit;
   }
   function renderSamples() {
     if (!el("samples-panel").open) return;
@@ -116,7 +223,7 @@ export function createLiveData({ state, el, t, notify, onSample, onTrustLoss, on
   function setContext() {
     const next = state.context?.context_generation ?? null;
     if (generation !== next || !current()) {
-      ++epoch; closeStream(); generation = next; snapshot = null; samples = [];
+      ++epoch; closeStream(); generation = next; snapshot = null; samples = []; pointers.clear();
       pending = false; disconnected = false; syncing = false; lastTrustLoss = null;
       el("sample-rows").replaceChildren();
       render();
@@ -185,8 +292,32 @@ export function createLiveData({ state, el, t, notify, onSample, onTrustLoss, on
       if (epoch === version) { pending = false; sync(); }
     }
   }
-  el("monitor-start").addEventListener("click", () => action(true));
-  el("monitor-stop").addEventListener("click", () => action(false));
-  el("samples-panel").addEventListener("toggle", renderSamples);
-  return { setContext, refresh, sync, render };
+  for (const [key, name, unit] of quantities) {
+    const toggle = el("trend-show-" + name), chart = el("trend-" + name);
+    toggle.checked = true;
+    toggle.addEventListener("change", renderCharts);
+    chart.addEventListener("pointermove", event => {
+      pointers.set(name, { clientX: event.clientX, clientY: event.clientY });
+      hoverChart(event, key, name, unit);
+    });
+    chart.addEventListener("pointerleave", () => { pointers.delete(name); el("trend-" + name + "-hover").textContent = ""; });
+  }
+  if (typeof ResizeObserver !== "undefined") {
+    const observer = new ResizeObserver(renderCharts);
+    observer.observe(el("trend-chart"));
+    for (const [, name] of quantities) observer.observe(el("trend-" + name + "-panel"));
+  }
+  el("monitor-toggle").addEventListener("click", () => action(!snapshot?.active));
+  for (const id of monitorPanels) {
+    el(id + "-summary").addEventListener("click", event => {
+      if (!monitorUsable()) event.preventDefault();
+    });
+    el(id + "-panel").addEventListener("toggle", () => {
+      if (!monitorUsable()) el(id + "-panel").open = false;
+      if (id === "trend") renderCharts();
+      else if (id === "samples" && monitorUsable()) renderSamples();
+    });
+  }
+  return { setContext, refresh, sync, render,
+    canPreview: () => current() && snapshot !== null && !snapshot.active && !snapshot.error && !disconnected && !pending && !syncing };
 }

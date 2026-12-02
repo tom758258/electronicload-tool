@@ -1,5 +1,7 @@
 # Electronic Load Tool CLI
 
+For normal operation see the [CLI User Guide](USER_GUIDE.md).
+
 > **LIVE policy:** See [Supported Models](../core/supported-models.md#product-live-support).
 > CLI and Worker share Core's exact USB/ASRL policy. Contributor trials
 > remain separately authorized; they do not expand normal Product permission.

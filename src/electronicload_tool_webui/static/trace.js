@@ -1,3 +1,4 @@
+import { renderResultPairs } from "./presentation.js";
 import { request, decimalToken, jobBodyFits, validationFailure } from "./api.js";
 import { active } from "./jobs.js";
 import { compareTimestamps, liveTrustLost } from "./state.js";
@@ -149,7 +150,8 @@ export function createTraceControls({ state, el, t, submit, available, notify, s
   }
   function sync(workspace) {
     selected = workspace?.id === "trace-capture";
-    el("trace-editor").hidden = el("trace-apply").hidden = !selected;
+    el("trace-editor").hidden = el("trace-apply").hidden = el("trace-start").hidden = el("trace-cancel").hidden = !selected;
+    el("trace-result-evidence").hidden = el("trace-use-readback").hidden = !selected;
     if (!selected) return;
     if (context() && !state.updatingContext && !validation) { edited(); return; }
     const value = context() && validation?.status === "valid" ? validation.preview : null;
@@ -162,15 +164,18 @@ export function createTraceControls({ state, el, t, submit, available, notify, s
         validation?.status === "unavailable" ? "validationUnavailable" : "traceInvalid");
     const csv = !!el("trace-csv").checked;
     for (const id of ["trace-filename", "trace-format", "trace-time"]) el(id).disabled = !context() || !csv;
-    el("trace-output-root").textContent = el("pc-output-dir").value.trim() || "data";
+    el("trace-output-root").textContent = el("pc-output-dir").value.trim() || t("pcOutputDefault");
     el("trace-start").disabled = !available("trace-start");
     const job = activeCapture();
     el("trace-cancel").disabled = !job || job.cancel_requested || pendingCancel === job.job_id;
     el("trace-cancel").textContent = t(job?.cancel_requested || pendingCancel ? "cancelRequested" : "traceCancel");
     el("trace-job-status").textContent = job ? t(job.cancel_requested ? "cancelRequested" : job.status) +
       " · " + t("generation") + " " + job.context.context_generation : "";
-    el("trace-current").textContent = context() && current?.value ? Object.entries(current.value).map(([key, value]) =>
-      t(key) + ": " + String(value)).join("\n") : t("dynUnknown");
+    const shownSettings = context() && current?.value ? { ...current.value } : null;
+    // The same capture's sample count belongs beside the capture table.
+    if (shownSettings && capture && current.time === capture.time &&
+        shownSettings.sample_count === capture.value.sample_count) delete shownSettings.sample_count;
+    renderResultPairs(el("trace-current"), shownSettings, t("dynUnknown"), t);
     el("trace-current-time").textContent = context() && current?.time || "—";
     if (capture !== rendered) {
       rendered = capture;
@@ -184,13 +189,12 @@ export function createTraceControls({ state, el, t, submit, available, notify, s
     }
     const latest = state.results.get(generation + ":trace-start");
     const artifactLabel = artifact => artifact ? artifact.filename + " · " + t("csv_" + artifact.status) : t("traceNoCsv");
-    el("trace-capture-summary").textContent = capture ? t("traceBatchTime") + ": " +
-      capture.value.read_timestamp_utc_plus_8 + " · " + t("sample_count") + ": " + capture.value.sample_count : t("noResult");
+    el("trace-capture-summary").textContent = capture ? t("sample_count") + ": " + capture.value.sample_count : t("noResult");
     el("trace-artifact").textContent = capture ? t("traceCaptureCsv") + ": " + artifactLabel(capture.artifact) : "";
     const failure = latest?.error;
     el("trace-failure-artifact").textContent = failure &&
       (!capture || compareTimestamps(failure.finished_at, capture.time) > 0)
-      ? t("traceLaterCapture") + " · " + t(failure.status) + " · " + failure.finished_at + " · " +
+      ? t("traceLaterCapture") + " · " + t(failure.status) + " · " +
         artifactLabel(failure.csv_artifact) : "";
   }
   for (const id of ["trace-source", "trace-points", "trace-interval"]) {

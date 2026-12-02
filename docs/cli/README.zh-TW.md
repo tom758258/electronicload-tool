@@ -5,6 +5,8 @@
 
 # Electronic Load Tool CLI
 
+一般操作請參閱 [CLI 使用者指南](USER_GUIDE.zh-TW.md)。
+
 <a id="documentation-set"></a>
 
 ## 文件組合

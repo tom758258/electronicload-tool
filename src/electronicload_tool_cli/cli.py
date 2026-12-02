@@ -3,6 +3,7 @@
 import argparse
 import json
 import sys
+import webbrowser
 from collections.abc import Callable
 from decimal import Decimal, InvalidOperation
 from importlib.metadata import version
@@ -93,7 +94,7 @@ def main(argv: list[str] | None = None, *, timer_on_write_started: Callable[[int
     command_names = (*COMMANDS, *CONTROL_COMMANDS, *TRACE_COMMANDS, *PROTECTION_COMMANDS, SEQUENCE_COMMAND,
                      *WORKFLOW_COMMANDS, SETTINGS_COMMAND, TRIGGER_OBSERVATION_COMMAND,
                      "list-resources", "manifest", "worker",
-                     "send-command", "status", "stop", "wait-ready")
+                     "send-command", "status", "stop", "wait-ready", "user-guide")
     command = argv[0] if argv and argv[0] in command_names else None
     parser = _Parser(
         prog="electronicload-tool",
@@ -119,6 +120,9 @@ def main(argv: list[str] | None = None, *, timer_on_write_started: Callable[[int
         if name == "list-resources":
             sub.add_argument("--live-only", action="store_true", help="Probe USB INSTR via *IDN?.")
             sub.add_argument("--json", action="store_true")
+            continue
+        if name == "user-guide":
+            sub.add_argument("--lang", choices=("en", "zh-TW"), default="en")
             continue
         if name == "manifest":
             sub.add_argument("--json", action="store_true")
@@ -319,6 +323,15 @@ def main(argv: list[str] | None = None, *, timer_on_write_started: Callable[[int
         if args.command is None:
             parser.print_help()
             return 0
+        if args.command == "user-guide":
+            guide = Path(__file__).resolve().parent / "help" / (
+                "cli.zh-TW.html" if args.lang == "zh-TW" else "cli.html")
+            try:
+                if guide.is_file() and webbrowser.open_new_tab(guide.as_uri()):
+                    return 0
+            except (OSError, webbrowser.Error):
+                pass
+            raise LoadError("guide_unavailable", f"Could not open CLI Help; open manually: {guide}", 3)
         if args.command == "manifest":
             print(json.dumps(manifest(version("electronicload-tool")), allow_nan=False))
             return 0

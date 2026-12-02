@@ -73,9 +73,12 @@ def test_metadata_offline_default_and_assets(client):
     for workspace in ("timed-load", "discharge-test"):
         assert by_id[workspace]["capabilities"]["live_confirmation"] == {
             "source_voltage_v": "5", "source_current_limit_a": "0.8", "independent_cutoff_s": "10"}
-    assert len(groups) == 9
+    assert len(groups) == 6
+    assert next(group for group in groups if group["id"] == "dynamic-load")["label"] == "Advanced Load"
+    assert "sequence-editor" in {item["id"] for group in groups if group["id"] == "workflows"
+                                 for item in group["workspaces"]}
     workspaces = [item for group in groups for item in group["workspaces"]]
-    assert len(workspaces) == len({item["id"] for item in workspaces}) == 24
+    assert len(workspaces) == len({item["id"] for item in workspaces}) == 25
     assert {item["command"] for item in workspaces if item["implemented"]} == {
         "system-information", "input-state", "measure", "fixed-status", "readback", "error",
         "von-status", "short-status", "cr-led-status", "current-slow-rise-status",
@@ -89,6 +92,13 @@ def test_metadata_offline_default_and_assets(client):
     assert client.get("/api/supported-devices").json()[0]["webui_live"] is True
     asset = client.get("/static/app.js")
     assert asset.status_code == 200 and asset.headers["cache-control"] == "no-store"
+    for name in ("webui.html", "webui.zh-TW.html", "supported-models.html",
+                 "supported-models.zh-TW.html", "help.css", "help.js"):
+        help_asset = client.get("/static/help/" + name)
+        assert help_asset.status_code == 200 and help_asset.content
+        assert help_asset.headers["cache-control"] == "no-store"
+        assert "unsafe-inline" not in help_asset.headers["content-security-policy"]
+    assert client.get("/static/help/missing.html").status_code == 404
     assert client.get("/api/jobs").json() == []
 
 
@@ -1566,4 +1576,6 @@ def test_live_sequence_stop_retains_historical_observation(client, monkeypatch, 
     assert not result["error"]["details"]["cleanup"]["attempted"]
     observation = result["execution_evidence"]["input_observation"]
     assert observation["state"] == "OFF" and not observation["terminal"]
-    assert result["started_at"] <= observation["timestamp"] < result["finished_at"]
+    # A coarse wall clock can assign both events the same timestamp.
+    # The explicit non-terminal flag above establishes historical evidence.
+    assert result["started_at"] <= observation["timestamp"] <= result["finished_at"]

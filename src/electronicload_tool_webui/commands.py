@@ -33,22 +33,21 @@ GROUPS = (
     ("measurement", "Measurement", "量測", (
         ("measurement", "Measurement", "量測", "measure"),
         ("min-max", "Min / Max", "最小 / 最大值", "measure-min-max"),
-        ("discharge-measurement", "Discharge Measurement", "放電量測", "measure-discharge"),
+        ("discharge-measurement", "Discharge Readback", "放電資訊讀取", "measure-discharge"),
         ("average-setup", "Average Setup", "平均設定", "average-status"),
         ("trace-capture", "TRACE Capture", "TRACE 擷取", "trace-status"),
     )),
-    ("transient", "Transient", "動態模式", (
+    ("dynamic-load", "Advanced Load", "進階負載", (
         ("transient-setup", "Transient Setup", "動態模式設定", "transient-status"),
+        ("list-editor", "LIST Editor", "LIST 編輯器", "list-status"),
+        ("trigger-setup", "Trigger Setup", "觸發設定", "trigger-status"),
     )),
-    ("list", "LIST", "LIST", (("list-editor", "LIST Editor", "LIST 編輯器", "list-status"),)),
-    ("trigger", "Trigger", "觸發", (("trigger-setup", "Trigger Setup", "觸發設定", "trigger-status"),)),
     ("protection", "Protection", "保護", (
         ("protection-setup", "Protection Setup", "保護設定", "protection-status"),
-    )),
-    ("sequence", "Sequence", "序列", (
-        ("sequence-editor", "Sequence Editor", "序列編輯器", "sequence"),
+        ("clear-protection", "Clear Protection", "清除保護", "protection-status"),
     )),
     ("workflows", "Workflows", "工作流程", (
+        ("sequence-editor", "Sequence Editor", "序列編輯器", "sequence"),
         ("measure-log", "Measure Log", "量測記錄", "measure-log"),
         ("measure-until", "Measure Until", "條件量測", "measure-until"),
         ("timed-load", "Timed Load", "定時負載", "cc-timed-load"),
@@ -77,7 +76,8 @@ DYNAMIC_COMMANDS = frozenset({*control.TRANSIENT_COMMANDS, *control.LIST_COMMAND
                               *control.TRIGGER_COMMANDS})
 WORKSPACE_COMMANDS = {
     "trace-capture": ("trace-status", "trace-configure", "trace-start"),
-    "protection-setup": protection.COMMANDS,
+    "protection-setup": ("protection-status", "protection-set"),
+    "clear-protection": ("protection-status", "protection-clear"),
     "transient-setup": ("transient-status", *control.TRANSIENT_SETUP_COMMANDS,
                         "transient-enable", "transient-disable", "transient-trigger"),
     "list-editor": ("list-status", "set-list-cc", "list-save", "list-recall", "list-trigger", "list-exit"),

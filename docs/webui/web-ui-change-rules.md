@@ -14,7 +14,7 @@ Use the established Scopes, Powers and Meters WebUI patterns where applicable.
   New exact-scoped LIVE operation and hardware safety behavior require
   approval under AGENTS.md. Unavailable actions fail closed in the backend.
 - Do not select a VISA resource, scan, start monitoring, or operate hardware
-  automatically because of page load, navigation, edits or presentation changes.
+  automatically because of page load, navigation, edits or presentation changes. An explicitly requested successful Scan Device selects the first returned LIVE resource and may request Identify under the existing context/admission checks; stale scans and IME composition never select or identify. A successful explicit resource selection/Identify, explicit Simulate context change, or completed ordinary foreground command may refresh Input State and V/A/W once using existing read-only jobs, only in the same permitted context with no active Monitor or unresolved safety/admission state. Never append reads to failed, cancelled or long-running jobs, or to presentation changes. These reads do not contribute Monitor samples. Explicit resource selection/Identify and Simulate context changes may additionally read the shared Average Count once under the same checks; ordinary jobs and Monitor do not poll Average. Skip redundant Input State reads when the completed ordinary command already returns confirmed Input evidence.
 - Preserve the difference between detected physical identity, expected identity
   and the selected offline planning model. Reject stale context requests and
   keep a job's context fixed after admission.
@@ -38,6 +38,10 @@ Use the established Scopes, Powers and Meters WebUI patterns where applicable.
   support reasons, not command IDs, protocol keys, model IDs or raw values.
 - Serve assets locally with cache prevention. Do not add a frontend model
   database or dependencies without approval.
+
+- Maintain the bilingual [User Guide](USER_GUIDE.md) and generate its bundled
+  Help using [Offline Help maintenance](../help/README.md). Help uses local
+  assets and the existing security policy; it must not submit instrument actions.
 
 ## Verification
 

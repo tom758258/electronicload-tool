@@ -8,6 +8,18 @@ export function compareTimestamps(a, b) {
   const left = canonical(a), right = canonical(b);
   return left === right ? 0 : left > right ? 1 : -1;
 }
+// Equal wall-clock times do not establish order. Use retained, newest-first Job
+// history only when both observations belong to distinct known Jobs.
+export function compareJobOrder(history, candidate, existing) {
+  if (!candidate?.job_id || !existing?.job_id || candidate.job_id === existing.job_id) return 0;
+  const a = history.findIndex(job => job.job_id === candidate.job_id);
+  const b = history.findIndex(job => job.job_id === existing.job_id);
+  return a < 0 || b < 0 ? 0 : Math.sign(b - a);
+}
+export function compareJobs(history, candidate, existing) {
+  return compareTimestamps(candidate.finished_at, existing.finished_at) ||
+    compareJobOrder(history, candidate, existing);
+}
 // A failed Fixed mutation may have written settings before readback or cleanup failed.
 export function uncertainFixedMutation(job) {
   if (job.status !== "failed" || !["set-cc", "set-cv", "set-cr", "set-cw", "set-cr-led"].includes(job.command)) return false;
@@ -114,20 +126,42 @@ export function pendingLoadMutation(state) {
         sameOrigin(job, state.context) && activeStatus(job) && changesLoad(job)));
 }
 export function currentInputValue(state) {
-  return pendingLoadMutation(state) ? "UNKNOWN" : state.controls.input?.value ?? "UNKNOWN";
+  return pendingLoadMutation(state) || modeEvidenceMissing(state, state.controls.input?.time, state.controls.inputJob, "input")
+    ? "UNKNOWN" : state.controls.input?.value ?? "UNKNOWN";
 }
 export function createDraft() {
   return { function: "CC", setpoint: "", range: "auto", rise: "", fall: "" };
 }
 export function createControlState(generation = null) {
-  return { generation, draft: createDraft(), input: null, measured: null, fixed: null,
+  return { generation, draft: createDraft(), input: null, inputJob: null, measured: null, fixed: null,
     applied: null, readback: null };
+}
+// A missing detail is not a hardware failure or a new observation. Keep the
+// affected evidence scopes separate; a Fixed gap does not invalidate Trigger.
+export function historyEvidenceScopes(job) {
+  if (!["live", "simulate"].includes(job.context.mode)) return [];
+  const command = job.command, scopes = [];
+  if (job.load_mutation_possible || job.live_trust_lost ||
+      dynamicModeMutations.has(command) ||
+      ["readback", "transient-status", "transient-trigger", "list-status", "list-save", "list-trigger",
+        "input-on", "fixed-status", "cr-led-status", "set-cc", "set-cv", "set-cr", "set-cw", "set-cr-led"].includes(command)) scopes.push("mode");
+  if (job.live_trust_lost || ["trigger-status", "trigger-configure"].includes(command) ||
+      (job.context.mode === "live" && command.startsWith("set-transient-"))) scopes.push("trigger");
+  if (job.load_mutation_possible || job.live_trust_lost || ["input-on", "input-off", "input-state"].includes(command)) scopes.push("input");
+  if (job.load_mutation_possible || job.live_trust_lost) scopes.push("measurement");
+  return scopes;
+}
+export function modeEvidenceMissing(state, time, job, scope = "mode") {
+  return (state.modeEvidenceGaps || []).some(gap => sameOrigin(gap, state.context) &&
+    historyEvidenceScopes(gap).includes(scope) &&
+    (!time || (compareTimestamps(gap.finished_at, time) ||
+      compareJobOrder(state.history || [], gap, job)) >= 0));
 }
 export function createState() {
   return { controls: createControlState(), context: null, groups: [], models: [], supported: [], history: [], results: new Map(),
     limits: { history: 0, monitor_samples: 0 },
     category: null, workspace: null, detail: null, detailId: null, detailRequest: 0, busy: false,
-    updatingContext: false, polling: false, submitting: false, refreshing: false, notice: null, pendingLong: null, busyRecovery: null };
+    updatingContext: false, polling: false, submitting: false, refreshing: false, notice: null, pendingLong: null, busyRecovery: null, modeEvidenceGaps: [] };
 }
 export function retainHistory(history, limit) {
   let finished = 0;

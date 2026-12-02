@@ -1,5 +1,6 @@
-import { compareTimestamps, createControlState, uncertainFixedMutation, uncertainDynamicMutation, dynamicModeMutations, dynamicModeEvidence, liveTrustLost, longCommands, pendingLoadMutation, currentInputValue } from "./state.js";
+import { compareTimestamps, compareJobOrder, createControlState, uncertainFixedMutation, uncertainDynamicMutation, dynamicModeMutations, dynamicModeEvidence, liveTrustLost, longCommands, pendingLoadMutation, currentInputValue, modeEvidenceMissing } from "./state.js";
 import { decimalToken } from "./api.js";
+import { resultText } from "./presentation.js";
 
 const modes = { CC: ["current", "current_a", "A"], CV: ["voltage", "voltage_v", "V"],
   CR: ["resistance", "resistance_ohm", "Ω"], CW: ["power", "power_w", "W"] };
@@ -30,20 +31,67 @@ function fixedEvidence(result) {
 }
 
 export function createBasicControls({ state, el, t, submit, available, notify }) {
+  const evidenceJobs = new WeakMap();
+  let observationJob = null, measurementFailure = null;
+  function orderedAfter(previous) {
+    const old = previous && evidenceJobs.get(previous), current = observationJob;
+    if (!old?.job_id || !current?.job_id || old.job_id === current.job_id) return null;
+    const newerIndex = (state.history || []).findIndex(j => j.job_id === current.job_id);
+    const olderIndex = (state.history || []).findIndex(j => j.job_id === old.job_id);
+    return newerIndex >= 0 && olderIndex >= 0 ? newerIndex < olderIndex : null;
+  }
+  function assignInput(data, value) { data.input = value; data.inputJob = observationJob; if (observationJob) evidenceJobs.set(value, observationJob); }
   const showTime = value => value ? new Date(value).toLocaleString() : "—";
   const write = (id, value) => { el(id).textContent = String(value); };
   const confirmed = () => state.context && state.controls.generation === state.context.context_generation
     ? state.controls : null;
+  function newerEvidence(time, previous) {
+    return !previous || later(time, previous.time) ||
+      (compareTimestamps(time, previous.time) === 0 && orderedAfter(previous) === true);
+  }
+  function rememberEvidence(value) {
+    if (observationJob) evidenceJobs.set(value, observationJob);
+    return value;
+  }
   const update = (field, value, time) => {
     const data = confirmed();
-    if (data && time && later(time, data[field]?.time)) data[field] = { value, time };
+    if (!data || !time) return;
+    const previous = data[field];
+    if (newerEvidence(time, previous)) {
+      data[field] = rememberEvidence({ value, time });
+    } else if (field === "fixed" && previous?.value && compareTimestamps(time, previous.time) === 0 &&
+        orderedAfter(previous) === null && (value == null ||
+          ["function", "range", "current_a", "voltage_v", "resistance_ohm", "power_w",
+            "configured", "rise_slew_a_per_us", "fall_slew_a_per_us"].some(key => previous.value[key] !== value[key]))) {
+      // Invalidation or conflicting Fixed evidence at an unordered equal time
+      // must not leave a stale setting presented as current.
+      data[field] = rememberEvidence({ value: null, time });
+    }
   };
+  function compareEvidence(a, b) {
+    return compareTimestamps(a.time, b.time) ||
+      compareJobOrder(state.history || [], evidenceJobs.get(a), evidenceJobs.get(b));
+  }
+  function failMeasurement(time) {
+    const measured = confirmed()?.measured;
+    const next = rememberEvidence({ time });
+    // Old failures replayed after a proven newer measurement cannot stale it.
+    if (measured && compareEvidence(next, measured) < 0) return;
+    if (!measurementFailure || compareEvidence(next, measurementFailure) > 0) measurementFailure = next;
+  }
+  function measurementStale(measured) {
+    return !!measurementFailure && (!measured || compareEvidence(measurementFailure, measured) >= 0);
+  }
   function inputEvidence(result, time) {
     if (["ON", "OFF"].includes(result?.input_state)) {
       const data = confirmed();
       if (!data) return;
-      if (later(time, data.input?.time)) {
-        data.input = { value: result.input_state, time, confirmedTime: time };
+      const equal = data.input?.time && compareTimestamps(time, data.input.time) === 0;
+      const ordered = equal ? orderedAfter(data.input) : null;
+      if (later(time, data.input?.time) || (equal && ordered === true)) {
+        assignInput(data, { value: result.input_state, time, confirmedTime: time });
+      } else if (equal && ordered === null && data.input.value !== "UNKNOWN" && data.input.value !== result.input_state) {
+        assignInput(data, { value: "UNKNOWN", time, confirmedTime: time });
       } else if (later(time, data.input.confirmedTime)) {
         // An older observation can restore the last confirmation time without
         // replacing a newer UNKNOWN state (history is recovered newest first).
@@ -54,24 +102,35 @@ export function createBasicControls({ state, el, t, submit, available, notify })
   function measurementEvidence(result, time) {
     if (Object.keys(metrics).every(key => typeof result?.[key] === "number" && Number.isFinite(result[key]))) {
       update("measured", Object.fromEntries(Object.keys(metrics).map(key => [key, result[key]])), time);
+      if (measurementFailure && confirmed()?.measured && compareEvidence(confirmed().measured, measurementFailure) > 0) {
+        measurementFailure = null;
+      }
     }
   }
-  function unknownInput(time) {
+  function unknownInput(time, includeEqual = false) {
     const data = confirmed();
-    if (data && later(time, data.input?.time)) data.input = {
+    if (!data) return;
+    const equal = data.input?.time && compareTimestamps(time, data.input.time) === 0;
+    if (later(time, data.input?.time) || (includeEqual && equal && orderedAfter(data.input) !== false)) assignInput(data, {
       value: "UNKNOWN", time, confirmedTime: data.input?.confirmedTime,
-    };
+    });
   }
   function recordTrustLoss(time, preserveFixed = false) {
     if (!confirmed()) return;
-    unknownInput(time);
+    unknownInput(time, true);
+    failMeasurement(time);
     if (!preserveFixed) update("fixed", null, time);
     renderValues();
   }
   function recordJob(job) {
+    observationJob = job;
+    try { return recordObservation(job); } finally { observationJob = null; }
+  }
+  function recordObservation(job) {
     if (!confirmed() || job.context.context_generation !== state.controls.generation ||
         !["live", "simulate"].includes(job.context.mode) || !job.finished_at) return;
     const time = job.finished_at;
+    if (job.status === "failed" && ["measure", "input-state"].includes(job.command)) failMeasurement(time);
     const result = job.status === "completed" ? job.result :
       longCommands.has(job.command) ? job.error?.details : job.error?.details?.partial;
     const details = job.error?.details;
@@ -103,18 +162,18 @@ export function createBasicControls({ state, el, t, submit, available, notify })
           inputEvidence(result, observation.timestamp);
           // A LIVE observation before a later step/Wait is historical, not a
           // new confirmation at Job completion. Keep its actual timestamp.
-          if (job.context.mode === "live" && !observation.terminal) unknownInput(time);
+          if (job.context.mode === "live" && !observation.terminal) unknownInput(time, true);
         } else if (job.context.mode === "live" && longCommands.has(job.command) &&
                    result.input_state === "OFF") {
           // No terminal observation was established for this long operation.
-          unknownInput(time);
+          unknownInput(time, true);
         } else inputEvidence(result, time);
       }
       // LIVE sampling proves OFF at entry, not at completion. Invalidate
       // older current-state evidence at the start boundary, preserving its
       // confirmation time and any newer observation during history replay.
       if (!inputUnknown && initialSamplingState && job.context.mode === "live" &&
-          result.input_state === "OFF" && job.started_at) unknownInput(job.started_at);
+          result.input_state === "OFF" && job.started_at) unknownInput(job.started_at, true);
       if (job.command === "measure") measurementEvidence(result, time);
       const fixedApply = ["set-cc", "set-cv", "set-cr", "set-cw", "set-cr-led"].includes(job.command);
       if (job.command === "readback" && !liveTrustLost(job)) {
@@ -151,7 +210,7 @@ export function createBasicControls({ state, el, t, submit, available, notify })
       // query. Other untrusted replies do not confirm the current setpoint.
       recordTrustLoss(time, job.command === "fixed-status" && result?.active_mode === "fixed" && !!fixedEvidence(result));
     } else {
-      if (inputUnknown) unknownInput(time);
+      if (inputUnknown) unknownInput(time, true);
       renderValues();
     }
   }
@@ -164,6 +223,7 @@ export function createBasicControls({ state, el, t, submit, available, notify })
   function contextChanged() {
     const context = state.context;
     if (context && context.context_generation !== state.controls.generation) {
+      measurementFailure = null;
       state.controls = createControlState(context.context_generation);
       renderDraft();
     }
@@ -174,9 +234,11 @@ export function createBasicControls({ state, el, t, submit, available, notify })
     for (const prefix of ["basic", "workspace"]) {
       for (const field of ["function", "setpoint", "range"]) {
         const input = el(prefix + "-" + field);
-        if (input.value !== draft[field]) input.value = draft[field];
+        const value = field === "range" && draft.function === "CW" ? "" : draft[field];
+        if (input.value !== value) input.value = value;
       }
-      el(prefix + "-range-field").hidden = draft.function === "CW";
+      el(prefix + "-range-field").hidden = false;
+      el(prefix + "-range").disabled = !state.context || draft.function === "CW";
       write(prefix + "-unit", modes[draft.function][2]);
     }
     el("fixed-advanced").hidden = draft.function !== "CC";
@@ -190,7 +252,7 @@ export function createBasicControls({ state, el, t, submit, available, notify })
     const result = entry.value;
     const fn = result.function;
     const pairs = [["functionLabel", fn], ["setpoint", result[modes[fn][1]] + " " + modes[fn][2]]];
-    if (fn !== "CW" && result.range != null) pairs.push(["range", result.range]);
+    if (fn !== "CW" && result.range != null) pairs.push(["range", resultText(result.range, "range", t)]);
     if (fn === "CC" && result.configured !== false &&
         result.rise_slew_a_per_us != null && result.fall_slew_a_per_us != null) {
       pairs.push(["riseSlew", result.rise_slew_a_per_us], ["fallSlew", result.fall_slew_a_per_us]);
@@ -204,6 +266,10 @@ export function createBasicControls({ state, el, t, submit, available, notify })
       dt.textContent = t(key); dd.textContent = String(value ?? "—"); fields.append(dt, dd);
     }
   }
+  function currentFixed() {
+    const entry = confirmed()?.fixed;
+    return modeEvidenceMissing(state, entry?.time, entry && evidenceJobs.get(entry)) ? null : entry;
+  }
   function renderValues() {
     const data = confirmed(), pending = pendingLoadMutation(state);
     for (const prefix of ["basic", "workspace", "live"]) {
@@ -214,19 +280,26 @@ export function createBasicControls({ state, el, t, submit, available, notify })
       for (const prefix of ["live", "measure"]) write(prefix + "-" + name,
         (data?.measured?.value?.[key] ?? "—") + " " + unit);
     }
-    const measurementTime = showTime(data?.measured?.time) + (pending && data?.measured?.value ? " · " + t("stale") : "");
+    const missingMeasurement = modeEvidenceMissing(state, data?.measured?.time,
+      data?.measured && evidenceJobs.get(data.measured), "measurement");
+    const measurementTime = showTime(data?.measured?.time) + ((pending || missingMeasurement || measurementStale(data?.measured)) && data?.measured?.value ? " · " + t("stale") : "");
     write("live-last-update", measurementTime);
+    write("workspace-input-current", data ? currentInputValue(state) : "UNKNOWN");
+    write("measure-stale", measurementTime.includes(t("stale")) ? t("staleState") : "");
     write("measure-time", measurementTime);
-    renderFixed("fixed-current-fields", pending ? null : data?.fixed, data ? currentInputValue(state) : "UNKNOWN");
-    write("fixed-current-time", showTime(data?.fixed?.time) + (pending ? " · " + t("stale") : ""));
+    const fixed = currentFixed();
+    renderFixed("fixed-current-fields", pending ? null : fixed, data ? currentInputValue(state) : "UNKNOWN");
+    write("fixed-current-time", showTime(fixed?.time) + (pending || (data?.fixed && !fixed) ? " · " + t("stale") : ""));
     write("fixed-applied-time", showTime(data?.applied?.time));
     write("fixed-readback-time", showTime(data?.readback?.time));
     renderFixed("fixed-applied-fields", data?.applied);
+    el("fixed-applied-panel").hidden = !data?.applied?.value;
   }
   function sync(workspace) {
     renderValues();
     const fixed = workspace?.id === "fixed-mode";
     el("fixed-editor").hidden = !fixed;
+    el("fixed-result-evidence").hidden = el("use-readback").hidden = !fixed;
     el("workspace-apply").hidden = !fixed;
     el("input-editor").hidden = workspace?.id !== "input-control";
     el("measurement-editor").hidden = workspace?.id !== "measurement";
@@ -234,7 +307,7 @@ export function createBasicControls({ state, el, t, submit, available, notify })
       el(prefix + "-apply").disabled = !available("set-" + state.controls.draft.function.toLowerCase());
       el(prefix + "-on").disabled = !available("input-on");
       el(prefix + "-off").disabled = !available("input-off");
-      for (const field of ["function", "setpoint", "range"]) el(prefix + "-" + field).disabled = !state.context;
+      for (const field of ["function", "setpoint", "range"]) el(prefix + "-" + field).disabled = !state.context || (field === "range" && state.controls.draft.function === "CW");
     }
     el("rise-slew").disabled = el("fall-slew").disabled = !state.context;
     el("use-readback").disabled = !confirmed()?.readback || !state.context;
@@ -250,7 +323,7 @@ export function createBasicControls({ state, el, t, submit, available, notify })
     for (const field of ["function", "setpoint", "range"]) {
       const input = el(prefix + "-" + field);
       input.addEventListener(field === "setpoint" ? "input" : "change", () => {
-        if (!state.context) return;
+        if (!state.context || input.disabled) return;
         state.controls.draft[field] = input.value;
         renderDraft();
         for (const target of ["basic", "workspace"]) el(target + "-apply").disabled = !available("set-" + state.controls.draft.function.toLowerCase());
@@ -285,5 +358,5 @@ export function createBasicControls({ state, el, t, submit, available, notify })
     renderDraft();
   });
   renderDraft();
-  return { recordJob, recordMonitor, recordTrustLoss, contextChanged, renderValues, sync };
+  return { recordJob, recordMonitor, recordTrustLoss, contextChanged, currentFixed, renderValues, sync };
 }
