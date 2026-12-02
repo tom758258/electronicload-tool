@@ -1133,6 +1133,57 @@ catch {
     assert evidence['statuses'] == ['FAIL'] + (['NOT RUN'] * 3 if scenario == 'Timer' else [])
 
 
+@pytest.mark.parametrize('scenario', ['minimal', 'debug', 'debug-failure'])
+def test_workflow_csv_finalizer_preserves_reporting(run_script, tmp_path, scenario):
+    # Use the same real outer finally block as the deadline/cleanup harnesses.
+    # No instrument commands are needed for these local artifact checks.
+    timed = tmp_path / 'workflow-timed.csv'
+    discharge = tmp_path / 'workflow-discharge.csv'
+    for path in (timed, discharge):
+        path.write_text('sample_index,current_a\n1,0.1\n', encoding='utf-8')
+    report_dir = tmp_path / 'report'
+    report_dir.mkdir()
+    if scenario == 'debug-failure':
+        (report_dir / 'private').write_text('not a directory', encoding='utf-8')
+    result = run_script(['-Scenario', scenario], extra_env={
+        'WORKFLOW_TIMED_CSV': str(timed), 'WORKFLOW_DISCHARGE_CSV': str(discharge),
+        'WORKFLOW_REPORT_DIRECTORY': str(report_dir),
+    }, harness="""
+$script:report = @{status='PASS';results=@()}
+$script:reportDirectory = $env:WORKFLOW_REPORT_DIRECTORY
+$workflowTimedCsvPath = $env:WORKFLOW_TIMED_CSV
+$workflowDischargeCsvPath = $env:WORKFLOW_DISCHARGE_CSV
+$DebugArtifacts = $Scenario -ne 'minimal'
+$script:reportsSaved = 0
+function Save-Report { $script:reportsSaved++ }
+function Show-Summary {}
+$main = $ast.EndBlock.Statements | Where-Object { $null -ne $_.Finally } | Select-Object -Last 1
+$cleanup = $main.Finally.Extent.Text
+. ([scriptblock]::Create($cleanup.Substring(1, $cleanup.Length - 2)))
+@{status=$script:report.status;reports_saved=$script:reportsSaved} | ConvertTo-Json -Compress
+""")
+    assert result.returncode == 0, result.stdout + result.stderr
+    evidence = json.loads(result.stdout.splitlines()[-1])
+    assert evidence == {
+        'status': 'FAIL' if scenario == 'debug-failure' else 'PASS',
+        'reports_saved': 1,
+    }
+    for path in (timed, discharge):
+        if scenario == 'debug-failure':
+            assert path.is_file()
+        else:
+            assert not path.exists()
+            saved = report_dir / 'private' / path.name
+            if scenario == 'debug':
+                assert saved.read_text(encoding='utf-8') == 'sample_index,current_a\n1,0.1\n'
+            else:
+                assert not saved.exists()
+    if scenario == 'debug-failure':
+        assert 'Workflow CSV artifact cleanup failed' in result.stdout
+        warnings = [line for line in result.stdout.splitlines() if 'Workflow CSV artifact cleanup failed' in line]
+        assert len(warnings) == 2 and all(str(tmp_path) not in line for line in warnings)
+
+
 def test_timer_expiry_script_observes_with_one_real_cli_process(run_script, tmp_path):
     # Exercise the actual process/CLI/session boundary that caused the
     # former polling interval to exceed the approved one-second bracket.

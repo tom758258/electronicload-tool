@@ -174,19 +174,32 @@ def test_cc_timed_load_checks_settings_then_waits_then_verifies_off(clock, durat
     assert {"capacity_ah", "csv_written"}.isdisjoint(result)
 
 
-def test_standalone_interrupt_during_timed_wait_verifies_off(monkeypatch):
+@pytest.mark.parametrize("interrupt_at", ["initial", "between_samples"])
+def test_standalone_interrupt_during_timed_wait_verifies_off(monkeypatch, clock, interrupt_at):
     load = RecordingLoad()
+    waits = []
 
     def interrupt_wait(seconds):
-        assert 0 < seconds <= 1 and load.input_on
+        assert load.input_on
+        waits.append(seconds)
+        if seconds == 0 and interrupt_at == "between_samples":
+            return
         raise KeyboardInterrupt
 
+    # Keep standalone sleep (no stop Event), but use the deterministic clock
+    # fixture. Immediate sampling first calls sleep(0); the next wait is 1 s.
     monkeypatch.setattr(workflows, "sleep", interrupt_wait)
     with pytest.raises(LoadError) as failed:
         workflows.execute("cc-timed-load", mode="simulate", simulator=load,
                           arguments={"current": 0.5, "duration_s": 30, "confirm_input_on": True})
     assert failed.value.code == "interrupted" and failed.value.details["stop_reason"] == "interrupted"
     assert failed.value.details["cleanup"]["off_confirmed"] and not load.input_on
+    assert load.io[-2:] == ["INP OFF", "INP:STAT?"]
+    assert waits == ([0] if interrupt_at == "initial" else [0, 1])
+    samples = failed.value.details["samples"]
+    assert len(samples) == failed.value.details["sample_count"] == (0 if interrupt_at == "initial" else 1)
+    if samples:
+        assert samples[0]["current_a"] == 0.5
 
 
 @pytest.mark.parametrize("scenario", ["initial_on", "readback_mismatch", "csv_exists", "input_timer"])

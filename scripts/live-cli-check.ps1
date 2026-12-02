@@ -3490,14 +3490,24 @@ try {
         Remove-Item -LiteralPath $sequenceDocuments -Recurse -Force -ErrorAction SilentlyContinue
     }
     foreach ($workflowCsv in @($workflowTimedCsvPath, $workflowDischargeCsvPath)) {
-        if (Test-Path -LiteralPath $workflowCsv -PathType Leaf) {
-            if ($DebugArtifacts) {
-                $workflowPrivate = Join-Path $reportDirectory 'private'
-                [void][IO.Directory]::CreateDirectory($workflowPrivate)
-                Move-Item -LiteralPath $workflowCsv -Destination $workflowPrivate
-            } else {
-                Remove-Item -LiteralPath $workflowCsv
+        # The common finalizer also runs without Workflow CSV paths (including
+        # isolated Timer/Workflow deadline checks). Do not probe an unset path.
+        if ([string]::IsNullOrWhiteSpace($workflowCsv)) { continue }
+        try {
+            if (Test-Path -LiteralPath $workflowCsv -PathType Leaf -ErrorAction Stop) {
+                if ($DebugArtifacts) {
+                    $workflowPrivate = Join-Path $reportDirectory 'private'
+                    [void][IO.Directory]::CreateDirectory($workflowPrivate)
+                    Move-Item -LiteralPath $workflowCsv -Destination $workflowPrivate -ErrorAction Stop
+                } else {
+                    Remove-Item -LiteralPath $workflowCsv -ErrorAction Stop
+                }
             }
+        } catch {
+            # A local artifact failure must not hide the original load/cleanup
+            # diagnostics or prevent the final report from being saved.
+            $report.status = 'FAIL'
+            Write-Host 'WARNING: Workflow CSV artifact cleanup failed; review private local artifacts.'
         }
     }
     foreach ($artifact in $protectionArtifacts) { Save-CommandArtifacts $artifact }
