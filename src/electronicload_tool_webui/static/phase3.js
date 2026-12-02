@@ -58,19 +58,28 @@ export function createPhase3Controls({ state, el, t, submit, available, notify }
   };
   const get = id => entries[id] ||= {};
   let observationJob = null;
-  function compareAverage(a, b) {
+  function compareObservation(a, b) {
     if (!b) return 1;
     return compareTimestamps(a.time, b.time) || compareJobOrder(state.history || [], a.job, b.job);
   }
   const record = (id, slot, value, time) => {
     const entry = get(id);
     const next = { value, time };
-    if (id === "average-setup") {
+    if (id === "average-setup" || specs[id]?.actions) {
       next.job = observationJob;
-      if (slot === "failure" && entry.current && compareAverage(next, entry.current) < 0) return;
-      if (compareAverage(next, entry[slot]) > 0) {
+      if (slot === "failure" && entry.current && compareObservation(next, entry.current) < 0) return;
+      // Equal-time contradictory toggle observations without provable order
+      // cannot safely choose an action. Require a fresh read instead.
+      if (specs[id]?.actions && slot === "current" && entry.current &&
+          compareObservation(next, entry.current) === 0 &&
+          next.value?.[id === "short-control" ? "short_state" : "enabled"] !==
+            entry.current.value?.[id === "short-control" ? "short_state" : "enabled"]) {
+        entry.current = { ...next, value: null };
+        return;
+      }
+      if (compareObservation(next, entry[slot]) > 0) {
         entry[slot] = next;
-        if (slot === "current" && entry.failure && compareAverage(next, entry.failure) > 0) delete entry.failure;
+        if (slot === "current" && entry.failure && compareObservation(next, entry.failure) > 0) delete entry.failure;
       }
     } else if (newer(time, entry[slot])) entry[slot] = next;
   };
@@ -89,6 +98,7 @@ export function createPhase3Controls({ state, el, t, submit, available, notify }
     if (state.context && generation === state.context.context_generation) {
       record("cr-led-setup", "failure", {}, time);
       record("average-setup", "failure", {}, time);
+      for (const [id, spec] of Object.entries(specs)) if (spec.actions) record(id, "failure", {}, time);
     }
   }
   function recordJob(job) {
@@ -102,7 +112,10 @@ export function createPhase3Controls({ state, el, t, submit, available, notify }
     const id = workspaceFor(job.command);
     const time = job.finished_at;
     const ok = job.status === "completed";
-    if (job.load_mutation_possible) record("cr-led-setup", "failure", {}, time);
+    if (job.load_mutation_possible) {
+      record("cr-led-setup", "failure", {}, time);
+      for (const [id, spec] of Object.entries(specs)) if (spec.actions) record(id, "failure", {}, time);
+    }
     const value = ok ? job.result : job.error?.details?.partial;
     if (id) {
       const spec = specs[id];
@@ -147,8 +160,11 @@ export function createPhase3Controls({ state, el, t, submit, available, notify }
           : { fixed_cr: false }, time);
       }
     }
-    if (liveTrustLost(job) && !(job.command === "fixed-status" && value?.active_mode === "fixed")) {
-      recordTrustLoss(time);
+    if (liveTrustLost(job)) {
+      if (job.command === "fixed-status" && value?.active_mode === "fixed") {
+        // Partial Fixed evidence does not confirm auxiliary toggle state.
+        for (const [id, spec] of Object.entries(specs)) if (spec.actions) record(id, "failure", {}, time);
+      } else recordTrustLoss(time);
     }
     if (["set-cc", "set-cv", "set-cr", "set-cw"].includes(job.command)) {
       if (ok && value && job.command === "set-cr" && value.led_enabled != null) {
@@ -211,7 +227,7 @@ export function createPhase3Controls({ state, el, t, submit, available, notify }
   function syncAverage() {
     const entry = averageEntry(), draft = el("phase-count").value;
     if (el("basic-average-count").value !== draft) el("basic-average-count").value = draft;
-    const stale = entry?.failure && compareAverage(entry.failure, entry.current) >= 0;
+    const stale = entry?.failure && compareObservation(entry.failure, entry.current) >= 0;
     text("basic-average-current", String(entry?.current?.value?.average_count ?? "—"));
     text("basic-average-warning", stale ? t("staleState") : "");
     const valid = /^\d+$/.test(draft.trim()) && Number(draft) >= 2 && Number(draft) <= 16;
@@ -238,6 +254,34 @@ export function createPhase3Controls({ state, el, t, submit, available, notify }
     const req = phase3Parameters(specs["average-setup"], id => el(id).value);
     return submit("set-average", req.parameters, req.numeric);
   });
+  function toggleValue(id) {
+    if (!state.context || generation !== state.context.context_generation ||
+        pendingLoadMutation(state)) return null;
+    const entry = entries[id];
+    if (!entry?.current || (entry.failure && compareObservation(entry.failure, entry.current) >= 0)) return null;
+    const value = entry.current.value;
+    return id === "short-control" ? (value?.short_state === "ON" ? true : value?.short_state === "OFF" ? false : null)
+      : typeof value?.enabled === "boolean" ? value.enabled : null;
+  }
+  function syncToggle(id, spec) {
+    const [[first, on], [second, off]] = spec.actions;
+    const button = el(first), explicitOff = el(second);
+    const visible = id === selectedId, dry = state.context?.mode === "dry-run";
+    const value = toggleValue(id);
+    const command = dry || value === false ? on : value === true ? off : null;
+    const label = command == null ? "toggleReadFirst" :
+      id === "short-control" ? (command === on ? "shortOn" : "shortOff") :
+        command === on ? "enable" : "disable";
+    button.hidden = !visible;
+    button.disabled = !visible || !command || !available(command);
+    button.dataset.i18n = label;
+    button.textContent = t(label);
+    button.className = command === on ? (id === "short-control" ? "danger" : "primary") : "secondary";
+    button.title = command == null ? t("toggleReadFirstHint") : "";
+    button.setAttribute("aria-label", t(label));
+    explicitOff.hidden = !visible || !dry;
+    explicitOff.disabled = !visible || !dry || !available(off);
+  }
   function sync(workspace) {
     syncAverage();
     selectedId = workspace?.id || null;
@@ -253,10 +297,7 @@ export function createPhase3Controls({ state, el, t, submit, available, notify }
       el("phase-" + id).hidden = id !== selectedId;
       for (const [control] of item.inputs || []) el(control).disabled = !state.context;
       if (item.metric) el(item.metric).disabled = !state.context;
-      for (const [control, command] of item.actions || []) {
-        el(control).hidden = id !== selectedId;
-        el(control).disabled = !available(command);
-      }
+      if (item.actions) syncToggle(id, item);
     }
     el("phase-current-panel").hidden = !spec;
     el("phase-use-readback").hidden = !spec?.apply;
@@ -264,7 +305,7 @@ export function createPhase3Controls({ state, el, t, submit, available, notify }
     const entry = state.context && generation === state.context.context_generation ? entries[selectedId] : null;
     const value = entry?.current?.value;
     const stale = (pendingLoadMutation(state) && (selectedId === "cr-led-setup" || !!spec.metrics)) ||
-      (entry?.failure && (selectedId === "average-setup" ? compareAverage(entry.failure, entry.current) >= 0 : newer(entry.failure.time, entry.current)));
+      (entry?.failure && (selectedId === "average-setup" || spec.actions ? compareObservation(entry.failure, entry.current) >= 0 : newer(entry.failure.time, entry.current)));
     const partial = selectedId === "system-information" && !!entry?.failure &&
       entry.failure.time === entry.current?.time;
     const queue = selectedId === "scpi-error-queue";
@@ -320,8 +361,16 @@ export function createPhase3Controls({ state, el, t, submit, available, notify }
     if (selectedId === "scpi-error-queue") return submit("error", { all: true });
   });
   for (const [id, spec] of Object.entries(specs)) {
-    for (const [control, command] of spec.actions || []) el(control).addEventListener("click", () => {
-      if (selectedId === id) return submit(command);
+    if (!spec.actions) continue;
+    const [[first, on], [second, off]] = spec.actions;
+    el(first).addEventListener("click", () => {
+      if (selectedId !== id || !state.context) return;
+      const value = toggleValue(id);
+      const command = state.context.mode === "dry-run" || value === false ? on : value === true ? off : null;
+      if (command && available(command)) return submit(command);
+    });
+    el(second).addEventListener("click", () => {
+      if (selectedId === id && state.context?.mode === "dry-run" && available(off)) return submit(off);
     });
   }
   el("phase-use-readback").addEventListener("click", () => {

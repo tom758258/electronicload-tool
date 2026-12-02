@@ -59,6 +59,8 @@ LIVE 通訊失信會停止監控，等待該組讀取的前景工作失敗，不
 
 ## Command Workbench 命令工作區
 
+基本命令三欄依序為固定模式、平均設定、輸入控制；Input ON 與 Input OFF 保留獨立按鈕。
+
 在基本命令按「顯示更多指令」（工作區預設隱藏），再選擇 Category 與 Workspace。標題下方說明命令用途，各設定欄位說明參數及適用限制；結果使用具名數值及表格，完整原始 JSON 可於結果詳細資料查看。Read 讀回實際設定；Apply 套用編輯值；Run / Start 啟動工作。切換分類、收合區塊、語言與 Theme 不會自行操作儀器。請依畫面的支援狀態、互鎖、提示及 Core 結果操作。
 
 ### System 系統
@@ -72,7 +74,7 @@ Error Queue 的 Read Next／Read All 僅在明確操作時消耗項目，Read Al
 
 Input Control、Fixed Mode 共用 Basic Commands 的狀態及操作。量測分類的平均設定與 Basic Average 共用草稿及讀回。使用讀回值只複製到草稿，不操作儀器。VON 為啟載電壓門檻，鎖存決定電壓下降是否卸載，CV 不適用。Short 用於短路保護測試，LIVE 只允許 Input OFF 下設定及讀回。CR-LED 模擬 LED 導通電壓與電阻，電流緩升獨立於 Fixed CC 斜率；輸入計時器的套用、啟用及 Input ON 為不同操作。模擬不重現 LED 曲線、電流緩升或計時到期。
 VON、CR-LED 及 Input Timer 提供 Read／Apply，草稿與讀回分離；
-Short 與 Slow Rise 提供獨立控制。Input Timer 的 Duration 與 Enable／Disable 分開。
+Short、Slow Rise、Input Timer 及 Transient 在 Simulate 與 LIVE 各使用一個依已確認狀態切換的控制按鈕；未知或失去可信度時先讀取，不推測開關狀態。Dry-run 保留獨立啟用／停用按鈕供明確預演，不虛構儀器狀態。Input ON／OFF 仍為獨立操作。Input Timer 的 Duration 與 Enable／Disable 分開。
 LIVE VON 與 Short 設定需 Fixed CC、Input OFF 及適用 Core 互鎖；Short ON 不啟用 Input。
 模擬 Short ON 需 Input ON。CR-LED Vdrop 由 Core 查核，不提供獨立 LED OFF 操作。
 Apply 不會自動啟用 Timer 或 Input，模擬器不實作計時到期。

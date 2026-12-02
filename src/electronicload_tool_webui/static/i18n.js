@@ -1,4 +1,6 @@
 const words = {
+  "toggleReadFirst": ["Read to confirm","請先讀取確認"],
+  "toggleReadFirstHint": ["Current state is unknown or unconfirmed. Read the state before enabling or disabling.","目前狀態未知或未確認；啟用或停用前請先讀取狀態。"],
   "poweredUnknownNote": ["When run in LIVE after confirmation and safety checks, this workflow can automatically enable Input. Select an execution mode to see the applicable warning.","LIVE 執行經確認及安全檢查後，此流程可能自動開啟 Input。選擇執行模式以查看適用提醒。"],
   "applySettings": ["Apply Settings","套用設定"],
   "dynEnableTransient": ["Enable Transient","啟用動態模式"],

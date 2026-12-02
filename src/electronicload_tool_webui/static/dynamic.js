@@ -1,6 +1,6 @@
 import { renderResultPairs, resultText, errorText } from "./presentation.js";
 import { request, jobBodyFits, validationFailure } from "./api.js";
-import { compareTimestamps, uncertainDynamicMutation, uncertainFixedMutation, dynamicModeMutations, liveTrustLost, pendingLoadMutation, currentInputValue } from "./state.js";
+import { compareTimestamps, compareJobOrder, uncertainDynamicMutation, uncertainFixedMutation, dynamicModeMutations, liveTrustLost, pendingLoadMutation, currentInputValue } from "./state.js";
 import { initialTransient, initialList, blankStep, integerToken, transientFields, transientRequest,
   listRequest, triggerRequest, transientDraft, listDraft, triggerDraft, parseListJson, saveListJson,
   previewSeries, stepFields, units, LIST_FILE_LIMIT } from "./dynamic-settings.js";
@@ -57,24 +57,34 @@ function normalize(kind, command, result, mode) {
   }
   return value;
 }
-export function recordDynamicTrustLoss(evidence, time) {
-  activeEvidence(evidence, null, time);
-  for (const kind of ["transient", "list", "trigger"]) setEvidence(evidence[kind], "current", null, time);
+function setTransientCurrent(evidence, value, time, job = null, history = []) {
+  const old = evidence.transient.current;
+  const order = old ? compareTimestamps(time, old.time) || compareJobOrder(history, job, old.job) : 1;
+  if (order > 0) evidence.transient.current = { value, time, job };
+  else if (order === 0 && (value == null || old.value?.enabled !== value?.enabled)) {
+    evidence.transient.current = { value: null, time, job };
+  }
 }
-export function recordDynamicEvidence(evidence, job) {
+export function recordDynamicTrustLoss(evidence, time, job = null, history = []) {
+  activeEvidence(evidence, null, time);
+  setTransientCurrent(evidence, null, time, job, history);
+  for (const kind of ["list", "trigger"]) setEvidence(evidence[kind], "current", null, time);
+}
+export function recordDynamicEvidence(evidence, job, history = []) {
   if (!job.finished_at || !["simulate", "live"].includes(job.context.mode)
       || !["completed", "failed", "cancelled"].includes(job.status)) return;
   const { command, finished_at: time } = job;
   if (job.load_mutation_possible) {
     activeEvidence(evidence, null, time);
-    setEvidence(evidence.transient, "current", null, time);
+    setTransientCurrent(evidence, null, time, job, history);
     setEvidence(evidence.list, "current", null, time);
   }
   const kind = owner(command), ok = job.status === "completed";
   const result = ok ? job.result : job.error?.details?.partial;
   const mode = job.context.mode;
-  const invalidate = id => setEvidence(evidence[id], "current", null, time);
-  const setCurrent = (id, value) => setEvidence(evidence[id], "current", value, time);
+  const setCurrent = (id, value) => id === "transient" ? setTransientCurrent(evidence, value, time, job, history)
+    : setEvidence(evidence[id], "current", value, time);
+  const invalidate = id => setCurrent(id, null);
   if (kind) {
     const entry = evidence[kind];
     if (ok && result) {
@@ -97,7 +107,12 @@ export function recordDynamicEvidence(evidence, job) {
         setEvidence(entry, "dispatch", null, time);
       }
     } else if (!ok) {
-      setEvidence(entry, "failure", job.error || {}, time);
+      if (kind === "transient") {
+        const old = entry.failure;
+        if (!old || (compareTimestamps(time, old.time) || compareJobOrder(history, job, old.job)) > 0) {
+          entry.failure = { value: job.error || {}, time, job };
+        }
+      } else setEvidence(entry, "failure", job.error || {}, time);
       invalidate(kind);
       if (["transient-trigger", "list-trigger"].includes(command)) setEvidence(entry, "dispatch", null, time);
     }
@@ -190,7 +205,7 @@ export function recordDynamicEvidence(evidence, job) {
       invalidate("transient"); invalidate("list");
     }
     if (mode === "live" && command.startsWith("set-transient-")) invalidate("trigger");
-    if (liveTrustLost(job)) recordDynamicTrustLoss(evidence, time);
+    if (liveTrustLost(job)) recordDynamicTrustLoss(evidence, time, job, history);
   }
 }
 
@@ -406,8 +421,33 @@ export function createDynamicControls({ state, el, t, submit, available, notify,
         : t(series.mode === "toggle" ? "dynEvents" : "dynTime")));
   }
   const shownSource = () => context() ? evidence.trigger.current?.value?.source : null;
+  function transientToggleValue() {
+    if (!context() || pendingLoadMutation(state)) return null;
+    const entry = evidence.transient;
+    if (!entry.current?.value || (entry.failure && (compareTimestamps(entry.failure.time, entry.current.time) ||
+        compareJobOrder(state.history || [], entry.failure.job, entry.current.job)) >= 0)) return null;
+    return typeof entry.current.value.enabled === "boolean" ? entry.current.value.enabled : null;
+  }
+  function syncTransientToggle() {
+    const button = el("dyn-transient-enable"), explicitOff = el("dyn-transient-disable");
+    const visible = selected === "transient", dry = context()?.mode === "dry-run";
+    const value = transientToggleValue();
+    const command = dry || value === false ? "transient-enable" : value === true ? "transient-disable" : null;
+    const label = command === "transient-enable" ? "dynEnableTransient" :
+      command === "transient-disable" ? "dynDisableTransient" : "toggleReadFirst";
+    button.hidden = !visible;
+    button.disabled = !visible || !command || !available(command);
+    button.dataset.i18n = label;
+    button.textContent = t(label);
+    button.className = command === "transient-enable" ? "primary" : "secondary";
+    button.title = command == null ? t("toggleReadFirstHint") : "";
+    button.setAttribute("aria-label", t(label));
+    explicitOff.hidden = !visible || !dry;
+    explicitOff.disabled = !visible || !dry || !available("transient-disable");
+  }
   function syncEvidence() {
     if (!selected) return;
+    syncTransientToggle();
     const e = context() ? evidence[selected] : {};
     const pending = pendingLoadMutation(state), pendingSettings = pending && selected !== "trigger";
     renderResultPairs(el("dyn-current"), pendingSettings ? null : e.current?.value, t("dynUnknown"), t);
@@ -444,8 +484,7 @@ export function createDynamicControls({ state, el, t, submit, available, notify,
     const infiniteLive = selected === "list" && state.context?.mode === "live" && v.preview?.live_eligible !== true;
     el("dynamic-apply").disabled = !hasContext || v.status !== "valid" || !available(req?.command) || infiniteLive;
     if (selected !== "trigger") renderPreview(selected);
-    for (const [id, cmd] of [["dyn-transient-enable", "transient-enable"], ["dyn-transient-disable", "transient-disable"],
-      ["dyn-list-save", "list-save"], ["dyn-list-recall", "list-recall"], ["dyn-list-exit", "list-exit"]]) el(id).disabled = !available(cmd);
+    for (const [id, cmd] of [["dyn-list-save", "list-save"], ["dyn-list-recall", "list-recall"], ["dyn-list-exit", "list-exit"]]) el(id).disabled = !available(cmd);
     el("dyn-list-add").disabled = !hasContext || drafts.list.steps.length >= (listLimits().max_steps ?? 0);
     el("dyn-list-load").disabled = !hasContext;
     el("dyn-list-save-json").disabled = !hasContext || validation.list.status !== "valid";
@@ -462,6 +501,7 @@ export function createDynamicControls({ state, el, t, submit, available, notify,
     for (const [kind, buttons] of Object.entries({ transient: ["enable","disable","trigger"], list: ["trigger","exit"] })) {
       for (const button of buttons) el("dyn-" + kind + "-" + button).hidden = selected !== kind;
     }
+    syncTransientToggle();
     for (const id of Object.values(ids)) el("dyn-" + id + "-panel").hidden = id !== selected;
     // HOLD is already a complete initial draft. Validate once per context,
     // without a foreground Job or instrument read/write on navigation.
@@ -470,7 +510,7 @@ export function createDynamicControls({ state, el, t, submit, available, notify,
   }
   function recordJob(job) {
     if (!context() || generation !== job.context.context_generation) return;
-    recordDynamicEvidence(evidence, job);
+    recordDynamicEvidence(evidence, job, state.history || []);
   }
   function recordTrustLoss(time) {
     if (context()) recordDynamicTrustLoss(evidence, time);
@@ -517,11 +557,19 @@ export function createDynamicControls({ state, el, t, submit, available, notify,
           softwareSourceAvailable(shownSource(), allowedSources(kind))) return submit(kind + "-trigger");
     });
   }
-  for (const command of ["transient-enable", "transient-disable", "list-exit"]) {
-    el("dyn-" + command).addEventListener("click", () => {
-      if (selected === owner(command) && available(command)) return submit(command);
-    });
-  }
+  el("dyn-transient-enable").addEventListener("click", () => {
+    if (selected !== "transient" || !context()) return;
+    const value = transientToggleValue();
+    const command = context().mode === "dry-run" || value === false ? "transient-enable" :
+      value === true ? "transient-disable" : null;
+    if (command && available(command)) return submit(command);
+  });
+  el("dyn-transient-disable").addEventListener("click", () => {
+    if (selected === "transient" && context()?.mode === "dry-run" && available("transient-disable")) return submit("transient-disable");
+  });
+  el("dyn-list-exit").addEventListener("click", () => {
+    if (selected === "list" && available("list-exit")) return submit("list-exit");
+  });
   for (const command of ["list-save", "list-recall"]) {
     el("dyn-" + command).addEventListener("click", () => {
       if (selected !== "list" || !context() || !available(command)) return;

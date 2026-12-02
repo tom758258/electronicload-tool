@@ -37,6 +37,8 @@ For a first session, open the Device Options gear, select Simulate with the regi
 
 ## Basic Commands
 
+The three cards are Fixed Mode, Average Setup and Input Control, in that order. Input ON and Input OFF remain separate actions.
+
 Select Live with an explicit USB INSTR or ASRL INSTR resource, or Simulate or
 Dry-run with the registered planning model. Read System
 Information, Fixed Mode, Input Control or Measurement. Basic Controls and the
@@ -81,7 +83,7 @@ A limit or failed reply does not establish an empty queue.
 
 Input Control and Fixed Mode share state and actions with Basic Commands. Average Setup in Measurement shares its draft and readback with Basic Average. Read observes; Use Readback copies to the draft without operating hardware. VON sets the startup voltage threshold; Latch controls unloading on voltage fall and CV ignores VON. Short is a short-circuit protection test feature, but LIVE only permits Input-OFF configuration/readback. CR-LED models LED forward voltage and resistance; Slow Rise enables gradual current rise independently of Fixed CC slew. Input Timer sets duration; Apply, Enable and Input ON are distinct. Simulation stores settings, not physical ramps, LED curves or timer expiry.
 VON, CR-LED and Input Timer have Read/Apply with separate drafts and
-readback. Short and Slow Rise have independent controls. Input Timer Duration
+readback. Short, Slow Rise, Input Timer and Transient each use one state-dependent control in Simulate and LIVE: read the state, then the button offers the opposite action only when the current state is confirmed. When state is unknown or stale, read again. Dry-run retains separate enable/disable actions for explicit previews without inventing device state. Input ON/OFF remain separate. Input Timer Duration
 is applied separately from Enable/Disable. For LIVE, VON and Short setup require
 Fixed CC and Input OFF with the applicable Core guards; Short ON does not
 enable Input. Simulated Short ON requires Input ON. CR-LED Vdrop is verified

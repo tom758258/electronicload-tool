@@ -116,15 +116,13 @@ async function verify(tempDir) {
           { id: "system-information", label: "System Information", label_zh: "系統資訊",
             command: "system-information", commands: ["system-information", "identify", "scpi-version", "display-mode"], modes: ["live", "simulate", "dry-run"], implemented: true },
           workspace("configuration-readback", "readback"), workspace("scpi-error-queue", "error")] },
-        { id: "transient", label: "Transient", label_zh: "Transient",
+        { id: "dynamic-load", label: "Advanced Load", label_zh: "進階負載",
           workspaces: [workspace("transient-setup", "transient-status")] },
         { id: "protection", label: "Protection", label_zh: "保護",
           workspaces: [workspace("protection-setup", "protection-status",
             ["protection-status", "protection-set", "protection-clear"])] },
         { id: "workflows", label: "Workflows", label_zh: "工作流程", workspaces: [
-          workspace("timed-load", "cc-timed-load")] },
-        { id: "sequence", label: "Sequence", label_zh: "序列", workspaces: [
-          workspace("sequence-editor", "sequence")] }]);
+          workspace("timed-load", "cc-timed-load"), workspace("sequence-editor", "sequence")] }]);
     if (path === "/api/context" && options.method === "POST") {
       mutations++;
       const request = JSON.parse(options.body);
@@ -322,7 +320,8 @@ async function verify(tempDir) {
   assert.equal(el("supported-content").children.length, 1);
   assert.equal(el("supported-content").children[0].children[0].textContent, "IT8812C");
   assert.match(el("supported-content").children[0].children[1].textContent, /USB.*ASRL/);
-  assert.equal(el("categories").children[0].textContent, "Input / Fixed");
+  assert.deepEqual(el("categories").children.map(node => node.dataset.catalogId),
+    ["input-fixed","measurement","protection","dynamic-load","system","workflows"]);
   assert.equal(el("advanced-commands").hidden, true);
   el("advanced-command-toggle").events.click();
   assert.equal(el("advanced-commands").hidden, false);
@@ -1006,9 +1005,13 @@ async function verify(tempDir) {
   assert.equal(el("phase-voltage").value, "2.125");
   assert.equal(el("phase-latch").value, "off");
   select(1, 2);
+  await el("read").events.click();
+  assert.equal(el("phase-short-off").hidden, true);
+  assert.equal(el("phase-short-on").textContent, "Short ON");
   await el("phase-short-on").events.click();
   assert.equal(submitted.at(-1).command, "short-on");
-  await el("phase-short-off").events.click();
+  assert.equal(el("phase-short-on").textContent, "Short OFF");
+  await el("phase-short-on").events.click();
   assert.equal(submitted.at(-1).command, "short-off");
   select(1, 3);
   el("phase-resistance").value = "1";
@@ -1029,9 +1032,16 @@ async function verify(tempDir) {
   assert.equal(el("workspace-setpoint").value, "0.7");
   assert.equal(el("basic-input-value").textContent, "OFF");
   select(1, 4);
+  const beforeSlowRead = submitted.length;
+  assert.equal(el("phase-slow-enable").disabled, true);
+  await el("phase-slow-enable").events.click();
+  assert.equal(submitted.length, beforeSlowRead);
+  await el("read").events.click();
+  assert.equal(el("phase-slow-disable").hidden, true);
   await el("phase-slow-enable").events.click();
   assert.equal(submitted.at(-1).command, "current-slow-rise-enable");
-  await el("phase-slow-disable").events.click();
+  assert.equal(el("phase-slow-enable").textContent, "Disable");
+  await el("phase-slow-enable").events.click();
   assert.equal(submitted.at(-1).command, "current-slow-rise-disable");
   select(1, 5);
   el("phase-seconds").value = "5.0";
@@ -1041,9 +1051,11 @@ async function verify(tempDir) {
   el("phase-seconds").value = "5";
   await el("phase-apply").events.click();
   assert.deepEqual(submitted.at(-1).parameters, { seconds: 5 });
+  assert.equal(el("phase-timer-disable").hidden, true);
   await el("phase-timer-enable").events.click();
   assert.equal(submitted.at(-1).command, "input-timer-enable");
-  await el("phase-timer-disable").events.click();
+  assert.equal(el("phase-timer-enable").textContent, "Disable");
+  await el("phase-timer-enable").events.click();
   assert.equal(submitted.at(-1).command, "input-timer-disable");
   select(0, 2);
   el("phase-min-max-metric").value = "current-max";
@@ -1162,7 +1174,10 @@ async function verify(tempDir) {
     result: null, live_trust_lost: true, error: { code: "input_off_not_confirmed", details: { input_state: "UNKNOWN" } } };
   boundedHistory = [failedOff, ...boundedHistory];
   await el("refresh").events.click();
-  assertTimer();
+  assert.deepEqual(currentFields(), ["5", "Enabled"]);
+  assert.equal(el("phase-stale").hidden, false);
+  assert.equal(el("phase-timer-enable").disabled, true);
+  assert.equal(el("phase-timer-disable").hidden, true);
   assertInput("UNKNOWN", expiry.timestamp);
   assert.equal(submitted.length, beforeTimerRecovery);
   // Raw snapshot remains available via the ordinary Job Detail/Copy JSON path.
@@ -1174,6 +1189,8 @@ async function verify(tempDir) {
   await el("mode").events.change();
   assert.deepEqual(currentFields(), ["—", "Unknown"]);
   assertInput("UNKNOWN", null);
+  assert.equal(el("phase-timer-disable").hidden, false);
+  assert.equal(el("phase-timer-enable").textContent, "Enable");
   assert.equal(el("phase-use-readback").disabled, true);
   assert.equal(submitted.length, beforeTimerRecovery);
   // Fixed readback and mutation evidence must also reach CR-LED, including
@@ -1825,7 +1842,7 @@ async function verify(tempDir) {
   el("wf-duration_s").value = "5"; el("wf-duration_s").events.input();
 
   // Localized details remain keys until rendering, including locale switches.
-  select(6, 0);
+  select(5, 1);
   if (el("locale").value !== "zh-TW") el("locale").events.click();
   el("seq-file").files = [{ size: 2, arrayBuffer: async () => new Uint8Array([0xc3, 0x28]).buffer }];
   await el("seq-file").events.change();
@@ -2330,6 +2347,10 @@ async function verifyDynamic(tempDir) {
   // reflected property. Seed the markup's real initial state.
   for (const id of ["dyn-transient-preview", "dyn-list-preview"]) el(id).setAttribute("hidden", "");
   select("transient-setup");
+  assert.equal(el("dyn-transient-enable").disabled, true);
+  assert.equal(el("dyn-transient-disable").hidden, true);
+  el("dyn-transient-enable").events.click();
+  assert.equal(submitted.length, 0);
   assert.equal(el("dyn-transient-preview").hasAttribute("hidden"), true);
   for (const [key, value] of Object.entries({ level_a: "0.1", level_b: "0.2", rise_slew: "0.1",
     fall_slew: "0.2", width_a: "0.001", width_b: "0.002" })) change("dyn-transient-" + key, value);
@@ -2353,6 +2374,29 @@ async function verifyDynamic(tempDir) {
   await waitValidation();
   assert.equal(el("dyn-transient-transient_mode").value, "toggle");
   assert.equal(el("dyn-transient-width_a-field").hidden, true);
+  const beforeToggle = submitted.length;
+  assert.equal(el("dyn-transient-enable").textContent, "dynEnableTransient");
+  el("dyn-transient-enable").events.click();
+  assert.equal(submitted.at(-1).command, "transient-enable");
+  // The action only changes after a real terminal observation.
+  assert.equal(el("dyn-transient-enable").textContent, "dynEnableTransient");
+  const toggleOnJob = { ...setup, job_id: "transient-on", context: state.context, command: "transient-enable",
+    finished_at: "2026-01-02T00:00:01Z", result: { enabled:true } };
+  editor.recordJob(toggleOnJob); select("transient-setup");
+  assert.equal(el("dyn-transient-enable").textContent, "dynDisableTransient");
+  assert.equal(el("dyn-transient-disable").hidden, true);
+  el("dyn-transient-enable").events.click();
+  assert.equal(submitted.at(-1).command, "transient-disable");
+  const toggleFailedJob = { ...toggleOnJob, job_id: "transient-failed", command: "transient-disable", status:"failed", result:null,
+    finished_at: "2026-01-02T00:00:02Z", error:{code:"query_failed"} };
+  editor.recordJob(toggleFailedJob); select("transient-setup");
+  assert.equal(el("dyn-transient-enable").disabled, true);
+  el("dyn-transient-enable").events.click();
+  assert.equal(submitted.length, beforeToggle + 2);
+  // Restore a newer explicit observation and retain the existing draft checks.
+  editor.recordJob({ ...setup, context: state.context, command:"transient-status", finished_at:"2026-01-02T00:00:03Z" });
+  select("transient-setup");
+  assert.equal(el("dyn-transient-enable").textContent,"dynEnableTransient");
   el("dyn-transient-goto").events.click();
   assert.equal(navigations, 1);
   assert.equal(el("dyn-trigger-interval_s-field").hidden, false);

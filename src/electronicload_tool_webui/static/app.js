@@ -140,7 +140,9 @@ function navButton(item, selectedId, action) {
   return button;
 }
 function renderCatalog() {
-  const groups = [...state.groups].sort((a, b) => a.label.localeCompare(b.label, "en"));
+  const order = ["input-fixed", "measurement", "protection", "dynamic-load", "system", "workflows"];
+  const position = id => order.includes(id) ? order.indexOf(id) : order.length;
+  const groups = [...state.groups].sort((a, b) => position(a.id) - position(b.id) || a.label.localeCompare(b.label, "en"));
   el("categories").replaceChildren(...groups.map(group => navButton(group, state.category, () => {
     state.category = group.id; state.workspace = group.workspaces[0].id; renderCatalog();
   })));
