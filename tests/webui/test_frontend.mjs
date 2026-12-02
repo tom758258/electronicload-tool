@@ -333,8 +333,13 @@ async function verify(tempDir) {
   assert.equal(submissions, 0);
   assert.equal(mutations, 0);
   const row = el("history-rows").children[0];
-  assert.match(row.children[2].textContent, /itech-it8812c.*1/);
-  row.children.at(-1).children[0].events.click();
+  assert.match(row.children[3].textContent, /itech-it8812c.*1/);
+  assert.equal(row.children[1].children[0].className, "history-badge badge-running");
+  if (el("locale").value !== "zh-TW") el("locale").events.click();
+  assert.equal(el("history-rows").children[0].children[0].textContent, "量測");
+  assert.equal(el("history-rows").children[0].children[1].children[0].textContent, "執行中");
+  if (el("locale").value !== "en") el("locale").events.click();
+  el("history-rows").children[0].children.at(-1).children[0].events.click();
   await until(() => !el("copy").disabled);
   assert.equal(JSON.parse(el("raw-result").textContent).status, "running");
   job = { ...job, status: "completed", finished_at: "2026-01-01T00:00:01Z", result: { current_a: 0 } };
@@ -342,7 +347,7 @@ async function verify(tempDir) {
   deferDetailFailure = true;
   const partialDetail = el("refresh").events.click();
   await until(() => !!releaseDetailFailure);
-  assert.equal(el("history-rows").children[0].children[3].textContent, "Completed");
+  assert.equal(el("history-rows").children[0].children[1].children[0].textContent, "Completed");
   assert.equal(el("result-fields").children[1].textContent, "0");
   assert.equal(el("copy").disabled, true);
   assert.equal(el("raw-result").textContent, "");
@@ -466,7 +471,7 @@ async function verify(tempDir) {
     const recovery = el("refresh").events.click();
     await until(() => !!releaseHistorical && !!releaseActive);
     assert.equal(el("read").disabled, true);
-    assert.equal(el("history-rows").children[0].children[3].textContent, "Running");
+    assert.equal(el("history-rows").children[0].children[1].children[0].textContent, "Running");
     // Select a different historical detail while both requests are pending.
     await el("history-rows").children[2].children.at(-1).children[0].events.click();
     assert.equal(JSON.parse(el("raw-result").textContent).job_id, "C");
@@ -477,19 +482,19 @@ async function verify(tempDir) {
     };
     if (completeFirst) {
       finishActive();
-      await until(() => el("history-rows").children[0].children[3].textContent === "Completed");
+      await until(() => el("history-rows").children[0].children[1].children[0].textContent === "Completed");
       assert.equal(el("result-fields").children[1].textContent, "2");
     }
     releaseHistorical();
     await recovery;
     if (!completeFirst) {
       assert.match(el("notice").textContent, /Historical result transport unavailable/);
-      assert.equal(el("history-rows").children[0].children[3].textContent, "Running");
+      assert.equal(el("history-rows").children[0].children[1].children[0].textContent, "Running");
       assert.equal(el("read").disabled, true);
       finishActive();
     }
     await until(() => !el("refresh").disabled);
-    assert.equal(el("history-rows").children[0].children[3].textContent, "Completed");
+    assert.equal(el("history-rows").children[0].children[1].children[0].textContent, "Completed");
     assert.equal(el("result-fields").children[1].textContent, "2");
     assert.equal(el("read").disabled, false);
     assert.equal(JSON.parse(el("raw-result").textContent).job_id, "C");
@@ -576,7 +581,7 @@ async function verify(tempDir) {
   allowSubmission = false;
   assert.equal(submissions, 1);
   assert.equal(submittedGets, 1);
-  assert.equal(el("history-rows").children[0].children[3].textContent, "Completed");
+  assert.equal(el("history-rows").children[0].children[1].children[0].textContent, "Completed");
   assert.equal(el("result-fields").children[1].textContent, "0");
   assert.equal(el("read").disabled, false);
 
@@ -600,7 +605,7 @@ async function verify(tempDir) {
   const boundedRefresh = el("refresh").events.click();
   await until(() => !!releaseActive && !!releaseEvicted);
   assert.equal(el("history-rows").children.length, 101);
-  assert.equal(el("history-rows").children[0].children[3].textContent, "Running");
+  assert.equal(el("history-rows").children[0].children[1].children[0].textContent, "Running");
   assert.equal(el("read").disabled, true);
   // Select the oldest row while both independent requests are pending.
   await el("history-rows").children[100].children.at(-1).children[0].events.click();
@@ -612,7 +617,7 @@ async function verify(tempDir) {
   boundedHistory = boundedHistory.slice(0, 100);
   failHistory = true;
   releaseActive();
-  await until(() => el("history-rows").children[0].children[3].textContent === "Completed");
+  await until(() => el("history-rows").children[0].children[1].children[0].textContent === "Completed");
   assert.equal(el("history-rows").children.length, 100);
   assert.equal(el("copy").disabled, true);
   assert.equal(el("raw-result").textContent, "");
@@ -631,7 +636,7 @@ async function verify(tempDir) {
   for (let i = 0; i < 3; i++) {
     await el("read").events.click();
     assert.equal(el("history-rows").children.length, 100);
-    assert.equal(el("history-rows").children[0].children[3].textContent, "Completed");
+    assert.equal(el("history-rows").children[0].children[1].children[0].textContent, "Completed");
     assert.equal(el("read").disabled, false);
     assert.match(el("notice").textContent, /Job status is confirmed/);
   }
@@ -892,6 +897,13 @@ async function verify(tempDir) {
   el("categories").children.find(button => button.dataset.catalogId === fixtureCatalog[0].id).events.click();
   el("workspaces").children[1].events.click();
   assert.equal(el("result-fields").children[1].textContent, "ON");
+  assert.match(el("workspace-error").textContent, /operation could not be completed/i);
+  // Same-time actions use retained Job order, not Catalog order.
+  const equalOff = { ...newInput, job_id: "equal-off-result", command: "input-off", result: { input_state: "OFF" } };
+  const equalFailure = { ...failedInput, job_id: "equal-failed-read", command: "input-state", finished_at: newerTime };
+  boundedHistory = [equalFailure, equalOff, newInput, oldInput];
+  await el("refresh").events.click();
+  assert.equal(el("result-fields").children[1].textContent, "OFF");
   assert.match(el("workspace-error").textContent, /operation could not be completed/i);
   el("mode").value = "dry-run";
   await el("mode").events.change();
@@ -1401,6 +1413,12 @@ async function verify(tempDir) {
     finished_at: "2026-01-07T00:00:07Z", error: { code: "readback_mismatch",
       details: { confirmed: { software_power_delay: "2" }, unconfirmed: ["hardware_power_limit"],
         not_attempted: ["software_current_limit"] } } };
+  await recover([protectionEvents]); select(4, 0);
+  const duplicateProtection = el("result-fields").children;
+  for (const label of ["Settings", "Condition", "Events", "Input State"]) {
+    const field = duplicateProtection.find(node => node.textContent === label);
+    assert.ok(field?.hidden, label + " is already shown in Current State");
+  }
   const protectionHistory = [partialProtection, setProtection(6, { hardware_power_limit: "200" }),
     setProtection(5, { software_power_limit: "20" }), setProtection(4, { software_current_limit: "2" }),
     protectionOrdinary, protectionEvents, protectionRead];
@@ -1623,7 +1641,7 @@ async function verify(tempDir) {
         protection_safety: context.protection_safety } }];
     failContextGet = failGet;
     releaseActive();
-    await until(() => el("history-rows").children[0].children[3].textContent === "Failed");
+    await until(() => el("history-rows").children[0].children[1].children[0].textContent === "Failed");
     assert.match(el("protection-clear-warning").textContent, /Independently make the DUT safe/);
     deferContextPost = false; releaseContextPost(); await delayed;
     await until(() => !el("refresh").disabled);
@@ -2173,6 +2191,31 @@ async function verifyDynamic(tempDir) {
       }
     }
   }
+  // Same-time Average and measurement observations retain known Job order
+  // during both immediate delivery and newest-first recovery.
+  for (const reverse of [false, true]) {
+    const shared = { context: ctx, controls: createControlState(gen), history: [] };
+    const args = { state: shared, el, t: key => key, submit: () => assert.fail("No implicit Job"),
+      available: () => true, notify: () => {} };
+    const basic = createBasicControls(args), phase3 = createPhase3Controls(args);
+    basic.contextChanged(); phase3.contextChanged();
+    const time = "2026-01-02T00:00:01Z";
+    const job = (id, command, result, status = "completed") => ({
+      job_id: id, command, context: ctx, finished_at: time, status, result,
+      ...(status === "failed" ? { error: { code: "query_failed" } } : {})
+    });
+    const jobs = [job("avg-read","average-status",{average_count:2}),
+      job("avg-apply","set-average",{average_count:8}),
+      job("measure-old","measure",{voltage_v:12,current_a:1,power_w:12}),
+      job("measure-failure","measure",null,"failed"),
+      job("measure-new","measure",{voltage_v:11,current_a:2,power_w:22})];
+    shared.history = [...jobs].reverse();
+    for (const item of reverse ? shared.history : jobs) { basic.recordJob(item); phase3.recordJob(item); }
+    phase3.sync({id:"average-setup"});
+    assert.equal(el("basic-average-current").textContent,"8");
+    assert.equal(shared.controls.measured.value.voltage_v,11);
+    assert.equal(el("live-last-update").textContent.includes("stale"),false);
+  }
   // Extend the same loss matrix to the other Current views, including
   // positive recovery and newest-first history, without a new Core test suite.
   const oldCr = event("fixed-status", "000020", { active_mode: "fixed", function: "CR",
@@ -2264,9 +2307,10 @@ async function verifyDynamic(tempDir) {
     validations.push({ ...body, raw: options.body });
     if (failDynamicValidation) { failDynamicValidation = false; throw new TypeError("Temporary validation failure"); }
     if (defer) { defer = false; await new Promise(resolve => { release = resolve; }); }
-    const invalid = body.parameters.steps?.some(step => step.current_a > 60);
+    const invalidTimer = body.command === "trigger-configure" && body.parameters.source === "TIMER" && body.parameters.interval_s < 0.01;
+    const invalid = invalidTimer || body.parameters.steps?.some(step => step.current_a > 60);
     return { ok: !invalid, status: invalid ? 400 : 200, json: async () => invalid
-      ? { error: { code: "invalid_request", message: "Invalid test draft" } }
+      ? { error: { code: "invalid_request", message: invalidTimer ? "Trigger Timer interval must be 0.01 through 999.99 s." : "Invalid test draft" } }
       : { ok: true, context_generation: body.context_generation,
           ...(body.command === "set-list-cc" ? { preview: { infinite: body.parameters.repeat_count === listCapabilities.infinite_repeat,
             live_eligible: !forceListIneligible && body.parameters.repeat_count !== listCapabilities.infinite_repeat } } : {}) } };
@@ -2324,6 +2368,11 @@ async function verifyDynamic(tempDir) {
   assert.equal(submitted.at(-1).command, "trigger-configure");
   change("dyn-trigger-source", "TIMER", "change");
   assert.equal(el("dyn-trigger-source").value, "TIMER");
+  change("dyn-trigger-interval_s", "0.001");
+  await waitValidation();
+  assert.equal(el("dynamic-apply").disabled, true);
+  assert.match(el("dyn-validation").textContent, /Trigger Timer interval must be 0.01 through 999.99 s/);
+  assert.equal(el("dyn-validation").textContent.includes("err.generic"), false);
   change("dyn-trigger-interval_s", "0.125");
   assert.equal(el("dyn-trigger-interval_s").value, "0.125");
   await waitValidation();
@@ -3050,6 +3099,7 @@ async function verifySequenceWorkflows(tempDir) {
     acceptLongSubmission(state, pending, { job_id: "origin", status: "queued" });
     if (command === "sequence") seq.sync({ id: workspace }); else wf.sync({ id: workspace });
     assert.equal(el(stop).disabled, false);
+    assert.equal(el(command === "sequence" ? "seq-progress-panel" : "wf-progress-panel").hidden, false);
     assert.equal(state.history.length, 0);
     await el(stop).events.click();
     assert.equal(pending.cancel_requested, true);

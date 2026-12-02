@@ -37,7 +37,7 @@ GROUPS = (
         ("average-setup", "Average Setup", "平均設定", "average-status"),
         ("trace-capture", "TRACE Capture", "TRACE 擷取", "trace-status"),
     )),
-    ("dynamic-load", "Dynamic Load", "動態負載", (
+    ("dynamic-load", "Advanced Load", "進階負載", (
         ("transient-setup", "Transient Setup", "動態模式設定", "transient-status"),
         ("list-editor", "LIST Editor", "LIST 編輯器", "list-status"),
         ("trigger-setup", "Trigger Setup", "觸發設定", "trigger-status"),
@@ -46,10 +46,8 @@ GROUPS = (
         ("protection-setup", "Protection Setup", "保護設定", "protection-status"),
         ("clear-protection", "Clear Protection", "清除保護", "protection-status"),
     )),
-    ("sequence", "Sequence", "序列", (
-        ("sequence-editor", "Sequence Editor", "序列編輯器", "sequence"),
-    )),
     ("workflows", "Workflows", "工作流程", (
+        ("sequence-editor", "Sequence Editor", "序列編輯器", "sequence"),
         ("measure-log", "Measure Log", "量測記錄", "measure-log"),
         ("measure-until", "Measure Until", "條件量測", "measure-until"),
         ("timed-load", "Timed Load", "定時負載", "cc-timed-load"),

@@ -1,6 +1,11 @@
 // Presentation only: preserve the API/Job values and keep raw JSON in Result Detail.
 import { t } from "./i18n.js";
 const specialLabels = { raw: "resultRaw", flags: "resultFlags", visa: "resultVisa", samples: "resultSamples", steps: "resultSteps", arguments: "resultArguments", code: "resultCode", message: "resultMessage", confirmed: "resultConfirmation" };
+export function commandLabel(command, translate = t) {
+  const key = "cmd." + command;
+  const label = translate(key);
+  return label === key ? command : label;
+}
 export function resultLabel(key, translate = t) {
   const label = translate(Object.hasOwn(specialLabels, key) ? specialLabels[key] : key);
   return label !== key ? label : String(key).replace(/_/g, " ").replace(/^./, c => c.toUpperCase());

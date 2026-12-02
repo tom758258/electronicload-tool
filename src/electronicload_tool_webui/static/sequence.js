@@ -193,8 +193,9 @@ export function createSequenceControls({ state, el, t, submit, available, notify
   function sync(workspace) {
     if (workspace !== undefined) selected = workspace?.id === "sequence-editor";
     for (const id of ["sequence-editor", "seq-validate", "seq-run", "seq-stop"]) el(id).hidden = !selected;
-    if (!selected) return;
+    if (!selected) { el("seq-progress-panel").hidden = true; return; }
     const running = job();
+    el("seq-progress-panel").hidden = !running;
     el("seq-loop").disabled = locked();
     if (el("seq-loop").value !== draft.loop_count) el("seq-loop").value = draft.loop_count;
     el("seq-add").disabled = locked() || draft.steps.length >= maxSteps;

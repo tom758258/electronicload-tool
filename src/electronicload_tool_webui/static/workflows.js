@@ -80,7 +80,7 @@ export function createWorkflowControls({ state, el, t, submit, available, notify
   function sync(workspace) {
     if (workspace !== undefined) command = commands[workspace?.id] ?? null;
     for (const id of ["workflow-editor", "wf-start", "wf-stop"]) el(id).hidden = !command;
-    if (!command) return;
+    if (!command) { el("wf-progress-panel").hidden = true; return; }
     const draft = drafts[command] ?? defaults(), mode = context()?.mode;
     for (const field of allFields) {
       const visible = fields[command].includes(field) &&
@@ -99,6 +99,10 @@ export function createWorkflowControls({ state, el, t, submit, available, notify
     el("wf-filename").disabled = locked() || !canCsv || !draft.csv;
     el("wf-output-root").textContent = el("pc-output-dir").value.trim() || t("pcOutputDefault");
     el("wf-hint").textContent = t(powered(command) ? "wfPoweredHint" : "wfMeasureHint");
+    el("wf-powered-warning").hidden = !powered(command);
+    el("wf-powered-warning").textContent = !powered(command) ? "" :
+      t(mode === "dry-run" ? "poweredPlanNote" : mode === "simulate" ? "poweredSimNote" :
+        mode !== "live" ? "poweredUnknownNote" : command === "cc-timed-load" ? "timedInputWarning" : "dischargeInputWarning");
     const cap = capabilities(Object.keys(commands).find(key => commands[key] === command));
     const liveSettings = cap?.live_settings;
     el("wf-live-hint").textContent = mode === "live" ? (powered(command) ?
@@ -110,6 +114,7 @@ export function createWorkflowControls({ state, el, t, submit, available, notify
     }
     el("wf-start").disabled = !available(command) || (mode === "live" && powered(command) && !physical);
     const job = activeJob();
+    el("wf-progress-panel").hidden = !job;
     el("wf-stop").disabled = !job || !Object.hasOwn(job, "cancel_requested") || job.cancel_requested || stopJob.pending(job);
     el("wf-stop").textContent = t(job?.cancel_requested || stopJob.pending(job) ? "cancelRequested" : "longStop");
     el("wf-job-status").textContent = job ? t(job.cancel_requested ? "cancelRequested" : job.status) +

@@ -171,7 +171,11 @@ export function createTraceControls({ state, el, t, submit, available, notify, s
     el("trace-cancel").textContent = t(job?.cancel_requested || pendingCancel ? "cancelRequested" : "traceCancel");
     el("trace-job-status").textContent = job ? t(job.cancel_requested ? "cancelRequested" : job.status) +
       " · " + t("generation") + " " + job.context.context_generation : "";
-    renderResultPairs(el("trace-current"), context() ? current?.value : null, t("dynUnknown"), t);
+    const shownSettings = context() && current?.value ? { ...current.value } : null;
+    // The same capture's sample count belongs beside the capture table.
+    if (shownSettings && capture && current.time === capture.time &&
+        shownSettings.sample_count === capture.value.sample_count) delete shownSettings.sample_count;
+    renderResultPairs(el("trace-current"), shownSettings, t("dynUnknown"), t);
     el("trace-current-time").textContent = context() && current?.time || "—";
     if (capture !== rendered) {
       rendered = capture;
@@ -185,8 +189,7 @@ export function createTraceControls({ state, el, t, submit, available, notify, s
     }
     const latest = state.results.get(generation + ":trace-start");
     const artifactLabel = artifact => artifact ? artifact.filename + " · " + t("csv_" + artifact.status) : t("traceNoCsv");
-    el("trace-capture-summary").textContent = capture ? t("traceBatchTime") + ": " +
-      t("sample_count") + ": " + capture.value.sample_count : t("noResult");
+    el("trace-capture-summary").textContent = capture ? t("sample_count") + ": " + capture.value.sample_count : t("noResult");
     el("trace-artifact").textContent = capture ? t("traceCaptureCsv") + ": " + artifactLabel(capture.artifact) : "";
     const failure = latest?.error;
     el("trace-failure-artifact").textContent = failure &&

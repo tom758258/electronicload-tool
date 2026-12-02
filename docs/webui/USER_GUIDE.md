@@ -1,6 +1,6 @@
 # Electronic Load Tool — User Guide
 
-Electronic Load Tool WebUI is a local browser interface with seven command categories and 25 workspaces. This guide describes implemented operations; LIVE remains subject to the exact Core support policy.
+Electronic Load Tool WebUI is a local browser interface with six command categories and 25 workspaces. This guide describes implemented operations; LIVE remains subject to the exact Core support policy.
 
 ## Install and start
 
@@ -118,7 +118,7 @@ recovery. Restarting the server is not evidence of recovery or safe OFF.
 
 <a id="transient-list-and-trigger"></a>
 
-### Dynamic Load — Transient
+### Advanced Load — Transient
 
 Transient Setup supports CC/CV/CR/CW and Continuous/Pulse/Toggle. Apply the
 complete settings with Input OFF and Transient disabled; Enable, Input ON,
@@ -149,8 +149,9 @@ for the server lifetime.
 
 ### Trigger
 
-Trigger Setup is shared by Transient and LIST. Read or Apply MANUAL, BUS,
-HOLD, TIMER or EXTERNAL; interval applies only to TIMER. Apply requires
+Trigger Setup is shared by Transient and LIST. Apply BUS, HOLD, TIMER or
+EXTERNAL; interval applies only to TIMER. MANUAL may appear in instrument
+readback but is not an editable WebUI source. Apply requires
 Input OFF. Trigger Timer is separate from Input Timer. Product LIVE
 powered Transient supports HOLD for CC/CV/CR/CW and TIMER for CC; native
 finite CC LIST supports BUS or EXTERNAL. Software Trigger is available
@@ -177,7 +178,7 @@ infer Input OFF from a failed Clear or shutdown.
 
 ### Sequence
 
-Sequence Editor uses version 1 JSON files and individual step cards. Load,
+Sequence Editor is in Workflows and uses version 1 JSON files and individual step cards. Load,
 Save and Validate work on the PC draft without executing it. Run uses the
 validated document; each real or simulated run containing Input ON requires
 explicit confirmation. Every loop begins with Input OFF and requires a new
@@ -190,8 +191,7 @@ Measure Log accepts Count or Duration; Measure Until accepts a quantity,
 operator, threshold, interval and timeout. Neither changes Input; LIVE sampling
 requires initial Input OFF. The initial observation is not proof of final OFF;
 older shared Input state becomes UNKNOWN until a newer confirmation.
-Timed Load and Discharge Test require initial OFF,
-explicit confirmation and the Core's applicable OFF cleanup. LIVE powered
+Timed Load and Discharge Test require initial OFF and explicit confirmation. They automatically set CC and enable Input when the applicable checks permit, then attempt OFF cleanup and confirmation. The warning inside Settings distinguishes LIVE, Simulate and Dry-run. LIVE powered
 settings are restricted to the existing bounded Core policy, displayed in the
 workspace. Before each powered LIVE run, confirm the dedicated 5 V source
 limited to 0.8 A and an independent hardware cutoff that limits actual loading
@@ -201,7 +201,7 @@ voltage at or below the cutoff prevents enabling the load.
 Stop cooperatively signals the active job and waits for I/O and cleanup. It
 is not an emergency cutoff, and Stop or closing a session does not confirm
 Input OFF. Results show actual terminal summaries and partial evidence, not
-synthetic per-step or per-sample progress. Measure Log, Measure Until and
+synthetic per-step or per-sample progress. While a Job is active, an indeterminate progress bar indicates execution or a pending Stop; it does not estimate a completion percentage. Measure Log, Measure Until and
 Discharge Test use optional CSV output and the shared folder; powered LIVE
 CSV and Timed Load CSV are unavailable. The existing Core CSV format is used.
 
@@ -260,7 +260,7 @@ For CSV, choose Data or Full, optionally elapsed/delta columns, and the shared P
 
 Transient alternates between Level A and Level B in the selected function. Continuous uses Width A and Width B; Pulse uses Pulse Width (Level A duration); Toggle changes level at triggers without width settings. CC uses paired Rise/Fall Slew and one common range for both levels; CV/CR use one range without slew, CW no range or slew. Width bounds are 0.00002–3600 s, with 0.000001 s CC width increments. Use the Fixed function limits above for levels, and do not interpret the concept preview as a measured waveform.
 
-Read the existing setup; with Input OFF and Transient disabled, choose function, mode, levels, timing and range, Apply, then Read. Enable, explicit Input ON, applicable software trigger, Input OFF and Disable are distinct actions. Trigger Source is shared between LIST and Transient, not reset by merely switching off Input. Only Trigger Setup in Dynamic Load edits the shared source. Read does not overwrite a draft. TIMER interval is 0.01–999.99 s, only applicable to TIMER.
+Read the existing setup; with Input OFF and Transient disabled, choose function, mode, levels, timing and range, Apply, then Read. Enable, explicit Input ON, applicable software trigger, Input OFF and Disable are distinct actions. Trigger Source is shared between LIST and Transient, not reset by merely switching off Input. Only Trigger Setup in Advanced Load edits the shared source. Read does not overwrite a draft. TIMER interval is 0.01–999.99 s, only applicable to TIMER.
 
 | Source | Meaning |
 | --- | --- |
@@ -316,9 +316,9 @@ Basic Commands and Measurement / Average Setup share the draft and readback. Rea
 
 Confirm Input OFF, choose Fixed CC/CV/CR/CW and disable Transient, Short and Input Timer. Set source, points and interval, then Apply. If powered readings are needed, explicitly enable Input separately; Start Capture uses applied instrument settings. Start, Cancel and completion do not switch Input; confirm OFF separately. TWO with 1000 points gives 500 pairs; at 0.01 s estimated time is 4.99 s excluding communications. TRACE is instrument-buffer batch acquisition, not PC Monitor.
 
-### Shared Dynamic Load trigger
+### Shared Advanced Load trigger
 
-Transient Setup, LIST Editor and Trigger Setup are in Dynamic Load. The first two show the current shared source and navigation to Trigger Setup; only Trigger Setup edits it. With Input OFF configure the mode, verify Trigger Source, then explicitly enable Input under supported conditions. Transient Apply may establish HOLD (CC preserves an existing TIMER); read back the source. HOLD is Transient software triggering, TIMER is CC timed triggering, finite CC LIST uses BUS software trigger or EXTERNAL signals. Trigger only dispatches an applicable software event, not evidence of completion. Changing the source affects both modes.
+Transient Setup, LIST Editor and Trigger Setup are in Advanced Load. The first two show the current shared source and navigation to Trigger Setup; only Trigger Setup edits it. With Input OFF configure the mode, verify Trigger Source, then explicitly enable Input under supported conditions. Transient Apply may establish HOLD (CC preserves an existing TIMER); read back the source. HOLD is Transient software triggering, TIMER is CC timed triggering, finite CC LIST uses BUS software trigger or EXTERNAL signals. Trigger only dispatches an applicable software event, not evidence of completion. Changing the source affects both modes. Apply, Enable Transient, Disable Transient, slot Save/Recall, Software Trigger and Exit LIST do not automatically turn Input ON. Disable Transient or Exit LIST is not Input OFF; use the separate Input Control and verify the actual state.
 
 ### Clear Protection
 

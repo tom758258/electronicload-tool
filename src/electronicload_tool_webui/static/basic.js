@@ -1,4 +1,4 @@
-import { compareTimestamps, createControlState, uncertainFixedMutation, uncertainDynamicMutation, dynamicModeMutations, dynamicModeEvidence, liveTrustLost, longCommands, pendingLoadMutation, currentInputValue } from "./state.js";
+import { compareTimestamps, compareJobOrder, createControlState, uncertainFixedMutation, uncertainDynamicMutation, dynamicModeMutations, dynamicModeEvidence, liveTrustLost, longCommands, pendingLoadMutation, currentInputValue } from "./state.js";
 import { decimalToken } from "./api.js";
 import { resultText } from "./presentation.js";
 
@@ -45,10 +45,34 @@ export function createBasicControls({ state, el, t, submit, available, notify })
   const write = (id, value) => { el(id).textContent = String(value); };
   const confirmed = () => state.context && state.controls.generation === state.context.context_generation
     ? state.controls : null;
+  function newerEvidence(time, previous) {
+    return !previous || later(time, previous.time) ||
+      (compareTimestamps(time, previous.time) === 0 && orderedAfter(previous) === true);
+  }
+  function rememberEvidence(value) {
+    if (observationJob) evidenceJobs.set(value, observationJob);
+    return value;
+  }
   const update = (field, value, time) => {
     const data = confirmed();
-    if (data && time && later(time, data[field]?.time)) data[field] = { value, time };
+    if (data && time && (field === "measured" ? newerEvidence(time, data[field]) : later(time, data[field]?.time))) {
+      data[field] = rememberEvidence({ value, time });
+    }
   };
+  function compareEvidence(a, b) {
+    return compareTimestamps(a.time, b.time) ||
+      compareJobOrder(state.history || [], evidenceJobs.get(a), evidenceJobs.get(b));
+  }
+  function failMeasurement(time) {
+    const measured = confirmed()?.measured;
+    const next = rememberEvidence({ time });
+    // Old failures replayed after a proven newer measurement cannot stale it.
+    if (measured && compareEvidence(next, measured) < 0) return;
+    if (!measurementFailure || compareEvidence(next, measurementFailure) > 0) measurementFailure = next;
+  }
+  function measurementStale(measured) {
+    return !!measurementFailure && (!measured || compareEvidence(measurementFailure, measured) >= 0);
+  }
   function inputEvidence(result, time) {
     if (["ON", "OFF"].includes(result?.input_state)) {
       const data = confirmed();
@@ -69,7 +93,9 @@ export function createBasicControls({ state, el, t, submit, available, notify })
   function measurementEvidence(result, time) {
     if (Object.keys(metrics).every(key => typeof result?.[key] === "number" && Number.isFinite(result[key]))) {
       update("measured", Object.fromEntries(Object.keys(metrics).map(key => [key, result[key]])), time);
-      if (measurementFailure && later(time, measurementFailure)) measurementFailure = null;
+      if (measurementFailure && confirmed()?.measured && compareEvidence(confirmed().measured, measurementFailure) > 0) {
+        measurementFailure = null;
+      }
     }
   }
   function unknownInput(time, includeEqual = false) {
@@ -83,7 +109,7 @@ export function createBasicControls({ state, el, t, submit, available, notify })
   function recordTrustLoss(time, preserveFixed = false) {
     if (!confirmed()) return;
     unknownInput(time, true);
-    if (!measurementFailure || later(time, measurementFailure)) measurementFailure = time;
+    failMeasurement(time);
     if (!preserveFixed) update("fixed", null, time);
     renderValues();
   }
@@ -95,7 +121,7 @@ export function createBasicControls({ state, el, t, submit, available, notify })
     if (!confirmed() || job.context.context_generation !== state.controls.generation ||
         !["live", "simulate"].includes(job.context.mode) || !job.finished_at) return;
     const time = job.finished_at;
-    if (job.status === "failed" && ["measure", "input-state"].includes(job.command) && (!measurementFailure || later(time, measurementFailure))) measurementFailure = time;
+    if (job.status === "failed" && ["measure", "input-state"].includes(job.command)) failMeasurement(time);
     const result = job.status === "completed" ? job.result :
       longCommands.has(job.command) ? job.error?.details : job.error?.details?.partial;
     const details = job.error?.details;
@@ -241,7 +267,7 @@ export function createBasicControls({ state, el, t, submit, available, notify })
       for (const prefix of ["live", "measure"]) write(prefix + "-" + name,
         (data?.measured?.value?.[key] ?? "—") + " " + unit);
     }
-    const measurementTime = showTime(data?.measured?.time) + ((pending || (measurementFailure && (!data?.measured?.time || compareTimestamps(measurementFailure, data.measured.time) >= 0))) && data?.measured?.value ? " · " + t("stale") : "");
+    const measurementTime = showTime(data?.measured?.time) + ((pending || measurementStale(data?.measured)) && data?.measured?.value ? " · " + t("stale") : "");
     write("live-last-update", measurementTime);
     write("workspace-input-current", data ? currentInputValue(state) : "UNKNOWN");
     write("measure-stale", measurementTime.includes(t("stale")) ? t("staleState") : "");

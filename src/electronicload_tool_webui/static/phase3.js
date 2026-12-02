@@ -1,5 +1,5 @@
 import { resultText } from "./presentation.js";
-import { compareTimestamps, uncertainFixedMutation, uncertainDynamicMutation, dynamicModeMutations, dynamicModeEvidence, liveTrustLost, pendingLoadMutation } from "./state.js";
+import { compareTimestamps, compareJobOrder, uncertainFixedMutation, uncertainDynamicMutation, dynamicModeMutations, dynamicModeEvidence, liveTrustLost, pendingLoadMutation } from "./state.js";
 import { decimalToken } from "./api.js";
 
 // Presentation only. Core owns validation, safety, and instrument state.
@@ -57,9 +57,22 @@ export function createPhase3Controls({ state, el, t, submit, available, notify }
     const node = document.createElement(tag); node.textContent = value; return node;
   };
   const get = id => entries[id] ||= {};
+  let observationJob = null;
+  function compareAverage(a, b) {
+    if (!b) return 1;
+    return compareTimestamps(a.time, b.time) || compareJobOrder(state.history || [], a.job, b.job);
+  }
   const record = (id, slot, value, time) => {
     const entry = get(id);
-    if (newer(time, entry[slot])) entry[slot] = { value, time };
+    const next = { value, time };
+    if (id === "average-setup") {
+      next.job = observationJob;
+      if (slot === "failure" && entry.current && compareAverage(next, entry.current) < 0) return;
+      if (compareAverage(next, entry[slot]) > 0) {
+        entry[slot] = next;
+        if (slot === "current" && entry.failure && compareAverage(next, entry.failure) > 0) delete entry.failure;
+      }
+    } else if (newer(time, entry[slot])) entry[slot] = next;
   };
   function contextChanged() {
     if (!state.context || generation === state.context.context_generation) return;
@@ -79,6 +92,10 @@ export function createPhase3Controls({ state, el, t, submit, available, notify }
     }
   }
   function recordJob(job) {
+    observationJob = job;
+    try { recordObservation(job); } finally { observationJob = null; }
+  }
+  function recordObservation(job) {
     if (!state.context || generation !== job.context.context_generation ||
         !["simulate", "live"].includes(job.context.mode) || !job.finished_at ||
         !["completed", "failed", "cancelled"].includes(job.status)) return;
@@ -194,7 +211,7 @@ export function createPhase3Controls({ state, el, t, submit, available, notify }
   function syncAverage() {
     const entry = averageEntry(), draft = el("phase-count").value;
     if (el("basic-average-count").value !== draft) el("basic-average-count").value = draft;
-    const stale = entry?.failure && (!entry.current || compareTimestamps(entry.failure.time, entry.current.time) >= 0);
+    const stale = entry?.failure && compareAverage(entry.failure, entry.current) >= 0;
     text("basic-average-current", String(entry?.current?.value?.average_count ?? "—"));
     text("basic-average-warning", stale ? t("staleState") : "");
     const valid = /^\d+$/.test(draft.trim()) && Number(draft) >= 2 && Number(draft) <= 16;
@@ -247,7 +264,7 @@ export function createPhase3Controls({ state, el, t, submit, available, notify }
     const entry = state.context && generation === state.context.context_generation ? entries[selectedId] : null;
     const value = entry?.current?.value;
     const stale = (pendingLoadMutation(state) && (selectedId === "cr-led-setup" || !!spec.metrics)) ||
-      (entry?.failure && newer(entry.failure.time, entry.current));
+      (entry?.failure && (selectedId === "average-setup" ? compareAverage(entry.failure, entry.current) >= 0 : newer(entry.failure.time, entry.current)));
     const partial = selectedId === "system-information" && !!entry?.failure &&
       entry.failure.time === entry.current?.time;
     const queue = selectedId === "scpi-error-queue";

@@ -199,7 +199,7 @@ export function softwareSourceAvailable(source, sources) {
   return Array.isArray(sources) && (source == null || sources.includes(source));
 }
 
-export function createDynamicControls({ state, el, t, submit, available, notify, goTrigger, capabilities }) {
+export function createDynamicControls({ state, el, t, submit, available, notify, goTrigger, capabilities, onEvidenceRendered = () => {} }) {
   let generation = null, selected = null, evidence = createDynamicEvidence(), drafts, validation, timers;
   let lastRows = null, lastRowsLocale = null, lastRowsHasContext = null, fileReadId = 0;
   const text = (id, value) => { el(id).textContent = String(value); };
@@ -433,13 +433,14 @@ export function createDynamicControls({ state, el, t, submit, available, notify,
       text(prefix + "-source-hint", !source ? t("dynSourceUnknown") : !allowed ? t("dynSourceUnavailable") : t(sourceHints[source] || "dynSourceUnavailable"));
       el(prefix + "-trigger").disabled = !available(selected + "-trigger") || !allowed;
     }
+    onEvidenceRendered();
   }
   function refresh() {
     if (!selected) return;
     renderForms();
     const v = validation[selected], req = v.req, hasContext = !!context();
     text("dyn-validation", v.status === "valid" ? t("dynValid") : v.status === "pending" ? t("dynValidating")
-      : t(v.status === "unavailable" ? "validationUnavailable" : "dynInvalid") + (v.message ? ": " + (v.errorCode ? errorText({code: v.errorCode}, t) : v.message) : ""));
+      : t(v.status === "unavailable" ? "validationUnavailable" : "dynInvalid") + (v.message ? ": " + (v.errorCode === "invalid_request" && selected === "trigger" && /Trigger Timer interval must be 0\.01 through 999\.99 s/i.test(v.message) ? t("triggerIntervalValidation") + " — " + v.message : v.message) : ""));
     const infiniteLive = selected === "list" && state.context?.mode === "live" && v.preview?.live_eligible !== true;
     el("dynamic-apply").disabled = !hasContext || v.status !== "valid" || !available(req?.command) || infiniteLive;
     if (selected !== "trigger") renderPreview(selected);
@@ -456,6 +457,11 @@ export function createDynamicControls({ state, el, t, submit, available, notify,
     selected = ids[workspace?.id] ?? null;
     el("dynamic-editor").hidden = el("dynamic-result-evidence").hidden = el("dyn-use-readback").hidden = !selected;
     el("dynamic-apply").hidden = !selected;
+    el("dyn-mode-actions").hidden = !["transient","list"].includes(selected);
+    el("dyn-mode-actions").setAttribute("aria-label", t("dynControl"));
+    for (const [kind, buttons] of Object.entries({ transient: ["enable","disable","trigger"], list: ["trigger","exit"] })) {
+      for (const button of buttons) el("dyn-" + kind + "-" + button).hidden = selected !== kind;
+    }
     for (const id of Object.values(ids)) el("dyn-" + id + "-panel").hidden = id !== selected;
     // HOLD is already a complete initial draft. Validate once per context,
     // without a foreground Job or instrument read/write on navigation.

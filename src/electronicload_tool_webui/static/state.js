@@ -8,6 +8,18 @@ export function compareTimestamps(a, b) {
   const left = canonical(a), right = canonical(b);
   return left === right ? 0 : left > right ? 1 : -1;
 }
+// Equal wall-clock times do not establish order. Use retained, newest-first Job
+// history only when both observations belong to distinct known Jobs.
+export function compareJobOrder(history, candidate, existing) {
+  if (!candidate?.job_id || !existing?.job_id || candidate.job_id === existing.job_id) return 0;
+  const a = history.findIndex(job => job.job_id === candidate.job_id);
+  const b = history.findIndex(job => job.job_id === existing.job_id);
+  return a < 0 || b < 0 ? 0 : Math.sign(b - a);
+}
+export function compareJobs(history, candidate, existing) {
+  return compareTimestamps(candidate.finished_at, existing.finished_at) ||
+    compareJobOrder(history, candidate, existing);
+}
 // A failed Fixed mutation may have written settings before readback or cleanup failed.
 export function uncertainFixedMutation(job) {
   if (job.status !== "failed" || !["set-cc", "set-cv", "set-cr", "set-cw", "set-cr-led"].includes(job.command)) return false;

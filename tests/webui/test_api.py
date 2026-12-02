@@ -73,7 +73,10 @@ def test_metadata_offline_default_and_assets(client):
     for workspace in ("timed-load", "discharge-test"):
         assert by_id[workspace]["capabilities"]["live_confirmation"] == {
             "source_voltage_v": "5", "source_current_limit_a": "0.8", "independent_cutoff_s": "10"}
-    assert len(groups) == 7
+    assert len(groups) == 6
+    assert next(group for group in groups if group["id"] == "dynamic-load")["label"] == "Advanced Load"
+    assert "sequence-editor" in {item["id"] for group in groups if group["id"] == "workflows"
+                                 for item in group["workspaces"]}
     workspaces = [item for group in groups for item in group["workspaces"]]
     assert len(workspaces) == len({item["id"] for item in workspaces}) == 25
     assert {item["command"] for item in workspaces if item["implemented"]} == {

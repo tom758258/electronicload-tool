@@ -1,8 +1,8 @@
-import { fillResultValue, resultLabel, renderResultPairs, errorText } from "./presentation.js";
+import { fillResultValue, resultLabel, renderResultPairs, resultText, errorText, commandLabel } from "./presentation.js";
 import { request, jobPayload, configureRequestLimit } from "./api.js";
 import { t, localized, setLocale } from "./i18n.js";
 import { active, followJobStream } from "./jobs.js";
-import { compareTimestamps, createState, recordResult, pruneResults, resultKey, retainHistory } from "./state.js";
+import { compareJobs, createState, recordResult, pruneResults, resultKey, retainHistory } from "./state.js";
 import { createBasicControls } from "./basic.js";
 import { createPhase3Controls } from "./phase3.js";
 import { createDynamicControls } from "./dynamic.js";
@@ -12,7 +12,7 @@ import { createTraceControls } from "./trace.js";
 import { createProtectionControls } from "./protection.js";
 import { createSequenceControls } from "./sequence.js";
 import { createWorkflowControls, createLongStop } from "./workflows.js";
-import { longCommands, pendingLongSubmission, beginLongSubmission, acceptLongSubmission,
+import { longCommands, pendingLoadMutation, pendingLongSubmission, beginLongSubmission, acceptLongSubmission,
   rejectLongSubmission, reconcileLongHistory, acceptLongSnapshot, pendingBusyRecovery } from "./state.js";
 
 const el = id => document.getElementById(id);
@@ -21,7 +21,7 @@ const text = (id, value) => { el(id).textContent = value; };
 const basic = createBasicControls({ state, el, t, submit, available, notify });
 const phase3 = createPhase3Controls({ state, el, t, submit, available, notify });
 const capabilities = id => state.groups.flatMap(group => group.workspaces).find(w => w.id === id)?.capabilities;
-const dynamic = createDynamicControls({ state, el, t, submit, available, notify, capabilities, goTrigger: () => {
+const dynamic = createDynamicControls({ state, el, t, submit, available, notify, capabilities, onEvidenceRendered: hideRepeatedResult, goTrigger: () => {
   state.category = state.groups.find(group => group.workspaces.some(w => w.id === "trigger-setup"))?.id ?? state.category; state.workspace = "trigger-setup"; renderCatalog();
 }});
 const trace = createTraceControls({ state, el, t, submit, available, notify, syncControls });
@@ -40,7 +40,7 @@ const live = createLiveData({ state, el, t, notify,
     protection.recordSafety(value, generation);
   },
   onSample: sample => {
-    basic.recordMonitor(sample); dynamic.syncEvidence(); protection.syncInput();
+    basic.recordMonitor(sample); dynamic.syncEvidence(); protection.syncInput(); hideRepeatedResult();
   },
   onTrustLoss: time => {
     basic.recordTrustLoss(time); phase3.recordTrustLoss(time); dynamic.recordTrustLoss(time);
@@ -175,17 +175,17 @@ function renderWorkspace() {
   const entries = (workspace.commands || [workspace.command]).map(command =>
     state.results.get(resultKey(state.context.context_generation, command)) || {});
   const latest = key => entries.map(item => item[key]).filter(Boolean)
-    .sort((a, b) => compareTimestamps(b.finished_at, a.finished_at))[0];
+    .sort((a, b) => compareJobs(state.history, b, a))[0];
   const entry = { success: latest("success"), error: latest("error") };
   // Preserve the last explicit input operation result; current Input evidence is shown separately.
   if (workspace.id === "input-control") {
     const actions = entries.map(item => item.success).filter(job => ["input-on", "input-off"].includes(job?.command));
-    actions.sort((a,b) => compareTimestamps(b.finished_at, a.finished_at));
+    actions.sort((a,b) => compareJobs(state.history, b, a));
     if (actions.length) entry.success = actions[0];
   }
-  const updated = [latest("success"), latest("error")].filter(Boolean).sort((a,b) => compareTimestamps(b.finished_at, a.finished_at))[0];
+  const updated = [latest("success"), latest("error")].filter(Boolean).sort((a,b) => compareJobs(state.history, b, a))[0];
   text("workspace-update", t("workspaceUpdated") + ": " + (updated ? new Date(updated.finished_at).toLocaleString() : "—"));
-  if (entry.success && entry.error && compareTimestamps(entry.success.finished_at, entry.error.finished_at) >= 0) entry.error = null;
+  if (latest("success") && entry.error && compareJobs(state.history, latest("success"), entry.error) > 0) entry.error = null;
   const partial = long ? entry.error?.error?.details : entry.error?.error?.details?.partial;
   const result = entry.success?.result || (partial && Object.keys(partial).length ? partial : null);
   const resultMode = (entry.success || entry.error)?.context.mode;
@@ -198,6 +198,9 @@ function renderWorkspace() {
       const label = ["measure-log", "measure-until"].includes(workspace.command) && key === "input_state"
         ? t("initialInputState") : resultLabel(key);
       const dd = make("dd", "");
+      dd.dataset.resultKey = key;
+      dd.resultValue = value;
+      dd.resultCommand = (entry.success || entry.error)?.command;
       fillResultValue(dd, value, key);
       el("result-fields").append(make("dt", label), dd);
     }
@@ -214,24 +217,102 @@ function renderWorkspace() {
 }
 function hideRepeatedResult() {
   const workspace = selected()?.id;
-  const ids = { "fixed-mode": "fixed-current-fields", "transient-setup": "dyn-current",
-    "list-editor": "dyn-current", "trigger-setup": "dyn-current", "trace-capture": "trace-current",
-    "protection-setup": "protection-current" };
-  const evidence = ids[workspace] || "phase-current-fields";
-  const fields = el("result-fields").children;
-  const pairs = Array.from(el(evidence).children);
-  const phase = !ids[workspace] && !["input-control","measurement","sequence-editor","measure-log","measure-until","timed-load","discharge-test","scpi-error-queue"].includes(workspace);
-  for (let i = 0; i < fields.length; i += 2) {
-    const label = fields[i], value = fields[i+1];
-    const duplicate = (ids[workspace] || phase) && pairs.some((node, n) => n % 2 === 0 &&
-      node.textContent === label.textContent && pairs[n+1]?.textContent === value.textContent &&
-      value.textContent !== "" && value.textContent !== "—" && !value.children.length);
-    const metricId = workspace === "measurement" ? { [t("voltage_v")]: "measure-voltage", [t("current_a")]: "measure-current", [t("power_w")]: "measure-power" }[label.textContent] : null;
-    const metric = metricId ? el(metricId).textContent : "";
-    const phaseMetric = ["min-max","discharge-measurement"].includes(workspace) && Array.from(el("phase-metrics").children).some(card =>
-      card.children[0]?.textContent === label.textContent && card.children[1]?.textContent.startsWith(value.textContent + " "));
-    const sameMetric = !!metric && metric.startsWith(value.textContent + " ");
-    label.hidden = value.hidden = !!(duplicate || sameMetric || phaseMetric);
+  // Only compare the same named fields in their owning workspace. Never
+  // deduplicate raw Job details, partial failures, or unrelated nested data.
+  const owners = {
+    "fixed-mode": ["fixed-current-fields", "fixed-applied-fields"],
+    "transient-setup": ["dyn-current", "dyn-readback", "dyn-applied"],
+    "list-editor": ["dyn-current", "dyn-readback", "dyn-applied"],
+    "trigger-setup": ["dyn-current", "dyn-readback", "dyn-applied"],
+    "trace-capture": ["trace-current"],
+    "protection-setup": ["protection-current"],
+    "clear-protection": [],
+    "system-information": ["phase-current-fields"],
+    "configuration-readback": ["phase-current-fields"],
+    "von-setup": ["phase-current-fields", "phase-applied-fields"],
+    "short-control": ["phase-current-fields"],
+    "cr-led-setup": ["phase-current-fields", "phase-applied-fields"],
+    "current-slow-rise": ["phase-current-fields"],
+    "input-timer": ["phase-current-fields", "phase-applied-fields"],
+    "average-setup": ["phase-current-fields", "phase-applied-fields"],
+  };
+  const content = node => node.children.length ? Array.from(node.children).map(content).join("\u0000") : node.textContent;
+  const valid = value => value !== "" && value !== "—" && value !== t("unknown") &&
+    value !== t("dynUnknown") && value !== "UNKNOWN";
+  const signature = (label, value) => label.textContent + "\u0001" + content(value);
+  const seen = new Set();
+  function hidePairs(target, compare = true) {
+    const nodes = Array.from(target.children);
+    for (let i = 0; i + 1 < nodes.length; i += 2) {
+      const label = nodes[i], value = nodes[i+1];
+      const key = signature(label, value);
+      const duplicate = compare && valid(content(value)) && seen.has(key);
+      label.hidden = value.hidden = duplicate;
+      if (valid(content(value))) seen.add(key);
+    }
+  }
+  for (const id of owners[workspace] || []) hidePairs(el(id));
+  const hasVisiblePairs = id => Array.from(el(id).children).some(child => !child.hidden);
+  if (workspace === "fixed-mode") el("fixed-applied-panel").hidden ||= !hasVisiblePairs("fixed-applied-fields");
+  if (["von-setup","cr-led-setup","input-timer","average-setup"].includes(workspace)) {
+    el("phase-applied-panel").hidden ||= !hasVisiblePairs("phase-applied-fields");
+  }
+  if (["transient-setup","list-editor","trigger-setup"].includes(workspace)) {
+    el("dyn-readback-panel").hidden = !hasVisiblePairs("dyn-readback");
+    el("dyn-applied-panel").hidden = !hasVisiblePairs("dyn-applied");
+  }
+  const metrics = workspace === "measurement" ? { voltage_v: "measure-voltage", current_a: "measure-current", power_w: "measure-power" } : {};
+  const currentInput = workspace === "input-control" ? "workspace-input-current" :
+    ["transient-setup","list-editor","trigger-setup"].includes(workspace) ? "dyn-input" :
+    ["protection-setup","clear-protection"].includes(workspace) ? "protection-input" : null;
+  const fields = Array.from(el("result-fields").children);
+  for (let i = 0; i + 1 < fields.length; i += 2) {
+    const label = fields[i], value = fields[i+1], key = value.dataset.resultKey, raw = value.resultValue;
+    let duplicate = valid(content(value)) && (seen.has(signature(label, value)) ||
+      (raw != null && typeof raw === "object" && seen.has(label.textContent + "\u0001" + resultText(raw, key, t))));
+    // Fixed evidence is formatted as Setpoint + unit, not the raw protocol field.
+    if (workspace === "fixed-mode" && state.controls.fixed?.value && !pendingLoadMutation(state)) {
+      const fixed = state.controls.fixed.value;
+      if (["current_a","voltage_v","resistance_ohm","power_w"].includes(key) && raw != null &&
+          fixed[key] != null && String(fixed[key]) === String(raw)) duplicate = true;
+      if (key === "function" && ({CURR:"CC",VOLT:"CV",RES:"CR",POW:"CW"}[raw] || raw) === fixed.function) duplicate = true;
+    }
+    if (workspace === "trace-capture" && key === "sample_count" && value.resultCommand === "trace-start") {
+      duplicate ||= el("trace-capture-summary").textContent === t("sample_count") + ": " + raw;
+    }
+    if (workspace === "scpi-error-queue") {
+      const rows = Array.from(el("phase-queue-rows").children);
+      if (key === "error_code" && rows.length === 1) duplicate ||= rows[0].children[0]?.textContent === String(raw);
+      if (key === "message" && rows.length === 1) duplicate ||= rows[0].children[1]?.textContent === String(raw);
+      if (key === "read_count" && raw != null) duplicate ||= el("phase-queue-state").textContent.includes(t("read_count") + ": " + raw);
+      if (key === "empty_confirmed" && raw === true) duplicate ||= el("phase-queue-state").textContent.includes(t("queueEmpty"));
+      if (key === "limit_reached" && raw === true) duplicate ||= el("phase-queue-state").textContent.includes(t("queueLimit"));
+      if (key === "errors" && Array.isArray(raw) && raw.length === rows.length) duplicate ||= raw.every((item, n) =>
+        Object.keys(item).every(field => ["error_code","message"].includes(field)) &&
+        rows[n].children[0]?.textContent === String(item.error_code) && rows[n].children[1]?.textContent === String(item.message));
+    }
+    if (metrics[key]) duplicate ||= el(metrics[key]).textContent.startsWith(content(value) + " ");
+    if (["min-max","discharge-measurement"].includes(workspace)) duplicate ||= Array.from(el("phase-metrics").children).some(card =>
+      card.children[0]?.textContent === label.textContent && card.children[1]?.textContent.startsWith(content(value) + " "));
+    if (key === "input_state" && currentInput && ["ON","OFF"].includes(raw)) duplicate ||= el(currentInput).textContent === raw;
+    if (["protection-setup","clear-protection"].includes(workspace) && ["condition","events"].includes(key) && raw) {
+      duplicate ||= el(key === "condition" ? "protection-condition" : "protection-event-value").textContent === resultText(raw, "", t);
+    }
+    // Compare only the known configuration wrappers against their individual
+    // current/applied fields; keep any differing or unconfirmed nested field.
+    if ((workspace === "protection-setup" && ["settings","applied"].includes(key)) ||
+        (workspace === "configuration-readback" && key === "configuration")) {
+      const nested = value.children[0];
+      if (nested && nested.children.length) {
+        const children = Array.from(nested.children);
+        for (let j = 0; j + 1 < children.length; j += 2) {
+          children[j].hidden = children[j+1].hidden = valid(content(children[j+1])) &&
+            seen.has(signature(children[j], children[j+1]));
+        }
+        duplicate ||= children.every(child => child.hidden);
+      }
+    }
+    label.hidden = value.hidden = !!duplicate;
   }
 }
 function renderHistory() {
@@ -240,7 +321,12 @@ function renderHistory() {
     const end = job.finished_at && job.started_at ? (Date.parse(job.finished_at) - Date.parse(job.started_at)) / 1000 : null;
     const contextLabel = [job.context.resource ?? job.context.planning_model_id,
       `${t("generation")} ${job.context.context_generation}`].filter(Boolean).join(" · ");
-    for (const value of [job.command, job.context.mode, contextLabel, t(job.cancel_requested && active(job) ? "cancelRequested" : job.status), new Date(job.created_at).toLocaleString(), end === null ? "—" : `${end.toFixed(3)} s`]) row.append(make("td", value));
+    row.append(make("td", commandLabel(job.command, t)));
+    const status = job.cancel_requested && active(job) ? "cancelRequested" : job.status;
+    const badge = make("span", t(status));
+    badge.className = "history-badge badge-" + (status === "cancelRequested" ? "cancelled" : status);
+    const statusCell = make("td", ""); statusCell.append(badge); row.append(statusCell);
+    for (const value of [job.context.mode, contextLabel, new Date(job.created_at).toLocaleString(), end === null ? "—" : `${end.toFixed(3)} s`]) row.append(make("td", value));
     const cell = make("td", "");
     const button = make("button", t("detail"));
     button.className = "secondary";
@@ -540,7 +626,7 @@ async function recoverHistoryViews(history, resume) {
       if (!state.history.some(item => item.job_id === summary.job_id)) continue;
       const entry = state.results.get(resultKey(generation, summary.command)) || {};
       const slot = result.status === "completed" ? "success" : "error";
-      if (!entry[slot] || compareTimestamps(result.finished_at, entry[slot].finished_at) >= 0) entry[slot] = result;
+      if (!entry[slot] || compareJobs(state.history, result, entry[slot]) > 0) entry[slot] = result;
       state.results.set(resultKey(generation, summary.command), entry);
       acceptLongSnapshot(state, result);
       basic.recordJob(result);
@@ -549,7 +635,7 @@ async function recoverHistoryViews(history, resume) {
       trace.recordJob(result); protection.recordJob(result);
     }
     for (const entry of state.results.values()) {
-      if (entry.success && entry.error && compareTimestamps(entry.success.finished_at, entry.error.finished_at) >= 0) delete entry.error;
+      if (entry.success && entry.error && compareJobs(state.history, entry.success, entry.error) > 0) delete entry.error;
     }
     renderWorkspace();
   }
@@ -713,7 +799,7 @@ function renderSupported() {
   el("supported-content").replaceChildren(...rows);
   el("supported-empty").hidden = rows.length !== 0;
 }
-function renderAll() { renderContext(false); renderResourceOptions(); renderCatalog(); renderHistory(); renderDetail(); renderSupported(); renderNotice(); basic.renderValues(); live.render(); renderPresentation(); }
+function renderAll() { renderContext(false); renderResourceOptions(); renderCatalog(); renderHistory(); renderDetail(); renderSupported(); renderNotice(); basic.renderValues(); live.render(); renderPresentation(); hideRepeatedResult(); }
 function getSetting(key, fallback) { try { return localStorage.getItem(key) ?? fallback; } catch (_) { return fallback; } }
 function setSetting(key, value) { try { localStorage.setItem(key, value); } catch (_) {} }
 function theme(value) { document.documentElement.dataset.theme = ["system", "light", "dark"].includes(value) ? value : "system"; }

@@ -1,6 +1,6 @@
 # Electronic Load Tool — 使用者指南
 
-Electronic Load Tool WebUI 是本機瀏覽器操作介面，包含 7 個指令分類、25 個工作區。以下說明適用目前已實作的功能；LIVE 仍須符合 Core 的精確支援政策。
+Electronic Load Tool WebUI 是本機瀏覽器操作介面，包含 6 個指令分類、25 個工作區。以下說明適用目前已實作的功能；LIVE 仍須符合 Core 的精確支援政策。
 
 ## 安裝與啟動
 
@@ -101,7 +101,7 @@ Dry-run 不建檔。Cancel Capture 僅通知 TRACE 停止，須等待實際終�
 
 <a id="transient-list-and-trigger"></a>
 
-### Dynamic Load 動態負載 — Transient
+### Advanced Load 進階負載 — Transient
 
 Transient Setup 支援 CC/CV/CR/CW 與 Continuous/Pulse/Toggle。Input OFF 且
 Transient 停用時套用完整設定；Enable、Input ON、軟體 Trigger、Input OFF、
@@ -124,7 +124,7 @@ LIVE Save 派送成功不代表獨立驗證 Slot 內容。Use Readback 不四捨
 
 ### Trigger
 
-Trigger Setup 為 Transient 與 LIST 共用。Read 或 Apply BUS、HOLD、
+Trigger Setup 為 Transient 與 LIST 共用。MANUAL 可能出現在儀器讀回，但不是 WebUI 可編輯來源。Apply BUS、HOLD、
 TIMER、EXTERNAL；僅 TIMER 提交間隔。Apply 需 Input OFF。Trigger Timer 與 Input Timer
 獨立。Product LIVE 有載 Transient CC/CV/CR/CW 支援 HOLD，CC 另支援 TIMER；
 原生有限 CC LIST 支援 BUS 或 EXTERNAL。Software Trigger 只適用對應 HOLD 或 BUS
@@ -146,7 +146,7 @@ Clear 失敗或 Shutdown 不代表 Input OFF。
 
 ### Sequence
 
-Sequence Editor 使用 Version 1 JSON 與個別步驟卡片。Load、Save、Validate
+Sequence Editor 位於工作流程分類，使用 Version 1 JSON 與個別步驟卡片。Load、Save、Validate
 只操作 PC 草稿，不執行文件。Run 使用已驗證文件，實機或模擬每次含 Input ON
 的執行都須明確確認。每次循環由 Input OFF 開始，每次 ON 前須有新的 Fixed 設定，
 循環結尾須 OFF。LIVE 不支援 Sequence 成對 Slew 設定；實際儀器狀態由 Core 執行時檢查。
@@ -156,13 +156,13 @@ Sequence Editor 使用 Version 1 JSON 與個別步驟卡片。Load、Save、Vali
 Measure Log 選擇 Count 或 Duration；Measure Until 選擇量測項目、運算子、門檻、
 間隔及逾時。兩者不改變 Input，LIVE 取樣需初始 Input OFF；初始觀測不代表終態 OFF，
 較舊的共用 Input 狀態標為 UNKNOWN，直到有較新的確認。Timed Load、Discharge Test
-須初始 OFF、明確確認與適用 Core OFF 清理。LIVE 有載設定限既有 Core 受限政策，
+須初始 OFF 且明確確認，符合檢查時自動設定 CC 並開啟 Input，之後嘗試 OFF 清理與確認。設定區內提醒會區分 LIVE、Simulate 與 Dry-run。LIVE 有載設定限既有 Core 受限政策，
 工作區顯示適用設定。每次 LIVE 有載執行前，須確認專用 5 V 電源、0.8 A 限流，
 以及將實際負載時間限制在最多 10 秒的獨立硬體截止措施。
 放電依實際樣本計算容量；初始電壓低於或等於截止電壓時不啟用負載。
 
 Stop 合作式通知活動工作，等待 I/O 與清理結束，不是緊急斷載，且 Stop 或關閉 Session
-不代表 Input OFF。結果呈現實際終態摘要與部分證據，不虛構逐步或逐樣本進度。
+不代表 Input OFF。結果呈現實際終態摘要與部分證據，不虛構逐步或逐樣本進度；活動工作顯示不定量進度條與執行／停止狀態，不估算完成百分比。
 Measure Log、Measure Until、Discharge Test 使用選用 CSV 及共用目錄；
 LIVE 有載 CSV 與 Timed Load CSV 不可用，沿用 Core CSV 格式。
 
@@ -220,7 +220,7 @@ CSV 選 Data 或 Full，選填 elapsed/delta 時間欄，使用共用 PC 輸出�
 
 Transient 在所選功能的 Level A/B 間變化。Continuous 使用 Width A/B；Pulse 使用 Pulse Width（Level A 持續時間）；Toggle 依觸發切換，不設定 Width。CC 需要成對升降斜率且兩個 Level 共用量程，CV/CR 共用量程但無斜率，CW 無量程與斜率。Width 為 0.00002–3600 秒，CC 步進 0.000001 秒；Level 遵守前述固定功能界線。概念預覽不是實測波形。
 
-先讀取，Input OFF 且 Transient 停用時選功能、模式、Level、時間及量程，套用後讀取。啟用動態、明確 Input ON、適用軟體觸發、Input OFF、停用都是獨立操作。Trigger Source 為 LIST 與 Transient 共用，不因 Input OFF 即重置。僅動態負載分類的觸發設定可編輯共用來源；Read 不覆寫草稿。TIMER 才適用間隔 0.01–999.99 秒。
+先讀取，Input OFF 且 Transient 停用時選功能、模式、Level、時間及量程，套用後讀取。啟用動態、明確 Input ON、適用軟體觸發、Input OFF、停用都是獨立操作。Trigger Source 為 LIST 與 Transient 共用，不因 Input OFF 即重置。僅進階負載分類的觸發設定可編輯共用來源；Read 不覆寫草稿。TIMER 才適用間隔 0.01–999.99 秒。
 
 | 來源 | 意義 |
 | --- | --- |
@@ -276,9 +276,9 @@ CSV 記錄樣本索引、經過秒數及適用量測值，放電另有容量欄�
 
 確認 Input OFF，選 Fixed CC/CV/CR/CW 並停用 Transient、Short、Input Timer；設定來源、點數及間隔後 Apply。若需要帶載，另行明確 Input ON；Start Capture 使用儀器已套用設定。開始、取消及完成皆不控制 Input，需另行確認 OFF。TWO 的 1000 點為 500 組，0.01 秒間隔預估 4.99 秒，不含額外通訊時間。擷取資料是儀器緩衝區批次讀回，非 PC Monitor。
 
-### 動態負載共用觸發
+### 進階負載共用觸發
 
-Transient Setup、LIST Editor、Trigger Setup 同屬 Dynamic Load。前兩者只顯示目前共用來源及前往設定入口，不直接編輯來源；Trigger Setup 的 Read、Apply 獨立。先在 Input OFF 設定動態／LIST 參數，核對 Trigger Source，再依支援模式明確開啟 Input。Transient Apply 可能建立 HOLD（CC 已選 TIMER 時保留 TIMER），因此應再讀取確認。HOLD 用於 Transient 軟體觸發，TIMER 用於 CC 定時觸發；有限 CC LIST 使用 BUS 軟體觸發或 EXTERNAL 外部訊號。Trigger 按鈕只派送適用軟體事件，不證明波形完成。切換來源同時影響兩者。
+Transient Setup、LIST Editor、Trigger Setup 同屬 Advanced Load。前兩者只顯示目前共用來源及前往設定入口，不直接編輯來源；Trigger Setup 的 Read、Apply 獨立。先在 Input OFF 設定動態／LIST 參數，核對 Trigger Source，再依支援模式明確開啟 Input。Transient Apply 可能建立 HOLD（CC 已選 TIMER 時保留 TIMER），因此應再讀取確認。HOLD 用於 Transient 軟體觸發，TIMER 用於 CC 定時觸發；有限 CC LIST 使用 BUS 軟體觸發或 EXTERNAL 外部訊號。Trigger 按鈕只派送適用軟體事件，不證明波形完成。切換來源同時影響兩者。套用、啟用／停用動態模式、記憶槽儲存／叫回、軟體觸發與退出 LIST 均不自動開啟 Input。停用動態模式或退出 LIST 不等於 Input OFF，須使用獨立輸入控制並確認實際狀態。
 
 ### 清除保護
 
