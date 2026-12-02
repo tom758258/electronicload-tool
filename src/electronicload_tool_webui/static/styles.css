@@ -143,8 +143,19 @@ main { width:min(1560px, calc(100% - 32px)); max-width:none; padding:0 0 40px; g
 .utility-icon-button:not(:disabled):hover { border-color:var(--accent); color:var(--accent); }
 details > summary { display:flex; align-items:center; justify-content:space-between; gap:8px; list-style:none; }
 details > summary::-webkit-details-marker { display:none; }
-details > summary::after { content:"+"; display:inline-grid; place-items:center; flex:none; width:28px; height:28px; border-radius:50%; border:1px solid var(--line-strong); color:var(--muted); font-size:16px; }
-details[open] > summary::after { content:"−"; }
+/* Draw centered strokes instead of relying on font glyph metrics. */
+.utility-icon-button:is(#device-toggle,#live-toggle,#basic-toggle) { font-size:0; }
+details > summary::after { content:""; display:inline-grid; place-items:center; flex:none; width:28px; height:28px; border-radius:50%; border:1px solid var(--line-strong); color:var(--muted); font-size:16px; }
+.utility-icon-button:is(#device-toggle,#live-toggle,#basic-toggle),details > summary::after {
+  background-image:linear-gradient(currentColor,currentColor),linear-gradient(currentColor,currentColor);
+  background-size:8px 2px,2px 8px; background-position:center; background-repeat:no-repeat;
+}
+.utility-icon-button:is(#device-toggle,#live-toggle,#basic-toggle)[aria-expanded="true"],details[open] > summary::after { background-size:8px 2px,0 0; }
+@media (forced-colors:active) {
+  .utility-icon-button:is(#device-toggle,#live-toggle,#basic-toggle) { font-size:16px; }
+  details > summary::after { content:"+"; }
+  details[open] > summary::after { content:"−"; }
+}
 .device-resource-section { overflow:visible; }
 .device-resource-header { min-height:62px; flex-wrap:nowrap; }
 .device-resource-heading { min-width:0; }
