@@ -24,6 +24,23 @@ export function integerToken(value) {
   if (!/^\d+$/.test(raw) || !Number.isSafeInteger(Number(raw))) throw Error("Invalid integer.");
   return Number(raw);
 }
+// Pure form feedback; Core still owns all domain limits and admission.
+export function checkNumericFields(entries) {
+  const fieldIssues = [];
+  for (const [value, label, integer = false, step] of entries) {
+    const raw = String(value ?? "").trim();
+    let key = null;
+    if (!raw) key = "fieldRequired";
+    else {
+      try { if (integer) integerToken(raw); else decimalToken(raw); }
+      catch (_) { key = "fieldInvalid"; }
+    }
+    if (key) fieldIssues.push({ key, label, ...(step == null ? {} : { step }) });
+  }
+  if (fieldIssues.length) throw Object.assign(new Error("Invalid form fields"), {
+    translationKey: fieldIssues[0].key, fieldIssues,
+  });
+}
 export function transientFields(draft) {
   if (!Object.hasOwn(units, draft.function) || !Object.hasOwn(widths, draft.transient_mode)) throw Error("Invalid mode.");
   return ["level_a", "level_b", ...(draft.function === "CC" ? ["rise_slew", "fall_slew"] : []),
@@ -31,12 +48,17 @@ export function transientFields(draft) {
 }
 export function transientRequest(draft) {
   const numeric = transientFields(draft);
+  const labels = { level_a: "dynLevelA", level_b: "dynLevelB", rise_slew: "riseSlew", fall_slew: "fallSlew", width_a: "dynWidthA", width_b: "dynWidthB", pulse_width: "dynPulseWidth" };
+  checkNumericFields(numeric.map(key => [draft[key], labels[key]]));
   const parameters = { transient_mode: draft.transient_mode };
   if (draft.function !== "CW") parameters.range = draft.range;
   for (const key of numeric) parameters[key] = decimalToken(draft[key]);
   return { command: "set-transient-" + draft.function.toLowerCase(), parameters, numeric };
 }
 export function listRequest(draft) {
+  const labels = { current_a: "dynCurrentA", slew_a_per_us: "dynSlew", width_s: "dynWidth" };
+  checkNumericFields([[draft.repeat_count, "dynRepeat", true], ...draft.steps.flatMap((step, index) =>
+    stepFields.map(key => [step[key], labels[key], false, index + 1]))]);
   const parameters = { range: draft.range, repeat_count: integerToken(draft.repeat_count),
     steps: draft.steps.map(step => Object.fromEntries(stepFields.map(key => [key, decimalToken(step[key])]))) };
   return { command: "set-list-cc", parameters, numeric: listNumeric };
@@ -45,7 +67,7 @@ export function triggerRequest(draft) {
   if (!sources.includes(draft.source)) throw Error("Invalid source.");
   const parameters = { source: draft.source };
   const numeric = [];
-  if (draft.source === "TIMER") { parameters.interval_s = decimalToken(draft.interval_s); numeric.push("interval_s"); }
+  if (draft.source === "TIMER") { checkNumericFields([[draft.interval_s, "traceInterval"]]); parameters.interval_s = decimalToken(draft.interval_s); numeric.push("interval_s"); }
   return { command: "trigger-configure", parameters, numeric };
 }
 export function transientDraft(value) {

@@ -9,6 +9,11 @@ const words = {
   wfLaterSamples: ["Later Partial Samples","後續工作部分樣本"],
   wfCopySamples: ["Copy Results","複製結果"],
   wfLatestSample: ["Latest Sample","最新樣本"],
+  monitorOutputSettings: ["Output Settings","輸出設定"],
+  viewErrorDetail: ["View Result Detail","查看結果詳細資料"],
+  fieldRequired: ["Required field is missing","必填欄位尚未填寫"],
+  fieldInvalid: ["Enter a valid value","請輸入有效數值"],
+  fieldNoEdits: ["Enter at least one setting to apply.","請至少填寫一項要套用的設定。"],
   monitorCsv: ["CSV Recording","CSV 記錄"],
   monitorNextFolder: ["PC output folder for next Start","下次開始監測的 PC 輸出資料夾"],
   monitorRecordingFolder: ["The current recording stays in the folder selected when it started.","本次錄製仍使用開始監測時選定的資料夾。"],
@@ -120,6 +125,14 @@ const words = {
   "err.invalid_average_count": ["Enter an integer from 2 to 16.","請輸入 2–16 的整數。"],
   "err.unsupported_live_scope": ["This operation is not available for the current instrument and settings.","目前儀器及設定不提供此操作。"],
   "err.workflow_timeout": ["The workflow reached its time limit before its condition was met.","工作流程在條件成立前已達時間限制。"],
+  "err.list_not_selected": ["Select a configured CC LIST first: Apply or Recall a valid LIST.","請先套用或叫回有效的 CC LIST 設定。"],
+  "err.input_not_on": ["This operation requires Input ON. Confirm the load state and applicable safety conditions.","此操作需要 Input ON；請確認負載狀態及適用安全條件。"],
+  "err.list_not_configured": ["Configure LIST before saving or using it.","請先設定 LIST，再儲存或使用。"],
+  "err.list_slot_empty": ["The selected LIST memory slot is empty.","所選 LIST 記憶槽沒有資料。"],
+  "err.list_selected": ["Exit LIST explicitly before using this operation.","請先明確退出 LIST，再執行此操作。"],
+  "err.input_timer_enabled": ["Disable Input Timer before this operation.","請先停用 Input Timer，再執行此操作。"],
+  "err.transient_enabled": ["Disable Transient before this operation.","請先停用 Transient，再執行此操作。"],
+  "err.transient_not_configured": ["Apply valid Transient settings first.","請先套用有效的動態負載設定。"],
   "err.generic": ["The operation could not be completed. See Result Detail for the original error.","無法完成操作，請查看結果詳情中的原始錯誤。"],
 
   monitorRequired: ["Available while monitoring is enabled.","監看開啟後才能使用此功能。"],
@@ -176,12 +189,12 @@ const words = {
   "field.csv": ["Enable CSV export for this operation. The PC output folder is shared.","啟用本次操作的 CSV 匯出，使用共用 PC 輸出資料夾。"],
   "field.filename": ["Optional CSV filename; blank uses the automatically generated name. Existing files are not overwritten.","選填 CSV 檔名；留空使用自動產生名稱，不覆寫既有檔案。"],
   "field.csvFormat": ["Choose sample data only or full output including capture metadata.","選擇僅樣本資料，或含擷取資訊的完整輸出。"],
-  "field.timeColumns": ["Choose estimated elapsed and/or delta time columns; they are not measured timestamps.","選擇推估累計及／或間隔時間欄位，並非實際時間戳記。"],
-  "field.protectionEnable": ["Choose ON or OFF for software current protection; leave blank to keep the current setting.","選擇軟體電流保護開啟或關閉；留空不修改。"],
-  "field.protectionCurrent": ["Set the current limit in A; leave blank to keep the current setting. Core enforces the model limit.","設定電流限制（A）；留空不修改，由 Core 驗證型號限制。"],
-  "field.protectionPower": ["Set the software power limit in W; leave blank to keep the current setting. Defaults are separate actions.","設定軟體功率限制（W）；留空不修改，恢復預設為獨立操作。"],
-  "field.protectionDelay": ["Set the software protection delay in seconds; leave blank to keep the current setting.","設定軟體保護延遲（秒）；留空不修改。"],
-  "field.hardwarePower": ["Set the hardware power limit in W; leave blank to keep the current setting. MAX readback can differ from the ordinary write limit.","設定硬體功率限制（W）；留空不修改，MAX 讀回可能不同於一般寫入上限。"],
+  "field.timeColumns": ["Optional time columns: choose None to omit them, or estimated elapsed and/or delta (not measured timestamps).","選填時間欄位；選擇無則不輸出，或選擇推估累計及／或間隔時間（非實際時間戳記）。"],
+  "field.protectionEnable": ["Optional. Choose ON or OFF for software current protection; leave blank to keep the current setting.","選填；選擇軟體電流保護開啟或關閉；留空不修改。"],
+  "field.protectionCurrent": ["Optional. Set the current limit in A; leave blank to keep the current setting. Core enforces the model limit.","選填；設定電流限制（A）；留空不修改，由 Core 驗證型號限制。"],
+  "field.protectionPower": ["Optional. Set the software power limit in W; leave blank to keep the current setting. Defaults are separate actions.","選填；設定軟體功率限制（W）；留空不修改，恢復預設為獨立操作。"],
+  "field.protectionDelay": ["Optional. Set the software protection delay in seconds; leave blank to keep the current setting.","選填；設定軟體保護延遲（秒）；留空不修改。"],
+  "field.hardwarePower": ["Optional. Set the hardware power limit in W; leave blank to keep the current setting. MAX readback can differ from the ordinary write limit.","選填；設定硬體功率限制（W）；留空不修改，MAX 讀回可能不同於一般寫入上限。"],
   "field.loops": ["Enter the number of sequence loops as a positive integer; expanded steps are validated before Run.","輸入序列循環次數（正整數）；執行前驗證展開步數。"],
   "field.workflowInterval": ["Time between measurements in seconds. Core accepts 0.001–3600 s for measurement workflows; LIVE powered tests have stricter validated settings.","量測間隔（秒）。量測工作流程接受 0.001–3600 秒；LIVE 帶載測試有更嚴格的已驗證設定。"],
   "field.end": ["Choose a sample count or elapsed duration as the recording end condition.","選擇取樣次數或持續時間作為記錄結束條件。"],
@@ -193,7 +206,7 @@ const words = {
   "field.timeout": ["Enter the maximum waiting time in seconds. Powered LIVE uses the exact validated settings.","輸入最長等待時間（秒）；LIVE 帶載使用精確已驗證設定。"],
   "field.current": ["Enter the constant-current target in amperes; range, model and LIVE policy apply.","輸入定電流目標（A）；受量程、型號及 LIVE 政策限制。"],
   "field.cutoffV": ["Stop discharge at or below this voltage; an initial reading at or below the cutoff prevents Input ON.","電壓等於或低於此值時停止放電；初始值已達門檻時不開啟 Input。"],
-  "field.cutoffAh": ["Optional capacity cutoff in Ah; blank means no additional capacity cutoff in offline modes. LIVE uses the exact validated setting.","選填容量截止值（Ah）；離線留空表示不使用額外容量截止。LIVE 使用精確已驗證設定。"],
+  "field.cutoffAh": ["Optional capacity cutoff in Ah; blank means no additional capacity cutoff in offline modes. LIVE uses the exact validated setting.","離線模式選填容量截止值（Ah）；留空表示不使用額外容量截止。LIVE 必須符合適用的已驗證設定。"],
   "field.mode": ["Choose LIVE, Simulate or Dry-run; only LIVE can access a physical instrument.","選擇實機、模擬或預演；僅實機模式可存取儀器。"],
   "field.model": ["The registered expected or planning model; this does not establish physical identity.","已註冊的預期或規劃型號，不代表實機身分已確認。"],
   "field.listCurrent": ["Set this step's CC current in A; model and range limits apply.","設定本步驟的 CC 電流（A）；限制依型號與量程而定。"],
@@ -722,6 +735,7 @@ const words = {
 };
 let locale = "en";
 export function t(key) { return words[key]?.[locale === "zh-TW" ? 1 : 0] ?? key; }
+export function translationVariants(key) { return words[key] ?? [key, key]; }
 export function localized(item) { return locale === "zh-TW" ? item.label_zh : item.label; }
 export function setLocale(value) {
   locale = value === "zh-TW" ? value : "en";

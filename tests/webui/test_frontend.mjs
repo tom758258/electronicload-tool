@@ -769,6 +769,13 @@ async function verify(tempDir) {
     }
   };
   assertMonitorPanels(true);
+  assert.equal(el("monitor-output-panel").hidden, true);
+  assert.equal(el("monitor-filename").disabled, true);
+  el("monitor-output-options").events.click();
+  assert.equal(el("monitor-output-panel").hidden, false);
+  assert.equal(el("monitor-output-options").attributes["aria-expanded"], "true");
+  el("monitor-output-options").events.click();
+  assert.equal(el("monitor-output-panel").hidden, true);
   const beforeMonitorValues = ["live-voltage", "live-current", "live-power"].map(id => el(id).textContent);
   el("pc-output-dir").value = "folder-A"; el("pc-output-dir").events.input();
   el("monitor-csv").checked = true; el("monitor-csv").events.change();
@@ -940,13 +947,17 @@ async function verify(tempDir) {
   await el("refresh").events.click();
   el("categories").children.find(button => button.dataset.catalogId === fixtureCatalog[1].id).events.click();
   assert.equal(el("result-fields").children[1].textContent, "0.2");
-  assert.match(el("workspace-error").textContent, /operation could not be completed/i);
+  assert.match(el("workspace-error").textContent, /later_error/);
+  assert.equal(el("workspace-error-detail").hidden, false);
+  await el("workspace-error-detail").events.click();
+  assert.equal(JSON.parse(el("raw-result").textContent).job_id, "failed-fixed");
   const newestFixed = { ...oldFixed, job_id: "newest-fixed", finished_at: "2026-01-05T00:00:01Z",
     result: { current_a: 0.3 } };
   boundedHistory = [newestFixed, failedFixed, newFixed, oldFixed];
   await el("refresh").events.click();
   assert.equal(el("result-fields").children[1].textContent, "0.3");
   assert.equal(el("workspace-error").textContent, "");
+  assert.equal(el("workspace-error-detail").hidden, true);
   const oldInput = { ...oldFixed, job_id: "old-input", command: "input-state", result: { input_state: "OFF" } };
   const newInput = { ...oldInput, job_id: "new-input", command: "input-on",
     finished_at: newerTime, result: { input_state: "ON" } };
@@ -2593,7 +2604,11 @@ async function verifyDynamic(tempDir) {
   assert.ok(el("dyn-transient-preview").children.some(node => node.attributes?.class === "wave"));
   change("dyn-transient-level_a", "");
   assert.equal(el("dyn-transient-preview").hasAttribute("hidden"), true);
-  assert.equal(el("dynamic-apply").disabled, true);
+  assert.equal(el("dynamic-apply").disabled, false);
+  assert.match(el("dyn-validation").textContent, /dynLevelA.*fieldRequired/);
+  el("dynamic-apply").events.click();
+  assert.equal(submitted.length, 0);
+  assert.equal(notices.at(-1)[1].fieldIssues[0].label, "dynLevelA");
   change("dyn-transient-level_a", "0.1");
   await waitValidation();
   assert.equal(el("dyn-transient-preview").hasAttribute("hidden"), false);
@@ -3032,6 +3047,12 @@ async function verifyJobSseAndNewEditors(tempDir) {
     await until(() => el("trace-preview").textContent !== "dynValidating");
   };
   trace.contextChanged(); trace.sync({ id: "trace-capture" });
+  assert.equal(el("trace-start").hidden, false);
+  assert.equal(el("trace-cancel").hidden, true);
+  state.history = [running]; trace.sync({ id: "trace-capture" });
+  assert.equal(el("trace-start").hidden, true);
+  assert.equal(el("trace-cancel").hidden, false);
+  state.history = []; trace.sync({ id: "trace-capture" });
   el("trace-points").value = "3"; el("trace-points").events.input();
   assert.equal(el("trace-apply").disabled, true);
   await settled();
@@ -3345,12 +3366,19 @@ async function verifySequenceWorkflows(tempDir) {
   wf.contextChanged();
   const beforeInvalid = submissions.length;
   for (const id of ["measure-log", "measure-until", "timed-load", "discharge-test"]) {
-    wf.sync({ id }); el("wf-start").events.click();
+    wf.sync({ id });
+    assert.equal(el("wf-start").hidden, false);
+    assert.equal(el("wf-stop").hidden, true);
+    el("wf-start").events.click();
     const [key, error] = notices.at(-1);
     assert.equal(key, "wfInvalid");
-    assert.equal(error.translationKey, id === "measure-log" ? "seqInvalidInteger" : "seqInvalidDecimal");
-    setLocale("zh-TW"); assert.match(localizedText(error.translationKey), /請輸入有效/);
-    setLocale("en"); assert.match(localizedText(error.translationKey), /Enter a valid/);
+    assert.equal(error.translationKey, "fieldRequired");
+    assert.deepEqual(error.fieldIssues.map(issue => issue.label), {
+      "measure-log": ["count"], "measure-until": ["wfThreshold", "wfTimeout"],
+      "timed-load": ["current_a", "wfDuration"], "discharge-test": ["current_a", "wfCutoffV", "wfTimeout"],
+    }[id]);
+    setLocale("zh-TW"); assert.match(localizedText(error.translationKey), /必填欄位/);
+    setLocale("en"); assert.match(localizedText(error.translationKey), /Required field/);
   }
   assert.equal(submissions.length, beforeInvalid);
   wf.sync({ id: "measure-log" });
@@ -3430,6 +3458,8 @@ async function verifySequenceWorkflows(tempDir) {
     acceptLongSubmission(state, pending, { job_id: "origin", status: "queued" });
     if (command === "sequence") seq.sync({ id: workspace }); else wf.sync({ id: workspace });
     assert.equal(el(stop).disabled, false);
+    assert.equal(el(stop).hidden, false);
+    assert.equal(el(command === "sequence" ? "seq-run" : "wf-start").hidden, true);
     assert.equal(el(command === "sequence" ? "seq-progress-panel" : "wf-progress-panel").hidden, false);
     assert.equal(state.history.length, 0);
     await el(stop).events.click();

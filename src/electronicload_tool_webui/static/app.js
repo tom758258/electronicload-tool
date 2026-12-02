@@ -1,6 +1,6 @@
-import { fillResultValue, resultLabel, renderResultPairs, renderWorkflowSamples, resultText, errorText, commandLabel } from "./presentation.js";
+import { fillResultValue, resultLabel, renderResultPairs, renderWorkflowSamples, resultText, errorText, commandLabel, fieldErrorText } from "./presentation.js";
 import { request, jobPayload, configureRequestLimit } from "./api.js";
-import { t, localized, setLocale } from "./i18n.js";
+import { t, localized, setLocale, translationVariants } from "./i18n.js";
 import { active, followJobStream } from "./jobs.js";
 import { compareJobs, createState, recordResult, pruneResults, resultKey, retainHistory } from "./state.js";
 import { createBasicControls } from "./basic.js";
@@ -71,19 +71,27 @@ function admissionErrorNotice(error, parameters) {
   return t(key) !== key ? { translationKey: key } : { translationKey: "admissionCheckSettings" };
 }
 function notify(key, detail = "") {
-  state.notice = key ? { key, detail } : null;
+  state.notice = key ? { key, detail, workspace: selected()?.id, generation: state.context?.context_generation } : null;
   renderNotice();
   renderStateIndicators();
 }
 function renderNotice() {
   const detail = state.notice?.detail;
   const primary = state.notice ? [t(state.notice.key),
-    detail?.translationKey ? (detail.translationKey.startsWith("err.") ? errorText({ code: detail.translationKey.slice(4) }, t) : t(detail.translationKey)) : detail].filter(Boolean).join(" — ") : "";
+    detail?.fieldIssues ? fieldErrorText(detail, t) : detail?.translationKey ? (detail.translationKey.startsWith("err.") ? errorText({ code: detail.translationKey.slice(4) }, t) : t(detail.translationKey)) : detail].filter(Boolean).join(" — ") : "";
   const gap = state.modeEvidenceGaps.some(item => item.context.context_generation === state.context?.context_generation &&
     item.context.mode === state.context?.mode);
   const message = [primary, gap && state.notice?.key !== "modeHistoryUnconfirmed" ? t("modeHistoryUnconfirmed") : ""].filter(Boolean).join(" — ");
   el("notice").hidden = !message;
   text("notice", message);
+  const local = state.notice && state.notice.generation === state.context?.context_generation &&
+    (detail?.fieldIssues || ["wfInvalid","invalidFixedDraft","invalidAuxDraft","fieldNoEdits","requestRejected"].includes(state.notice.key));
+  const basic = local && detail?.target === "basic";
+  const workspace = local && !basic && state.notice.workspace === selected()?.id;
+  for (const [id, shown] of [["basic-form-notice", basic], ["workspace-form-notice", workspace]]) {
+    el(id).hidden = !shown;
+    text(id, shown ? primary : "");
+  }
 }
 function available(command) {
   const context = state.context;
@@ -173,6 +181,7 @@ function renderCatalog() {
   renderWorkspace();
 }
 function renderWorkspace() {
+  renderNotice();
   const workspace = selected();
   if (!workspace) return;
   text("workspace-title", localized(workspace));
@@ -183,6 +192,8 @@ function renderWorkspace() {
   el("read").hidden = !workspace.implemented || long;
   el("long-result-detail").hidden = true;
   el("long-result-detail").replaceChildren();
+  el("workspace-error-detail").hidden = true;
+  delete el("workspace-error-detail").dataset.jobId;
   if (!state.context) {
     renderWorkflowSamples(el("workflow-samples"), null);
     renderWorkflowSamples(el("workflow-later-samples"), null);
@@ -235,6 +246,10 @@ function renderWorkspace() {
     }
   }
   text("workspace-error", entry.error ? `${t(entry.error.status)}: ${errorText(entry.error.error, t)}` : "");
+  if (entry.error && state.history.some(job => job.job_id === entry.error.job_id)) {
+    el("workspace-error-detail").hidden = false;
+    el("workspace-error-detail").dataset.jobId = entry.error.job_id;
+  }
   if (long && entry.success && entry.error?.error?.details) {
     const panel = el("long-result-detail"), details = make("details", "");
     const evidence = make("dl", ""); evidence.className = "result-pairs";
@@ -399,6 +414,12 @@ async function loadDetail(id) {
     }
   }
 }
+el("workspace-error-detail").addEventListener("click", async () => {
+  const id = el("workspace-error-detail").dataset.jobId;
+  if (!id || !state.history.some(job => job.job_id === id)) return;
+  await selectDetail(id);
+  el("detail-panel").scrollIntoView?.({ block: "nearest" });
+});
 async function selectDetail(id) {
   state.detailId = id;
   el("detail-panel").open = true;
@@ -911,7 +932,15 @@ el("advanced-command-toggle").addEventListener("click", () => {
   el("advanced-command-toggle").dataset.expanded = String(el("advanced-command-toggle").dataset.expanded !== "true");
   renderPresentation();
 });
-const panels = [["supported","supported-panel"],["device-options","device-options-panel"]];
+for (const type of ["input", "change"]) document.addEventListener?.(type, event => {
+  if (state.notice?.detail?.fieldIssues && (el("basic-body").contains(event.target) ||
+      event.target.closest?.(".workspace-editor"))) notify(null);
+});
+const panels = [["supported","supported-panel"],["device-options","device-options-panel"],
+  ["monitor-output-options","monitor-output-panel"]];
+// Both language variants size the panel, independent of the selected locale.
+el("monitor-width-filename").textContent = translationVariants("field.filename").join("\n");
+el("monitor-width-hint").textContent = translationVariants("monitorCsvHint").join("\n");
 function showDevicePanel(id = null) {
   for (const [button, panel] of panels) {
     el(panel).hidden = panel !== id;

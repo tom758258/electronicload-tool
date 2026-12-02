@@ -1,5 +1,5 @@
 import { decimalToken, request, jobBodyFits } from "./api.js";
-import { integerToken } from "./dynamic-settings.js";
+import { integerToken, checkNumericFields } from "./dynamic-settings.js";
 import { active } from "./jobs.js";
 import { resultKey, activeLongJob } from "./state.js";
 
@@ -26,6 +26,12 @@ function numberToken(value, integer = false) {
 export function workflowRequest(command, draft, root, mode) {
   if (!Object.hasOwn(fields, command)) throw localError("wfInvalid");
   const parameters = {}, numeric = [];
+  const labels = { interval_s: "traceInterval", count: "count", duration_s: "wfDuration", threshold: "wfThreshold", timeout_s: "wfTimeout", current: "current_a", cutoff_voltage: "wfCutoffV", cutoff_capacity_ah: "wfCutoffAh" };
+  const numericFields = fields[command].filter(field => Object.hasOwn(labels, field) &&
+    !(command === "measure-log" && ["count", "duration_s"].includes(field) && field !== draft.end) &&
+    !(command === "cc-timed-load" && mode === "live" && field === "interval_s") &&
+    !(field === "cutoff_capacity_ah" && !draft[field].trim()));
+  checkNumericFields(numericFields.map(field => [draft[field], labels[field], field === "count"]));
   for (const field of fields[command]) {
     if (field === "end" || (command === "measure-log" && ["count", "duration_s"].includes(field) && field !== draft.end)) continue;
     if (field === "cutoff_capacity_ah" && !draft[field].trim()) continue;
@@ -124,9 +130,12 @@ export function createWorkflowControls({ state, el, t, submit, available, notify
     el("wf-start").disabled = !available(command) || (mode === "live" &&
       (automatic(draft) || (powered(command) && !physical)));
     const job = activeJob();
+    el("wf-start").hidden = !!job;
+    el("wf-stop").hidden = !job;
     el("wf-progress-panel").hidden = !job;
     el("wf-stop").disabled = !job || !Object.hasOwn(job, "cancel_requested") || job.cancel_requested || stopJob.pending(job);
-    el("wf-stop").textContent = t(job?.cancel_requested || stopJob.pending(job) ? "cancelRequested" : "longStop");
+    el("wf-stop").dataset.i18n = job?.cancel_requested || stopJob.pending(job) ? "cancelRequested" : "longStop";
+    el("wf-stop").textContent = t(el("wf-stop").dataset.i18n);
     el("wf-job-status").textContent = job ? t(job.cancel_requested ? "cancelRequested" : job.status) +
       " · " + t("generation") + " " + job.context.context_generation : "";
     const entry = state.results.get(resultKey(generation, command));

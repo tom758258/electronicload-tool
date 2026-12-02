@@ -360,3 +360,16 @@ details > summary::after { content:""; display:inline-grid; place-items:center; 
 .dyn-mode-actions { padding-inline-start:8px; border-inline-start:1px solid var(--line-strong); justify-content:flex-end; min-width:0; max-width:100%; }
 .dyn-mode-actions > span { color:var(--muted); font-size:12px; }
 .long-progress progress { width:100%; height:12px; accent-color:var(--primary); }
+
+/* Live Data output settings reuse the device popover, outside the body layout. */
+.live-data-section { overflow:visible; }
+.monitor-header-actions { position:relative; display:grid; grid-template-columns:repeat(2,minmax(0,1fr)) auto; max-width:100%; }
+#monitor-output-panel { width:max-content; max-width:calc(100vw - 48px); gap:0; }
+#monitor-output-sizing { display:grid; visibility:hidden; height:0; overflow:hidden; white-space:pre; }
+#monitor-output-sizing > span { white-space:pre; overflow-wrap:normal; }
+#monitor-output-content { contain:inline-size; min-width:0; }
+#monitor-output-content .csv-toggle { display:grid; grid-template-columns:16px minmax(0,1fr); align-items:center; gap:5px 8px; }
+#monitor-output-content #monitor-filename { width:100%; }
+
+#workspace-form-notice,#basic-form-notice,#dyn-validation,#seq-validation { overflow-wrap:anywhere; max-height:140px; overflow:auto; }
+#workspace-form-notice { margin:8px 16px; }

@@ -107,9 +107,15 @@ export function renderResultPairs(target, value, empty = "—", translate = t) {
   }
 }
 
+export function fieldErrorText(error, translate = t) {
+  return (error.fieldIssues || []).map(({ key, label, step }) =>
+    (step == null ? "" : translate("dynStep") + " " + step + " · ") +
+    translate(label) + ": " + translate(key)).join(" · ");
+}
+
 // Localized operator presentation; API errors and raw Result Detail remain intact.
 export function errorText(error, translate = t) {
   const key = "err." + (error?.code || "generic");
   const localized = translate(key);
-  return localized !== key ? localized : translate("err.generic");
+  return localized !== key ? localized : translate("err.generic") + (error?.code ? " (" + error.code + ")" : "");
 }

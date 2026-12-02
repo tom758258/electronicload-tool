@@ -1,6 +1,7 @@
 import { compareTimestamps, compareJobOrder, createControlState, uncertainFixedMutation, uncertainDynamicMutation, dynamicModeMutations, dynamicModeEvidence, liveTrustLost, longCommands, pendingLoadMutation, currentInputValue, modeEvidenceMissing } from "./state.js";
 import { decimalToken } from "./api.js";
 import { resultText } from "./presentation.js";
+import { checkNumericFields } from "./dynamic-settings.js";
 
 const modes = { CC: ["current", "current_a", "A"], CV: ["voltage", "voltage_v", "V"],
   CR: ["resistance", "resistance_ohm", "Ω"], CW: ["power", "power_w", "W"] };
@@ -315,8 +316,13 @@ export function createBasicControls({ state, el, t, submit, available, notify })
   async function apply(advanced) {
     if (!available("set-" + state.controls.draft.function.toLowerCase())) return;
     let request;
-    try { request = fixedParameters(state.controls.draft, advanced); }
-    catch (_) { notify("invalidFixedDraft"); return; }
+    try {
+      const d = state.controls.draft;
+      const inputs = [[d.setpoint, modes[d.function][1]]];
+      if (advanced && d.function === "CC" && (d.rise.trim() || d.fall.trim())) inputs.push([d.rise, "riseSlew"], [d.fall, "fallSlew"]);
+      checkNumericFields(inputs);
+      request = fixedParameters(d, advanced);
+    } catch (error) { notify("invalidFixedDraft", { translationKey: "fieldInvalid", ...error, target: advanced ? "workspace" : "basic" }); return; }
     await submit(request.command, request.parameters, request.numeric);
   }
   for (const prefix of ["basic", "workspace"]) {
