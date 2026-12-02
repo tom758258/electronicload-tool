@@ -609,9 +609,15 @@ async function recoverHistoryViews(history, resume) {
     for (const summary of history) {
       if (summary.context.context_generation !== generation || active(summary)) continue;
       const key = `${summary.command}:${summary.status}`;
+      // A later status can only exclude a mode; older positive mode evidence
+      // may still invalidate Fixed/CR-LED or another dynamic mode. Recover
+      // those retained details, not just the newest success for each command.
+      const modeReadback = ["readback", "transient-status", "transient-trigger",
+        "list-status", "list-save", "list-trigger", "input-on"].includes(summary.command);
       // Protection evidence is per field and event consumption is independent
       // of ordinary reads. Older retained failures can also carry trust loss.
-      const replayEvidence = summary.command.startsWith("protection-") || longCommands.has(summary.command) || summary.status === "failed";
+      const replayEvidence = modeReadback || summary.live_trust_lost === true ||
+        summary.command.startsWith("protection-") || longCommands.has(summary.command) || summary.status === "failed";
       if (!replayEvidence && found.has(key)) continue;
       found.add(key);
       let result;

@@ -28,6 +28,9 @@ export function createDynamicEvidence() {
 function setEvidence(entry, field, value, time, job, history) {
   const old = entry[field], next = { value, time, job };
   const order = compareObservation(history, next, old);
+  // A later mode change can invalidate Current without reviving a resolved error.
+  if (field === "current" && value != null &&
+      compareObservation(history, next, entry.confirmed) > 0) entry.confirmed = next;
   if (order > 0) entry[field] = next;
   else if (order === 0 && field === "current" &&
       (value == null || ["enabled", "selected", "source"].some(key => old.value?.[key] !== value?.[key]))) {
@@ -454,7 +457,7 @@ export function createDynamicControls({ state, el, t, submit, available, notify,
     text("dyn-current-time", t("lastConfirmed") + ": " + (e.current?.value != null ? timeText(e.current.time) : "—"));
     renderResultPairs(el("dyn-readback"), e.readback?.value, "—", t); text("dyn-readback-time", timeText(e.readback?.time));
     renderResultPairs(el("dyn-applied"), e.applied?.value, "—", t); text("dyn-applied-time", timeText(e.applied?.time));
-    const failure = e.failure && (!e.current?.value || compareObservation(state.history || [], e.failure, e.current) >= 0);
+    const failure = e.failure && compareObservation(state.history || [], e.failure, e.confirmed) >= 0;
     text("dyn-failure", failure ? t("dynLastError") + ": " + errorText(e.failure.value, t) : "");
     text("dyn-active", context() && !pending ? resultText(evidence.active?.value ?? "UNKNOWN", "active_mode", t) : "UNKNOWN");
     text("dyn-active-time", context() && evidence.active?.value ? timeText(evidence.active.time) : "—");

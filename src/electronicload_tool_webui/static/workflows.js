@@ -95,6 +95,9 @@ export function createWorkflowControls({ state, el, t, submit, available, notify
     el("wf-csv-panel").hidden = !csvSupported(command);
     el("wf-csv").checked = canCsv && draft.csv;
     el("wf-csv").disabled = locked() || !canCsv;
+    const csvHelp = command === "cc-discharge" && mode === "live" ? "wfDischargeCsvLive" : "field.csv";
+    el("wf-csv-help").dataset.i18n = csvHelp;
+    el("wf-csv-help").textContent = t(csvHelp);
     if (el("wf-filename").value !== draft.filename) el("wf-filename").value = draft.filename;
     el("wf-filename").disabled = locked() || !canCsv || !draft.csv;
     el("wf-output-root").textContent = el("pc-output-dir").value.trim() || t("pcOutputDefault");

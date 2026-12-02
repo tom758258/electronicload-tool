@@ -59,7 +59,7 @@ LIVE 通訊失信會停止監控，等待該組讀取的前景工作失敗，不
 
 ## Command Workbench 命令工作區
 
-基本命令三欄依序為固定模式、平均設定、輸入控制；Input ON 與 Input OFF 保留獨立按鈕。
+基本命令三欄依序為固定模式、平均設定、輸入控制；Input ON 與 Input OFF 保留獨立按鈕。定時負載、放電測試及序列編輯器（含 Input ON 步驟時）可在確認及通過適用檢查後自行啟用負載。其餘命令不會自行啟用負載，如需帶載，請手動控制 Input ON/OFF。輸入計時器及儀器保護機制可能自動關閉負載，請確認實際 Input 狀態。
 
 在基本命令按「顯示更多指令」（工作區預設隱藏），再選擇 Category 與 Workspace。標題下方說明命令用途，各設定欄位說明參數及適用限制；結果使用具名數值及表格，完整原始 JSON 可於結果詳細資料查看。Read 讀回實際設定；Apply 套用編輯值；Run / Start 啟動工作。切換分類、收合區塊、語言與 Theme 不會自行操作儀器。請依畫面的支援狀態、互鎖、提示及 Core 結果操作。
 
@@ -166,7 +166,7 @@ Measure Log 選擇 Count 或 Duration；Measure Until 選擇量測項目、運�
 Stop 合作式通知活動工作，等待 I/O 與清理結束，不是緊急斷載，且 Stop 或關閉 Session
 不代表 Input OFF。結果呈現實際終態摘要與部分證據，不虛構逐步或逐樣本進度；活動工作顯示不定量進度條與執行／停止狀態，不估算完成百分比。
 Measure Log、Measure Until、Discharge Test 使用選用 CSV 及共用目錄；
-LIVE 有載 CSV 與 Timed Load CSV 不可用，沿用 Core CSV 格式。
+LIVE 有載 CSV 與 Timed Load CSV 不可用，沿用 Core CSV 格式。放電測試的 LIVE CSV 選項反灰是現行支援限制；Simulate 可實際匯出，Dry-run 僅預演，不建立檔案。
 
 若負載清理未確認，請以獨立方式確保 DUT 安全。可信通訊的復原僅允許原資源
 明確 Input State、Input OFF；失信時封鎖後續操作。不自動重試 OFF 或重連。

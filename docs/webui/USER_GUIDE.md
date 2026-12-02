@@ -47,6 +47,7 @@ and CW are supported; CW displays a disabled range field. Only the Fixed Mode wo
 can apply the optional paired CC slew settings. Read does not overwrite the
 draft; Use Readback explicitly copies the last readback. Apply never turns
 Input ON. Input ON and OFF are independent explicit actions.
+Timed Load, Discharge Test and Sequence Editor (when a sequence includes an Input ON step) can enable the load after confirmation and applicable checks. Other commands do not automatically enable the load; use Input ON/OFF manually when loading is needed. The input timer and instrument protection may switch the load off; verify the actual Input state.
 
 The PC output folder is a browser-session setting; blank means `data`.
 Type the path or use Select Folder on Windows. Cancel leaves the setting
@@ -205,7 +206,7 @@ is not an emergency cutoff, and Stop or closing a session does not confirm
 Input OFF. Results show actual terminal summaries and partial evidence, not
 synthetic per-step or per-sample progress. While a Job is active, an indeterminate progress bar indicates execution or a pending Stop; it does not estimate a completion percentage. Measure Log, Measure Until and
 Discharge Test use optional CSV output and the shared folder; powered LIVE
-CSV and Timed Load CSV are unavailable. The existing Core CSV format is used.
+CSV and Timed Load CSV are unavailable. The existing Core CSV format is used. Discharge Test disables CSV in LIVE under the current support policy; Simulate can export CSV and Dry-run only previews it without creating a file.
 
 If load cleanup is unconfirmed, independently make the DUT safe. Trusted
 recovery permits explicit Input State and Input OFF on the original resource;

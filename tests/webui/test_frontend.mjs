@@ -1243,6 +1243,28 @@ async function verify(tempDir) {
     await recover([latest, crApplied]); select(1, 3);
     check();
   }
+  // Repeated partial mode reads must survive the actual History GET filter:
+  // a later Disabled/not-selected read does not reconfirm the old Fixed CR.
+  for (const [command, positive, negative] of [
+    ["transient-status", { enabled: true }, { enabled: false }],
+    ["list-status", { selected: true }, { selected: false }],
+  ]) {
+    const old = { command: "fixed-status", result: crFixedRead, finished_at: newerTime };
+    const seen = { command, result: positive, finished_at: newerTime };
+    const excluded = { command, result: negative, finished_at: newerTime };
+    await recover([excluded, seen, old]); select(1, 3);
+    assert.equal(panelFields()["Fixed CR"], "OFF");
+    assert.equal(el("fixed-current-fields").children.length, 0);
+    select(1, 0);
+    assert.equal(el("use-readback").disabled, false);
+    select(3, 0);
+    assert.equal(el("dyn-active").textContent, "UNKNOWN");
+    const restored = { ...old, result: { ...crFixedRead, resistance_ohm: 7 } };
+    await recover([restored, excluded, seen, old]); select(1, 3);
+    assert.equal(panelFields()["Fixed CR"], "ON");
+    assert.equal(panelFields()["Resistance (Ω)"], "7");
+    assert.ok(el("fixed-current-fields").children.some(node => node.textContent === "7 Ω"));
+  }
   // All ordinary Fixed mutations have the same uncertain cleanup boundary;
   // no completed_steps are guaranteed if the session fails while closing.
   for (const command of ["set-cc", "set-cv", "set-cr", "set-cw"]) {
@@ -2431,6 +2453,22 @@ async function verifyDynamic(tempDir) {
     assert.equal(evidence.transient.current.value.enabled, false);
     assert.equal(evidence.transient.readback.value.configuration.level_a_a, 0.3);
   }
+  // A later successful LIST read can invalidate Transient Current but must
+  // not resurrect the previously resolved error. A new failure still shows.
+  const listSelected = { ...disabledRead, job_id: "list-after-recovery",
+    command: "list-status", result: { selected: true } };
+  state.history.unshift(listSelected);
+  editor.recordJob(listSelected); select("transient-setup");
+  assert.equal(el("dyn-transient-enable").disabled, true);
+  assert.equal(el("dyn-failure").textContent, "");
+  const newerFailure = { ...toggleFailedJob, job_id: "transient-later-failure" };
+  state.history.unshift(newerFailure);
+  editor.recordJob(newerFailure); select("transient-setup");
+  assert.notEqual(el("dyn-failure").textContent, "");
+  const recoveredAgain = { ...disabledRead, job_id: "transient-recovered-again" };
+  state.history.unshift(recoveredAgain);
+  editor.recordJob(recoveredAgain); select("transient-setup");
+  assert.equal(el("dyn-failure").textContent, "");
   const ambiguous = createDynamicEvidence();
   recordDynamicEvidence(ambiguous, enabledRead);
   recordDynamicEvidence(ambiguous, disabledRead);
@@ -3139,6 +3177,10 @@ async function verifySequenceWorkflows(tempDir) {
   state.context = { ...context, context_generation: 3, mode: "live", resource: "ASRL999::INSTR", expected_model_id: "itech-it8812c" };
   wf.contextChanged(); wf.sync({ id: "discharge-test" });
   assert.equal(el("wf-csv").checked, false); assert.equal(el("wf-csv").disabled, true);
+  assert.equal(el("wf-csv-help").textContent, "wfDischargeCsvLive");
+  wf.sync({ id: "measure-log" });
+  assert.equal(el("wf-csv-help").textContent, "field.csv");
+  wf.sync({ id: "discharge-test" });
   edit("current", "0.1"); edit("cutoff_voltage", "4.5"); edit("timeout_s", "6");
   edit("interval_s", "0.5"); edit("cutoff_capacity_ah", "0.00010");
   const beforeLive = submissions.length;
