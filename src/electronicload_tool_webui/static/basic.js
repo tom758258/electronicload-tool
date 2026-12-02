@@ -40,7 +40,7 @@ export function createBasicControls({ state, el, t, submit, available, notify })
     const olderIndex = (state.history || []).findIndex(j => j.job_id === old.job_id);
     return newerIndex >= 0 && olderIndex >= 0 ? newerIndex < olderIndex : null;
   }
-  function assignInput(data, value) { data.input = value; if (observationJob) evidenceJobs.set(value, observationJob); }
+  function assignInput(data, value) { data.input = value; data.inputJob = observationJob; if (observationJob) evidenceJobs.set(value, observationJob); }
   const showTime = value => value ? new Date(value).toLocaleString() : "—";
   const write = (id, value) => { el(id).textContent = String(value); };
   const confirmed = () => state.context && state.controls.generation === state.context.context_generation
@@ -280,7 +280,9 @@ export function createBasicControls({ state, el, t, submit, available, notify })
       for (const prefix of ["live", "measure"]) write(prefix + "-" + name,
         (data?.measured?.value?.[key] ?? "—") + " " + unit);
     }
-    const measurementTime = showTime(data?.measured?.time) + ((pending || measurementStale(data?.measured)) && data?.measured?.value ? " · " + t("stale") : "");
+    const missingMeasurement = modeEvidenceMissing(state, data?.measured?.time,
+      data?.measured && evidenceJobs.get(data.measured), "measurement");
+    const measurementTime = showTime(data?.measured?.time) + ((pending || missingMeasurement || measurementStale(data?.measured)) && data?.measured?.value ? " · " + t("stale") : "");
     write("live-last-update", measurementTime);
     write("workspace-input-current", data ? currentInputValue(state) : "UNKNOWN");
     write("measure-stale", measurementTime.includes(t("stale")) ? t("staleState") : "");

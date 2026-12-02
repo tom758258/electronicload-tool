@@ -20,8 +20,8 @@ electronicload-tool user-guide --lang zh-TW
 ## 系統資訊、組態讀回與 SCPI 錯誤佇列
 
 - 系統資訊：查詢身分、SCPI 版本及顯示模式。核對實際廠牌、型號及韌體，而非只看預期型號。SCPI Version 表示指令規格版本，Display Mode 表示 NORMAL 或 TEXT。均為查詢，非設定。CLI 對應獨立的 identify、scpi-version、display-mode。
-- 組態讀回：設定後或遇到非預期操作時選 Read，查看作用模式、Input 狀態、功能及適用組態。讀回是實際證據，不是新草稿或寫入授權。LIST 為有界摘要，完整設定使用專屬 LIST／Transient 工作區讀取。
-- SCPI 錯誤佇列：Read Next 消耗一筆、Read All 最多消耗 20 筆。零表示該次回覆已確認為空，非零為儀器診斷資料，不等於通訊失敗。中斷或達上限可能仍有項目；不要消耗其他控制器的佇列。
+- 組態讀回：設定後或遇到非預期操作時執行 `readback`，查看作用模式、Input 狀態、功能及適用組態。讀回是實際證據，不是新草稿或寫入授權。LIST 為有界摘要，完整設定使用 `list-status` 或 `transient-status`。
+- SCPI 錯誤佇列：`error` 消耗一筆、`error --all` 最多消耗 20 筆。零表示該次回覆已確認為空，非零為儀器診斷資料，不等於通訊失敗。中斷或達上限可能仍有項目；不要消耗其他控制器的佇列。
 
 ```text
 electronicload-tool identify --simulate --json
@@ -44,7 +44,7 @@ electronicload-tool error --all --simulate --json
 
 Auto 在套用前選擇首個有效量程，不會有載切換；CR 不強制小數步進，10 Ω 適用兩個明確量程。Fixed CC 選填成對升降斜率，單位 A/µs，低量程 0.0001–0.25、高量程 0.001–2.5 為寫入界線，不等於較大的讀回界線。獨立 Fixed CC 成對斜率可依精確 Product LIVE 設定互鎖使用；Sequence 另有自身限制。
 
-WebUI 先確認 Input OFF，選功能、設定值、量程，套用後讀取核對；若要將讀值填入草稿才按使用讀回值。開啟負載為獨立明確操作，先核對電源、DUT、功率限制與互鎖。關閉負載並確認 OFF 才停止帶載，UNKNOWN 不是 OFF。切換模式、關閉瀏覽器或轉為模擬不會獨立關閉實機負載。
+先確認 Input OFF，執行適用的 `set-cc`、`set-cv`、`set-cr` 或 `set-cw`，再以 `fixed-status` 核對實際設定。開啟負載為獨立明確操作，先核對電源、DUT、功率限制與互鎖。關閉負載並確認 OFF 才停止帶載，UNKNOWN 不是 OFF。切換模式、程序結束或轉為模擬不會獨立關閉實機負載。
 
 ```text
 electronicload-tool fixed-status --simulate
@@ -86,10 +86,10 @@ electronicload-tool input-timer-disable --dry-run
 
 ## 量測、最小／最大值、放電資訊讀取與平均設定
 
-- 量測：Read 讀取電壓、電流與儀器最近可用功率，單位 V、A、W。功率為儀器回傳而非畫面 V×A，不保證同步；失敗或部分回覆不是零。持續觀察使用 Monitor。
-- 最小／最大值：選電壓或電流的最小／最大值或全部。這是儀器內部記錄極值，不是 Monitor 統計或新的 PC 量測期間，不推定重置時機。
-- 放電資訊讀取：選容量 Ah、時間 s 或全部後讀取；僅查儀器內部記錄，不啟動、停止、重置或由 PC 積分。模擬固定資料 0.25 Ah、1800 s 不是實際經過的測試證據；受控放電使用放電測試。
-- 平均設定：設定 2–16 整數，Input OFF 下套用並讀取確認；這是儀器原生平均，不是 PC 保留樣本的平均。
+- 量測：`measure` 讀取電壓、電流與儀器最近可用功率，單位 V、A、W。功率為儀器回傳而非畫面 V×A，不保證同步；失敗或部分回覆不是零。重複取樣使用 `measure-log`，依條件取樣使用 `measure-until`。
+- 最小／最大值：使用 `measure-min-max`，可透過 `--metric` 指定電壓或電流的最小／最大值，省略時查詢全部。這是儀器內部記錄極值，不是 PC 取樣統計或新的量測期間，不推定重置時機。
+- 放電資訊讀取：使用 `measure-discharge`，以 `--metric capacity` 或 `--metric time` 指定容量 Ah 或時間 s，省略時查詢兩者；僅查儀器內部記錄，不啟動、停止、重置或由 PC 積分。模擬固定資料 0.25 Ah、1800 s 不是實際經過的測試證據；受控放電使用 `cc-discharge`。
+- 平均設定：Input OFF 下使用 `set-average --count N`（2–16 整數），並以 `average-status` 確認；這是儀器原生平均，不是 PC 保留樣本的平均。
 
 ```text
 electronicload-tool measure --simulate --json
@@ -104,9 +104,9 @@ electronicload-tool average-status --simulate
 
 ## TRACE 擷取
 
-TRACE 為儀器原生批次擷取，不是 Monitor 或 Measure Log。選 VOLT 電壓、CURR 電流或 TWO（雙來源，點數需偶數），2–1000 點、間隔 0.001–3600 秒且擷取時間不超過 86400 秒。讀取、編輯，Input OFF 下套用，再 Start Capture 使用實際已套用設定，並非未套用草稿。累計時間圖為依設定估算，非獨立時序校正。
+TRACE 為儀器原生批次擷取，與 `measure-log` 不同。選 VOLT 電壓、CURR 電流或 TWO（雙來源，點數需偶數），2–1000 點、間隔 0.001–3600 秒且擷取時間不超過 86400 秒。以 `trace-status` 讀取，在 Input OFF 下以 `trace-configure` 設定，再執行 `trace-start` 使用實際已套用設定。累計時間依設定估算，非獨立時序校正。
 
-CSV 選 Data 或 Full，選填 elapsed/delta 時間欄，使用共用 PC 輸出資料夾；醒目提示顯示實際資料夾，檔名留白自動命名。取消擷取為合作式停止，不等於關閉負載，等待終態；Feed 停止或通訊不確定時依前述原資源復原方式處理。
+輸出 CSV 時須以 `trace-start --csv PATH` 提供明確檔案路徑；省略 `--csv` 不產生 CSV。使用 `--csv-format data` 或 `full`，並可選填 `--csv-time-columns elapsed,delta`。取消請求不等於關閉負載，須等待終態；Feed 停止或通訊不確定時，須獨立確保 DUT 安全，並依 CLI README 的適用復原說明處理。
 
 ```text
 electronicload-tool trace-status --simulate
@@ -179,7 +179,7 @@ electronicload-tool protection-clear --dry-run --confirm
 Sequence 由 PC 編排多個明確動作。離線演練的 UTF-8 `sequence.json`：
 
 
-循環 1–255 次、1–255 步、展開最多 10000 步。動作 set-cc/cv/cr/cw（設定值及適用量程）、input-on/off、measure、input-state（空 arguments）、wait（0–3600 秒）。每次 ON 前需新 Fixed 設定，每圈結尾 OFF。Run 前 Validate；JSON Load/Save 不執行。本例從 OFF 開始，套用 0.1 A、啟用並短暫等待、量測、關閉並確認 OFF。模擬範例不是實機啟用建議。Stop 後等待終態；OFF 未確認時獨立確保 DUT 安全，初始或中間 OFF 不是最終確認。
+循環 1–255 次、1–255 步、展開最多 10000 步。動作 set-cc/cv/cr/cw（設定值及適用量程）、input-on/off、measure、input-state（空 arguments）、wait（0–3600 秒）。每次 ON 前需新 Fixed 設定，每圈結尾 OFF。執行前以 `sequence --file sequence.json --dry-run` 預演；編輯 JSON 檔不會執行序列。本例從 OFF 開始，套用 0.1 A、啟用並短暫等待、量測、關閉並確認 OFF。模擬範例不是實機啟用建議。Stop 後等待終態；OFF 未確認時獨立確保 DUT 安全，初始或中間 OFF 不是最終確認。
 
 ```json
 {"version":1,"loop_count":1,"steps":[{"action":"set-cc","arguments":{"current":0.1,"range":"auto"}},{"action":"input-on","arguments":{}},{"action":"wait","arguments":{"seconds":0.25}},{"action":"measure","arguments":{}},{"action":"input-off","arguments":{}},{"action":"input-state","arguments":{}}]}
@@ -202,7 +202,7 @@ electronicload-tool sequence --file sequence.json --simulate --confirm
 選擇工作流程指令、輸入設定及選用 CSV 路徑，核對適用條件後開始。Stop 是合作式停止，不是獨立截止。查看終態原因、筆數、最近量測及清理證據。取樣立即開始，跳過錯過週期，每次最多 10000 筆（時間模式亦然）。Measure Until 的 lt/le 為小於／小於等於，gt/ge 為大於／大於等於，門檻單位依量測項目。量測記錄與條件量測不改 Input，但目前 LIVE 需初始 OFF，並非任意有載 CSV 記錄。定時負載不取樣；放電依相鄰電流及時間計算 Ah，初始 0 Ah，可能於下次電流或功率查詢前結束。上述 LIVE 有載限制與獨立截止措施仍強制適用。固定模擬電源可能永遠不達低電壓截止。
 
 
-CSV 記錄樣本索引、經過秒數及適用量測值，放電另有容量欄。失敗時取樣 CSV 可能保留不完整資料，放電輸出受已確認清理條件限制；不覆寫，Dry-run 不建檔。Monitor 用於觀察而不輸出 CSV，5000 筆保留窗口與工作流程上限不同。
+CSV 記錄樣本索引、經過秒數及適用量測值，放電另有容量欄。失敗時取樣 CSV 可能保留不完整資料，放電輸出受已確認清理條件限制；不覆寫，Dry-run 不建檔。支援 CSV 的工作流程以 `--csv PATH` 提供明確路徑；不需檔案時省略此選項。
 
 ```text
 electronicload-tool measure-log --simulate --interval-s 1 --count 60 --csv data/log.csv

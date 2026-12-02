@@ -44,7 +44,7 @@ Choose the function according to the quantity the load regulates. CC draws the s
 
 Auto selects the first valid range before setup, not while loading. CR has no fixed decimal step; 10 Ω fits both explicit ranges. For Fixed CC, optional paired Rise/Fall Slew specify A/µs; Low 0.0001–0.25, High 0.001–2.5 for programming, not the larger readable ranges. Standalone paired Fixed CC slew is supported within the exact Product LIVE setup guards; Sequence has separate restrictions.
 
-Establish Input OFF, issue the appropriate set-cc/set-cv/set-cr/set-cw command, and use fixed-status to verify the actual setting. Input ON is a separate explicit action; check the DUT, power limits and interlocks first. Input OFF and confirmed OFF end loading; UNKNOWN is not OFF. Mode changes, closing the browser or switching to simulation do not independently turn a real load OFF.
+Establish Input OFF, issue the appropriate set-cc/set-cv/set-cr/set-cw command, and use fixed-status to verify the actual setting. Input ON is a separate explicit action; check the DUT, power limits and interlocks first. Input OFF and confirmed OFF end loading; UNKNOWN is not OFF. Mode changes, process exit or switching to simulation do not independently turn a real load OFF.
 
 ```text
 electronicload-tool fixed-status --simulate
@@ -86,10 +86,10 @@ electronicload-tool input-timer-disable --dry-run
 
 ## Measurement, Min/Max, Discharge Readback and Average
 
-- Measurement: Read obtains voltage, current and latest instrument power in V, A and W. Power is fetched, not calculated from the displayed V and A; values are not guaranteed simultaneous. A failed or partial query is not zero. Use Monitor for ongoing observation.
-- Min/Max: choose a voltage/current minimum or maximum, or all. These are instrument-native stored extrema, not the Monitor statistics or a new software measurement interval. Do not assume the register reset window.
-- Discharge Readback: choose Capacity (Ah), Time (s) or both and Read. This queries instrument records; no start, stop, reset or PC integration occurs. In simulation, fixed fixture values 0.25 Ah and 1800 s are not elapsed test evidence. Use Discharge Test for a controlled discharge.
-- Average: set an integer 2–16 for the instrument-native average and Apply with Input OFF; Read confirms it. This is not the mean of the PC's retained Monitor samples.
+- Measurement: `measure` obtains voltage, current and latest instrument power in V, A and W. Power is fetched, not calculated from the displayed V and A; values are not guaranteed simultaneous. A failed or partial query is not zero. Use `measure-log` for repeated sampling or `measure-until` for condition-based sampling.
+- Min/Max: use `measure-min-max` with the optional `--metric` to select a voltage/current minimum or maximum; omit it for all. These are instrument-native stored extrema, not PC sampling statistics or a new software measurement interval. Do not assume the register reset window.
+- Discharge Readback: use `measure-discharge` with `--metric capacity` or `--metric time`, or omit the option for both. This queries instrument records; no start, stop, reset or PC integration occurs. In simulation, fixed fixture values 0.25 Ah and 1800 s are not elapsed test evidence. Use `cc-discharge` for a controlled discharge.
+- Average: with Input OFF, use `set-average --count N` (integer 2–16); verify with `average-status`. This is not the mean of samples collected by a PC workflow.
 
 ```text
 electronicload-tool measure --simulate --json
@@ -104,9 +104,9 @@ electronicload-tool average-status --simulate
 
 ## TRACE Capture
 
-TRACE is an instrument-native batch acquisition, not Monitor or Measure Log. Select VOLT (voltage), CURR (current) or TWO (paired source selection, even points). Choose 2–1000 points and 0.001–3600 s interval within the 86400 s capture-time bound. Read, edit, Apply with Input OFF, and Start Capture to use the actual applied setup. Start does not use unapplied drafts. The elapsed-time plot is an estimate based on acquisition settings, not independent timing calibration.
+TRACE is an instrument-native batch acquisition, distinct from `measure-log`. Select VOLT (voltage), CURR (current) or TWO (paired source selection, even points). Choose 2–1000 points and 0.001–3600 s interval within the 86400 s capture-time bound. Read with `trace-status`, configure with `trace-configure` with Input OFF, and run `trace-start` to use the actual applied setup. Elapsed time is estimated from acquisition settings, not independent timing calibration.
 
-For CSV, choose Data or Full, optionally elapsed/delta columns, and the shared PC output folder; the highlighted note shows the effective folder. Filename blank generates a name. Cancel requests cooperative termination of the acquisition, not load OFF; wait for terminal evidence. If feed stop or communication is uncertain, follow the original-resource recovery instructions above.
+To export CSV, supply an explicit file path to `trace-start --csv PATH`; omitting `--csv` creates no CSV. Use `--csv-format data` or `full` and optionally `--csv-time-columns elapsed,delta`. A cancellation request is not load OFF; wait for terminal evidence. If feed stop or communication is uncertain, independently make the DUT safe and follow the applicable recovery instructions in the CLI README.
 
 ```text
 electronicload-tool trace-status --simulate
@@ -179,7 +179,7 @@ electronicload-tool protection-clear --dry-run --confirm
 Sequence orchestrates multiple explicit actions on the PC. Example UTF-8 `sequence.json` for an offline rehearsal:
 
 
-Set loop count 1–255, 1–255 steps and no more than 10000 expanded steps. Supported actions: set-cc/cv/cr/cw (setpoint and applicable range), input-on/off, measure, input-state (empty arguments), wait (0–3600 s). Fresh Fixed setup before every ON, OFF at loop end. Validate before Run; JSON load/save is not execution. The example starts from OFF, applies 0.1 A, enables for a short wait, reads, disables and checks OFF. Simulation is not a recommendation to energize a real DUT. On Stop wait for terminal evidence; if OFF is unconfirmed make the DUT safe independently. An initial or intermediate OFF observation is not a final confirmation.
+Set loop count 1–255, 1–255 steps and no more than 10000 expanded steps. Supported actions: set-cc/cv/cr/cw (setpoint and applicable range), input-on/off, measure, input-state (empty arguments), wait (0–3600 s). Fresh Fixed setup before every ON, OFF at loop end. Rehearse the document using `sequence --file sequence.json --dry-run` before execution; editing the JSON file does not execute it. The example starts from OFF, applies 0.1 A, enables for a short wait, reads, disables and checks OFF. Simulation is not a recommendation to energize a real DUT. On Stop wait for terminal evidence; if OFF is unconfirmed make the DUT safe independently. An initial or intermediate OFF observation is not a final confirmation.
 
 ```json
 {"version":1,"loop_count":1,"steps":[{"action":"set-cc","arguments":{"current":0.1,"range":"auto"}},{"action":"input-on","arguments":{}},{"action":"wait","arguments":{"seconds":0.25}},{"action":"measure","arguments":{}},{"action":"input-off","arguments":{}},{"action":"input-state","arguments":{}}]}
@@ -202,7 +202,7 @@ electronicload-tool sequence --file sequence.json --simulate --confirm
 Choose a workflow command and supply its parameters. Stop requests cooperative termination; it is not an independent cutoff. Read the final reason, sample count, latest measurement and cleanup. Sampling begins immediately, skips missed ticks, and has a 10000 sample maximum per run even in duration mode. In Measure Until, lt/le mean less than/less than or equal, gt/ge greater than/greater than or equal; the threshold unit follows the quantity. Measure Log and Measure Until preserve Input, but LIVE currently requires initial OFF, so neither is an arbitrary loaded CSV recording feature. Timed Load does not sample. Discharge calculates Ah from consecutive current readings and their times, starts at 0 Ah, and may stop before the next current or power query. The powered LIVE scope and independent cutoff described above remain mandatory. Simulation's fixed source may never reach a low-voltage cutoff.
 
 
-CSV records sample index, elapsed seconds and applicable measurements; discharge adds capacity. Sampling CSVs may retain incomplete records on failure; discharge export is subject to confirmed cleanup. No overwrite, and Dry-run never creates files. Monitor is for observation, not CSV; its 5000 retained-sample window is separate from these workflow limits.
+CSV records sample index, elapsed seconds and applicable measurements; discharge adds capacity. Sampling CSVs may retain incomplete records on failure; discharge export is subject to confirmed cleanup. No overwrite, and Dry-run never creates files. For workflows supporting CSV, supply an explicit `--csv PATH`; omit that option if no file is needed.
 
 ```text
 electronicload-tool measure-log --simulate --interval-s 1 --count 60 --csv data/log.csv

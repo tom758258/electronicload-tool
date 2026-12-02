@@ -606,7 +606,7 @@ const words = {
   admissionCheckSettings: ["Check the requested settings and try again.", "請檢查要求的設定後再試。"],
   csvFilenameRejected: ["Use a single valid .csv filename without a folder or path, or leave it blank for an automatic name.", "請使用不含資料夾或路徑的有效 .csv 檔名，或留白使用自動檔名。"],
   csvFolderRejected: ["Check the PC output folder and use a valid CSV filename inside that folder.", "請檢查 PC 輸出資料夾，並使用該資料夾內的有效 CSV 檔名。"],
-  modeHistoryUnconfirmed: ["Some mode history details could not be read. Refresh or read the current mode to confirm its state.", "部分模式工作詳情無法讀取。請重新整理或讀取目前模式以確認狀態。"],
+  modeHistoryUnconfirmed: ["Some mode history details or load-state details could not be read. Refresh or read the current state to confirm it.", "部分模式工作詳情或負載狀態詳情無法讀取。請重新整理或讀取目前狀態以確認。"],
   copied: ["JSON copied.", "已複製 JSON。"], copyFailed: ["Copy failed. Select the JSON manually.", "複製失敗，請手動選取 JSON。"],
   missingDetail: ["This job is no longer in history.", "此工作已不在歷程中。"],
   all: ["All","全部"],

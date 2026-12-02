@@ -424,7 +424,8 @@ export function createDynamicControls({ state, el, t, submit, available, notify,
         ? t("dynPulseWidth") + ": " + approx(Number(v.req.parameters.pulse_width)) + " s · " + t("dynPulseAxis")
         : t(series.mode === "toggle" ? "dynEvents" : "dynTime")));
   }
-  const shownSource = () => context() ? evidence.trigger.current?.value?.source : null;
+  const triggerMissing = () => modeEvidenceMissing(state, evidence.trigger.current?.time, evidence.trigger.current?.job, "trigger");
+  const shownSource = () => context() && !triggerMissing() ? evidence.trigger.current?.value?.source : null;
   function transientToggleValue() {
     if (!context() || pendingLoadMutation(state)) return null;
     const entry = evidence.transient;
@@ -454,7 +455,7 @@ export function createDynamicControls({ state, el, t, submit, available, notify,
     syncTransientToggle();
     const e = context() ? evidence[selected] : {};
     const pending = pendingLoadMutation(state), pendingSettings = pending && selected !== "trigger";
-    const missingMode = selected !== "trigger" && modeEvidenceMissing(state, e.current?.time, e.current?.job);
+    const missingMode = selected === "trigger" ? triggerMissing() : modeEvidenceMissing(state, e.current?.time, e.current?.job);
     renderResultPairs(el("dyn-current"), pendingSettings || missingMode ? null : e.current?.value, t("dynUnknown"), t);
     text("dyn-current-time", t("lastConfirmed") + ": " + (!missingMode && e.current?.value != null ? timeText(e.current.time) : "—"));
     renderResultPairs(el("dyn-readback"), e.readback?.value, "—", t); text("dyn-readback-time", timeText(e.readback?.time));

@@ -13,7 +13,7 @@ import { createProtectionControls } from "./protection.js";
 import { createSequenceControls } from "./sequence.js";
 import { createWorkflowControls, createLongStop } from "./workflows.js";
 import { longCommands, pendingLoadMutation, pendingLongSubmission, beginLongSubmission, acceptLongSubmission,
-  rejectLongSubmission, reconcileLongHistory, acceptLongSnapshot, pendingBusyRecovery, dynamicModeMutations } from "./state.js";
+  rejectLongSubmission, reconcileLongHistory, acceptLongSnapshot, pendingBusyRecovery, historyEvidenceScopes } from "./state.js";
 
 const el = id => document.getElementById(id);
 const state = createState();
@@ -76,10 +76,14 @@ function notify(key, detail = "") {
   renderStateIndicators();
 }
 function renderNotice() {
-  el("notice").hidden = !state.notice;
   const detail = state.notice?.detail;
-  text("notice", state.notice ? [t(state.notice.key),
-    detail?.translationKey ? (detail.translationKey.startsWith("err.") ? errorText({ code: detail.translationKey.slice(4) }, t) : t(detail.translationKey)) : detail].filter(Boolean).join(" — ") : "");
+  const primary = state.notice ? [t(state.notice.key),
+    detail?.translationKey ? (detail.translationKey.startsWith("err.") ? errorText({ code: detail.translationKey.slice(4) }, t) : t(detail.translationKey)) : detail].filter(Boolean).join(" — ") : "";
+  const gap = state.modeEvidenceGaps.some(item => item.context.context_generation === state.context?.context_generation &&
+    item.context.mode === state.context?.mode);
+  const message = [primary, gap && state.notice?.key !== "modeHistoryUnconfirmed" ? t("modeHistoryUnconfirmed") : ""].filter(Boolean).join(" — ");
+  el("notice").hidden = !message;
+  text("notice", message);
 }
 function available(command) {
   const context = state.context;
@@ -624,11 +628,12 @@ async function recoverHistoryViews(history, resume) {
     const found = new Set();
     const previousGaps = state.modeEvidenceGaps.filter(item =>
       item.context.context_generation === generation && item.context.mode === state.context.mode);
-    // Retained gaps can be resolved on Refresh. Preserve the newest already
-    // observed gap that aged out, so older cached Current does not reappear.
+    // Retain at most the newest evicted gap per affected evidence scope.
+    // A later Fixed gap must not erase an older unresolved Input/Trigger gap.
     const evicted = previousGaps.filter(gap => !history.some(item => item.job_id === gap.job_id))
-      .sort((a, b) => compareJobs(history, b, a))[0];
-    const gaps = evicted ? [evicted] : [];
+      .sort((a, b) => compareJobs(history, b, a));
+    const gaps = [...new Set(["mode", "trigger", "input", "measurement"].map(scope =>
+      evicted.find(gap => historyEvidenceScopes(gap).includes(scope))).filter(Boolean))];
     for (const summary of history) {
       if (summary.context.context_generation !== generation || active(summary)) continue;
       const key = `${summary.command}:${summary.status}`;
@@ -639,9 +644,7 @@ async function recoverHistoryViews(history, resume) {
         "list-status", "list-save", "list-trigger", "input-on"].includes(summary.command);
       // Protection evidence is per field and event consumption is independent
       // of ordinary reads. Older retained failures can also carry trust loss.
-      const modeEvidence = ["live", "simulate"].includes(summary.context.mode) &&
-        (modeReadback || dynamicModeMutations.has(summary.command) ||
-          ["fixed-status", "cr-led-status", "set-cc", "set-cv", "set-cr", "set-cw", "set-cr-led"].includes(summary.command));
+      const modeEvidence = historyEvidenceScopes(summary).length > 0;
       const replayEvidence = modeReadback || previousGaps.some(gap => gap.job_id === summary.job_id) || summary.live_trust_lost === true ||
         summary.command.startsWith("protection-") || longCommands.has(summary.command) || summary.status === "failed";
       if (!replayEvidence && found.has(key)) continue;
@@ -654,8 +657,7 @@ async function recoverHistoryViews(history, resume) {
         // Leave the existing long-job / trust reconciliation boundary intact.
         if (modeEvidence && state.history.some(item => item.job_id === summary.job_id)) {
           gaps.push(summary);
-          notify("modeHistoryUnconfirmed");
-        } else if (err.status !== 404) notify("requestError", errorNotice(err));
+        } else if (err.status !== 404 && state.notice?.key !== "requestRejected") notify("requestError", errorNotice(err));
         // Do not release a busy reconciliation on missing load/trust evidence.
         if (longCommands.has(summary.command) || summary.live_trust_lost ||
             ["input-on", "input-off", "input-state"].includes(summary.command)) recovered = false;
@@ -675,7 +677,7 @@ async function recoverHistoryViews(history, resume) {
       trace.recordJob(result); protection.recordJob(result);
     }
     state.modeEvidenceGaps = gaps;
-    if (!gaps.length && state.notice?.key === "modeHistoryUnconfirmed") notify(null);
+    renderNotice();
     for (const entry of state.results.values()) {
       if (entry.success && entry.error && compareJobs(state.history, entry.success, entry.error) > 0) delete entry.error;
     }

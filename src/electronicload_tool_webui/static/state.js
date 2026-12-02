@@ -126,18 +126,34 @@ export function pendingLoadMutation(state) {
         sameOrigin(job, state.context) && activeStatus(job) && changesLoad(job)));
 }
 export function currentInputValue(state) {
-  return pendingLoadMutation(state) ? "UNKNOWN" : state.controls.input?.value ?? "UNKNOWN";
+  return pendingLoadMutation(state) || modeEvidenceMissing(state, state.controls.input?.time, state.controls.inputJob, "input")
+    ? "UNKNOWN" : state.controls.input?.value ?? "UNKNOWN";
 }
 export function createDraft() {
   return { function: "CC", setpoint: "", range: "auto", rise: "", fall: "" };
 }
 export function createControlState(generation = null) {
-  return { generation, draft: createDraft(), input: null, measured: null, fixed: null,
+  return { generation, draft: createDraft(), input: null, inputJob: null, measured: null, fixed: null,
     applied: null, readback: null };
 }
-// A missing retained mode detail is not a hardware failure or a new observation.
-export function modeEvidenceMissing(state, time, job) {
+// A missing detail is not a hardware failure or a new observation. Keep the
+// affected evidence scopes separate; a Fixed gap does not invalidate Trigger.
+export function historyEvidenceScopes(job) {
+  if (!["live", "simulate"].includes(job.context.mode)) return [];
+  const command = job.command, scopes = [];
+  if (job.load_mutation_possible || job.live_trust_lost ||
+      dynamicModeMutations.has(command) ||
+      ["readback", "transient-status", "transient-trigger", "list-status", "list-save", "list-trigger",
+        "input-on", "fixed-status", "cr-led-status", "set-cc", "set-cv", "set-cr", "set-cw", "set-cr-led"].includes(command)) scopes.push("mode");
+  if (job.live_trust_lost || ["trigger-status", "trigger-configure"].includes(command) ||
+      (job.context.mode === "live" && command.startsWith("set-transient-"))) scopes.push("trigger");
+  if (job.load_mutation_possible || job.live_trust_lost || ["input-on", "input-off", "input-state"].includes(command)) scopes.push("input");
+  if (job.load_mutation_possible || job.live_trust_lost) scopes.push("measurement");
+  return scopes;
+}
+export function modeEvidenceMissing(state, time, job, scope = "mode") {
   return (state.modeEvidenceGaps || []).some(gap => sameOrigin(gap, state.context) &&
+    historyEvidenceScopes(gap).includes(scope) &&
     (!time || (compareTimestamps(gap.finished_at, time) ||
       compareJobOrder(state.history || [], gap, job)) >= 0));
 }

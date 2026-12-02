@@ -117,7 +117,8 @@ async function verify(tempDir) {
             command: "system-information", commands: ["system-information", "identify", "scpi-version", "display-mode"], modes: ["live", "simulate", "dry-run"], implemented: true },
           workspace("configuration-readback", "readback"), workspace("scpi-error-queue", "error")] },
         { id: "dynamic-load", label: "Advanced Load", label_zh: "進階負載",
-          workspaces: [workspace("transient-setup", "transient-status")] },
+          workspaces: [workspace("transient-setup", "transient-status"), workspace("list-editor", "list-status"),
+             workspace("trigger-setup", "trigger-status")] },
         { id: "protection", label: "Protection", label_zh: "保護",
           workspaces: [workspace("protection-setup", "protection-status",
             ["protection-status", "protection-set", "protection-clear"])] },
@@ -1337,6 +1338,56 @@ async function verify(tempDir) {
     assert.equal(panelFields()["Resistance (Ω)"], "7");
     missingModeDetail = null;
   }
+  // A retained load mutation, or a direct Input transition with missing
+  // detail, must not make earlier confirmed values current again.
+  for (const status of [404, 503]) {
+    const old = { command: "fixed-status", result: crFixedRead, finished_at: newerTime };
+    const powered = { command: "cc-timed-load", job_id: "missing-load",
+      load_mutation_possible: true, result: { input_state: "OFF" }, finished_at: newerTime };
+    missingModeDetail = { id: "missing-load", status };
+    const before = submitted.length;
+    await recover([powered, old]); select(1, 0);
+    assert.equal(el("fixed-current-fields").children.length, 0);
+    assert.equal(el("use-readback").disabled, false);
+    assert.equal(el("basic-input-value").textContent, "UNKNOWN");
+    missingModeDetail = null;
+    await el("refresh").events.click();
+    assert.equal(el("fixed-current-fields").children.length, 0);
+    assert.equal(submitted.length, before);
+    for (const [command, previous, next] of [["input-on", "OFF", "ON"], ["input-off", "ON", "OFF"]]) {
+      const earlier = { command: "input-state", result: { input_state: previous }, finished_at: newerTime };
+      const transition = { command, job_id: "missing-input", result: { input_state: next }, finished_at: newerTime };
+      missingModeDetail = { id: "missing-input", status };
+      await recover([transition, earlier]);
+      assertInput("UNKNOWN", newerTime);
+      assert.equal(el("basic-off").disabled, false);
+      missingModeDetail = null;
+      await el("refresh").events.click();
+      assertInput(next, newerTime);
+      missingModeDetail = { id: "missing-input", status };
+      await recover([{ ...earlier, result: { input_state: next } }, transition, earlier]);
+      assertInput(next, newerTime);
+      missingModeDetail = null;
+    }
+    const trigger = { command: "trigger-status", result: { source: "TIMER", interval_s: 1 }, finished_at: newerTime };
+    const transient = { command: "set-transient-cc", job_id: "missing-trigger-mode",
+      result: { enabled: false }, finished_at: newerTime };
+    missingModeDetail = { id: "missing-trigger-mode", status };
+    await recover([transient, trigger]); select(3, 0);
+    assert.equal(el("dyn-transient-source").textContent, "UNKNOWN");
+    select(3, 1);
+    assert.equal(el("dyn-list-source").textContent, "UNKNOWN");
+    select(3, 2);
+    assert.equal(el("dyn-current").children.some(node => node.textContent === "TIMER"), false);
+    select(3, 1);
+    missingModeDetail = null;
+    await el("refresh").events.click();
+    assert.equal(el("dyn-list-source").textContent, "UNKNOWN");
+    missingModeDetail = { id: "missing-trigger-mode", status };
+    await recover([{ ...trigger, result: { source: "BUS" } }, transient, trigger]); select(3, 1);
+    assert.equal(el("dyn-list-source").textContent, "BUS");
+    missingModeDetail = null;
+  }
   // All ordinary Fixed mutations have the same uncertain cleanup boundary;
   // no completed_steps are guaranteed if the session fails while closing.
   for (const command of ["set-cc", "set-cv", "set-cr", "set-cw"]) {
@@ -1850,6 +1901,23 @@ async function verify(tempDir) {
   el("locale").events.click();
   assert.match(el("notice").textContent, /有效 .csv 檔名/);
   el("locale").events.click();
+  const csvHistory = boundedHistory;
+  const gapJob = { ...oldFixed, context: { ...context }, command: "set-list-cc", status: "completed",
+    job_id: "csv-mode-gap", finished_at: newerTime, result: { function_mode: "LIST" } };
+  boundedHistory = [gapJob, ...(boundedHistory || [])];
+  missingModeDetail = { id: gapJob.job_id, status: 503 };
+  await el("refresh").events.click();
+  await el("wf-start").events.click();
+  assert.match(el("notice").textContent, /single valid .csv filename/);
+  assert.match(el("notice").textContent, /mode history details/);
+  el("locale").events.click();
+  assert.match(el("notice").textContent, /有效 .csv 檔名/);
+  assert.match(el("notice").textContent, /模式工作詳情/);
+  el("locale").events.click();
+  missingModeDetail = null;
+  await el("refresh").events.click();
+  boundedHistory = csvHistory;
+  await el("refresh").events.click();
   globalThis.fetch = loadFetch;
   select(5, 0);
   globalThis.confirm = () => true;
