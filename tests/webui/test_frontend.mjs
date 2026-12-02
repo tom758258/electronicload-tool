@@ -769,6 +769,7 @@ async function verify(tempDir) {
     }
   };
   assertMonitorPanels(true);
+  assert.equal(el("monitor-toggle").className, "primary");
   assert.equal(el("monitor-output-panel").hidden, true);
   assert.equal(el("monitor-filename").disabled, true);
   el("monitor-output-options").events.click();
@@ -783,6 +784,7 @@ async function verify(tempDir) {
   await el("monitor-toggle").events.click();
   await until(() => !!streamRead);
   assert.equal(monitorStarts, 1);
+  assert.equal(el("monitor-toggle").className, "danger");
   assert.equal(el("monitor-filename").disabled, true);
   assert.equal(el("monitor-recording-folder-note").hidden, false);
   el("pc-output-dir").value = "folder-B"; el("pc-output-dir").events.input();
@@ -868,6 +870,7 @@ async function verify(tempDir) {
   assert.equal(monitorStarts, 1);
   await el("monitor-toggle").events.click();
   assert.match(el("monitor-status").textContent, /Monitor stopped/);
+  assert.equal(el("monitor-toggle").className, "primary");
   assert.equal(el("monitor-recording-folder-note").hidden, true);
   el("monitor-csv").checked = false; el("monitor-csv").events.change();
   assertMonitorPanels(true);

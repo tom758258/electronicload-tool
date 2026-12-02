@@ -140,7 +140,7 @@ export function createLiveData({ state, el, t, notify, onSample, onTrustLoss, on
     const button = el("monitor-toggle");
     button.disabled = !current() || locked || pending || (running ? snapshot.status === "stopping" : disconnected || !state.context?.monitor_allowed);
     button.textContent = t(running ? (snapshot.status === "stopping" ? "monitor_stopping" : "stopMonitor") : "startMonitor");
-    button.className = running ? "danger" : "secondary";
+    button.className = running ? "danger" : "primary";
     button.setAttribute("aria-pressed", String(running));
     const csvLocked = !current() || locked || pending || running || disconnected;
     const artifact = snapshot?.csv_artifact;
