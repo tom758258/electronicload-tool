@@ -241,6 +241,10 @@ details > summary::after { content:""; display:inline-grid; place-items:center; 
 .result-pairs dd,.workspace-result dd,.phase-current-fields dd { overflow-wrap:anywhere; white-space:pre-wrap; }
 .result-pairs .result-pairs { margin:0; }
 .result-table { max-height:320px; }
+.workflow-samples-scroll { max-height:320px; overflow:auto; min-width:0; }
+.workflow-samples-scroll th { position:sticky; top:0; z-index:1; background:var(--panel); }
+.workflow-samples-scroll td { white-space:nowrap; }
+.workflow-samples-actions { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin:6px 0; }
 .result-table td { white-space:pre-wrap; min-width:70px; }
 #protection-condition,#protection-event-value { white-space:pre-line; }
 @media (max-width:760px) { .editor-fields,.result-pairs { grid-template-columns:minmax(0,1fr); } }

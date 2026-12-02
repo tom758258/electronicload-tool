@@ -18,7 +18,7 @@ second independent schema.
 ## Single-response JSON
 
 Use `--json` for a standalone instrument or discovery command. Sequence
-and the four basic workflows produce JSON results without requiring that flag.
+and the four basic workflows produce JSON results without requiring that flag. Basic workflows additionally accept explicit `--text` for human-readable terminal tables; it is mutually exclusive with `--json`.
 Request help/version separately. Standalone JSON emits one object, not a stream.
 
 ```json
@@ -182,7 +182,7 @@ all values to binary floats.
 | `protection-status`, `protection-set`, `protection-clear` | Settings, applied settings or condition, Input state and optional consumed event register as applicable; [Protection](electronicload-worker-contract.md#offline-protection). |
 | `trace-configure`, `trace-status`, `trace-start` | TRACE settings/status or complete indexed sample batch; [TRACE](electronicload-worker-contract.md#offline-trace), [status](electronicload-worker-contract.md#configuration-readback). |
 | `sequence` | Loop/step progress, measurement and Input-state arrays, final Input and cleanup; [Software Sequence](electronicload-worker-contract.md#software-sequence). |
-| `measure-log`, `measure-until`, `cc-timed-load`, `cc-discharge` | `elapsed_s`, `stop_reason`, sample/last-measurement summaries and CC cleanup/capacity fields as applicable; [Basic Workflows](electronicload-worker-contract.md#basic-workflows). |
+| `measure-log`, `measure-until`, `cc-timed-load`, `cc-discharge` | `elapsed_s`, `stop_reason`, sample arrays, sample/last-measurement summaries and applicable cleanup/capacity fields as applicable; [Basic Workflows](electronicload-worker-contract.md#basic-workflows). |
 
 LIVE results may include `visa.library` and `visa.manufacturer`
 runtime information; it is not instrument identity or proof of calibration.
@@ -323,7 +323,7 @@ Never publish raw private resource/identity diagnostics.
 
 The Worker normally holds results in memory, with no request/result JSON
 files, event log, artifact directory or persistent job history. TRACE
-and the three sampling workflows can write one explicitly requested local
+and the four basic workflows can write one explicitly requested local
 CSV. No native Common streaming or per-sample JSONL is advertised.
 
 | Export | Existing columns and result |
@@ -338,6 +338,6 @@ for exact selection and creation rules. Relative paths use the running process
 working directory. Existing files are preserved. Incomplete files are not
 successful results; consult `error.details.csv_incomplete` and the
 domain-specific cleanup rules. TRACE returns the full sample batch even when
-no CSV is requested; sampling workflows return summaries, not sample arrays.
+no CSV is requested; workflows return bounded `samples` arrays as well as summaries. Powered CSV remains subject to the exact Product LIVE policy.
 Consumers should retain the results needed for the current operation without
 requiring a database, implicit job history or a new artifact system.

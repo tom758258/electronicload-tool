@@ -33,7 +33,7 @@ from electronicload_tool_core.trace import (CONFIG_FIELDS, CSV_FIELDS, TRACE_COM
 from electronicload_tool_core.trigger import validate_setup as validate_trigger_setup
 from electronicload_tool_core.visa import (TraceSessionLost, mark_session_untrusted, product_serial_options,
                                            validate_connection)
-from electronicload_tool_core.workflows import (CC_COMMANDS, COMMANDS as WORKFLOW_COMMANDS,
+from electronicload_tool_core.workflows import (COMMANDS as WORKFLOW_COMMANDS, requires_input_on as workflow_requires_on,
                                                 execute as workflow_execute,
                                                 validate_arguments as validate_workflow_arguments)
 from .json_input import decode_decimal_json
@@ -494,8 +494,8 @@ def _handler(runtime):
                         raise LoadError("confirmation_required", "Sequence Input ON requires explicit run confirmation.")
                 if command in WORKFLOW_COMMANDS:
                     core_mode = "dry-run" if context["mode"] == "dry_run" else context["mode"]
-                    validate_workflow_arguments(command, arguments, mode=core_mode)
-                    requires_input_on = command in CC_COMMANDS
+                    settings = validate_workflow_arguments(command, arguments, mode=core_mode)
+                    requires_input_on = workflow_requires_on(command, settings)
                 if requires_input_on and context["mode"] == "live":
                     if not runtime.allow_input_on:
                         raise LoadError("input_on_not_allowed", "Worker Input ON is disabled.")

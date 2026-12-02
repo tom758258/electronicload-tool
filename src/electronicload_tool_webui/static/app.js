@@ -1,4 +1,4 @@
-import { fillResultValue, resultLabel, renderResultPairs, resultText, errorText, commandLabel } from "./presentation.js";
+import { fillResultValue, resultLabel, renderResultPairs, renderWorkflowSamples, resultText, errorText, commandLabel } from "./presentation.js";
 import { request, jobPayload, configureRequestLimit } from "./api.js";
 import { t, localized, setLocale } from "./i18n.js";
 import { active, followJobStream } from "./jobs.js";
@@ -50,7 +50,7 @@ const live = createLiveData({ state, el, t, notify,
     void syncLiveIdentity();
   },
 });
-initializePcOutput(el, notify, () => { trace.sync(selected()); workflows.sync(selected()); });
+initializePcOutput(el, notify, () => { trace.sync(selected()); workflows.sync(selected()); live.sync(); });
 function make(tag, value) { const node = document.createElement(tag); node.textContent = value; return node; }
 function selected() { return state.groups.find(g => g.id === state.category)?.workspaces.find(w => w.id === state.workspace); }
 function errorNotice(error) { return error?.code ? { translationKey: "err." + error.code } : error.message; }
@@ -184,6 +184,8 @@ function renderWorkspace() {
   el("long-result-detail").hidden = true;
   el("long-result-detail").replaceChildren();
   if (!state.context) {
+    renderWorkflowSamples(el("workflow-samples"), null);
+    renderWorkflowSamples(el("workflow-later-samples"), null);
     text("workspace-availability", t(workspace.implemented ? "contextUnavailable" : "notImplemented"));
     text("workspace-update", t("workspaceUpdated") + ": —");
     text("workspace-message", t("noResult"));
@@ -210,14 +212,19 @@ function renderWorkspace() {
   if (latest("success") && entry.error && compareJobs(state.history, latest("success"), entry.error) > 0) entry.error = null;
   const partial = long ? entry.error?.error?.details : entry.error?.error?.details?.partial;
   const result = entry.success?.result || (partial && Object.keys(partial).length ? partial : null);
+  const workflow = ["measure-log", "measure-until", "cc-timed-load", "cc-discharge"].includes(workspace.command);
+  renderWorkflowSamples(el("workflow-samples"), workflow ? result?.samples : null,
+    (entry.success || entry.error)?.job_id, "wfMeasurementResults", notify);
+  renderWorkflowSamples(el("workflow-later-samples"), workflow && entry.success ? partial?.samples : null,
+    entry.error?.job_id, "wfLaterSamples", notify);
   const resultMode = (entry.success || entry.error)?.context.mode;
   text("workspace-message", !result ? t("noResult") : !entry.success ? t("partialResult")
     : t(resultMode === "dry-run" ? "plan" : resultMode === "live" ? "physicalResult" : "simulated") + (workspace.id === "input-control" && ["input-on","input-off"].includes(entry.success?.command) ? " · " + t("lastInputAction") + ": " + t(entry.success.command === "input-on" ? "inputOn" : "inputOff") : ""));
   el("result-fields").replaceChildren();
   if (result) {
     for (const [key, value] of Object.entries(result)) {
-      if ((workspace.id === "trace-capture" && key === "samples") || ["timestamp","read_timestamp_utc_plus_8","created_at","started_at","finished_at"].includes(key)) continue;
-      const label = ["measure-log", "measure-until"].includes(workspace.command) && key === "input_state"
+      if (((workspace.id === "trace-capture" || workflow) && key === "samples") || ["timestamp","read_timestamp_utc_plus_8","created_at","started_at","finished_at"].includes(key)) continue;
+      const label = ["measure-log", "measure-until"].includes(workspace.command) && result.input_control !== "automatic" && key === "input_state"
         ? t("initialInputState") : resultLabel(key);
       const dd = make("dd", "");
       dd.dataset.resultKey = key;
@@ -231,7 +238,8 @@ function renderWorkspace() {
   if (long && entry.success && entry.error?.error?.details) {
     const panel = el("long-result-detail"), details = make("details", "");
     const evidence = make("dl", ""); evidence.className = "result-pairs";
-    renderResultPairs(evidence, entry.error.error.details);
+    const { samples, ...summary } = entry.error.error.details;
+    renderResultPairs(evidence, workflow ? summary : entry.error.error.details);
     details.append(make("summary", t("longLaterResult")), evidence);
     panel.append(details); panel.hidden = false;
   }
@@ -689,7 +697,7 @@ async function recoverHistoryViews(history, resume) {
 async function submitOnce(command, parameters = {}, numeric = []) {
   if (!available(command)) return;
   const context = state.context;
-  const pending = beginLongSubmission(state, command, context);
+  const pending = beginLongSubmission(state, command, context, parameters);
   state.submitting = true; state.busy = true; syncControls(); notify(null);
   try {
     const job = await request("/api/jobs", "POST", jobPayload(context, command, parameters), numeric);

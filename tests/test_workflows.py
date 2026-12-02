@@ -70,7 +70,8 @@ def test_measure_log_cadence_and_csv_never_change_existing_input(clock, tmp_path
     load.current_a = 0.5
     path = tmp_path / "logs" / "readings.csv"
     result = run("measure-log", load, clock, interval_s=0.5, count=3, csv=str(path))
-    assert result == {
+    assert len(result["samples"]) == 3
+    assert {key: value for key, value in result.items() if key != "samples"} == {
         "stop_reason": "completed", "sample_count": 3, "elapsed_s": 1,
         "last_measurement": {"voltage_v": 12, "current_a": 0.5, "power_w": 6},
         "csv_written": True,
@@ -80,6 +81,7 @@ def test_measure_log_cadence_and_csv_never_change_existing_input(clock, tmp_path
     assert [float(row["elapsed_s"]) for row in rows] == [0, 0.5, 1]
     assert [row["sample_index"] for row in rows] == ["1", "2", "3"]
     assert set(rows[0]) == {"sample_index", "elapsed_s", "voltage_v", "current_a", "power_w"}
+    assert result["samples"] == [{key: float(value) for key, value in row.items()} for row in rows]
     assert load.input_on and all(query.endswith("?") for query in load.io)
 
 
@@ -166,15 +168,17 @@ def test_cc_timed_load_checks_settings_then_waits_then_verifies_off(clock, durat
     assert load.io.index("INP:STAT?") < load.io.index("CURR 0.5")
     assert load.io.index("CURR 0.5") < load.io.index("CURR?") < load.io.index("INP ON")
     assert load.io.index("INP ON") < load.io.index("INP OFF") < len(load.io) - 1
-    assert not any(command.startswith(("MEAS:", "FETC:")) for command in load.io)
-    assert {"sample_count", "capacity_ah", "csv_written"}.isdisjoint(result)
+    assert result["sample_count"] == min(duration, 10_000)
+    assert len(result["samples"]) == result["sample_count"]
+    assert all(sample["current_a"] == 0.5 for sample in result["samples"])
+    assert {"capacity_ah", "csv_written"}.isdisjoint(result)
 
 
 def test_standalone_interrupt_during_timed_wait_verifies_off(monkeypatch):
     load = RecordingLoad()
 
     def interrupt_wait(seconds):
-        assert seconds == 30 and load.input_on
+        assert 0 < seconds <= 1 and load.input_on
         raise KeyboardInterrupt
 
     monkeypatch.setattr(workflows, "sleep", interrupt_wait)
@@ -554,6 +558,11 @@ def test_workflow_contributor_cli_uses_one_readonly_visa_session(fake_visa, caps
     assert fake_visa.calls.count("open_resource") == fake_visa.calls.count("session_close") == 1
 
     fake_visa.calls.clear()
+    assert main([*args, "--input-control", "maintain"]) == 0
+    maintained = json.loads(capsys.readouterr().out)["result"]
+    assert maintained["input_state"] == "ON" and len(maintained["samples"]) == count
+    assert "INP ON" not in fake_visa.calls and "INP OFF" not in fake_visa.calls
+    fake_visa.calls.clear()
     fake_visa.responses["INP:STAT?"] = "0"
     assert main(args) == 0
     result = json.loads(capsys.readouterr().out)["result"]
@@ -770,7 +779,7 @@ def test_dry_run_previews_without_simulator_io_or_csv_creation(capsys, tmp_path,
         ("measure-until", {"interval_s": 0.001, "metric": "power", "operator": "gt",
                            "timeout_s": -1, "threshold": 0}, "argument_error"),
         ("cc-timed-load", {"current": 0.5, "duration_s": float("inf")}, "argument_error"),
-        ("cc-timed-load", {"current": 0.5, "duration_s": 1, "csv": "timed.csv"}, "argument_error"),
+        ("cc-timed-load", {"current": 0.5, "duration_s": 1, "csv": "timed.csv"}, "confirmation_required"),
         ("cc-timed-load", {"current": 0.5, "duration_s": 1}, "confirmation_required"),
         ("cc-discharge", {"current": 0.5, "timeout_s": 5}, "argument_error"),
         ("cc-discharge", {"current": 0.5, "timeout_s": float("nan"), "cutoff_voltage": 3}, "argument_error"),
@@ -783,3 +792,35 @@ def test_invalid_requests_fail_before_simulation(command, arguments, code, clock
     with pytest.raises(LoadError) as failed:
         run(command, load, clock, **arguments)
     assert failed.value.code == code and not load.io
+
+
+@pytest.mark.parametrize("command, settings", [
+    ("measure-log", {"count": 2}),
+    ("measure-until", {"metric": "current", "operator": "ge", "threshold": 0.1, "timeout_s": 2}),
+])
+def test_measurement_automatic_uses_existing_setpoint_and_confirms_off(clock, command, settings):
+    load = RecordingLoad()
+    load.current_a = 0.5
+    result = run(command, load, clock, interval_s=0.5, input_control="automatic",
+                 confirm_input_on=True, **settings)
+    assert result["input_state"] == "OFF" and result["cleanup"]["off_confirmed"]
+    assert result["samples"] and all(row["current_a"] == 0.5 for row in result["samples"])
+    assert not any(item.startswith(("CURR ", "FUNC ", "CURR:RANG ")) for item in load.io)
+    assert load.io.count("INP ON") == load.io.count("INP OFF") == 1
+
+
+def test_simulated_timed_load_csv_matches_samples(clock, tmp_path):
+    path = tmp_path / "timed.csv"
+    result = run("cc-timed-load", RecordingLoad(), clock, current=0.5, duration_s=2,
+                 interval_s=0.5, confirm_input_on=True, csv=str(path))
+    with path.open(encoding="utf-8", newline="") as file:
+        rows = list(csv.DictReader(file))
+    assert len(rows) == result["sample_count"] == 4
+    assert result["samples"] == [{key: float(value) for key, value in row.items()} for row in rows]
+    assert result["cleanup"]["off_confirmed"]
+
+
+def test_workflow_text_output_without_csv(capsys):
+    assert main(["measure-log", "--simulate", "--interval-s", "0.001", "--count", "1", "--text"]) == 0
+    output = capsys.readouterr().out
+    assert "sample_index" in output and "voltage_v" in output and "sample_count" in output

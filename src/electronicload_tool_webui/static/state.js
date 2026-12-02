@@ -77,9 +77,9 @@ export function activeLongJob(state, command) {
   return job || (pending?.command === command && pending.job_id && activeStatus(pending) &&
     !state.history.some(item => item.job_id === pending.job_id) ? pending : null);
 }
-export function beginLongSubmission(state, command, context) {
+export function beginLongSubmission(state, command, context, parameters = {}) {
   if (!longCommands.has(command) || context.mode === "dry-run") return null;
-  return state.pendingLong = { command, context };
+  return state.pendingLong = { command, context, ...(parameters.input_control === "automatic" ? { load_mutation_possible: true } : {}) };
 }
 export function acceptLongSubmission(state, pending, receipt) {
   if (!pending || state.pendingLong !== pending) return;
@@ -118,7 +118,7 @@ export function acceptLongSnapshot(state, job) {
 // Active or unconfirmed load work can change the last observation. Preserve
 // actual observations and times rather than fabricating ON or OFF.
 export function pendingLoadMutation(state) {
-  const changesLoad = job => ["sequence", "cc-timed-load", "cc-discharge"].includes(job.command);
+  const changesLoad = job => job.load_mutation_possible === true || ["sequence", "cc-timed-load", "cc-discharge"].includes(job.command);
   const pending = pendingLongSubmission(state);
   return !!state.context && state.context.mode !== "dry-run" &&
     (!!pendingBusyRecovery(state) || !!state.context.load_safety?.state ||

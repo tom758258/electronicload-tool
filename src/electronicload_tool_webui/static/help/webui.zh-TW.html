@@ -66,12 +66,12 @@ electronicload-tool-webui-launcher
 <p>第一次操作建議先開啟裝置設定齒輪、選擇 Simulate 與已註冊的 Planning Model，再按「顯示更多指令」，於 Measurement 按 Read 查看模擬結果。Dry-run 僅預演，Live 須使用明確 Resource、System VISA 及適用的身分與安全檢查。</p>
 <h2 id="basic-commands-基本控制">Basic Commands 基本控制</h2>
 <p>選擇 Live 並指定明確 USB INSTR 或 ASRL INSTR Resource，或選擇 Simulate／Dry-run 及已註冊的規劃型號。可讀取 System Information、 Fixed Mode、Input Control 或 Measurement。Basic Controls 與 Fixed Mode 工作區 共用功能、設定值及量程草稿，支援 CC、CV、CR、CW，其中 CW 的量程欄位反灰。 僅 Fixed Mode 工作區可套用選填的成對 CC Slew 設定。Read 不覆寫草稿； Use Readback 可明確複製最近讀回值。Apply 不會開啟 Input，Input ON 與 OFF 為獨立的明確操作。</p>
-<p>PC 輸出資料夾為瀏覽器 Session 設定，留白使用 <code>data</code>。可手動輸入路徑， 或在 Windows 使用 Select Folder，取消選擇保留原設定。明確按下 Open Folder 會建立尚不存在的資料夾並於 Windows 檔案總管開啟。此設定與監控本身不建立檔案。</p>
+<p>PC 輸出資料夾為瀏覽器 Session 設定，留白使用 <code>data</code>。可手動輸入路徑， 或在 Windows 使用 Select Folder，取消選擇保留原設定。明確按下 Open Folder 會建立尚不存在的資料夾並於 Windows 檔案總管開啟。此設定本身不建立檔案。</p>
 <h2 id="live-data-即時資料">Live Data 即時資料</h2>
 <p>明確選取 LIVE 資源且成功識別，或明確切換至 Simulate 後，在允許條件下讀取一次 Input State 及 V/A/W。一般前景命令成功後，在同一情境補讀所缺數值；唯讀工作可於工作歷程查看。失敗、取消、長時間工作及復原受限狀態不追加讀取。已開啟的 Monitor 在前景工作後自然恢復，不插入額外預覽。頁面開啟、語言、外觀與導航不觸發預覽；Dry-run 不讀硬體。趨勢圖、統計與最近取樣預設收合並鎖定。開始監看後解除鎖定但不自動展開，可依需要自行展開；停止監看後再次收合並鎖定。上方最近 V/A/W 及 Input State 保持顯示。一次性讀取不加入統計、最近取樣或趨勢圖；統計以目前保留樣本窗口計算，不是整次監控的累計統計。</p>
-<p>在 Live 或 Simulate 明確按下 Start Monitor 才開始監控。每組讀取完成後等待一秒， 前景工作優先，最多保留 5000 筆取樣。趨勢圖、統計及樣本表使用 Core 回傳的 電壓、電流及功率。在趨勢圖勾選電壓、電流、功率可獨立顯示或隱藏各圖；滑鼠移至圖上可查看最接近的原始取樣值。繪圖取樣保留極值，不改變儲存樣本、統計或監看。讀取失敗保留最近成功數值並標示過期狀態。 LIVE 通訊失信會停止監控，等待該組讀取的前景工作失敗，不自動重試或關閉 Input。 重新提交前請檢查儀器。Stop Monitor 只停止取樣， 不關閉 Input。Refresh 重新連接既有監控，不另行啟動；切換裝置情境時清除舊監控。 監控不建立 CSV 或前景工作歷程。</p>
+<p>在 Live 或 Simulate 明確按下 Start Monitor 才開始監控。每組讀取完成後等待一秒， 前景工作優先，最多保留 5000 筆取樣。趨勢圖、統計及樣本表使用 Core 回傳的 電壓、電流及功率。在趨勢圖勾選電壓、電流、功率可獨立顯示或隱藏各圖；滑鼠移至圖上可查看最接近的原始取樣值。繪圖取樣保留極值，不改變儲存樣本、統計或監看。讀取失敗保留最近成功數值並標示過期狀態。 LIVE 通訊失信會停止監控，等待該組讀取的前景工作失敗，不自動重試或關閉 Input。 重新提交前請檢查儀器。Stop Monitor 只停止取樣， 不關閉 Input。Refresh 重新連接既有監控，不另行啟動；切換裝置情境時清除舊監控。 監控不建立前景工作歷程。CSV 記錄預設關閉；開始前可勾選並使用共用輸出資料夾及可選檔名。每筆成功接受的樣本直接寫入 CSV，不受畫面 5000 筆限制；停止、切換情境或關閉會結束檔案。寫檔失敗停止監控，並不代表 Input OFF。</p>
 <h2 id="command-workbench-命令工作區">Command Workbench 命令工作區</h2>
-<p>基本命令三欄依序為固定模式、平均設定、輸入控制；Input ON 與 Input OFF 保留獨立按鈕。定時負載、放電測試及序列編輯器（含 Input ON 步驟時）可在確認及通過適用檢查後自行啟用負載。其餘命令不會自行啟用負載，如需帶載，請手動控制 Input ON/OFF。輸入計時器及儀器保護機制可能自動關閉負載，請確認實際 Input 狀態。</p>
+<p>基本命令三欄依序為固定模式、平均設定、輸入控制；Input ON 與 Input OFF 保留獨立按鈕。定時負載、放電測試及序列編輯器（含 Input ON 步驟時）可在確認及通過適用檢查後自行啟用負載。量測記錄及條件量測在 Simulate 選擇自動控制時亦可啟用負載；其餘命令不會自行啟用負載，如需帶載，請手動控制 Input ON/OFF。輸入計時器及儀器保護機制可能自動關閉負載，請確認實際 Input 狀態。</p>
 <p>在基本命令按「顯示更多指令」（工作區預設隱藏），再選擇 Category 與 Workspace。標題下方說明命令用途，各設定欄位說明參數及適用限制；結果使用具名數值及表格，完整原始 JSON 可於結果詳細資料查看。Read 讀回實際設定；Apply 套用編輯值；Run / Start 啟動工作。切換分類、收合區塊、語言與 Theme 不會自行操作儀器。請依畫面的支援狀態、互鎖、提示及 Core 結果操作。</p>
 <h3 id="system-系統">System 系統</h3>
 <p>System Information 在同一前景工作中讀取身分、SCPI Version 與 Display Mode。 Configuration Readback 顯示實際選擇的 Fixed、Transient 或 LIST 設定摘要。 Error Queue 的 Read Next／Read All 僅在明確操作時消耗項目，Read All 最多讀取 20 次。 達到上限或回覆失敗不代表已確認佇列為空。</p>
@@ -95,8 +95,8 @@ electronicload-tool-webui-launcher
 <h3 id="sequence">Sequence</h3>
 <p>Sequence Editor 位於工作流程分類，使用 Version 1 JSON 與個別步驟卡片。Load、Save、Validate 只操作 PC 草稿，不執行文件。Run 使用已驗證文件，實機或模擬每次含 Input ON 的執行都須明確確認。每次循環由 Input OFF 開始，每次 ON 前須有新的 Fixed 設定， 循環結尾須 OFF。LIVE 不支援 Sequence 成對 Slew 設定；實際儀器狀態由 Core 執行時檢查。</p>
 <h3 id="workflows">Workflows</h3>
-<p>Measure Log 選擇 Count 或 Duration；Measure Until 選擇量測項目、運算子、門檻、 間隔及逾時。兩者不改變 Input，LIVE 取樣需初始 Input OFF；初始觀測不代表終態 OFF， 較舊的共用 Input 狀態標為 UNKNOWN，直到有較新的確認。Timed Load、Discharge Test 須初始 OFF 且明確確認，符合檢查時自動設定 CC 並開啟 Input，之後嘗試 OFF 清理與確認。設定區內提醒會區分 LIVE、Simulate 與 Dry-run。LIVE 有載設定限既有 Core 受限政策， 工作區顯示適用設定。每次 LIVE 有載執行前，須確認專用 5 V 電源、0.8 A 限流， 以及將實際負載時間限制在最多 10 秒的獨立硬體截止措施。 放電依實際樣本計算容量；初始電壓低於或等於截止電壓時不啟用負載。</p>
-<p>Stop 合作式通知活動工作，等待 I/O 與清理結束，不是緊急斷載，且 Stop 或關閉 Session 不代表 Input OFF。結果呈現實際終態摘要與部分證據，不虛構逐步或逐樣本進度；活動工作顯示不定量進度條與執行／停止狀態，不估算完成百分比。 Measure Log、Measure Until、Discharge Test 使用選用 CSV 及共用目錄； LIVE 有載 CSV 與 Timed Load CSV 不可用，沿用 Core CSV 格式。放電測試的 LIVE CSV 選項反灰是現行支援限制；Simulate 可實際匯出，Dry-run 僅預演，不建立檔案。</p>
+<p>Measure Log 選擇 Count 或 Duration；Measure Until 選擇量測項目、運算子、門檻、 間隔及逾時。兩者預設不改變 Input；Simulate 可選自動 Input ON/OFF，沿用現有 Fixed 設定並須確認，Product LIVE 仍需初始 Input OFF；初始觀測不代表終態 OFF， 較舊的共用 Input 狀態標為 UNKNOWN，直到有較新的確認。Timed Load、Discharge Test 須初始 OFF 且明確確認，符合檢查時自動設定 CC 並開啟 Input，之後嘗試 OFF 清理與確認。設定區內提醒會區分 LIVE、Simulate 與 Dry-run。LIVE 有載設定限既有 Core 受限政策， 工作區顯示適用設定。每次 LIVE 有載執行前，須確認專用 5 V 電源、0.8 A 限流， 以及將實際負載時間限制在最多 10 秒的獨立硬體截止措施。 放電依實際樣本計算容量；初始電壓低於或等於截止電壓時不啟用負載。</p>
+<p>Stop 合作式通知活動工作，等待 I/O 與清理結束，不是緊急斷載，且 Stop 或關閉 Session 不代表 Input OFF。結果呈現實際終態摘要與部分證據，不虛構逐步或逐樣本進度；活動工作顯示不定量進度條與執行／停止狀態，不估算完成百分比。 四個工作流程均可在 Simulate 選用 CSV 及共用目錄；Dry-run 僅預演，不建立檔案。現有 Product LIVE 的帶載 CSV 與定時負載間隔設定仍受支援範圍限制。結果區提供完整樣本的有界捲動表格，可複製全部資料，切換語言或 Theme 保留閱讀位置。</p>
 <p>若負載清理未確認，請以獨立方式確保 DUT 安全。可信通訊的復原僅允許原資源 明確 Input State、Input OFF；失信時封鎖後續操作。不自動重試 OFF 或重連。 重新啟動 Server 也不代表 Safe OFF。</p>
 <h2 id="詳細操作教學">詳細操作教學</h2>
 <p>以下為 WebUI 操作教學。型號界線不是待測物安全額定值；參閱 <a href="supported-models.zh-TW.html">支援型號</a>。</p>
@@ -149,10 +149,10 @@ electronicload-tool-webui-launcher
 <h3 id="工作流程量測記錄條件量測定時負載及放電測試">工作流程：量測記錄、條件量測、定時負載及放電測試</h3>
 <table><thead><tr><th>工作流程</th><th>參數</th><th>用途及結束</th></tr></thead><tbody><tr><td>量測記錄</td><td>間隔 0.001–3600 秒；筆數 1–10000 或正持續時間擇一；選用 CSV</td><td>依排程記錄 V/A/W；筆數、時間或樣本上限結束</td></tr>
 <tr><td>條件量測</td><td>間隔、voltage/current/power、lt/le/gt/ge、門檻 V/A/W、正逾時、選用 CSV</td><td>條件成立、逾時或樣本上限結束</td></tr>
-<tr><td>定時負載</td><td>正電流 A、量程、正時間、確認</td><td>建立 CC、開啟 Input、等待並確認 OFF</td></tr>
+<tr><td>定時負載</td><td>正電流 A、量程、正時間、確認，Simulate 間隔及 CSV</td><td>建立 CC、開啟 Input、取樣並確認 OFF</td></tr>
 <tr><td>放電測試</td><td>正電流 A、量程、正截止電壓 V、逾時、間隔（預設 1 秒）、選用正容量 Ah、確認及適用 CSV</td><td>截止、逾時、容量或樣本上限後確認 OFF</td></tr></tbody></table>
-<p>從顯示更多指令／工作流程選擇工作區，輸入設定、選用 CSV、確認共用資料夾與檔名，核對適用條件後開始。Stop 是合作式停止，不是獨立截止。查看終態原因、筆數、最近量測及清理證據。取樣立即開始，跳過錯過週期，每次最多 10000 筆（時間模式亦然）。Measure Until 的 lt/le 為小於／小於等於，gt/ge 為大於／大於等於，門檻單位依量測項目。量測記錄與條件量測不改 Input，但目前 LIVE 需初始 OFF，並非任意有載 CSV 記錄。定時負載不取樣；放電依相鄰電流及時間計算 Ah，初始 0 Ah，可能於下次電流或功率查詢前結束。上述 LIVE 有載限制與獨立截止措施仍強制適用。固定模擬電源可能永遠不達低電壓截止。</p>
-<p>CSV 記錄樣本索引、經過秒數及適用量測值，放電另有容量欄。失敗時取樣 CSV 可能保留不完整資料，放電輸出受已確認清理條件限制；不覆寫，Dry-run 不建檔。Monitor 用於觀察而不輸出 CSV，5000 筆保留窗口與工作流程上限不同。</p>
+<p>從顯示更多指令／工作流程選擇工作區，輸入設定、選用 CSV、確認共用資料夾與檔名，核對適用條件後開始。Stop 是合作式停止，不是獨立截止。查看終態原因、筆數、完整樣本、最近量測及清理證據。取樣立即開始，跳過錯過週期，每次最多 10000 筆（時間模式亦然）。Measure Until 的 lt/le 為小於／小於等於，gt/ge 為大於／大於等於，門檻單位依量測項目。量測記錄與條件量測預設維持 Input 狀態；Simulate 可選自動 Input ON/OFF，沿用既有 Fixed 設定，須確認，結束嘗試並確認 OFF。目前 Product LIVE 仍須初始 OFF，不開放自動控制。定時負載在 Simulate 依間隔量測 V/A/W，預設 1 秒，最多保留 10000 筆但仍等到指定時間；現有 LIVE 定時負載僅回傳已驗證的電流樣本；放電依相鄰電流及時間計算 Ah，初始 0 Ah，可能於下次電流或功率查詢前結束。上述 LIVE 有載限制與獨立截止措施仍強制適用。固定模擬電源可能永遠不達低電壓截止。</p>
+<p>CSV 記錄樣本索引、經過秒數及適用量測值，放電另有容量欄。失敗時取樣 CSV 可能保留不完整資料，有載輸出受已確認清理條件限制；不覆寫，Dry-run 不建檔。Monitor 可持續記錄 CSV，畫面 5000 筆保留窗口與工作流程上限不同。</p>
 <h3 id="平均設定與共用量測">平均設定與共用量測</h3>
 <p>平均設定可在 Basic Commands 或 Measurement 的 Average Setup 操作；兩處共用草稿及讀回。Read 讀取目前值，使用讀回值明確複製至草稿，Apply 須 Input OFF。平均次數 2–16，較高次數可能使讀值較穩定、反應較慢。這是儀器原生共用量測設定，可能影響 Measurement、Live Data、Measure Log、Measure Until、Sequence 的量測及 Discharge Test 的判定或容量計算，不是 PC 統計窗口。Min/Max、放電內部記錄及 TRACE 的精確關係不應自行推定；TRACE 有獨立 Filter。重新開啟儀器後先 Read，勿假設斷電保存。模擬器重啟預設 2。</p>
 <h3 id="trace-操作順序">TRACE 操作順序</h3>
@@ -162,7 +162,7 @@ electronicload-tool-webui-launcher
 <h3 id="清除保護">清除保護</h3>
 <p>Protection Setup 設定保護限制及恢復預設。獨立 Clear Protection 工作區讀取 Condition、消耗式讀取 Events 及清除保護。先排除故障並確認 Input OFF，再明確確認清除；無事件不等於無現行故障，清除不開啟負載。</p>
 <h3 id="工作流程操作範例">工作流程操作範例</h3>
-<p>先使用 Simulate。量測記錄：間隔 1 秒、5 筆，Run 後取得 5 筆，選用 CSV。條件量測：Voltage、小於等於 12.5 V、間隔 1 秒、逾時 6 秒，固定 12 V 模擬源可立即成立；4.5 V 則預期逾時。兩者不控制 Input，LIVE 初始須 OFF。定時負載：設定 CC 電流與持續時間，確認 Run 後自動 Input ON，結束嘗試並確認 OFF，不提供 CSV。放電測試：設定 CC、截止電壓、逾時、間隔與選用容量，確認 Run 後自動 Input ON；達截止條件後執行 OFF 清理。模擬源可能不達低電壓截止。兩個有載流程仍受既有精確 LIVE 界線與獨立截止條件限制；Stop 受理不代表 OFF。</p>
+<p>先使用 Simulate。量測記錄：間隔 1 秒、5 筆，Run 後取得 5 筆，選用 CSV。條件量測：Voltage、小於等於 12.5 V、間隔 1 秒、逾時 6 秒，固定 12 V 模擬源可立即成立；4.5 V 則預期逾時。兩者不控制 Input，LIVE 初始須 OFF。定時負載：設定 CC 電流與持續時間，確認 Run 後自動 Input ON，Simulate 依間隔取樣，可選 CSV，結束嘗試並確認 OFF。放電測試：設定 CC、截止電壓、逾時、間隔與選用容量，確認 Run 後自動 Input ON；達截止條件後執行 OFF 清理。模擬源可能不達低電壓截止。兩個有載流程仍受既有精確 LIVE 界線與獨立截止條件限制；Stop 受理不代表 OFF。</p>
 <h2 id="job-history-與-result-detail">Job History 與 Result Detail</h2>
 <p>Job History 於記憶體內保留最近 100 筆已結束工作及活動工作。選擇 Result Detail 可檢視及複製結構化結果。切換工作區、語言與佈景主題不會操作儀器。 SSE 連線中斷時可透過狀態查詢及重新訂閱復原，亦可使用 Refresh 同步，不重送命令。前景工作使用受 Session 保護的 SSE 快照，Live Data 維持獨立 SSE 串流。 Clear History 只清除已結束的工作。重新啟動 Server 將清除工作歷程與模擬狀態。 沒有持久化歷程或隱式檔案輸出。</p>
 <h2 id="停止關閉與安全">停止、關閉與安全</h2>

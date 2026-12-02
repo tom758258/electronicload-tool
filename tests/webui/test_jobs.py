@@ -1,5 +1,6 @@
 """Single slot, snapshots, bounded history, and cooperative shutdown."""
 
+import csv
 from concurrent.futures import ThreadPoolExecutor
 from threading import Event
 from time import monotonic, sleep
@@ -284,7 +285,7 @@ def test_monitor_context_invalidation_and_shutdown_wait_for_read(manager, monkey
     assert manager.monitor_snapshot()["samples"] == []
 
 
-def test_monitor_bounded_sample_retention(manager, monkeypatch):
+def test_monitor_bounded_sample_retention(manager, monkeypatch, tmp_path):
     from electronicload_tool_webui import monitor
 
     current = context(manager, "simulate")
@@ -304,9 +305,10 @@ def test_monitor_bounded_sample_retention(manager, monkeypatch):
     monkeypatch.setattr(monitor, "INTERVAL", 0)
     monkeypatch.setattr(commands, "execute", execute)
     payload = {"context_generation": current["context_generation"]}
-    started = manager.start_monitor(payload)
+    started = manager.start_monitor({**payload, "csv_output": {
+        "pc_output_dir": str(tmp_path), "filename": "monitor.csv"}})
     try:
-        assert reached.wait(5)
+        assert reached.wait(10)
         manager.stop_monitor({**payload, "monitor_id": started["monitor_id"]})
     finally:
         release.set()
@@ -314,6 +316,10 @@ def test_monitor_bounded_sample_retention(manager, monkeypatch):
     assert len(stopped["samples"]) == 5000
     assert stopped["samples"][0]["sequence"] == 2
     assert stopped["samples"][-1]["sequence"] == 5001
+    with (tmp_path / "monitor.csv").open(encoding="utf-8", newline="") as file:
+        rows = list(csv.DictReader(file))
+    assert len(rows) == 5001 and rows[0]["sequence"] == "1"
+    assert stopped["csv_artifact"]["status"] == "complete"
     assert manager.history() == []
 
 

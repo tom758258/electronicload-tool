@@ -155,7 +155,7 @@ export function createBasicControls({ state, el, t, submit, available, notify })
     if (result) {
       // A partial reply must not override a loss of trust at the same timestamp.
       const initialSamplingState = ["measure-log", "measure-until"].includes(job.command)
-        && job.error?.code !== "input_not_off";
+        && result.input_control !== "automatic" && job.error?.code !== "input_not_off";
       if (!inputUnknown && !initialSamplingState) {
         const observation = job.execution_evidence?.input_observation;
         if (observation && observation.state === result.input_state && observation.timestamp) {

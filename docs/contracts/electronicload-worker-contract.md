@@ -176,17 +176,20 @@ and creates no Sequence artifacts.
 
 The four commands are independent Common v3 async jobs. The command table
 shows example arguments. `measure-log` requires `interval_s` and exactly one
-of `count` or `duration_s`. The three sampling commands also accept an
-optional local `csv` path. Both CC commands accept optional `range`, with
-`auto` as the default. CC discharge also accepts `interval_s` (defaults to
-1 second) and `cutoff_capacity_ah`. The [CLI guide](../cli/README.md#basic-workflows)
+of `count` or `duration_s`. All four commands accept an
+optional local `csv` path, subject to the exact Product LIVE policy.
+Measurement commands accept `input_control` (`maintain`, default, or `automatic`) and
+`confirm_input_on`. Automatic control is available in Simulate; Product LIVE rejects it. Both CC commands accept optional `range`, with
+`auto` as the default. Both CC commands accept `interval_s` (defaults to
+1 second in Simulate); discharge also accepts `cutoff_capacity_ah`. Existing Product LIVE
+Timed Load retains its validated current-observation cadence. The [CLI guide](../cli/README.md#basic-workflows)
 defines the bounds, units, operators, and CSV columns.
 
 Worker arguments use finite JSON numbers, integer `count` (1 to 10,000),
 and boolean `confirm_input_on`. `duration_s` and `timeout_s` must be positive
 and have no fixed maximum. `interval_s` accepts 0.001 to 3600 seconds.
 Malformed arguments, duplicate JSON fields, and unknown
-fields fail before admission with HTTP 400. The simulated CC commands require
+fields fail before admission with HTTP 400. The simulated CC commands and automatic measurement commands require
 `confirm_input_on: true`; omission or false returns HTTP 409. LIVE requests use the shared Core policy. Powered CC workflows additionally
 require both Input ON gates and the bounded Product settings described in the CLI guide. Valid `dry_run` requests
 return `hardware_access: false`, `input_on_requires_confirmation`,
@@ -197,15 +200,17 @@ and performs no simulator I/O or file creation.
 Simulated jobs share the Worker's existing simulator. A successful result
 has `elapsed_s` and `stop_reason` (`completed`, `condition_met`,
 `duration_elapsed`, `voltage_cutoff`, `capacity_cutoff`, or
-`sample_limit_reached`). Sampling results also include `sample_count` and
-`last_measurement` (null before the first sample). Sampling stops after at
+`sample_limit_reached`). Sampling results also include `sample_count`, bounded `samples` with sample index,
+elapsed seconds and collected quantities, and `last_measurement` (null before the first sample). Sampling stops after at
 most 10,000 actual samples. `measure-log` with `count` returns `completed`
 at the requested count. If the sample limit is reached before another stop
 condition, the job returns `sample_limit_reached`; CC discharge runs its
 Input OFF cleanup before reporting the result. CC results include
 `current_a`, resolved `range`, `input_state`,
 and `cleanup` with `required`, `attempted`, and `off_confirmed`.
-Timed load includes `duration_s` and does not sample. Discharge samples `voltage_v`, `current_a`
+Timed load includes `duration_s`, samples V/A/W in Simulate and, at the
+10,000 sample limit, continues waiting without collecting more rows. Existing Product LIVE
+Timed Load returns its validated current observations. Discharge samples `voltage_v`, `current_a`
 and `power_w` in sequence. It checks voltage before querying current and
 integrates `capacity_ah` using consecutive current-reading timestamps
 before querying power. Either cutoff ends sampling immediately. A partial
@@ -215,9 +220,11 @@ the fields collected for that sample. When preflight reads
 samples. If the initial voltage is at or below the cutoff, the job succeeds
 with `voltage_cutoff`, zero samples, zero Ah and confirmed Input OFF.
 `csv_written: true` confirms completion of the requested export.
-There are no per-sample events or sample arrays in results.
+There are no per-sample events. Arrays are retained in terminal results and error details only.
 
-The measurement jobs preserve Input state. The CC jobs require Input OFF at
+Measurement jobs preserve Input state by default. In Simulate, automatic measurement
+jobs verify existing Fixed settings and require initial OFF, explicitly confirmed ON and OFF cleanup.
+The CC jobs require Input OFF at
 entry, verify Fixed CC before Input ON, and attempt OFF once and confirm it
 when communication remains trusted and the workflow attempted ON. If the
 initial Input is ON, the job fails with `input_not_off` and leaves it in its
@@ -240,7 +247,7 @@ timeout produces a failed terminal (normally `stopping` or
 `error.details` and `result: null`. After CSV creation, an execution or
 export failure retains the file with `csv_incomplete: true`. The CSV is
 created exclusively before sampling or enabling Input, following the
-existing local-path rules. Discharge buffers the bounded sample rows and
+existing local-path rules. Powered workflows buffer the bounded sample rows and
 exports them once the OFF cleanup path has finished, including after Stop or
 timeout. Unmeasured fields in a partial sample are blank in the CSV. A
 `workflow_cleanup_unconfirmed` failure skips row export and leaves the
@@ -730,8 +737,8 @@ contracts remain unchanged.
 
 LIVE requests that can enable Input require two gates: the Worker starts with
 `--allow-input-on`, and the request carries `confirm_input_on: true`. This
-applies to `input-on`, a Sequence containing Input ON, `cc-timed-load` and
-`cc-discharge`. The admission gates do not grant support to unsupported scopes.
+applies to `input-on`, a Sequence containing Input ON, `cc-timed-load`,
+`cc-discharge` and any future authorized automatic measurement workflow. The admission gates do not grant support to unsupported scopes.
 Neither gate replaces Core's physical checks. Before Fixed CC LIVE ON, Core
 requires physical input OFF, CC+FIX, valid current/range within the model range,
 Transient OFF and Short OFF. Other supported modes use their own verified

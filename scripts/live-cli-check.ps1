@@ -120,6 +120,8 @@ $traceStartDeadlineMs = 120000
 $traceRunName = 'readonly-live-' + [DateTime]::UtcNow.ToString('yyyyMMddTHHmmssfff') + '-' +
     [Guid]::NewGuid().ToString('N').Substring(0, 8)
 $traceCsvPath = Join-Path $PSScriptRoot "../.tmp_tests/$traceRunName/trace-powered.csv"
+$workflowTimedCsvPath = Join-Path $PSScriptRoot "../.tmp_tests/$traceRunName/workflow-timed.csv"
+$workflowDischargeCsvPath = Join-Path $PSScriptRoot "../.tmp_tests/$traceRunName/workflow-discharge.csv"
 $repo = Split-Path -Parent $PSScriptRoot
 $python = Join-Path $repo '.venv/Scripts/python.exe'
 $cli = Join-Path $repo '.venv/Scripts/electronicload-tool.exe'
@@ -238,11 +240,9 @@ function Save-Report {
         if ($entry.Contains('execution')) { $case.execution = $entry.execution }
         if ($entry.Contains('arguments')) {
             $safeArguments = @($entry.arguments)
-            if ($script:traceSelected -and $entry.command -eq 'trace-start') {
-                $csvIndex = [Array]::IndexOf($safeArguments, '--csv')
-                if ($csvIndex -ge 0 -and $csvIndex + 1 -lt $safeArguments.Count) {
-                    $safeArguments[$csvIndex + 1] = '<redacted>'
-                }
+            $csvIndex = [Array]::IndexOf($safeArguments, '--csv')
+            if ($csvIndex -ge 0 -and $csvIndex + 1 -lt $safeArguments.Count) {
+                $safeArguments[$csvIndex + 1] = '<redacted>'
             }
             if ($entry.command -ceq 'sequence') {
                 $fileIndex = [Array]::IndexOf($safeArguments, '--file')
@@ -267,7 +267,7 @@ function Save-Report {
         }
         if ($entry.Contains('origin_function')) { $case.origin_function = $entry.origin_function }
         foreach ($field in @('trace_source','trace_points','trace_interval_s','trace_sample_count',
-                             'trace_csv_complete','operator_observed','load_duration_confirmed','trigger_observation','trigger_source','trigger_interval_s',
+                             'trace_csv_complete','workflow_csv_complete','operator_observed','load_duration_confirmed','trigger_observation','trigger_source','trigger_interval_s',
                              'trigger_source_restore','trigger_interval_restore','trigger_dispatch_exchange','list_selected','automatic_off_observed','timer_expiry_bracket','reuse_from')) {
             if ($entry.Contains($field)) { $case[$field] = $entry[$field] }
         }
@@ -313,12 +313,17 @@ function Save-Report {
                     }
                 }
             }
-            if ($entry.execution -ceq 'live' -and $entry.command -cin @('cc-timed-load','cc-discharge','contributor-settings')) {
+            if ($entry.execution -ceq 'live' -and $entry.command -cin @('measure-log','measure-until','cc-timed-load','cc-discharge','contributor-settings')) {
                 foreach ($field in @('input_state','cleanup','on_write_started_ns','off_write_started_ns','off_confirmed_ns','duration_s',
                                      'current_a','measured_current_a','capacity_ah','trial','restored','short_state',
                                      'short_on_confirmed','saved_slot','a_width_s','b_width_s','save_confirmed','recall_confirmed','exited_list',
                                      'load_evidence_source','load_evidence_tail_ns','load_evidence_resolution_ns','current_samples','expected_setpoint',
                                      'expected_level_a','expected_width_s','expected_average_count')) {
+                    if ($null -ne $entry.response.result.$field) { $case[$field] = $entry.response.result.$field }
+                }
+            }
+            if ($entry.execution -ceq 'live' -and $entry.command -cin @('measure-log','measure-until','cc-timed-load','cc-discharge')) {
+                foreach ($field in @('input_control','samples')) {
                     if ($null -ne $entry.response.result.$field) { $case[$field] = $entry.response.result.$field }
                 }
             }
@@ -612,7 +617,8 @@ function Invoke-LiveCommand([string]$Command, [string]$CaseName,
     if ($remaining -le 0) { throw 'Total CLI validation deadline expired.' }
     $launcher = 'from electronicload_tool_cli.cli import main; raise SystemExit(main())'
     $timerOn = $CaseName -ceq 'timer-on'
-    $workflowLoad = $Command -cin @('cc-timed-load', 'cc-discharge')
+    $workflowLoad = $Command -cin @('cc-timed-load', 'cc-discharge') -or
+        ($Command -cin @('measure-log','measure-until') -and 'automatic' -cin $ExtraArgs)
     $isolatedSettings = $Command -ceq 'contributor-settings'
     $triggerFixedPrepare = $CaseName -ceq 'trigger-fixed-prepare'
     $baselineHandoff = $isolatedSettings -or $triggerFixedPrepare
@@ -1104,6 +1110,45 @@ function Confirm-WorkflowLoad([string]$CaseName) {
         $entry['error_diagnostics'] = Get-WorkflowFailureEvidence $result
         $entry.error_diagnostics.message = 'Automatic Workflow evidence is insufficient.'
         Fail-Case $CaseName 'workflow_load_unconfirmed' 'Automatic Workflow evidence is insufficient.'
+    }
+    if ($CaseName -cin @('workflow-measure-log-automatic','workflow-measure-until-automatic')) {
+        if ($result.input_control -cne 'automatic' -or $result.sample_count -lt 1 -or
+            @($result.samples).Count -ne $result.sample_count -or
+            @($result.samples | Where-Object { $null -eq $_.current_a -or [Math]::Abs($_.current_a - 0.1) -gt 0.01 }).Count) {
+            Fail-Case $CaseName 'workflow_load_unconfirmed' 'Automatic measurement did not establish the configured load.'
+        }
+    }
+    $csvIndex = [Array]::IndexOf(@($entry.arguments), '--csv')
+    if ($csvIndex -ge 0) {
+        $csvPath = $entry.arguments[$csvIndex + 1]
+        if ($result.csv_written -ne $true -or -not (Test-Path -LiteralPath $csvPath -PathType Leaf)) {
+            Fail-Case $CaseName 'workflow_csv_missing' 'Workflow CSV was not confirmed.'
+        }
+        $rows = @(Import-Csv -LiteralPath $csvPath)
+        $samples = @($result.samples)
+        $fields = @('sample_index','elapsed_s','voltage_v','current_a','power_w')
+        if ($CaseName -ceq 'workflow-cc-discharge') { $fields += 'capacity_ah' }
+        $headers = @((Get-Content -LiteralPath $csvPath -TotalCount 1) -split ',')
+        if ($rows.Count -lt 1 -or $rows.Count -ne $result.sample_count -or
+            $samples.Count -ne $rows.Count -or ($headers -join ',') -cne ($fields -join ',')) {
+            Fail-Case $CaseName 'workflow_csv_mismatch' 'Workflow CSV columns or row count differ from the result.'
+        }
+        for ($i = 0; $i -lt $rows.Count; $i++) {
+            foreach ($field in $fields) {
+                $value = $samples[$i].$field
+                $cell = $rows[$i].$field
+                if ($null -eq $value) {
+                    if ($cell -ne '') { Fail-Case $CaseName 'workflow_csv_mismatch' 'Unexpected CSV measurement.' }
+                } else {
+                    $parsed = 0.0
+                    if (-not [double]::TryParse($cell, [Globalization.NumberStyles]::Float,
+                            [Globalization.CultureInfo]::InvariantCulture, [ref]$parsed) -or $parsed -ne [double]$value) {
+                        Fail-Case $CaseName 'workflow_csv_mismatch' 'Workflow CSV differs from JSON measurements.'
+                    }
+                }
+            }
+        }
+        $entry['workflow_csv_complete'] = $true
     }
     $entry.status = 'PASS'
 }
@@ -2530,13 +2575,22 @@ try {
         )
         $ccArgs = $scope + @('--current','0.1','--range','low','--confirm')
         $planned += @(
-            @{name='workflow-cc-timed-load';command='cc-timed-load';args=$ccArgs + @('--duration-s','5');
+            @{name='workflow-cc-timed-load';command='cc-timed-load';args=$ccArgs + @('--duration-s','5','--interval-s','1','--csv',$workflowTimedCsvPath);
               execution='live';workflow_load=$true;expected=@{stop_reason='duration_elapsed';input_state='OFF'};
               condition='5 V / 0.8 A source, Fixed CC Low, 5 s at 0.1 A with bounded current/Input sampling before scheduled OFF; at most 1 s sample uncertainty; independent cutoff within 10 s of SCPI Input ON including OFF confirmation'},
             @{name='workflow-cc-discharge';command='cc-discharge';args=$ccArgs + @('--interval-s','0.5',
-              '--cutoff-capacity-ah','0.00010','--cutoff-voltage','4.5','--timeout-s','6');
+              '--cutoff-capacity-ah','0.00010','--cutoff-voltage','4.5','--timeout-s','6','--csv',$workflowDischargeCsvPath);
               execution='live';workflow_load=$true;expected=@{stop_reason='capacity_cutoff';input_state='OFF'};
-              condition='Controlled 5 V / 0.8 A source, 0.1 A discharge, independent cutoff within 10 s including OFF confirmation'}
+              condition='Controlled 5 V / 0.8 A source, 0.1 A discharge, independent cutoff within 10 s including OFF confirmation'},
+            @{name='workflow-measure-log-automatic';command='measure-log';
+              args=$scope + @('--input-control','automatic','--confirm','--interval-s','0.5','--count','2');
+              execution='live';workflow_load=$true;expected=@{stop_reason='completed';sample_count=2;input_state='OFF'};
+              condition='Use existing verified Fixed CC Low 0.1 A without changing settings; independent cutoff within 10 s'},
+            @{name='workflow-measure-until-automatic';command='measure-until';
+              args=$scope + @('--input-control','automatic','--confirm','--interval-s','0.5','--metric','current',
+                '--operator','ge','--threshold','0.09','--timeout-s','5');
+              execution='live';workflow_load=$true;expected=@{stop_reason='condition_met';input_state='OFF'};
+              condition='Use existing verified Fixed CC Low 0.1 A; stop when measured current reaches the condition; independent cutoff within 10 s'}
         )
     }
     if ('measurement-extensions' -in $selectedModes) {
@@ -3434,6 +3488,17 @@ try {
     }
     if ($null -ne $sequenceDocuments) {
         Remove-Item -LiteralPath $sequenceDocuments -Recurse -Force -ErrorAction SilentlyContinue
+    }
+    foreach ($workflowCsv in @($workflowTimedCsvPath, $workflowDischargeCsvPath)) {
+        if (Test-Path -LiteralPath $workflowCsv -PathType Leaf) {
+            if ($DebugArtifacts) {
+                $workflowPrivate = Join-Path $reportDirectory 'private'
+                [void][IO.Directory]::CreateDirectory($workflowPrivate)
+                Move-Item -LiteralPath $workflowCsv -Destination $workflowPrivate
+            } else {
+                Remove-Item -LiteralPath $workflowCsv
+            }
+        }
     }
     foreach ($artifact in $protectionArtifacts) { Save-CommandArtifacts $artifact }
     foreach ($artifact in $timerArtifacts) { Save-CommandArtifacts $artifact }

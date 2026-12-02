@@ -101,9 +101,9 @@ for the browser to use the same HTTP and retention limits as the server.
 | `set-cw` | `power` |
 | `input-on` | `{"confirmed": true}` |
 | `sequence` | `document` (version 1), optional boolean `confirm_input_on` |
-| `measure-log` | `interval_s`, exactly one of `count` or `duration_s`, optional `csv_output` |
-| `measure-until` | `interval_s`, `metric`, `operator`, `threshold`, `timeout_s`, optional `csv_output` |
-| `cc-timed-load` | `current`, `duration_s`, optional `range`, `confirm_input_on` |
+| `measure-log` | `interval_s`, exactly one of `count` or `duration_s`, optional `input_control`, `confirm_input_on`, `csv_output` |
+| `measure-until` | `interval_s`, `metric`, `operator`, `threshold`, `timeout_s`, optional `input_control`, `confirm_input_on`, `csv_output` |
+| `cc-timed-load` | `current`, `duration_s`, optional `range`, `interval_s`, `confirm_input_on`, `csv_output` |
 | `cc-discharge` | `current`, `cutoff_voltage`, `timeout_s`, optional `range`, `interval_s`, `cutoff_capacity_ah`, `confirm_input_on`, `csv_output` |
 | `system-information`, `scpi-version`, `display-mode`, `readback` | `{}` |
 | `error` | Optional `all` (boolean, default false) |
@@ -239,7 +239,7 @@ Core schemas described in the [CLI guide](../cli/README.md#software-sequence)
 and [Worker contract](electronicload-worker-contract.md#basic-workflows).
 WebUI accepts the document directly, not an arbitrary server-side JSON file path.
 Strict number tokens, loop/step limits, fresh setup, initial OFF and loop OFF
-are validated by Core. A run containing Input ON or a powered CC Workflow
+are validated by Core. A run containing Input ON, a powered CC Workflow or automatic measurement control
 requires explicit `confirm_input_on: true` in Simulate and LIVE; missing
 confirmation is HTTP 409. Dry-run only returns a plan. LIVE rejects unsupported
 categorical combinations and bounded CC settings (403) before admission;
@@ -247,7 +247,8 @@ Core still checks actual identity, interlocks and instrument state.
 
 Sampling workflows accept optional `csv_output` with exactly `pc_output_dir`
 and `filename`; arbitrary `csv` paths and TRACE format/time options are rejected.
-Timed Load does not support CSV and powered LIVE CSV is forbidden. Admission
+All four workflows support CSV in Simulate. Powered Product LIVE CSV and a custom LIVE
+Timed Load interval remain forbidden; automatic measurement control is Simulate-only. Admission
 fixes the path using the existing root and filename safeguards; Core owns
 exclusive creation and partial export. Artifact status is complete only for
 confirmed export, incomplete when Core reports it, otherwise not_confirmed.
@@ -260,7 +261,7 @@ Once all Sequence loops and their final OFF check complete, or a read-only
 sampling workflow records its final required sample, a late Stop cannot
 replace that completion; subsequent cleanup or CSV errors still fail the Job.
 No Job is resubmitted or hardware I/O performed by the Cancel handler.
-The Core result or error details retain progress, last measurement, cutoff,
+The Core result or error details retain progress, bounded samples, last measurement, cutoff,
 Input state and cleanup where applicable. No per-sample or per-step events
 are synthesized. `load_mutation_possible` indicates dispatched non-Dry-run
 operations that may have changed current load settings; it is not proof of a
@@ -406,7 +407,8 @@ OFF, hardware operation, or cross-server persistence.
 
 ## Monitor
 
-Start accepts only `{"context_generation": n}`; Stop accepts
+Start accepts `{"context_generation": n}` with optional `csv_output` containing
+exactly `pc_output_dir` and `filename`; Stop accepts
 `{"context_generation": n, "monitor_id": "..."}`. Both return the current
 snapshot. Live with an explicit resource and Simulate are admitted. Start is rejected while another monitor
 is active or stopping. Stop does not turn Input OFF and waits cooperatively
@@ -432,7 +434,11 @@ confirmation or a new authorization. An idle snapshot
 has a null monitor ID. Each sample contains `sequence`, UTC `timestamp`,
 `voltage_v`, `current_a`, `power_w` and `input_state`. Failed or invalid reads
 retain successful samples and mark the data stale. At most 5000 samples are
-retained. Monitor activity is not recorded in job history or CSV files.
+retained in memory. Monitor activity is not recorded in job history. With explicit
+CSV Recording, the backend writes each accepted sample once, without the display limit,
+using the shared output folder and exclusive creation. The optional `csv_artifact` snapshot
+reports filename, status and rows written; a file error stops monitoring without implying
+Input OFF. Stop, context invalidation and shutdown close the file.
 
 The GET snapshot and SSE stream do not start monitoring. The stream starts
 with the retained snapshot and then sends updated state with new samples as

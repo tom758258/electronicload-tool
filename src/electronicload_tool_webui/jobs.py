@@ -17,9 +17,11 @@ from electronicload_tool_core.identity import MODEL_ID
 from electronicload_tool_core.simulator import ControlSimulator, Simulator
 from electronicload_tool_core.control import list_repeat_is_infinite
 from electronicload_tool_core.visa import resource_identity
+from electronicload_tool_core.workflows import requires_input_on
 
 from . import commands
 from .monitor import Monitor
+from .desktop import csv_path
 
 HISTORY_LIMIT = 100
 
@@ -416,6 +418,8 @@ class JobManager:
                 path = trace_args.get("arguments", {}).get("csv")
                 if path and mode != "dry-run":
                     job["csv_artifact"] = {"filename": Path(path).name, "status": "pending"}
+            if parameters.get("input_control") == "automatic" and command in commands.LONG_COMMANDS:
+                job["load_mutation_possible"] = mode != "dry-run"
             self._jobs[job_id] = job
             self._active = job_id
             try:
@@ -514,7 +518,7 @@ class JobManager:
                     actions = [step["action"] for step in parameters.get("document", {}).get("steps", [])]
                     job["load_mutation_possible"] = (dispatched and job["context"]["mode"] != "dry-run"
                         and not pre_execution_stop and not commands.pre_execution_csv_failure(error)
-                        and (job["command"] in {"cc-timed-load", "cc-discharge"} or any(
+                        and (requires_input_on(job["command"], parameters) or any(
                             action.startswith("set-") or action in {"input-on", "input-off"} for action in actions)))
                 if "csv_artifact" in job:
                     complete = (status == "completed" and (job["command"] == "trace-start"
@@ -608,7 +612,15 @@ class JobManager:
                                      if key == self._active)
 
     def start_monitor(self, payload):
-        exact_fields(payload, ("context_generation",))
+        exact_fields(payload, ("context_generation",), ("csv_output",))
+        target = None
+        if "csv_output" in payload:
+            output = payload["csv_output"]
+            exact_fields(output, ("pc_output_dir", "filename"))
+            try:
+                target = csv_path(output["pc_output_dir"], output["filename"], prefix="monitor")
+            except ValueError as exc:
+                raise invalid(str(exc)) from exc
         with self._cv:
             self._check_generation(payload["context_generation"])
             if self._closing:
@@ -621,7 +633,7 @@ class JobManager:
             if self._monitor.running:
                 raise RequestError(409, "busy", "Monitor is already running or stopping.")
             try:
-                self._monitor.start(deepcopy(self._context))
+                self._monitor.start(deepcopy(self._context), csv_target=target)
             except RuntimeError as exc:
                 raise RequestError(503, "unavailable", "Monitor is unavailable.") from exc
             return self.monitor_snapshot()

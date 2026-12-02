@@ -39,7 +39,7 @@ from electronicload_tool_core.visa import SERIAL_CHOICES, SerialOptions, product
 from electronicload_tool_core.workflows import (ARGUMENTS as WORKFLOW_ARGUMENTS,
                                                 COMMANDS as WORKFLOW_COMMANDS, CONTRIBUTOR_SCOPE,
                                                 MAX_INTERVAL, MAX_SAMPLES,
-                                                MIN_INTERVAL, OPERATORS,
+                                                MIN_INTERVAL, OPERATORS, INPUT_CONTROLS,
                                                 execute as workflow_execute)
 from .json_input import decode_decimal_json
 from .worker import manifest, run_worker
@@ -53,13 +53,28 @@ class _Parser(argparse.ArgumentParser):
         super().error(message)
 
 
+def _print_workflow_samples(result, *, stream=None):
+    samples = result.get("samples", [])
+    fields = tuple(dict.fromkeys(key for row in samples for key in row))
+    if fields:
+        print("\t".join(fields), file=stream)
+        for row in samples:
+            print("\t".join(str(row.get(key, "")) for key in fields), file=stream)
+    for key, value in result.items():
+        if key != "samples":
+            print(f"{key}: {json.dumps(value) if isinstance(value, (list, dict)) else value}", file=stream)
+
+
 def _emit_error(error: LoadError, command: str | None, mode: str, json_output: bool) -> int:
     if json_output:
         print(json.dumps({"ok": False, "command": command, "mode": mode, "error": error.as_dict()}))
     else:
         print(f"{error.code}: {error}", file=sys.stderr)
         if error.details:
-            print(json.dumps(error.details), file=sys.stderr)
+            if command in WORKFLOW_COMMANDS and "samples" in error.details:
+                _print_workflow_samples(error.details, stream=sys.stderr)
+            else:
+                print(json.dumps(error.details), file=sys.stderr)
     return error.exit_code
 
 
@@ -89,7 +104,7 @@ def main(argv: list[str] | None = None, *, timer_on_write_started: Callable[[int
     argv = list(sys.argv[1:] if argv is None else argv)
     json_output = ("--json" in argv or
                    (argv and argv[0] in (SEQUENCE_COMMAND, *WORKFLOW_COMMANDS)
-                    and not {"--help", "-h"}.intersection(argv)))
+                    and not {"--help", "-h", "--text"}.intersection(argv)))
     mode = "dry-run" if "--dry-run" in argv else "simulate" if "--simulate" in argv else "live"
     command_names = (*COMMANDS, *CONTROL_COMMANDS, *TRACE_COMMANDS, *PROTECTION_COMMANDS, SEQUENCE_COMMAND,
                      *WORKFLOW_COMMANDS, SETTINGS_COMMAND, TRIGGER_OBSERVATION_COMMAND,
@@ -110,11 +125,10 @@ def main(argv: list[str] | None = None, *, timer_on_write_started: Callable[[int
         description = ("Read and remove the next entry from the instrument's SCPI Error Queue."
                        if name == ERROR_QUEUE_COMMAND else None)
         if name in WORKFLOW_COMMANDS:
-            description = "Use --simulate to run or --dry-run to preview. Results are JSON."
+            description = "Use --simulate to run or --dry-run to preview. Results are JSON by default; use --text for a table."
             if name == "measure-log":
                 description += " Use exactly one of --count and --duration-s."
-            if name != "cc-timed-load":
-                description += f" Sampling stops after at most {MAX_SAMPLES:,} samples."
+            description += f" At most {MAX_SAMPLES:,} measurement samples are retained."
         sub = subparsers.add_parser(name, allow_abbrev=False, description=description)
         sub.json_errors = json_output
         if name == "list-resources":
@@ -183,9 +197,10 @@ def main(argv: list[str] | None = None, *, timer_on_write_started: Callable[[int
             sub.add_argument("--hardware-validation", choices=(scope,),
                              help="Explicit CLI-only contributor hardware validation.")
         if name in WORKFLOW_COMMANDS:
+            sub.add_argument("--text", action="store_true", help="Print a human-readable measurement table.")
             required, optional = WORKFLOW_ARGUMENTS[name]
             choices = {"metric": tuple(BASIC_MEASUREMENTS), "operator": tuple(OPERATORS),
-                       "range": FIXED_RANGE_CHOICES}
+                       "range": FIXED_RANGE_CHOICES, "input_control": INPUT_CONTROLS}
             types = {"count": int, "csv": str, **dict.fromkeys(choices, str)}
             workflow_help = {
                 "count": f"Number of samples (1 to {MAX_SAMPLES:,}).",
@@ -320,6 +335,8 @@ def main(argv: list[str] | None = None, *, timer_on_write_started: Callable[[int
         if json_output and any(flag in argv for flag in ("--help", "-h", "--version")):
             raise LoadError("argument_error", "Request help or version separately from --json.")
         args = parser.parse_args(argv)
+        if getattr(args, "text", False) and args.json:
+            raise LoadError("argument_error", "--text and --json are mutually exclusive.")
         if args.command is None:
             parser.print_help()
             return 0
@@ -412,7 +429,7 @@ def main(argv: list[str] | None = None, *, timer_on_write_started: Callable[[int
                                       backend=args.backend, resource=args.resource, arguments=arguments,
                                       hardware_validation=scope, asrl=asrl, stop=contributor_stop,
                                       on_write_started=workflow_on_write_started)
-            args.json = True
+            args.json = not args.text
         elif args.command == TRIGGER_OBSERVATION_COMMAND:
             try:
                 expected = decode_decimal_json(args.validation_settings_json)
@@ -541,6 +558,8 @@ def main(argv: list[str] | None = None, *, timer_on_write_started: Callable[[int
             print(f"Voltage: {result['voltage_v']:g} V")
             print(f"Current: {result['current_a']:g} A")
             print(f"Power: {result['power_w']:g} W")
+        elif args.command in WORKFLOW_COMMANDS:
+            _print_workflow_samples(result)
         else:
             for key, value in result.items():
                 print(f"{key}: {json.dumps(value) if isinstance(value, (list, dict)) else value}")

@@ -1,5 +1,6 @@
 """Bounded monitor sharing the foreground manager's I/O ownership."""
 
+import csv
 from collections import deque
 from copy import deepcopy
 from datetime import datetime, timezone
@@ -51,14 +52,16 @@ class Monitor:
             self.data.update(values)
             self.data["revision"] += 1
 
-    def start(self, context):
+    def start(self, context, csv_target=None):
         self.mode = context["mode"]
         self.cancel = False
         self.samples.clear()
         self.data = {"monitor_id": uuid4().hex, "context_generation": context["context_generation"],
                      "active": True, "status": "busy" if self.foreground_active() else "running",
                      "stale": False, "error": None, "revision": 1, "last_success": None}
-        self.thread = Thread(target=self._run, args=(context,), name="eload-webui-monitor")
+        if csv_target is not None:
+            self.data["csv_artifact"] = {"filename": csv_target.name, "status": "pending", "rows_written": 0}
+        self.thread = Thread(target=self._run, args=(context, csv_target), name="eload-webui-monitor")
         try:
             self.thread.start()
         except RuntimeError:
@@ -148,10 +151,54 @@ class Monitor:
         return {**deepcopy(self.data), "last_trust_loss": loss,
                 "samples": [deepcopy(s) for s in self.samples if s["sequence"] > after]}
 
-    def _run(self, context):
+    def _run(self, context, csv_target=None):
         next_read = monotonic()
         sequence = 0
+        file = writer = None
+        rows_written = 0
+        csv_failed = False
+
+        def artifact(status):
+            if self.data is not None and csv_target is not None:
+                self._change(csv_artifact={"filename": csv_target.name, "status": status,
+                                           "rows_written": rows_written})
+
+        def csv_failure(code):
+            nonlocal csv_failed
+            csv_failed = True
+            with self.cv:
+                self.cancel = True
+                # Do not replace a concurrent instrument trust-loss diagnostic.
+                if self.data is not None and not self.data.get("error"):
+                    self._change(error=code)
+                artifact("incomplete" if file is not None else "not_confirmed")
+                self.cv.notify_all()
+
         try:
+            if csv_target is not None:
+                with self.cv:
+                    if self.cancel:
+                        return
+                # No file I/O while owning the manager lock or instrument slot.
+                try:
+                    if csv_target.resolve() != csv_target:
+                        raise OSError("CSV target changed")
+                    csv_target.parent.mkdir(parents=True, exist_ok=True)
+                    if csv_target.resolve() != csv_target:
+                        raise OSError("CSV target changed")
+                    file = csv_target.open("x", encoding="utf-8", newline="")
+                    writer = csv.DictWriter(file, ("sequence", "timestamp", *METRICS, "input_state"))
+                    writer.writeheader()
+                    file.flush()
+                except FileExistsError:
+                    csv_failure("monitor_csv_exists")
+                    return
+                except (OSError, RuntimeError, csv.Error):
+                    csv_failure("monitor_csv_failed")
+                    return
+                with self.cv:
+                    artifact("recording")
+                    self.cv.notify_all()
             while True:
                 with self.cv:
                     while not self.cancel:
@@ -167,7 +214,7 @@ class Monitor:
                         return
                     self.reading = True
                     self._change(status="running")
-                sample = None
+                sample = accepted = None
                 error = None
                 unsafe = False
                 try:
@@ -212,6 +259,7 @@ class Monitor:
                                 if self.on_sample is not None:
                                     self.on_sample(context, sample)
                                 self.samples.append(sample)
+                                accepted = sample
                                 self.data["revision"] += 1
                                 self._change(last_success=sample["timestamp"], stale=False, error=None)
                             else:
@@ -222,8 +270,31 @@ class Monitor:
                             if unsafe:
                                 self.cancel = True
                         self.cv.notify_all()
+                if accepted is not None and writer is not None:
+                    # The accepted sample belongs to this monitor even if Stop
+                    # arrives during the write. A foreground job can now run.
+                    try:
+                        writer.writerow(accepted)
+                        file.flush()
+                        rows_written += 1
+                    except (OSError, csv.Error):
+                        csv_failure("monitor_csv_failed")
+                        return
+                    with self.cv:
+                        artifact("recording")
+                        self.cv.notify_all()
         finally:
+            if file is not None:
+                try:
+                    file.close()
+                except OSError:
+                    csv_failure("monitor_csv_failed")
             with self.cv:
+                if csv_target is not None:
+                    if csv_failed or (self.data is not None and self.data.get("error")):
+                        artifact("incomplete" if file is not None else "not_confirmed")
+                    else:
+                        artifact("complete" if file is not None else "not_confirmed")
                 self.reading = False
                 self.thread = None
                 self._change(active=False, status="stopped")

@@ -56,7 +56,7 @@ GROUPS = (
 )
 LONG_COMMANDS = frozenset({sequence.COMMAND, *workflows.COMMANDS})
 CANCELLABLE_COMMANDS = LONG_COMMANDS | {"trace-start"}
-WORKFLOW_CSV_COMMANDS = frozenset({*workflows.MEASUREMENT_COMMANDS, "cc-discharge"})
+WORKFLOW_CSV_COMMANDS = frozenset(workflows.COMMANDS)
 FIXED_COMMANDS = {"set-cc": "current", "set-cv": "voltage", "set-cr": "resistance", "set-cw": "power"}
 SYSTEM_INFORMATION_COMMANDS = ("identify", "scpi-version", "display-mode")
 SYSTEM_QUERY_JOBS = frozenset({"system-information", *readonly.SYSTEM_QUERIES})

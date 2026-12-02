@@ -2901,7 +2901,8 @@ def assert_selected_modes_plan(result, mode, connection, resource, plan_only, sl
     }
     expected_extensions = {
         'workflow': ('workflow-measure-log', 'workflow-measure-until',
-                     'workflow-cc-timed-load', 'workflow-cc-discharge'),
+                     'workflow-cc-timed-load', 'workflow-cc-discharge',
+                     'workflow-measure-log-automatic', 'workflow-measure-until-automatic'),
         'measurement-extensions': ('measurement-extensions-min-max', 'measurement-extensions-discharge',
                                    'measurement-extensions-average'),
         'auxiliary-controls': ('auxiliary-controls-von', 'auxiliary-controls-short', 'auxiliary-controls-slew'),

@@ -22,10 +22,12 @@ CONTRIBUTOR_SCOPE = "workflow"
 MEASUREMENT_COMMANDS = ("measure-log", "measure-until")
 CC_COMMANDS = ("cc-timed-load", "cc-discharge")
 CC_OPTIONS = ("range", "confirm_input_on")
+INPUT_CONTROLS = ("maintain", "automatic")
+MEASUREMENT_OPTIONS = ("input_control", "confirm_input_on", "csv")
 ARGUMENTS = {
-    "measure-log": (("interval_s",), ("count", "duration_s", "csv")),
-    "measure-until": (("interval_s", "metric", "operator", "threshold", "timeout_s"), ("csv",)),
-    "cc-timed-load": (("current", "duration_s"), CC_OPTIONS),
+    "measure-log": (("interval_s",), ("count", "duration_s", *MEASUREMENT_OPTIONS)),
+    "measure-until": (("interval_s", "metric", "operator", "threshold", "timeout_s"), MEASUREMENT_OPTIONS),
+    "cc-timed-load": (("current", "duration_s"), (*CC_OPTIONS, "interval_s", "csv")),
     "cc-discharge": (("current", "cutoff_voltage", "timeout_s"),
                      (*CC_OPTIONS, "interval_s", "cutoff_capacity_ah", "csv")),
 }
@@ -122,15 +124,37 @@ def product_cc_confirmation():
             "independent_cutoff_s": CONTRIBUTOR_MAX_ON_SECONDS}
 
 
-def _validate_contributor_cc(command, settings, mode):
+def requires_input_on(command, settings):
+    return command in CC_COMMANDS or settings.get("input_control") == "automatic"
+
+
+def _validate_contributor_cc(command, settings, mode, *, contributor=False):
     expected = product_cc_settings(command)
-    if "csv" in settings or any(settings.get(key) != value for key, value in expected.items()):
+    # New acquisition combinations remain validation-only until physical evidence is reviewed.
+    if ((not contributor and ("csv" in settings or
+                             (command == "cc-timed-load" and "interval_s" in settings)))
+            or (command == "cc-timed-load" and contributor and
+                (settings.get("interval_s", Decimal(1)) != Decimal(1)
+                 or ("csv" in settings and "interval_s" not in settings)))
+            or any(settings.get(key) != value for key, value in expected.items())):
         raise LoadError("unsupported_live_scope", "Use the physically validated bounded CC settings.")
     if mode == "live" and not settings.get("confirm_input_on"):
         raise LoadError("confirmation_required",
                         f"Confirm the {CONTRIBUTOR_SOURCE_VOLTAGE_V} V, "
                         f"{CONTRIBUTOR_SOURCE_CURRENT_LIMIT_A} A limited source and independent "
                         f"{CONTRIBUTOR_MAX_ON_SECONDS} s cutoff.")
+
+
+def _validate_automatic_candidate(command, settings, mode):
+    # The contributor uses the existing 5 V / 0.8 A source and 10 s independent
+    # cutoff. The requested observation must fit within a five-second ON window.
+    window = settings.get("duration_s", settings.get("timeout_s"))
+    if window is None:
+        window = settings["interval_s"] * settings["count"]
+    if window > CONTRIBUTOR_TIMED_SECONDS or settings["interval_s"] < CONTRIBUTOR_INTERVAL:
+        raise LoadError("unsupported_live_scope", "Automatic validation requires a bounded five-second observation.")
+    if mode == "live" and not settings.get("confirm_input_on"):
+        raise LoadError("confirmation_required", "Confirm the limited source and independent hardware cutoff.")
 
 
 def _number(value, field):
@@ -182,6 +206,14 @@ def validate_arguments(command, arguments, *, mode):
             count = settings["count"]
             if type(count) is not int or not 1 <= count <= MAX_SAMPLES:
                 raise LoadError("argument_error", f"count must be an integer from 1 to {MAX_SAMPLES}.")
+    if command in MEASUREMENT_COMMANDS:
+        input_control = settings.get("input_control", "maintain")
+        if input_control not in INPUT_CONTROLS:
+            raise LoadError("argument_error", "Input control must be maintain or automatic.")
+        if type(settings.get("confirm_input_on", False)) is not bool:
+            raise LoadError("argument_error", "confirm_input_on must be a boolean.")
+        if input_control == "automatic" and mode == "simulate" and not settings.get("confirm_input_on"):
+            raise LoadError("confirmation_required", "Workflow Input ON requires explicit run confirmation.")
     if command in CC_COMMANDS:
         if settings["current"] <= 0:
             raise LoadError("argument_error", "Load current must be positive.")
@@ -199,8 +231,11 @@ def validate_arguments(command, arguments, *, mode):
 def validate_product_arguments(command, arguments, *, mode):
     """Pure Product preflight, including the existing bounded LIVE CC policy."""
     settings = validate_arguments(command, arguments, mode=mode)
-    if mode == "live" and command in CC_COMMANDS:
-        _validate_contributor_cc(command, settings, mode)
+    if mode == "live":
+        if command in CC_COMMANDS:
+            _validate_contributor_cc(command, settings, mode)
+        elif requires_input_on(command, settings):
+            raise LoadError("unsupported_live_scope", "Automatic measurement Input control requires validation.")
     return settings
 
 
@@ -231,6 +266,8 @@ def _measure(session, command, settings, quantities, stop, result, record_row, *
     time_limit = settings.get("duration_s", settings.get("timeout_s"))
     time_origin = started if load_started is None else load_started
     deadline = time_origin + float(time_limit) if time_limit is not None else math.inf
+    if load_started is not None and settings.get("input_control") == "automatic":
+        deadline = min(deadline, load_started + CONTRIBUTOR_TIMED_SECONDS)
     interval = float(settings["interval_s"])
     tick = 0
     discharge = command == "cc-discharge"
@@ -384,11 +421,31 @@ def _run_cc(session, settings, stop, result, run_load, *, on_write_started=None,
         if cutoff is not None and Decimal(str(result["initial_voltage_v"])) <= cutoff:
             result["stop_reason"] = "voltage_cutoff"
         else:
-            cc = {"current": settings["current"], "range": settings["range"]}
-            sequence_fixed_setup(session, "set-cc", cc, stop, on_remote_attempt=remote_attempt,
-                                 on_input_state=observe, product_live=product_live)
-            remote_attempted = False
-            sequence_input_on(session, ("set-cc", cc), stop, on_attempt=input_on_attempt,
+            if settings.get("input_control") == "automatic":
+                existing = control._settings(session, allow_cv=not timed, allow_cr=not timed, allow_cw=not timed)
+                control._check_settings(session, existing)
+                if timed and (existing["function"] not in {"CURR", "CURRENT"}
+                              or existing["range"] != "low"
+                              or Decimal(str(existing["current_a"])) != CONTRIBUTOR_CURRENT):
+                    raise LoadError("unsupported_live_scope", "Automatic validation requires existing Fixed CC Low 0.1 A.")
+                functions = {
+                    "CURR": ("cc", "current", "current_a"), "CURRENT": ("cc", "current", "current_a"),
+                    "VOLT": ("cv", "voltage", "voltage_v"), "VOLTAGE": ("cv", "voltage", "voltage_v"),
+                    "RES": ("cr", "resistance", "resistance_ohm"), "RESISTANCE": ("cr", "resistance", "resistance_ohm"),
+                    "POW": ("cw", "power", "power_w"), "POWER": ("cw", "power", "power_w"),
+                }
+                function, field, readback = functions[existing["function"]]
+                expected = {field: Decimal(str(existing[readback]))}
+                if "range" in existing:
+                    expected["range"] = existing["range"]
+                setup = ("set-" + function, expected)
+            else:
+                cc = {"current": settings["current"], "range": settings["range"]}
+                setup = ("set-cc", cc)
+                sequence_fixed_setup(session, *setup, stop, on_remote_attempt=remote_attempt,
+                                     on_input_state=observe, product_live=product_live)
+                remote_attempted = False
+            sequence_input_on(session, setup, stop, on_attempt=input_on_attempt,
                               on_remote_attempt=remote_attempt, on_input_state=observe)
             observe("ON")
             setup_in_progress = False
@@ -452,12 +509,14 @@ def _wait_load(stop, duration_s):
     return "duration_elapsed"
 
 
-def _timed_current_samples(session, stop, result, start_ns):
+def _timed_current_samples(session, stop, result, start_ns, settings, record_row):
     deadline_ns = start_ns + CONTRIBUTOR_TIMED_SECONDS * 10**9
     samples = result["current_samples"]
     gap_ns = int(CURRENT_SAMPLE_GAP_S * 10**9)
     first_ns = int(CURRENT_FIRST_SAMPLE_S * 10**9)
     session.sample_deadline = deadline_ns / 1e9
+    next_measure_ns = start_ns
+    collect_full = "interval_s" in settings
     try:
         # Never start a final query after the authorized OFF schedule.
         # Query intervals are evidence bounds, not exact physical sample times.
@@ -483,6 +542,32 @@ def _timed_current_samples(session, stop, result, start_ns):
                         input_started_ns - samples[-2]["sample_started_ns"] > gap_ns
                         or completed_ns - samples[-2]["input_query_started_ns"] > gap_ns)):
                 raise LoadError("workflow_load_unconfirmed", "Timed Load sample coverage is insufficient.", 3)
+            if not collect_full:
+                reading = {"current_a": current}
+            else:
+                reading = None
+                # Keep the next mandatory evidence pair inside its existing
+                # one-second coverage bound. Optional reads use a smaller budget
+                # and never run at the scheduled OFF boundary.
+                extra_deadline = min(deadline_ns - 200_000_000, sample_started_ns + 800_000_000)
+                reserve = int((session.session.query_delay + 0.05) * 1e9)
+                if (sample_started_ns >= next_measure_ns and
+                        extra_deadline - monotonic_ns() > 2 * reserve):
+                    session.sample_deadline = (extra_deadline - reserve) / 1e9
+                    voltage = _sample(session, ("voltage",))
+                    session.sample_deadline = extra_deadline / 1e9
+                    if extra_deadline - monotonic_ns() > reserve:
+                        reading = {**voltage, "current_a": current, **_sample(session, ("power",))}
+                        if monotonic_ns() >= extra_deadline:
+                            reading = None
+                    session.sample_deadline = deadline_ns / 1e9
+                    if reading is not None:
+                        next_measure_ns = sample_started_ns + int(settings["interval_s"] * 10**9)
+            if reading is not None and result["sample_count"] < MAX_SAMPLES:
+                result["sample_count"] += 1
+                result["last_measurement"] = reading
+                record_row({"sample_index": result["sample_count"],
+                            "elapsed_s": (monotonic_ns() - start_ns) / 1e9, **reading})
             # The existing interval is a sample-start cadence, not a
             # full extra sleep after the two queries. Count query time.
             now_ns = monotonic_ns()
@@ -498,12 +583,14 @@ def _timed_current_samples(session, stop, result, start_ns):
     while (remaining_ns := deadline_ns - monotonic_ns()) > 0:
         _wait(stop, remaining_ns / 1e9)
     _check_stop(stop)
+    if collect_full and not result["sample_count"]:
+        raise LoadError("workflow_load_unconfirmed", "No complete timed V/A/W sample fit the loading deadline.", 3)
     return "duration_elapsed"
 
 
 def _run(session, command, settings, stop, result, quantities, record_row, *, require_input_off=False,
-         on_write_started=None, product_live=False, execution_evidence=None):
-    if command in CC_COMMANDS:
+         on_write_started=None, product_live=False, execution_evidence=None, allow_existing_on=False):
+    if requires_input_on(command, settings):
         if require_input_off:
             session = _BoundedCCSession(session)
 
@@ -511,8 +598,21 @@ def _run(session, command, settings, stop, result, quantities, record_row, *, re
             start = result["on_write_started_ns"] / 1e9 if require_input_off else None
             if command == "cc-timed-load":
                 if start is not None:
-                    return _timed_current_samples(session, stop, result, result["on_write_started_ns"])
-                return _wait_load(stop, settings["duration_s"])
+                    return _timed_current_samples(session, stop, result, result["on_write_started_ns"],
+                                                  settings, record_row)
+                end = monotonic() + float(settings["duration_s"])
+                reason = _measure(session, command, settings, quantities, stop, result, record_row)
+                if reason == "sample_limit_reached":
+                    result["sample_limit_reached"] = True
+                    _wait_load(stop, max(0, end - monotonic()))
+                return "duration_elapsed"
+            if start is not None and settings.get("input_control") == "automatic":
+                session.sample_deadline = start + CONTRIBUTOR_TIMED_SECONDS
+                try:
+                    return _measure(session, command, settings, quantities, stop, result, record_row,
+                                    load_started=start)
+                finally:
+                    session.sample_deadline = None
             return _measure(session, command, settings, quantities, stop, result, record_row, load_started=start)
 
         _run_cc(session, settings, stop, result, run_load, on_write_started=on_write_started,
@@ -541,7 +641,7 @@ def _run(session, command, settings, stop, result, quantities, record_row, *, re
         parse_identity(control._query(session, "*IDN?"))
         if require_input_off:
             result.update(read_measurement(session, "input-state"))
-            if result["input_state"] != "OFF":
+            if result["input_state"] != "OFF" and not allow_existing_on:
                 raise LoadError("input_not_off", "Input must be confirmed OFF before Workflow sampling.")
         result["stop_reason"] = _measure(session, command, settings, quantities, stop, result, record_row)
 
@@ -561,28 +661,38 @@ def execute(command, *, mode="live", arguments, model_id=MODEL_ID, backend="syst
         asrl = product_serial_options(resource, mode)
     validate_request_connection(resource, backend, mode=mode, asrl=asrl, allowed=True)
     physical_cc = (contributor or mode == "live") and command in CC_COMMANDS
+    automatic = settings.get("input_control") == "automatic"
     if physical_cc:
-        _validate_contributor_cc(command, settings, mode)
+        _validate_contributor_cc(command, settings, mode, contributor=contributor)
+    if automatic and (contributor or mode == "live"):
+        if not contributor:
+            raise LoadError("unsupported_live_scope", "Automatic measurement Input control requires validation.")
+        _validate_automatic_candidate(command, settings, mode)
     contributor_cc = contributor and command in CC_COMMANDS
     quantities = tuple(BASIC_MEASUREMENTS)
     if command == "measure-until":
         quantities = (settings["metric"],)
-    if physical_cc and command == "cc-timed-load":
+    if physical_cc and command == "cc-timed-load" and "interval_s" not in settings:
         quantities = ("current",)
+    if not physical_cc and command == "cc-timed-load":
+        settings.setdefault("interval_s", Decimal(1))
     marker = {"validation_only": True, "validation_scope": hardware_validation} if contributor else {}
     if mode == "dry-run":
         queries = list(QUERIES["input-state"])
-        if contributor_cc:
+        if contributor_cc or (contributor and automatic):
             queries += ["FUNC:MODE?", "FUNC?", "CURR:RANG?", "CURR?", "TRAN?", "INP:SHOR:STAT?", "INP:TIM?"]
         queries += [BASIC_MEASUREMENTS[item][1] for item in quantities]
         return {"arguments": {key: str(value) if isinstance(value, Decimal) else value
                               for key, value in settings.items() if key not in {"confirm_input_on", "csv"}},
                 "csv_requested": "csv" in settings, "hardware_access": False,
-                "input_on_requires_confirmation": command in CC_COMMANDS, **marker,
+                "input_on_requires_confirmation": requires_input_on(command, settings), **marker,
                 **({"queries": queries} if contributor else {}),
                 **({"planned_writes": ["SYST:REM", "FUNC:MODE FIX", "FUNC CURR", "CURR:RANG 0.1", "CURR 0.1",
                                        "SYST:REM", "INP ON", "SYST:REM", "INP OFF"],
                     "max_input_on_s": CONTRIBUTOR_MAX_ON_SECONDS} if contributor_cc else {}),
+                **({"planned_writes": ["SYST:REM", "INP ON", "SYST:REM", "INP OFF"],
+                    "max_input_on_s": CONTRIBUTOR_MAX_ON_SECONDS}
+                   if contributor and automatic else {}),
                 **({"operator_current_trace_required": False,
                     "load_evidence_source": "instrument_current_samples",
                     "sample_interval_s": float(CONTRIBUTOR_INTERVAL)}
@@ -590,18 +700,19 @@ def execute(command, *, mode="live", arguments, model_id=MODEL_ID, backend="syst
 
     if simulator is not None and not isinstance(simulator, ControlSimulator):
         raise LoadError("argument_error", "Workflow execution requires a ControlSimulator.")
-    result = {"stop_reason": None, **marker}
+    result = {"stop_reason": None, "samples": [], "sample_count": 0, "last_measurement": None, **marker}
     if command in CC_COMMANDS:
-        result.update(current_a=float(settings["current"]), range=settings["range"],
-                      input_state="UNKNOWN",
+        result.update(current_a=float(settings["current"]), range=settings["range"])
+    if requires_input_on(command, settings):
+        result.update(input_state="UNKNOWN",
                       cleanup={"required": False, "attempted": False, "off_confirmed": False})
+    if automatic:
+        result["input_control"] = "automatic"
     if command == "cc-timed-load":
         result["duration_s"] = float(settings["duration_s"])
         if physical_cc:
             result.update(load_duration_confirmed=False, current_samples=[],
                           load_evidence_source="instrument_current_samples")
-    else:
-        result.update(sample_count=0, last_measurement=None)
     if command == "cc-discharge":
         result["capacity_ah"] = 0.0
 
@@ -609,8 +720,14 @@ def execute(command, *, mode="live", arguments, model_id=MODEL_ID, backend="syst
     if execution_evidence is not None:
         execution_evidence["started"] = False
 
-    def run(record_row):
+    def run(output_row):
         nonlocal execution_started
+
+        def record_row(row):
+            result["samples"].append(row)
+            if output_row is not None:
+                output_row(row)
+
         execution_started = True
         if mode == "simulate":
             session = simulator if simulator is not None else ControlSimulator()
@@ -620,7 +737,8 @@ def execute(command, *, mode="live", arguments, model_id=MODEL_ID, backend="syst
         with open_request_session(resource, asrl, open_session, model_id=model_id) as (session, runtime):
             _run(session, command, settings, stop, result, quantities, record_row, require_input_off=True,
                  on_write_started=on_write_started, product_live=not contributor,
-                 execution_evidence=execution_evidence)
+                 execution_evidence=execution_evidence,
+                 allow_existing_on=contributor and settings.get("input_control") == "maintain")
         result["visa"] = runtime
 
     started = monotonic()
@@ -645,18 +763,17 @@ def execute(command, *, mode="live", arguments, model_id=MODEL_ID, backend="syst
                     writer = csv.DictWriter(file, fields)
                     writer.writeheader()
                     file.flush()
-                    if command == "cc-discharge":
-                        # Keep rows in memory and skip export if OFF cleanup is unconfirmed.
-                        rows = []
+                    if requires_input_on(command, settings):
+                        # Buffer samples once and export only after load cleanup.
                         failure = None
                         try:
-                            run(rows.append)
+                            run(None)
                         except LoadError as exc:
                             if exc.code == "workflow_cleanup_unconfirmed":
                                 raise
                             failure = exc
                         try:
-                            writer.writerows(rows)
+                            writer.writerows(result["samples"])
                         except (OSError, csv.Error, KeyboardInterrupt) as exc:
                             if failure is None:
                                 raise

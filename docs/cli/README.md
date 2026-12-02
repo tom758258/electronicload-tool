@@ -1146,20 +1146,20 @@ See [Software Sequence contributor validation](#contributor-software-sequence-va
 Each command runs independently in the CLI or as one Worker job. Use
 `--simulate` to run or `--dry-run` to preview validated arguments without
 waiting, reading the simulator, or creating files. CLI runs return one JSON
-object. Press Ctrl+C to interrupt a CLI run. For a separately authorized run,
+object by default (`--text` prints a terminal measurement table). Press Ctrl+C to interrupt a CLI run. For a separately authorized run,
 the standalone CLI can execute `measure-log` and `measure-until` with
 `--hardware-validation workflow` and an explicit System VISA resource.
 Both verify the instrument identity and confirm Input OFF in the same session
-before read-only sampling. See the
+before read-only sampling by default. The explicit contributor option `--input-control maintain` permits an already-ON state without issuing load commands. See the
 [contributor extension selection](#contributor-extension-selection).
 The simulator uses a fixed 12 V source, so a discharge simulation with a
 3 V cutoff ends at the timeout, capacity cutoff, or sample limit.
 
 | Command | Required options | Optional options |
 | --- | --- | --- |
-| `measure-log` | `--interval-s`, exactly one of `--count` or `--duration-s` | `--csv` |
-| `measure-until` | `--interval-s`, `--metric`, `--operator`, `--threshold`, `--timeout-s` | `--csv` |
-| `cc-timed-load` | `--current`, `--duration-s`, `--confirm` when simulating | `--range` |
+| `measure-log` | `--interval-s`, exactly one of `--count` or `--duration-s` | `--input-control` (`maintain` / `automatic`), `--confirm`, `--csv` |
+| `measure-until` | `--interval-s`, `--metric`, `--operator`, `--threshold`, `--timeout-s` | `--input-control` (`maintain` / `automatic`), `--confirm`, `--csv` |
+| `cc-timed-load` | `--current`, `--duration-s`, `--confirm` when simulating | `--range`, `--interval-s`, `--csv` (Simulate) |
 | `cc-discharge` | `--current`, `--cutoff-voltage`, `--timeout-s`, `--confirm` when simulating | `--interval-s` (defaults to 1 s), `--cutoff-capacity-ah`, `--range`, `--csv` |
 
 ```powershell
@@ -1170,7 +1170,7 @@ The simulator uses a fixed 12 V source, so a discharge simulation with a
 .\.venv\Scripts\electronicload-tool.exe cc-discharge --dry-run --current 0.5 --cutoff-voltage 3 --cutoff-capacity-ah 1 --timeout-s 7300
 ```
 
-- The measurement commands preserve Input state. `measure-log` reads voltage,
+- The measurement commands preserve Input state by default. In Simulate, `--input-control automatic --confirm` verifies existing Fixed settings, enables Input and performs OFF cleanup. `measure-log` reads voltage,
   current and power. `measure-until` reads one metric (`voltage`, `current`
   or `power`) using `lt`, `le`, `gt` or `ge`. The threshold uses V, A or W
   for the selected metric. The run ends when the condition is met.
@@ -1182,8 +1182,8 @@ The simulator uses a fixed 12 V source, so a discharge simulation with a
   comes first. A monitoring timeout returns `workflow_timeout` with the
   available summary. If a sampling workflow reaches 10,000 actual samples
   before another stop condition, it succeeds with `sample_limit_reached`.
-  Discharge still runs Input OFF cleanup at the sample limit. Timed load
-  waits for the requested duration without sampling.
+  Discharge still runs Input OFF cleanup at the sample limit. Timed load in Simulate
+  samples V/A/W (default 1 s) and waits for the requested duration even after the sample limit.
 - CC runs require initial Input OFF and verify Fixed CC settings before
   enabling Input. Current must be positive and valid for the selected range
   (`auto` by default, or `low` or `high`). Timed load waits the requested
@@ -1198,8 +1198,8 @@ The simulator uses a fixed 12 V source, so a discharge simulation with a
   The first sample starts at 0 Ah.
 - CC runs verify Input OFF at the end. If OFF cannot be confirmed, the
   result instructs the operator to independently switch off the load.
-  Timed load returns a summary. The three sampling commands also report
-  `sample_count` and `last_measurement`. Discharge includes `capacity_ah`
+  All four workflows return `samples`, `sample_count` and `last_measurement`.
+  Existing Product LIVE Timed Load returns current samples only; the new full V/A/W and powered CSV combinations require separate authorization. Discharge includes `capacity_ah`
   and the preflight `initial_voltage_v` when read. An initial cutoff has
   zero load samples and zero Ah. A cutoff sample includes only the readings
   collected for that sample in `last_measurement`.
@@ -1207,7 +1207,7 @@ The simulator uses a fixed 12 V source, so a discharge simulation with a
   running process's working directory. Missing parent directories are created,
   and existing files are preserved. CSV uses `sample_index`, `elapsed_s`
   and the measured columns, plus `capacity_ah` for discharge. Unmeasured
-  columns in a partial sample are blank. Discharge CSV rows are exported
+  columns in a partial sample are blank. Powered CSV rows are exported
   after the OFF cleanup path completes. If the run reports unconfirmed OFF
   cleanup, the file retains only its header and the result reports
   `csv_incomplete`. Other failures after creating the file also retain it
@@ -1342,7 +1342,7 @@ setpoint. Timed Load requests OFF at the five-second boundary without adding que
 0.5 seconds and must reach 0.00010 Ah. It stops on a voltage of 4.5 V or lower
 or after 6 seconds if capacity is still below the target. Timing starts at
 the SCPI `INP ON` write. Before the initial Enter, prepare an independent
-hardware cutoff for both load trials so that load time, including OFF confirmation,
+hardware cutoff for every load trial so that load time, including OFF confirmation,
 cannot exceed 10 seconds from each actual write. It must be ready or rearmed
 automatically as needed for every trial without a repeated readiness prompt.
 Cancel if this cannot be ensured. If communication is lost, use that
@@ -1358,7 +1358,7 @@ not continuous loading calibration. Observed early loss or insufficient
 coverage fails; no manual observation is requested.
 Do not manually intervene or allow the independent cutoff to fire during
 the expected observation except for safety. The CC trials leave Fixed CC at 0.1 A with
-Input OFF.
+Input OFF. The Workflow selection also checks bounded automatic Measure Log and Measure Until using those existing settings, and the Timed Load V/A/W and Discharge CSV exports. CSV is compared against terminal samples and removed unless debug artifacts are requested. These contributor observations do not by themselves authorize Product LIVE.
 
 `measurement-extensions` queries native Min/Max and Discharge values and
 verifies Average set to 8. The Average case leaves that setting after operator

@@ -120,6 +120,7 @@ function drawChart(chart, samples, key, name, unit, t) {
 export function createLiveData({ state, el, t, notify, onSample, onTrustLoss, onSafety }) {
   let generation = null, snapshot = null, samples = [], stream = null, pending = false, epoch = 0;
   let disconnected = false, syncing = false, lastTrustLoss = null;
+  let csvEnabled = false, csvFilename = "";
   const pointers = new Map();
   const current = () => !!state.context && state.context.context_generation === generation && (state.context.mode === "simulate" ||
     (state.context.mode === "live" && !!state.context.resource));
@@ -141,6 +142,17 @@ export function createLiveData({ state, el, t, notify, onSample, onTrustLoss, on
     button.textContent = t(running ? (snapshot.status === "stopping" ? "monitor_stopping" : "stopMonitor") : "startMonitor");
     button.className = running ? "danger" : "secondary";
     button.setAttribute("aria-pressed", String(running));
+    const csvLocked = !current() || locked || pending || running || disconnected;
+    const artifact = snapshot?.csv_artifact;
+    el("monitor-csv").checked = running ? !!artifact : csvEnabled;
+    el("monitor-csv").disabled = csvLocked;
+    el("monitor-csv-settings").hidden = !el("monitor-csv").checked;
+    const shownFilename = running ? artifact?.filename ?? "" : csvFilename;
+    if (el("monitor-filename").value !== shownFilename) el("monitor-filename").value = shownFilename;
+    el("monitor-filename").disabled = csvLocked || !csvEnabled;
+    el("monitor-output-root").textContent = el("pc-output-dir").value.trim() || t("pcOutputDefault");
+    el("monitor-csv-artifact").textContent = artifact ?
+      artifact.filename + " · " + t("csv_" + artifact.status) + " · " + artifact.rows_written + " " + t("resultRows") : "";
   }
   function render() {
     const status = current() ? (snapshot?.status ?? "idle") : "unavailable";
@@ -149,7 +161,8 @@ export function createLiveData({ state, el, t, notify, onSample, onTrustLoss, on
       snapshot?.stale || ["busy","stopping"].includes(status) ? "warning" : status === "running" ? "ok" : "idle");
     el("monitor-status").textContent = [t("monitor_" + status),
       snapshot?.stale || disconnected ? t("stale") : "",
-      disconnected ? t("monitorDisconnected") : "", snapshot?.error || ""].filter(Boolean).join(" · ");
+      disconnected ? t("monitorDisconnected") : "", snapshot?.error?.startsWith("monitor_csv_") ?
+        t(snapshot.error) : snapshot?.error || ""].filter(Boolean).join(" · ");
     el("monitor-status").hidden = !(disconnected || snapshot?.error || snapshot?.stale);
     renderCharts();
     el("sample-count").textContent = samples.length + " / " + (state.limits.monitor_samples || "—");
@@ -279,7 +292,9 @@ export function createLiveData({ state, el, t, notify, onSample, onTrustLoss, on
     pending = true; sync();
     try {
       const value = await request("/api/monitor/" + (starting ? "start" : "stop"), "POST", {
-        context_generation: generation, ...(starting ? {} : { monitor_id: snapshot.monitor_id }),
+        context_generation: generation, ...(starting ?
+          (csvEnabled ? { csv_output: { pc_output_dir: el("pc-output-dir").value, filename: csvFilename } } : {}) :
+          { monitor_id: snapshot.monitor_id }),
       });
       if (epoch !== version || !current()) return;
       accept(value); attach();
@@ -307,6 +322,12 @@ export function createLiveData({ state, el, t, notify, onSample, onTrustLoss, on
     observer.observe(el("trend-chart"));
     for (const [, name] of quantities) observer.observe(el("trend-" + name + "-panel"));
   }
+  el("monitor-csv").addEventListener("change", () => {
+    if (!el("monitor-csv").disabled) { csvEnabled = el("monitor-csv").checked; sync(); }
+  });
+  el("monitor-filename").addEventListener("input", () => {
+    if (!el("monitor-filename").disabled) csvFilename = el("monitor-filename").value;
+  });
   el("monitor-toggle").addEventListener("click", () => action(!snapshot?.active));
   for (const id of monitorPanels) {
     el(id + "-summary").addEventListener("click", event => {

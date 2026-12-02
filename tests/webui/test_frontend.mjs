@@ -3336,11 +3336,12 @@ async function verifySequenceWorkflows(tempDir) {
   wf.sync({ id: "measure-log" });
   assert.equal(el("wf-duration_s").value, "3"); assert.equal(el("wf-csv").checked, false);
   wf.sync({ id: "timed-load" }); edit("current", "0.1"); edit("duration_s", "1");
-  assert.equal(el("wf-csv-panel").hidden, true);
+  assert.equal(el("wf-csv-panel").hidden, false);
   confirmed = false; const before = submissions.length; el("wf-start").events.click(); assert.equal(submissions.length, before);
   confirmed = true; el("wf-start").events.click();
   assert.equal(confirmation, "longConfirm");
-  assert.deepEqual(submissions.at(-1)[1], { current: "0.1", range: "auto", duration_s: "1", confirm_input_on: true });
+  assert.deepEqual(submissions.at(-1)[1], { current: "0.1", range: "auto", duration_s: "1", interval_s: "1",
+    csv_output: { pc_output_dir: "logs", filename: "" }, confirm_input_on: true });
   state.context = { ...context, context_generation: 3, mode: "live", resource: "ASRL999::INSTR", expected_model_id: "itech-it8812c" };
   wf.contextChanged(); wf.sync({ id: "discharge-test" });
   assert.equal(el("wf-csv").checked, false); assert.equal(el("wf-csv").disabled, true);

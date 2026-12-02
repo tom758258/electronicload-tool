@@ -1162,6 +1162,11 @@ def test_sequence_workflows_use_shared_simulator_and_csv(client, tmp_path, monke
     assert timed["status"] == "completed", timed
     assert timed["result"]["cleanup"]["off_confirmed"] and "csv_artifact" not in timed
     assert timed["execution_evidence"]["input_observation"]["terminal"]
+    timed_csv = terminal(client, "cc-timed-load", sim, {"current": 0.1, "duration_s": 0.02,
+                         "interval_s": 0.001, "confirm_input_on": True,
+                         "csv_output": {**output, "filename": "timed.csv"}})
+    assert timed_csv["status"] == "completed", timed_csv
+    assert timed_csv["result"]["csv_written"] and timed_csv["csv_artifact"]["status"] == "complete"
     discharge = terminal(client, "cc-discharge", sim, {"current": 0.1, "cutoff_voltage": 12,
                          "timeout_s": 1, "confirm_input_on": True,
                          "csv_output": {**output, "filename": "discharge.csv"}})
@@ -1255,7 +1260,7 @@ def test_sequence_workflow_strict_admission(client, tmp_path):
         ("measure-log", {"interval_s": 1, "count": 1, "csv": str(tmp_path / "x.csv")}, 400),
         ("cc-timed-load", {"current": 0.1, "duration_s": 1}, 409),
         ("cc-timed-load", {"current": 0.1, "duration_s": 1, "confirm_input_on": True,
-                           "csv_output": {"pc_output_dir": "", "filename": ""}}, 400),
+                           "csv_output": {"pc_output_dir": "", "filename": "../timed.csv"}}, 400),
         ("cc-discharge", {"current": 0.1, "cutoff_voltage": 0, "timeout_s": 1, "confirm_input_on": True}, 400),
         ("measure-log", {"interval_s": 1, "count": 1,
                          "csv_output": {"pc_output_dir": str(tmp_path / "never"), "filename": "../x.csv"}}, 400),
