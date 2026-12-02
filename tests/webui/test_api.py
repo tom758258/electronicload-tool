@@ -375,6 +375,62 @@ def test_monitor_csv_path_preparation_does_not_block_admission_or_stop(client, m
     assert not (tmp_path / "delayed.csv").exists()
 
 
+@pytest.mark.parametrize("csv_enabled", [False, True])
+@pytest.mark.parametrize("already_active", [False, True])
+def test_monitor_queued_start_cannot_outlive_stop(client, monkeypatch, tmp_path, csv_enabled, already_active):
+    import asyncio
+
+    sim = select_mode(client, "simulate")
+    generation = {"context_generation": sim["context_generation"]}
+    if already_active:
+        running = client.post("/api/monitor/start", json=generation)
+        assert running.status_code == 200
+
+    ready, release = Event(), Event()
+    original = asyncio.to_thread
+    delayed = False
+
+    def wait_for_release():
+        ready.set()
+        assert release.wait(10)
+
+    async def queued_thread(func, *args, **kwargs):
+        nonlocal delayed
+        if func == client.app.state.jobs.start_monitor and not delayed:
+            delayed = True
+            await original(wait_for_release)
+        return await original(func, *args, **kwargs)
+
+    monkeypatch.setattr(asyncio, "to_thread", queued_thread)
+    output = {"pc_output_dir": str(tmp_path), "filename": "queued.csv"}
+    body = {**generation, **({"csv_output": output} if csv_enabled else {})}
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        queued = executor.submit(client.post, "/api/monitor/start", json=body)
+        # An already-active request may be refused before entering the executor.
+        queued.add_done_callback(lambda _: ready.set())
+        try:
+            assert ready.wait(3)
+            if not already_active:
+                running = client.post("/api/monitor/start", json=generation)
+                assert running.status_code == 200
+            assert client.post("/api/monitor/stop", json={
+                **generation, "monitor_id": running.json()["monitor_id"]}).status_code == 200
+            wait_monitor(client, lambda snapshot: not snapshot["active"])
+        finally:
+            release.set()
+        assert queued.result(timeout=5).status_code == 409
+    assert not (tmp_path / "queued.csv").exists()
+    assert not client.get("/api/monitor").json()["active"]
+
+    # A fresh, explicit Start after Stop remains valid.
+    fresh = client.post("/api/monitor/start", json=body)
+    assert fresh.status_code == 200
+    wait_monitor(client, lambda snapshot: bool(snapshot["samples"]))
+    assert client.post("/api/monitor/stop", json={
+        **generation, "monitor_id": fresh.json()["monitor_id"]}).status_code == 200
+    wait_monitor(client, lambda snapshot: not snapshot["active"])
+
+
 def test_pc_output_folder_explicit_requests(client, monkeypatch, tmp_path):
     picker = iter(["", str(tmp_path)])
     titles = []

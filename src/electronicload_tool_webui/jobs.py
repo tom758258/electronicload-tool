@@ -633,17 +633,28 @@ class JobManager:
         if self._monitor.running:
             raise RequestError(409, "busy", "Monitor is already running or stopping.")
 
-    def start_monitor(self, payload):
+    def prepare_monitor_start(self, payload):
         exact_fields(payload, ("context_generation",), ("csv_output",))
+        if "csv_output" in payload:
+            exact_fields(payload["csv_output"], ("pc_output_dir", "filename"))
+        with self._cv:
+            self._check_monitor_start(payload["context_generation"])
+            return self._monitor_start_revision
+
+    def _check_monitor_start_revision(self, generation, revision):
+        self._check_monitor_start(generation)
+        if revision != self._monitor_start_revision:
+            raise RequestError(409, "stale_context", "Monitor changed; refresh first.")
+
+    def start_monitor(self, payload, *, revision=None):
+        if revision is None:
+            revision = self.prepare_monitor_start(payload)
         generation = payload["context_generation"]
         target = None
-        revision = None
         if "csv_output" in payload:
             output = payload["csv_output"]
-            exact_fields(output, ("pc_output_dir", "filename"))
             with self._cv:
-                self._check_monitor_start(generation)
-                revision = self._monitor_start_revision
+                self._check_monitor_start_revision(generation, revision)
             # Slow filesystem resolution must not reserve the instrument or
             # block foreground work. Recheck admission and intervening starts.
             try:
@@ -651,9 +662,7 @@ class JobManager:
             except ValueError as exc:
                 raise invalid(str(exc)) from exc
         with self._cv:
-            self._check_monitor_start(generation)
-            if revision is not None and revision != self._monitor_start_revision:
-                raise RequestError(409, "stale_context", "Monitor changed; refresh first.")
+            self._check_monitor_start_revision(generation, revision)
             try:
                 self._monitor.start(deepcopy(self._context), csv_target=target)
             except RuntimeError as exc:

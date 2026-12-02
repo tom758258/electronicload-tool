@@ -213,8 +213,11 @@ def create_app(port: int, *, instance_id: str | None = None, manager: JobManager
     @app.post("/api/monitor/start")
     async def start_monitor(request: Request):
         payload = await read_object(request)
+        # Capture admission before executor scheduling, not after a queued
+        # duplicate Start can outlive the current Monitor's Stop.
+        revision = jobs.prepare_monitor_start(payload)
         # Filesystem resolution must not stall foreground admission or Stop.
-        return await asyncio.to_thread(jobs.start_monitor, payload)
+        return await asyncio.to_thread(jobs.start_monitor, payload, revision=revision)
 
     @app.post("/api/monitor/stop")
     async def stop_monitor(request: Request):
