@@ -1138,8 +1138,10 @@ function Confirm-WorkflowLoad([string]$CaseName) {
                 $value = $samples[$i].$field
                 $cell = $rows[$i].$field
                 if ($null -eq $value) {
-                    # Only discharge can legitimately stop partway through a row.
-                    if ($CaseName -ceq 'workflow-cc-timed-load' -or $field -cin @('sample_index','elapsed_s','capacity_ah')) {
+                    # This discharge trial must reach capacity_cutoff after V
+                    # and A. Only the final power reading may be absent.
+                    if ($CaseName -cne 'workflow-cc-discharge' -or $result.stop_reason -cne 'capacity_cutoff' -or
+                        $i -ne ($rows.Count - 1) -or $field -cne 'power_w') {
                         Fail-Case $CaseName 'workflow_csv_mismatch' 'Required Workflow measurement is missing.'
                     }
                     if ($cell -ne '') { Fail-Case $CaseName 'workflow_csv_mismatch' 'Unexpected CSV measurement.' }

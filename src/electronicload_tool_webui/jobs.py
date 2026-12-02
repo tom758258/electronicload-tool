@@ -70,6 +70,7 @@ class JobManager:
         self._load_revision = 0
         self._closing = False
         self._shutdown_capture = None
+        self._monitor_start_revision = 0
         self._monitor = Monitor(self._cv, self._simulator, lambda: self._active is not None,
                                 self._invalidate_identity, self._record_monitor_input)
         self._context = {
@@ -620,31 +621,44 @@ class JobManager:
             self._jobs = OrderedDict((key, job) for key, job in self._jobs.items()
                                      if key == self._active)
 
+    def _check_monitor_start(self, generation):
+        self._check_generation(generation)
+        if self._closing:
+            raise RequestError(503, "shutting_down", "Server is stopping.")
+        if not self._monitor_context_allowed(self._context):
+            raise RequestError(403, "monitor_not_authorized",
+                               "Monitor requires Simulate or an explicit LIVE resource.")
+        self._check_trace_recovery("monitor", self._context)
+        self._check_load_recovery("monitor", self._context)
+        if self._monitor.running:
+            raise RequestError(409, "busy", "Monitor is already running or stopping.")
+
     def start_monitor(self, payload):
         exact_fields(payload, ("context_generation",), ("csv_output",))
+        generation = payload["context_generation"]
         target = None
+        revision = None
         if "csv_output" in payload:
             output = payload["csv_output"]
             exact_fields(output, ("pc_output_dir", "filename"))
+            with self._cv:
+                self._check_monitor_start(generation)
+                revision = self._monitor_start_revision
+            # Slow filesystem resolution must not reserve the instrument or
+            # block foreground work. Recheck admission and intervening starts.
             try:
                 target = csv_path(output["pc_output_dir"], output["filename"], prefix="monitor")
             except ValueError as exc:
                 raise invalid(str(exc)) from exc
         with self._cv:
-            self._check_generation(payload["context_generation"])
-            if self._closing:
-                raise RequestError(503, "shutting_down", "Server is stopping.")
-            if not self._monitor_context_allowed(self._context):
-                raise RequestError(403, "monitor_not_authorized",
-                                   "Monitor requires Simulate or an explicit LIVE resource.")
-            self._check_trace_recovery("monitor", self._context)
-            self._check_load_recovery("monitor", self._context)
-            if self._monitor.running:
-                raise RequestError(409, "busy", "Monitor is already running or stopping.")
+            self._check_monitor_start(generation)
+            if revision is not None and revision != self._monitor_start_revision:
+                raise RequestError(409, "stale_context", "Monitor changed; refresh first.")
             try:
                 self._monitor.start(deepcopy(self._context), csv_target=target)
             except RuntimeError as exc:
                 raise RequestError(503, "unavailable", "Monitor is unavailable.") from exc
+            self._monitor_start_revision += 1
             return self.monitor_snapshot()
 
     def stop_monitor(self, payload):
@@ -655,6 +669,7 @@ class JobManager:
             if (not isinstance(payload["monitor_id"], str)
                     or snapshot["monitor_id"] != payload["monitor_id"]):
                 raise RequestError(409, "stale_context", "Monitor changed; refresh first.")
+            self._monitor_start_revision += 1
             self._monitor.stop()
             return self.monitor_snapshot()
 
@@ -669,6 +684,7 @@ class JobManager:
         deadline = monotonic() + timeout
         with self._cv:
             self._closing = True
+            self._monitor_start_revision += 1
             self._monitor.stop()
             if self._active is not None:
                 # Retain even non-cancellable work across a timeout or history clear.

@@ -336,6 +336,44 @@ def test_monitor_csv_path_preparation_does_not_block_admission_or_stop(client, m
         **generation, "monitor_id": started.json()["monitor_id"]}).status_code == 200
     wait_monitor(client, lambda snapshot: not snapshot["active"])
 
+    # A slow Start must not create a new recording after a newer Start/Stop.
+    entered.clear()
+    release.clear()
+    delayed_output = {"pc_output_dir": str(tmp_path), "filename": "delayed.csv"}
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        delayed = executor.submit(client.post, "/api/monitor/start", json={
+            **generation, "csv_output": delayed_output})
+        try:
+            assert entered.wait(3)
+            newer = client.post("/api/monitor/start", json=generation)
+            assert newer.status_code == 200
+            assert client.post("/api/monitor/stop", json={
+                **generation, "monitor_id": newer.json()["monitor_id"]}).status_code == 200
+            wait_monitor(client, lambda snapshot: not snapshot["active"])
+        finally:
+            release.set()
+        assert delayed.result(timeout=5).status_code == 409
+    assert not (tmp_path / "delayed.csv").exists()
+    assert not client.get("/api/monitor").json()["active"]
+
+    # A Start received while already active is refused before slow path I/O.
+    entered.clear()
+    release.clear()
+    newer = client.post("/api/monitor/start", json=generation)
+    assert newer.status_code == 200
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        duplicate = executor.submit(client.post, "/api/monitor/start", json={
+            **generation, "csv_output": delayed_output})
+        try:
+            assert duplicate.result(timeout=3).status_code == 409
+            assert not entered.is_set()
+        finally:
+            release.set()
+    assert client.post("/api/monitor/stop", json={
+        **generation, "monitor_id": newer.json()["monitor_id"]}).status_code == 200
+    wait_monitor(client, lambda snapshot: not snapshot["active"])
+    assert not (tmp_path / "delayed.csv").exists()
+
 
 def test_pc_output_folder_explicit_requests(client, monkeypatch, tmp_path):
     picker = iter(["", str(tmp_path)])
@@ -1204,7 +1242,19 @@ def test_sequence_workflows_use_shared_simulator_and_csv(client, tmp_path, monke
     assert until["result"]["last_measurement"] == {"current_a": 0.1}
     assert "csv_artifact" not in until
     assert terminal(client, "input-state", sim)["result"]["input_state"] == "ON"
+    automatic = {"input_control": "automatic", "interval_s": 0.001, "count": 2}
+    body = payload(sim, "measure-log")
+    body["parameters"] = automatic
+    assert client.post("/api/jobs", json=body).status_code == 409
+    automatic["confirm_input_on"] = True
+    refused = terminal(client, "measure-log", sim, automatic)
+    assert refused["error"]["code"] == "input_not_off"
+    assert terminal(client, "input-state", sim)["result"]["input_state"] == "ON"
     assert terminal(client, "input-off", sim)["status"] == "completed"
+    measured = terminal(client, "measure-log", sim, automatic)
+    assert measured["status"] == "completed" and measured["result"]["cleanup"]["off_confirmed"]
+    assert measured["load_mutation_possible"] and measured["execution_evidence"]["input_observation"]["terminal"]
+    assert len(measured["result"]["samples"]) == 2
     timed = terminal(client, "cc-timed-load", sim, {"current": 0.1, "duration_s": 0.001, "confirm_input_on": True})
     assert timed["status"] == "completed", timed
     assert timed["result"]["cleanup"]["off_confirmed"] and "csv_artifact" not in timed
@@ -1365,6 +1415,7 @@ def test_sequence_workflows_live_readonly_and_exact_policy(client, monkeypatch, 
         ("sequence", {"document": sequence_document(("set-cc", {"current": 0.1, "range": "low",
                                                                  "rise_slew": 0.1, "fall_slew": 0.1}))}),
         ("cc-timed-load", {"current": 0.2, "range": "low", "duration_s": 5, "confirm_input_on": True}),
+        ("measure-log", {"interval_s": 0.5, "count": 2, "input_control": "automatic", "confirm_input_on": True}),
         ("cc-discharge", {"current": 0.1, "range": "low", "cutoff_voltage": 4.5, "interval_s": 0.5,
                           "timeout_s": 6, "cutoff_capacity_ah": 0.00010, "confirm_input_on": True,
                           "csv_output": {"pc_output_dir": "", "filename": "test.csv"}}),
@@ -1395,22 +1446,23 @@ def test_sequence_workflows_live_readonly_and_exact_policy(client, monkeypatch, 
     assert load.io == before and not (tmp_path / "blocked.csv").exists()
 
 
-@pytest.mark.parametrize(("command", "complete"), [
-    ("sequence", False), ("cc-timed-load", False), ("cc-discharge", False),
-    ("measure-log", False), ("measure-until", False),
-    ("sequence", True), ("measure-log", True), ("measure-until", True),
+@pytest.mark.parametrize(("command", "complete", "automatic"), [
+    ("sequence", False, False), ("cc-timed-load", False, False), ("cc-discharge", False, False),
+    ("measure-log", False, False), ("measure-until", False, False), ("measure-log", False, True),
+    ("sequence", True, False), ("measure-log", True, False), ("measure-until", True, False),
 ])
-def test_sequence_workflow_cooperative_stop_through_real_simulator(client, monkeypatch, tmp_path, command, complete):
+def test_sequence_workflow_cooperative_stop_through_real_simulator(client, monkeypatch, tmp_path, command,
+                                                                     complete, automatic):
     from electronicload_tool_core.simulator import ControlSimulator
 
     entered, release = Event(), Event()
     write, query = ControlSimulator.write, ControlSimulator.query
-    powered = command in {"sequence", "cc-timed-load", "cc-discharge"}
+    powered = automatic or command in {"sequence", "cc-timed-load", "cc-discharge"}
     input_reads = 0
 
     def observe_write(self, text):
         result = write(self, text)
-        if powered and not complete and text == "INP ON" and self.input_on:
+        if powered and not automatic and not complete and text == "INP ON" and self.input_on:
             entered.set()
         return result
 
@@ -1440,6 +1492,9 @@ def test_sequence_workflow_cooperative_stop_through_real_simulator(client, monke
         "measure-until": {"metric": "voltage", "operator": "lt", "threshold": 1,
                           "interval_s": 60, "timeout_s": 120},
     }
+    if automatic:
+        assert terminal(client, "set-cc", current, {"current": 0.1, "range": "low"})["status"] == "completed"
+        settings[command].update(input_control="automatic", confirm_input_on=True)
     if complete and command == "sequence":
         settings[command] = {"document": sequence_document(("input-state", {}))}
     elif complete:
@@ -1484,6 +1539,11 @@ def test_sequence_workflow_cooperative_stop_through_real_simulator(client, monke
         observation = job["execution_evidence"]["input_observation"]
         assert observation["state"] == "OFF" and observation["terminal"]
         assert job["started_at"] <= observation["timestamp"] <= job["finished_at"]
+    if automatic:
+        details = job["error"]["details"]
+        assert details["input_control"] == "automatic"
+        assert details["sample_count"] == len(details["samples"]) == 1
+        assert details["samples"][0]["current_a"] == 0.1
     assert terminal(client, "input-state", current)["result"]["input_state"] == "OFF"
 
 

@@ -1965,10 +1965,13 @@ def test_workflow_worker_common_jobs_validation_and_simulator_state(worker, caps
         assert http(ready["status_url"])[1]["last_job"]["result"] == terminal["result"]
         return terminal["result"]
 
-    code, rejection = http(ready["command_url"], request(
-        "cc-timed-load", {"current": 0.5, "duration_s": 0.01}))
-    assert code == 409 and rejection["error"]["code"] == "confirmation_required"
-    assert rejection["worker_job_id"] is None
+    for command, values in (
+        ("cc-timed-load", {"current": 0.5, "duration_s": 0.01}),
+        ("measure-log", {**arguments["measure-log"], "input_control": "automatic"}),
+    ):
+        code, rejection = http(ready["command_url"], request(command, values))
+        assert code == 409 and rejection["error"]["code"] == "confirmation_required"
+        assert rejection["worker_job_id"] is None
 
     context = request("cc-timed-load")["context"]
     assert main(["send-command", "--url", ready["command_url"], "--worker-command", "cc-timed-load",
@@ -1994,6 +1997,11 @@ def test_workflow_worker_common_jobs_validation_and_simulator_state(worker, caps
         assert rejection["worker_job_id"] is None
     assert call("measure-until", arguments["measure-until"])["stop_reason"] == "condition_met"
     assert call("cc-timed-load", arguments["cc-timed-load"])["stop_reason"] == "duration_elapsed"
+    automatic = call("measure-log", {**arguments["measure-log"], "input_control": "automatic",
+                                     "confirm_input_on": True})
+    assert automatic["cleanup"]["off_confirmed"] and automatic["input_state"] == "OFF"
+    assert len(automatic["samples"]) == automatic["sample_count"] == 2
+    assert all(row["current_a"] == 0.5 for row in automatic["samples"])
     assert call("cc-discharge", {**arguments["cc-discharge"], "csv": str(path)})["csv_written"]
     assert path.is_file()
     assert call("input-state", {})["input_state"] == "OFF"
