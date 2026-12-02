@@ -917,6 +917,6 @@ def test_workflow_text_output_without_csv(capsys):
 def test_workflow_sample_callback_matches_final_result(clock):
     rows = []
     result = workflows.execute("measure-log", mode="simulate",
-                               arguments={"interval_s": "0.5", "count": 2},
+                               arguments={"interval_s": 0.5, "count": 2},
                                stop=clock, on_sample=rows.append)
     assert rows == result["samples"] and len(rows) == 2
