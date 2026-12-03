@@ -191,6 +191,9 @@ def main():
         assert file.is_file(), file
     assert list(root.rglob("_internal")) == [root / "_internal"]
     assert not (root / "resources/backend").exists()
+    for runtime_data in ("_tcl_data", "_tk_data"):
+        notice = root / "_internal" / runtime_data / "license.terms"
+        assert notice.is_file() and notice.stat().st_size > 0, notice
     if args.desktop:
         assert (root / "Electronic Load Tool.exe").is_file()
         assert (root / "resources/app.asar").is_file()

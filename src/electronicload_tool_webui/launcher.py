@@ -212,6 +212,10 @@ class Launcher:
                 raise RuntimeError("WebUI listener has exited.")
             if not runtime.manager.shutdown(JOB_SHUTDOWN_TIMEOUT):
                 raise TimeoutError("Active job has not finished.")
+            # An explicit Retry that successfully drained owned work has
+            # acknowledged the previous fault. Do not mark a later, unrelated
+            # listener failure as a failure of this completed drain.
+            self.pending_shutdown_failure = None
             runtime.server.should_exit = True
             if thread is not None:
                 # After server exit starts, outstanding HTTP/native dialogs

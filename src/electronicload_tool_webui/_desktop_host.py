@@ -7,6 +7,7 @@ import sys
 from threading import Thread
 from time import monotonic, sleep
 
+from .jobs import ShutdownIncomplete
 from .launcher import JOB_SHUTDOWN_TIMEOUT, STARTUP_TIMEOUT
 from .server import bind_local_socket, create_runtime
 
@@ -47,12 +48,14 @@ def read_commands(fd, commands):
         commands.put("eof")
 
 
-def request_shutdown(runtime, thread):
+def request_shutdown(runtime, thread, *, record_failure=None):
     """A failed owned shutdown must leave the server available for recovery."""
     try:
         if not runtime.manager.shutdown(JOB_SHUTDOWN_TIMEOUT):
             raise TimeoutError("Active job or monitor has not finished.")
     except Exception as exc:
+        if record_failure is not None and isinstance(exc, ShutdownIncomplete):
+            record_failure(str(exc))
         # A listener can exit while the owned drain waits. Runtime.run closes
         # the socket before the server thread returns; neither state permits
         # HTTP Recovery. The outer owner completes the terminal drain.
@@ -64,6 +67,8 @@ def request_shutdown(runtime, thread):
     # Owned work has drained. Once server exit starts, outstanding HTTP
     # requests (including native Folder Picker) must finish. Keep Quit
     # pending until the actual terminal result, not a recoverable failure.
+    if record_failure is not None:
+        record_failure(None)
     runtime.server.should_exit = True
     thread.join()
     if runtime.server.shutdown_incomplete:
@@ -77,6 +82,12 @@ def main():
     errors = []
     sock = None
     commands = Queue()
+    pending_failure = None
+
+    def record_failure(message):
+        nonlocal pending_failure
+        pending_failure = message
+
     try:
         sock = bind_local_socket(0)
         runtime = create_runtime(sock)
@@ -105,7 +116,12 @@ def main():
             except Empty:
                 continue
             if command == "shutdown":
-                if request_shutdown(runtime, thread):
+                # Do not consume a previous fault in an owner retry against
+                # a listener which has already begun exiting.
+                if (runtime.server.should_exit or not thread.is_alive()
+                        or runtime.socket.fileno() < 0):
+                    raise RuntimeError("Owned WebUI exited before shutdown retry.")
+                if request_shutdown(runtime, thread, record_failure=record_failure):
                     if errors:
                         raise RuntimeError("Owned WebUI failed during shutdown.") from errors[0]
                     return 0
@@ -116,7 +132,8 @@ def main():
                 thread.join()
                 if errors:
                     raise RuntimeError("Owned WebUI failed during parent pipe EOF.") from errors[0]
-                if not runtime.server.finish_owned_drain():
+                prior = {"prior_failure": pending_failure} if pending_failure is not None else {}
+                if not runtime.server.finish_owned_drain(**prior):
                     print("Desktop parent lost; terminal cleanup not confirmed.", file=sys.stderr)
                     raise RuntimeError("Desktop parent lost; terminal cleanup not confirmed.")
                 return 0
@@ -130,10 +147,10 @@ def main():
             if thread is not None and thread.is_alive():
                 runtime.server.should_exit = True
                 thread.join()
-            from .jobs import ShutdownIncomplete
-
             cause = exc.__cause__
-            prior = {"prior_failure": str(cause)} if isinstance(cause, ShutdownIncomplete) else {}
+            if isinstance(cause, ShutdownIncomplete):
+                pending_failure = str(cause)
+            prior = {"prior_failure": pending_failure} if pending_failure is not None else {}
             drained = runtime.server.finish_owned_drain(**prior)
             listener = (f"Listener error: {type(errors[0]).__name__}: {errors[0]}. " if errors else "")
             if drained:

@@ -716,6 +716,77 @@ test("Tray retry preserves a newer incomplete result while the old dialog is pen
   assert.match(exited.errors.at(-1).message, /Late cleanup fault/);
 });
 
+test("An ordinary incomplete Quit survives renderer loss without an automatic retry", async () => {
+  for (const dismissed of [false, true]) {
+    const ordinary = deferred(), fallback = deferred();
+    const choices = [ordinary, fallback];
+    const h = await ready({ messageBox: () => choices.shift().promise });
+    h.windows[0].close();
+    h.event({ event: "shutdown_incomplete", message: "Monitor CSV close failed" });
+    await flush();
+    if (dismissed) {
+      ordinary.resolve({ response: 0 });
+      await flush();
+    }
+    h.windows[0].webContents.emit("render-process-gone", {}, { reason: "crashed" });
+    await flush();
+    assert.equal(h.writes.length, 1);
+    assert.equal(h.trays.length, 1);
+    assert.match(h.warnings[1].detail, /Monitor CSV close failed/);
+    if (!dismissed) ordinary.reject(new Error("Window lost"));
+    fallback.resolve({ response: h.warnings[1].cancelId });
+    await flush();
+    assert.equal(h.writes.length, 1);
+    h.trays[0].items.find(item => item.label === "Retry Quit").click();
+    assert.equal(h.writes.length, 2);
+    h.exit();
+  }
+});
+
+test("Pending recovery Shell operation does not block a newer warning or explicit Quit", async () => {
+  for (const reject of [false, true]) {
+    const first = deferred(), second = deferred(), external = deferred();
+    const choices = [first, second];
+    const h = await ready({ windowThrows: true, externalPromise: external.promise,
+      messageBox: () => choices.shift().promise });
+    h.event({ event: "shutdown_incomplete", message: "Initial timeout" });
+    await flush();
+    first.resolve({ response: 0 });
+    await flush();
+    assert.equal(h.external.length, 1);
+    const retry = h.trays[0].items.find(item => item.label === "Retry Quit");
+    retry.click();
+    h.event({ event: "shutdown_incomplete", message: "Monitor CSV close failed" });
+    await flush();
+    assert.equal(h.warnings.length, 2);
+    assert.match(h.warnings[1].detail, /Monitor CSV close failed/);
+    second.resolve({ response: h.warnings[1].cancelId });
+    await flush();
+    h.app.quit();
+    assert.equal(h.writes.length, 3);
+    if (reject) external.reject(new Error("Browser failed"));
+    else external.resolve();
+    await flush();
+    assert.equal(h.warnings.length, 2);
+    assert.equal(h.errors.some(error => error.message.includes("manually")), false);
+    h.exit();
+  }
+});
+
+test("Terminal Host loss retains an already presented cleanup warning", async () => {
+  for (const windowThrows of [false, true]) {
+    const h = await ready({ windowThrows, messageBox: opts => Promise.resolve({ response: opts.cancelId }) });
+    if (!windowThrows) h.windows[0].close();
+    h.event({ event: "shutdown_incomplete", message: "Monitor CSV close failed" });
+    await flush();
+    h.event({ event: "error", message: "Listener exited" });
+    await flush();
+    assert.match(h.errors.at(-1).message, /Monitor CSV close failed/);
+    assert.equal(h.writes.length, 1);
+    h.exit(1);
+  }
+});
+
 test("Renderer loss and a late initial load rejection request only one automatic Quit", async () => {
   for (const late of [false, true]) {
     const load = deferred(), decision = deferred();

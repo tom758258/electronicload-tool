@@ -352,7 +352,7 @@ def test_launcher_terminal_result_controls_window_exit(outcome):
 
 
 @pytest.mark.parametrize("close_failed", [False, True])
-@pytest.mark.parametrize("listener_exit", ["before", "during", "queued", "shown"])
+@pytest.mark.parametrize("listener_exit", ["before", "during", "queued", "shown", "retry"])
 def test_dead_listener_drain_retains_monitor_close_result(monkeypatch, tmp_path, close_failed, listener_exit):
     from pathlib import Path
     from queue import Queue
@@ -394,13 +394,19 @@ def test_dead_listener_drain_retains_monitor_close_result(monkeypatch, tmp_path,
         instance.server_error = RuntimeError("Listener failed") if listener_exit == "before" else None
         alive = listener_exit != "before"
         first_shutdown = runtime.manager.shutdown
+        owned_attempts = 0
 
         def shutdown(*args, **kwargs):
-            nonlocal alive
+            nonlocal alive, owned_attempts
+            if kwargs.get("keep_open", True):
+                owned_attempts += 1
             try:
+                if listener_exit == "retry" and owned_attempts == 1 and not close_failed:
+                    return False
                 return first_shutdown(*args, **kwargs)
             finally:
-                if kwargs.get("keep_open", True) and listener_exit == "during":
+                if kwargs.get("keep_open", True) and (
+                        listener_exit == "during" or (listener_exit == "retry" and owned_attempts == 2)):
                     alive = False
                     instance.server_error = RuntimeError("Listener failed")
 
@@ -415,10 +421,10 @@ def test_dead_listener_drain_retains_monitor_close_result(monkeypatch, tmp_path,
                 sleep(0.02)
             else:
                 pytest.fail("SIM Monitor did not write a sample")
-            if listener_exit in {"queued", "shown"}:
+            if listener_exit in {"queued", "shown", "retry"}:
                 # A successful close is not recoverable; use a timeout
                 # to exercise the same automatic terminal path without a fault.
-                if not close_failed:
+                if not close_failed and listener_exit != "retry":
                     monkeypatch.setattr(runtime.manager, "shutdown",
                                         lambda *args, **kwargs: False if kwargs.get("keep_open", True)
                                         else first_shutdown(*args, **kwargs))
@@ -437,12 +443,15 @@ def test_dead_listener_drain_retains_monitor_close_result(monkeypatch, tmp_path,
                 monkeypatch.setattr(launcher, "Thread", lambda target, args, **kwargs:
                                     SimpleNamespace(start=lambda: target(*args)))
                 instance.stop(runtime, thread)
-                if listener_exit == "shown":
+                if listener_exit in {"shown", "retry"}:
                     instance.process_messages()
                     assert events[-1].startswith("Shutdown incomplete:")
-                alive = False
-                instance.server_error = RuntimeError("Listener failed")
-                instance.messages.put(("server_exited", runtime))
+                if listener_exit == "retry":
+                    instance.quit()
+                else:
+                    alive = False
+                    instance.server_error = RuntimeError("Listener failed")
+                    instance.messages.put(("server_exited", runtime))
                 instance.process_messages()
                 instance.process_messages()
                 assert instance.runtime is None and instance.thread is None
@@ -454,10 +463,11 @@ def test_dead_listener_drain_retains_monitor_close_result(monkeypatch, tmp_path,
                 assert kind == "shutdown_terminal"
             assert "Listener error: RuntimeError: Listener failed" in message
             assert "Input OFF is not confirmed" in message
-            assert ("Terminal drain completed." in message) is not close_failed
-            assert ("Terminal drain failed: " in message) is close_failed
-            assert ("Monitor CSV close failed" in message) is close_failed
-            assert runtime.server.shutdown_incomplete is close_failed
+            expected_failure = close_failed and listener_exit != "retry"
+            assert ("Terminal drain completed." in message) is not expected_failure
+            assert ("Terminal drain failed: " in message) is expected_failure
+            assert ("Monitor CSV close failed" in message) is expected_failure
+            assert runtime.server.shutdown_incomplete is expected_failure
             assert not runtime.manager.monitor_snapshot()["active"]
             assert runtime.manager.monitor_snapshot()["csv_artifact"]["status"] == (
                 "incomplete" if close_failed else "complete")

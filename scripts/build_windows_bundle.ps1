@@ -24,9 +24,10 @@ import tkinter as tk
 root = tk.Tk()
 root.withdraw()
 root.update()
+print(root.tk.call("info", "patchlevel"))
 root.destroy()
 '@
-& $Python -c $TkProbe
+$TclVersion = & $Python -c $TkProbe
 if ($LASTEXITCODE -ne 0) {
     throw "The WebUI Launcher requires a working Tkinter / Tcl/Tk runtime."
 }
@@ -49,6 +50,27 @@ foreach ($Name in $NoticeFiles) {
     Copy-Item -LiteralPath $SourceNotice -Destination $TargetNotice -Force
     if (-not (Test-Path -LiteralPath $TargetNotice -PathType Leaf)) {
         throw "License notice was not copied into the Windows bundle: $TargetNotice"
+    }
+}
+# CPython's Windows Tcl data may omit the upstream Tcl distribution notice.
+# Retain the original if present; otherwise use the verbatim upstream notice
+# checked against Tcl 8.6.12 through 8.6.17 (identical Git blob).
+# Source: https://github.com/tcltk/tcl/blob/core-8-6-15/license.terms
+$TclNotice = Join-Path $BundlePath "_internal\_tcl_data\license.terms"
+$TkNotice = Join-Path $BundlePath "_internal\_tk_data\license.terms"
+if (-not (Test-Path -LiteralPath $TclNotice -PathType Leaf)) {
+    if ($TclVersion -notmatch '^8\.6\.(12|13|14|15|16|17)$') {
+        throw "Missing upstream Tcl license for runtime $TclVersion; verify and supply its original notice."
+    }
+    $SourceTclNotice = Join-Path $PSScriptRoot "licenses\tcl-8.6.license.terms"
+    Copy-Item -LiteralPath $SourceTclNotice -Destination $TclNotice -Force
+    if ((Get-FileHash -LiteralPath $SourceTclNotice).Hash -ne (Get-FileHash -LiteralPath $TclNotice).Hash) {
+        throw "Tcl license notice differs from upstream copy."
+    }
+}
+foreach ($Notice in @($TclNotice, $TkNotice)) {
+    if (-not (Test-Path -LiteralPath $Notice -PathType Leaf) -or (Get-Item -LiteralPath $Notice).Length -eq 0) {
+        throw "Missing Tcl/Tk license notice: $Notice"
     }
 }
 Write-Host "Windows onedir bundle: $BundlePath"

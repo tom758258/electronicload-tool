@@ -155,7 +155,8 @@ def test_shutdown_waits_for_server_after_owned_work_drains(monkeypatch, capsys):
 
 
 @pytest.mark.parametrize("close_failed", [False, True])
-@pytest.mark.parametrize("during_quit", [None, "timeout", "completed_drain"])
+@pytest.mark.parametrize("during_quit", [None, "timeout", "completed_drain",
+                                         "after_warning", "eof_after_warning", "retry_after_warning"])
 def test_host_drains_monitor_after_unexpected_listener_exit(
         monkeypatch, tmp_path, capsys, close_failed, during_quit):
     """A real owned server fails before its normal shutdown, with SIM work active."""
@@ -170,6 +171,9 @@ def test_host_drains_monitor_after_unexpected_listener_exit(
     runtime = create_runtime(sock)
     fail_listener = Event()
     original_emit = host.emit
+    commands_ready = Queue()
+    after_warning = during_quit in {"after_warning", "eof_after_warning", "retry_after_warning"}
+    owned_attempts = 0
 
     if close_failed:
         from pathlib import Path
@@ -198,6 +202,8 @@ def test_host_drains_monitor_after_unexpected_listener_exit(
     async def fail_main_loop():
         deadline = monotonic() + 8
         while not fail_listener.is_set() and monotonic() < deadline:
+            if during_quit == "eof_after_warning" and runtime.server.should_exit:
+                return
             await asyncio.sleep(0.01)
         raise RuntimeError("Injected listener failure")
 
@@ -219,10 +225,28 @@ def test_host_drains_monitor_after_unexpected_listener_exit(
                 raise AssertionError("SIM Monitor did not write a sample.")
             if not during_quit:
                 fail_listener.set()
+        elif event == "shutdown_incomplete" and after_warning:
+            if during_quit == "after_warning":
+                fail_listener.set()
+            elif during_quit == "eof_after_warning":
+                commands_ready.put("eof")
+            else:
+                commands_ready.put("shutdown")
 
     original_shutdown = runtime.manager.shutdown
 
     def shutdown(*args, **kwargs):
+        nonlocal owned_attempts
+        if after_warning and kwargs.get("keep_open", True):
+            owned_attempts += 1
+            if owned_attempts == 1 and not close_failed:
+                # Pure timeout is not a consumed typed cleanup fault.
+                return False
+            if owned_attempts == 2:
+                result = original_shutdown(*args, **kwargs)
+                fail_listener.set()
+                return result
+            return original_shutdown(*args, **kwargs)
         if during_quit and kwargs.get("keep_open", True):
             # Inject listener exit during the owned attempt, before it times
             # out. The real terminal drain still owns the active SIM Monitor.
@@ -244,22 +268,34 @@ def test_host_drains_monitor_after_unexpected_listener_exit(
     monkeypatch.setattr(host, "emit", emit)
     monkeypatch.setattr(host, "sys", SimpleNamespace(
         stdin=SimpleNamespace(fileno=lambda: 0), stderr=sys.stderr))
-    monkeypatch.setattr(host, "read_commands",
-                        lambda fd, commands: commands.put("shutdown") if during_quit else None)
+    def read_commands(fd, commands):
+        if during_quit:
+            commands.put("shutdown")
+        if after_warning and during_quit != "after_warning":
+            commands.put(commands_ready.get(timeout=8))
+
+    monkeypatch.setattr(host, "read_commands", read_commands)
     try:
-        assert host.main() == 1
+        expected_failure = close_failed and during_quit != "retry_after_warning"
+        clean_eof = during_quit == "eof_after_warning" and not close_failed
+        assert host.main() == (0 if clean_eof else 1)
         events = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
-        assert [event["event"] for event in events] == ["ready", "error", "error"]
-        assert "Listener error: RuntimeError: Injected listener failure" in events[-1]["message"]
-        assert ("Terminal drain completed." in events[-1]["message"]) is not close_failed
-        assert ("Terminal drain failed:" in events[-1]["message"]) is close_failed
+        expected = ["ready"] + (["shutdown_incomplete"] if after_warning else [])
+        if not clean_eof:
+            expected += ["error", "error"]
+        assert [event["event"] for event in events] == expected
+        if not clean_eof:
+            if during_quit != "eof_after_warning":
+                assert "Listener error: RuntimeError: Injected listener failure" in events[-1]["message"]
+            assert ("Terminal drain completed." in events[-1]["message"]) is not expected_failure
+            assert ("Terminal drain failed:" in events[-1]["message"]) is expected_failure
         if during_quit == "timeout" or (during_quit == "completed_drain" and close_failed):
             assert "WebUI listener exited during shutdown" in events[1]["message"]
         elif during_quit == "completed_drain":
             assert "Owned WebUI failed during shutdown" in events[1]["message"]
         assert runtime.server.shutdown_drained
-        assert runtime.server.shutdown_incomplete is close_failed
-        if close_failed:
+        assert runtime.server.shutdown_incomplete is expected_failure
+        if expected_failure:
             assert "Monitor CSV close failed" in events[-1]["message"]
         assert not runtime.manager.monitor_snapshot()["active"]
         assert runtime.manager.monitor_snapshot()["csv_artifact"]["status"] == (
