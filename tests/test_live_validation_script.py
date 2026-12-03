@@ -1134,7 +1134,7 @@ catch {
 
 
 def test_workflow_csv_evidence_requires_valid_samples(run_script, tmp_path):
-    # One function-only PowerShell host; independent files and report per case.
+    # One function-only host per PowerShell engine, independent files/reports.
     # No CLI process, instrument dispatch or shared outcome between cases.
     cases = []
     fields = ['sample_index', 'elapsed_s', 'voltage_v', 'current_a', 'power_w']
@@ -1146,6 +1146,12 @@ def test_workflow_csv_evidence_requires_valid_samples(run_script, tmp_path):
         ('discharge-missing-current', True, ('current_a',), False),
         ('discharge-missing-both', True, ('voltage_v', 'current_a'), False),
         ('discharge-early-missing-power', True, ('power_w',), True),
+        ('timed-precision', False, (), False),
+        ('discharge-precision', True, (), False),
+        ('discharge-value-mismatch', True, (), False),
+        ('discharge-nonfinite', True, (), False),
+        ('timed-invalid-number', False, (), False),
+        ('timed-empty-number', False, (), False),
     ):
         columns = fields + (['capacity_ah'] if discharge else [])
         row = dict(sample_index=1, elapsed_s=0.5, voltage_v=5, current_a=0.1, power_w=0.5)
@@ -1156,13 +1162,28 @@ def test_workflow_csv_evidence_requires_valid_samples(run_script, tmp_path):
             samples[-1].pop('power_w')  # The legal capacity-cutoff tail.
         for field in missing:
             samples[0 if early else -1].pop(field, None)
+        # Synthetic long decimal and exponent values, not private instrument data.
+        if scenario.endswith('-precision'):
+            row['elapsed_s'] = 0.5123456789012345
+            if discharge:
+                row['capacity_ah'] = 1.2345678901234567e-5
+                samples[-1]['capacity_ah'] = 0.00012345678901234567
+        csv_samples = [sample.copy() for sample in samples]
+        if scenario == 'discharge-value-mismatch':
+            csv_samples[-1]['capacity_ah'] = 0.000100000000000001
+        elif scenario == 'discharge-nonfinite':
+            csv_samples[-1]['capacity_ah'] = 'NaN'
+        elif scenario == 'timed-invalid-number':
+            csv_samples[0]['elapsed_s'] = '0.5x'
+        elif scenario == 'timed-empty-number':
+            csv_samples[0]['elapsed_s'] = ''
         path = tmp_path / (scenario + '.csv')
         path.write_text(','.join(columns) + '\n' + '\n'.join(
-            ','.join(str(sample.get(field, '')) for field in columns) for sample in samples
+            ','.join(str(sample.get(field, '')) for field in columns) for sample in csv_samples
         ) + '\n', encoding='utf-8')
         cases.append({'scenario': scenario, 'discharge': discharge, 'path': str(path), 'samples': samples})
 
-    result = run_script([], extra_env={'WORKFLOW_CASES': json.dumps(cases)}, harness="""
+    harness = """
 $outcomes = @(foreach ($trial in (ConvertFrom-Json $env:WORKFLOW_CASES)) {
     $name = if ($trial.discharge) { 'workflow-cc-discharge' } else { 'workflow-cc-timed-load' }
     $entry = [ordered]@{name=$name;status='NOT RUN';arguments=@('--csv',$trial.path);
@@ -1172,21 +1193,44 @@ $outcomes = @(foreach ($trial in (ConvertFrom-Json $env:WORKFLOW_CASES)) {
             load_evidence_resolution_ns=1000000000L;current_samples=@(1,2);
             stop_reason='capacity_cutoff';capacity_ah=0.0001}}}
     $script:report = @{results=@($entry)}
+    $message = $null
     try { Confirm-WorkflowLoad $name } catch {
         if ($entry.error_code -cne 'workflow_csv_mismatch') { throw }
+        $message = $_.Exception.Message
     }
-    @{scenario=$trial.scenario;status=$entry.status;code=$entry.error_code;csv_complete=$entry.workflow_csv_complete}
+    @{scenario=$trial.scenario;status=$entry.status;code=$entry.error_code;csv_complete=$entry.workflow_csv_complete;
+        message=$message}
 })
 ConvertTo-Json -InputObject $outcomes -Compress
-""")
-    assert result.returncode == 0, result.stdout + result.stderr
-    evidence = json.loads(result.stdout.splitlines()[-1])
-    assert evidence == [
-        {'scenario': case['scenario'], 'status': 'PASS' if accepted else 'FAIL',
-         'code': None if accepted else 'workflow_csv_mismatch', 'csv_complete': True if accepted else None}
-        for case in cases
-        for accepted in [case['scenario'] in ('timed-full', 'discharge-partial')]
-    ]
+"""
+    accepted_cases = {'timed-full', 'discharge-partial', 'timed-precision', 'discharge-precision'}
+    locations = {'timed-missing': 'row 1, field power_w',
+                 'discharge-missing-voltage': 'row 2, field voltage_v',
+                 'discharge-missing-current': 'row 2, field current_a',
+                 'discharge-missing-both': 'row 2, field voltage_v',
+                 'discharge-early-missing-power': 'row 1, field power_w',
+                 'discharge-value-mismatch': 'row 2, field capacity_ah',
+                 'discharge-nonfinite': 'row 2, field capacity_ah',
+                 'timed-invalid-number': 'row 1, field elapsed_s',
+                 'timed-empty-number': 'row 1, field elapsed_s'}
+    # The two numeric parsing engines must each exercise the same acceptance
+    # and rejection cases. On non-Windows only the available engine is used.
+    for windows_powershell in ((False, True) if os.name == 'nt' else (False,)):
+        result = run_script([], extra_env={'WORKFLOW_CASES': json.dumps(cases)},
+                            harness=harness, windows_powershell=windows_powershell)
+        assert result.returncode == 0, result.stdout + result.stderr
+        evidence = json.loads(result.stdout.splitlines()[-1])
+        assert len(evidence) == len(cases)
+        for outcome, case in zip(evidence, cases):
+            scenario = case['scenario']
+            accepted = scenario in accepted_cases
+            message = outcome.pop('message')
+            assert outcome == {
+                'scenario': scenario, 'status': 'PASS' if accepted else 'FAIL',
+                'code': None if accepted else 'workflow_csv_mismatch',
+                'csv_complete': True if accepted else None,
+            }
+            assert (message is None) if accepted else (locations[scenario] in message)
 
 
 def test_workflow_csv_finalizer_preserves_reporting(run_script, tmp_path):

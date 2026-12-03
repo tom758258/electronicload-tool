@@ -1153,20 +1153,32 @@ function Confirm-WorkflowLoad([string]$CaseName) {
             foreach ($field in $fields) {
                 $value = $samples[$i].$field
                 $cell = $rows[$i].$field
+                $location = "row $($i + 1), field $field"
                 if ($null -eq $value) {
                     # This discharge trial must reach capacity_cutoff after V
                     # and A. Only the final power reading may be absent.
                     if ($CaseName -cne 'workflow-cc-discharge' -or $result.stop_reason -cne 'capacity_cutoff' -or
                         $i -ne ($rows.Count - 1) -or $field -cne 'power_w') {
-                        Fail-Case $CaseName 'workflow_csv_mismatch' 'Required Workflow measurement is missing.'
+                        Fail-Case $CaseName 'workflow_csv_mismatch' "Required Workflow measurement is missing ($location)."
                     }
-                    if ($cell -ne '') { Fail-Case $CaseName 'workflow_csv_mismatch' 'Unexpected CSV measurement.' }
+                    if ($cell -ne '') { Fail-Case $CaseName 'workflow_csv_mismatch' "Unexpected CSV measurement ($location)." }
                 } else {
-                    $parsed = 0.0
-                    if (-not [double]::TryParse($cell, [Globalization.NumberStyles]::Float,
-                            [Globalization.CultureInfo]::InvariantCulture, [ref]$parsed) -or
-                            [double]::IsNaN($parsed) -or [double]::IsInfinity($parsed) -or $parsed -ne [double]$value) {
-                        Fail-Case $CaseName 'workflow_csv_mismatch' 'Workflow CSV differs from JSON measurements.'
+                    # Use the same JSON number parser as the CLI response.
+                    # Different parsers can round long decimal tokens
+                    # differently. Preserve exact numeric comparison.
+                    try {
+                        if ($cell -cnotmatch '\A-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?\z' -or
+                            $value -is [string] -or $value -is [bool]) {
+                            throw 'Invalid numeric measurement.'
+                        }
+                        $parsed = [double]((ConvertFrom-Json -InputObject ('{"value":' + $cell + '}') -ErrorAction Stop).value)
+                        $expected = [double]$value
+                    } catch {
+                        Fail-Case $CaseName 'workflow_csv_mismatch' "Invalid Workflow CSV or JSON number ($location)."
+                    }
+                    if ([double]::IsNaN($parsed) -or [double]::IsInfinity($parsed) -or
+                        [double]::IsNaN($expected) -or [double]::IsInfinity($expected) -or $parsed -ne $expected) {
+                        Fail-Case $CaseName 'workflow_csv_mismatch' "Workflow CSV differs from JSON measurements ($location)."
                     }
                 }
             }
