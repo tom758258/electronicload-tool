@@ -47,12 +47,12 @@ and CW are supported; CW displays a disabled range field. Only the Fixed Mode wo
 can apply the optional paired CC slew settings. Read does not overwrite the
 draft; Use Readback explicitly copies the last readback. Apply never turns
 Input ON. Input ON and OFF are independent explicit actions.
-Timed Load, Discharge Test and Sequence Editor (when a sequence includes an Input ON step) can enable the load after confirmation and applicable checks. Other commands do not automatically enable the load; use Input ON/OFF manually when loading is needed. The input timer and instrument protection may switch the load off; verify the actual Input state.
+Timed Load, Discharge Test and Sequence Editor (when a sequence includes an Input ON step) can enable the load after confirmation and applicable checks. Measure Log and Measure Until can also enable the load when automatic control is selected in Simulate. Other commands do not automatically enable the load; use Input ON/OFF manually when loading is needed. The input timer and instrument protection may switch the load off; verify the actual Input state.
 
 The PC output folder is a browser-session setting; blank means `data`.
 Type the path or use Select Folder on Windows. Cancel leaves the setting
 unchanged. Open Folder explicitly creates a missing directory and opens it in
-Windows Explorer. No files are created by this setting or by monitoring.
+Windows Explorer. No files are created by this setting alone.
 
 ## Live Data
 
@@ -65,12 +65,11 @@ Failures preserve the last successful values with stale status. A LIVE communica
 failure stops monitoring and fails a foreground job waiting on that read pair;
 no automatic retry or Input OFF is implied. Inspect the instrument before a new request. Stop Monitor
 stops sampling, not Input. Refresh reconnects to an existing monitor without
-starting another. Changing device context discards the old monitor. Monitoring
-creates no CSV files or foreground job history entries.
+starting another. Changing device context discards the old monitor. Monitoring creates no foreground job history entries. CSV Recording is off by default. Open Output Settings beside Start Monitor to enable it and set an optional filename. The floating panel does not move the measurement area; the highlighted folder note refers to the shared output folder. The filename is disabled when recording is unchecked and recording settings are locked while monitoring. Clear Data resets the displayed trends, statistics and recent samples without stopping the monitor, changing its latest reading or touching the CSV. Each accepted sample is written directly to CSV without the 5000-row display limit. Stop, context changes or shutdown close the file. A file failure stops monitoring; it does not imply Input OFF.
 
 ## Command Workbench
 
-Open Show more commands in Basic Commands (the workbench starts hidden), then select a category and workspace. The description below the title explains the command; field help explains parameters and applicable constraints. Results use labeled values and tables; complete raw JSON remains available in Result Detail. Read observes settings; Apply submits edited values; Run / Start initiates work. Navigation, panel collapse, language and theme do not themselves operate the instrument. Follow displayed support, interlocks, guidance and Core results.
+Open Show more commands in Basic Commands (the workbench starts hidden), then select a category and workspace. The description below the title explains the command; field help explains parameters and applicable constraints. Results use labeled values and tables; complete raw JSON remains available in Result Detail. Read observes settings; Apply submits edited values; Run / Start initiates work; TRACE and workflows replace the start action with Cancel / Stop during an active job. Input ON and Input OFF remain separate. Missing applicable fields are named in the validation message; optional fields may be left empty. View Result Detail opens the associated failed job when its history is retained. Navigation, panel collapse, language and theme do not themselves operate the instrument. Follow displayed support, interlocks, guidance and Core results.
 
 ### System
 
@@ -191,8 +190,7 @@ setup is not supported. Core checks the actual device state at execution.
 ### Workflows
 
 Measure Log accepts Count or Duration; Measure Until accepts a quantity,
-operator, threshold, interval and timeout. Neither changes Input; LIVE sampling
-requires initial Input OFF. The initial observation is not proof of final OFF;
+operator, threshold, interval and timeout. Maintain Existing preserves Input; Simulate also offers automatic Input ON/OFF using existing Fixed settings and explicit confirmation. Product LIVE still requires initial Input OFF. The initial observation is not proof of final OFF;
 older shared Input state becomes UNKNOWN until a newer confirmation.
 Timed Load and Discharge Test require initial OFF and explicit confirmation. They automatically set CC and enable Input when the applicable checks permit, then attempt OFF cleanup and confirmation. The warning inside Settings distinguishes LIVE, Simulate and Dry-run. LIVE powered
 settings are restricted to the existing bounded Core policy, displayed in the
@@ -204,9 +202,7 @@ voltage at or below the cutoff prevents enabling the load.
 Stop cooperatively signals the active job and waits for I/O and cleanup. It
 is not an emergency cutoff, and Stop or closing a session does not confirm
 Input OFF. Results show actual terminal summaries and partial evidence, not
-synthetic per-step or per-sample progress. While a Job is active, an indeterminate progress bar indicates execution or a pending Stop; it does not estimate a completion percentage. Measure Log, Measure Until and
-Discharge Test use optional CSV output and the shared folder; powered LIVE
-CSV and Timed Load CSV are unavailable. The existing Core CSV format is used. Discharge Test disables CSV in LIVE under the current support policy; Simulate can export CSV and Dry-run only previews it without creating a file.
+synthetic per-step or per-sample progress. While a Job is active, an indeterminate progress bar indicates execution or a pending Stop; it does not estimate a completion percentage. All four workflows offer optional CSV in Simulate using the shared folder. Dry-run previews without creating files. Powered CSV and Timed Load interval settings remain restricted by the existing Product LIVE policy. The Result area includes complete samples in a bounded scrollable table; copy all rows, and retain the reading position when changing language or theme.
 
 If load cleanup is unconfirmed, independently make the DUT safe. Trusted
 recovery permits explicit Input State and Input OFF on the original resource;
@@ -304,12 +300,12 @@ Set loop count 1–255, 1–255 steps and no more than 10000 expanded steps. Sup
 | --- | --- | --- |
 | Measure Log | interval 0.001–3600 s; exactly one of count 1–10000 or positive duration s; optional CSV | Record V/A/W at scheduled ticks; stop at count, duration or sample limit |
 | Measure Until | interval, metric voltage/current/power, operator lt/le/gt/ge, threshold V/A/W, positive timeout s, optional CSV | End sampling when condition holds, timeout or sample limit |
-| Timed Load | positive current A, range, positive duration s, confirmation | Establish CC, enable Input, wait, then verify OFF |
+| Timed Load | positive current A, range, positive duration s, confirmation, Simulate interval and CSV | Establish CC, enable Input, sample, then verify OFF |
 | Discharge Test | positive current A, range, positive cutoff voltage V, timeout s, interval (default 1 s), optional positive capacity Ah, confirmation, applicable CSV | Stop on cutoff, timeout, capacity or sample limit and verify OFF |
 
-Choose the workflow in Show more commands / Workflows; enter settings, optionally enable CSV, select the shared folder and filename, validate applicable conditions, then Start. Stop requests cooperative termination; it is not an independent cutoff. Read the final reason, sample count, latest measurement and cleanup. Sampling begins immediately, skips missed ticks, and has a 10000 sample maximum per run even in duration mode. In Measure Until, lt/le mean less than/less than or equal, gt/ge greater than/greater than or equal; the threshold unit follows the quantity. Measure Log and Measure Until preserve Input, but LIVE currently requires initial OFF, so neither is an arbitrary loaded CSV recording feature. Timed Load does not sample. Discharge calculates Ah from consecutive current readings and their times, starts at 0 Ah, and may stop before the next current or power query. The powered LIVE scope and independent cutoff described above remain mandatory. Simulation's fixed source may never reach a low-voltage cutoff.
+Choose the workflow in Show more commands / Workflows; enter settings, optionally enable CSV, select the shared folder and filename, validate applicable conditions, then Start. Stop requests cooperative termination; it is not an independent cutoff. Current Run Samples updates during execution regardless of CSV. Read the final reason, sample count, complete samples, latest measurement and cleanup. Clear Result removes the workspace's displayed results, not the CSV or retained Job Detail; Clear History releases the server's completed-job records. TRACE remains a native batch capture; Clear Result also clears its displayed capture graph and rows without issuing instrument commands. Sampling begins immediately, skips missed ticks, and has a 10000 sample maximum per run even in duration mode. In Measure Until, lt/le mean less than/less than or equal, gt/ge greater than/greater than or equal; the threshold unit follows the quantity. Measure Log and Measure Until preserve Input by default. Simulate also supports automatic Input ON/OFF using existing Fixed settings with confirmation and verified OFF cleanup. Product LIVE still requires initial OFF and does not authorize automatic measurement control. In Simulate, Timed Load samples V/A/W at the selected interval (default 1 s); after 10000 samples it still waits until the requested duration. Existing Product LIVE Timed Load returns its validated current samples only. Discharge calculates Ah from consecutive current readings and their times, starts at 0 Ah, and may stop before the next current or power query. The powered LIVE scope and independent cutoff described above remain mandatory. Simulation's fixed source may never reach a low-voltage cutoff.
 
-CSV records sample index, elapsed seconds and applicable measurements; discharge adds capacity. Sampling CSVs may retain incomplete records on failure; discharge export is subject to confirmed cleanup. No overwrite, and Dry-run never creates files. Monitor is for observation, not CSV; its 5000 retained-sample window is separate from these workflow limits.
+CSV records sample index, elapsed seconds and applicable measurements; discharge adds capacity. Sampling CSVs may retain incomplete records on failure; powered export is subject to confirmed cleanup. No overwrite, and Dry-run never creates files. Monitor can record CSV continuously; its 5000 retained-sample window is separate from these workflow limits.
 
 ### Shared Average setup
 
@@ -329,7 +325,7 @@ Protection Setup configures limits and restores defaults. The separate Clear Pro
 
 ### Workflow operating examples
 
-Start in Simulate. Measure Log: interval 1 s, count 5, Run to collect five readings; optionally CSV. Measure Until: Voltage, less than or equal to 12.5 V, interval 1 s, timeout 6 s; the fixed 12 V simulated source meets the condition immediately, while 4.5 V demonstrates expected timeout. Neither switches Input; LIVE starts OFF. Timed Load: choose CC and duration, confirm Run to enable Input automatically; it attempts and verifies OFF at completion, without CSV. Discharge Test: set CC, voltage cutoff, timeout, interval and optional capacity, confirm Run to enable Input automatically; cutoff leads to OFF cleanup. A simulated source may never reach a low voltage threshold. Both powered workflows retain exact LIVE limits and independent cutoff requirements; acceptance of Stop is not proof of OFF.
+Start in Simulate. Measure Log: interval 1 s, count 5, Run to collect five readings; optionally CSV. Measure Until: Voltage, less than or equal to 12.5 V, interval 1 s, timeout 6 s; the fixed 12 V simulated source meets the condition immediately, while 4.5 V demonstrates expected timeout. Neither switches Input; LIVE starts OFF. Timed Load: choose CC and duration, confirm Run to enable Input automatically; in Simulate it samples at the selected interval with optional CSV and attempts and verifies OFF at completion. Discharge Test: set CC, voltage cutoff, timeout, interval and optional capacity, confirm Run to enable Input automatically; cutoff leads to OFF cleanup. A simulated source may never reach a low voltage threshold. Both powered workflows retain exact LIVE limits and independent cutoff requirements; acceptance of Stop is not proof of OFF.
 
 ## Job History and Result Detail
 

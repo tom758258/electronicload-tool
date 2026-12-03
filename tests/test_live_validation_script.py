@@ -1133,6 +1133,163 @@ catch {
     assert evidence['statuses'] == ['FAIL'] + (['NOT RUN'] * 3 if scenario == 'Timer' else [])
 
 
+def test_workflow_csv_evidence_requires_valid_samples(run_script, tmp_path):
+    # One function-only host per PowerShell engine, independent files/reports.
+    # No CLI process, instrument dispatch or shared outcome between cases.
+    cases = []
+    fields = ['sample_index', 'elapsed_s', 'voltage_v', 'current_a', 'power_w']
+    for scenario, discharge, missing, early in (
+        ('timed-full', False, (), False),
+        ('timed-missing', False, ('power_w',), False),
+        ('discharge-partial', True, ('power_w',), False),
+        ('discharge-missing-voltage', True, ('voltage_v',), False),
+        ('discharge-missing-current', True, ('current_a',), False),
+        ('discharge-missing-both', True, ('voltage_v', 'current_a'), False),
+        ('discharge-early-missing-power', True, ('power_w',), True),
+        ('timed-precision', False, (), False),
+        ('discharge-precision', True, (), False),
+        ('discharge-value-mismatch', True, (), False),
+        ('discharge-nonfinite', True, (), False),
+        ('timed-invalid-number', False, (), False),
+        ('timed-empty-number', False, (), False),
+    ):
+        columns = fields + (['capacity_ah'] if discharge else [])
+        row = dict(sample_index=1, elapsed_s=0.5, voltage_v=5, current_a=0.1, power_w=0.5)
+        samples = [row]
+        if discharge:
+            row['capacity_ah'] = 0
+            samples.append(dict(row, sample_index=2, elapsed_s=4, capacity_ah=0.0001))
+            samples[-1].pop('power_w')  # The legal capacity-cutoff tail.
+        for field in missing:
+            samples[0 if early else -1].pop(field, None)
+        # Synthetic long decimal and exponent values, not private instrument data.
+        if scenario.endswith('-precision'):
+            row['elapsed_s'] = 0.5123456789012345
+            if discharge:
+                row['capacity_ah'] = 1.2345678901234567e-5
+                samples[-1]['capacity_ah'] = 0.00012345678901234567
+        csv_samples = [sample.copy() for sample in samples]
+        if scenario == 'discharge-value-mismatch':
+            csv_samples[-1]['capacity_ah'] = 0.000100000000000001
+        elif scenario == 'discharge-nonfinite':
+            csv_samples[-1]['capacity_ah'] = 'NaN'
+        elif scenario == 'timed-invalid-number':
+            csv_samples[0]['elapsed_s'] = '0.5x'
+        elif scenario == 'timed-empty-number':
+            csv_samples[0]['elapsed_s'] = ''
+        path = tmp_path / (scenario + '.csv')
+        path.write_text(','.join(columns) + '\n' + '\n'.join(
+            ','.join(str(sample.get(field, '')) for field in columns) for sample in csv_samples
+        ) + '\n', encoding='utf-8')
+        cases.append({'scenario': scenario, 'discharge': discharge, 'path': str(path), 'samples': samples})
+
+    harness = """
+$outcomes = @(foreach ($trial in (ConvertFrom-Json $env:WORKFLOW_CASES)) {
+    $name = if ($trial.discharge) { 'workflow-cc-discharge' } else { 'workflow-cc-timed-load' }
+    $entry = [ordered]@{name=$name;status='NOT RUN';arguments=@('--csv',$trial.path);
+        response=@{result=@{input_state='OFF';cleanup=@{off_confirmed=$true};sample_count=@($trial.samples).Count;
+            samples=@($trial.samples);csv_written=$true;load_duration_confirmed=$true;
+            load_evidence_source='instrument_current_samples';load_evidence_tail_ns=0L;
+            load_evidence_resolution_ns=1000000000L;current_samples=@(1,2);
+            stop_reason='capacity_cutoff';capacity_ah=0.0001}}}
+    $script:report = @{results=@($entry)}
+    $message = $null
+    try { Confirm-WorkflowLoad $name } catch {
+        if ($entry.error_code -cne 'workflow_csv_mismatch') { throw }
+        $message = $_.Exception.Message
+    }
+    @{scenario=$trial.scenario;status=$entry.status;code=$entry.error_code;csv_complete=$entry.workflow_csv_complete;
+        message=$message}
+})
+ConvertTo-Json -InputObject $outcomes -Compress
+"""
+    accepted_cases = {'timed-full', 'discharge-partial', 'timed-precision', 'discharge-precision'}
+    locations = {'timed-missing': 'row 1, field power_w',
+                 'discharge-missing-voltage': 'row 2, field voltage_v',
+                 'discharge-missing-current': 'row 2, field current_a',
+                 'discharge-missing-both': 'row 2, field voltage_v',
+                 'discharge-early-missing-power': 'row 1, field power_w',
+                 'discharge-value-mismatch': 'row 2, field capacity_ah',
+                 'discharge-nonfinite': 'row 2, field capacity_ah',
+                 'timed-invalid-number': 'row 1, field elapsed_s',
+                 'timed-empty-number': 'row 1, field elapsed_s'}
+    # The two numeric parsing engines must each exercise the same acceptance
+    # and rejection cases. On non-Windows only the available engine is used.
+    for windows_powershell in ((False, True) if os.name == 'nt' else (False,)):
+        result = run_script([], extra_env={'WORKFLOW_CASES': json.dumps(cases)},
+                            harness=harness, windows_powershell=windows_powershell)
+        assert result.returncode == 0, result.stdout + result.stderr
+        evidence = json.loads(result.stdout.splitlines()[-1])
+        assert len(evidence) == len(cases)
+        for outcome, case in zip(evidence, cases):
+            scenario = case['scenario']
+            accepted = scenario in accepted_cases
+            message = outcome.pop('message')
+            assert outcome == {
+                'scenario': scenario, 'status': 'PASS' if accepted else 'FAIL',
+                'code': None if accepted else 'workflow_csv_mismatch',
+                'csv_complete': True if accepted else None,
+            }
+            assert (message is None) if accepted else (locations[scenario] in message)
+
+
+def test_workflow_csv_finalizer_preserves_reporting(run_script, tmp_path):
+    # Reuse the parsed real finally block, with independent files and report state.
+    scenarios = ('minimal', 'debug', 'debug-failure')
+    for scenario in scenarios:
+        root = tmp_path / scenario
+        root.mkdir()
+        for name in ('workflow-timed.csv', 'workflow-discharge.csv'):
+            (root / name).write_text('sample_index,current_a\n1,0.1\n', encoding='utf-8')
+        report_dir = root / 'report'
+        report_dir.mkdir()
+        if scenario == 'debug-failure':
+            (report_dir / 'private').write_text('not a directory', encoding='utf-8')
+    result = run_script([], extra_env={'WORKFLOW_ROOT': str(tmp_path)}, harness="""
+function Save-Report { $script:reportsSaved++ }
+function Show-Summary {}
+$main = $ast.EndBlock.Statements | Where-Object { $null -ne $_.Finally } | Select-Object -Last 1
+$cleanup = $main.Finally.Extent.Text
+$finalizer = [scriptblock]::Create($cleanup.Substring(1, $cleanup.Length - 2))
+$outcomes = @(foreach ($trial in @('minimal','debug','debug-failure')) {
+    & {
+        $root = Join-Path $env:WORKFLOW_ROOT $trial
+        $script:report = @{status='PASS';results=@()}
+        $script:reportDirectory = Join-Path $root 'report'
+        $workflowTimedCsvPath = Join-Path $root 'workflow-timed.csv'
+        $workflowDischargeCsvPath = Join-Path $root 'workflow-discharge.csv'
+        $DebugArtifacts = $trial -ne 'minimal'
+        $script:reportsSaved = 0
+        . $finalizer
+        @{scenario=$trial;status=$script:report.status;reports_saved=$script:reportsSaved}
+    }
+})
+ConvertTo-Json -InputObject $outcomes -Compress
+""")
+    assert result.returncode == 0, result.stdout + result.stderr
+    evidence = json.loads(result.stdout.splitlines()[-1])
+    assert evidence == [
+        {'scenario': scenario, 'status': 'FAIL' if scenario == 'debug-failure' else 'PASS',
+         'reports_saved': 1}
+        for scenario in scenarios
+    ]
+    for scenario in scenarios:
+        root = tmp_path / scenario
+        for name in ('workflow-timed.csv', 'workflow-discharge.csv'):
+            path = root / name
+            if scenario == 'debug-failure':
+                assert path.is_file()
+            else:
+                assert not path.exists()
+                saved = root / 'report' / 'private' / name
+                if scenario == 'debug':
+                    assert saved.read_text(encoding='utf-8') == 'sample_index,current_a\n1,0.1\n'
+                else:
+                    assert not saved.exists()
+    warnings = [line for line in result.stdout.splitlines() if 'Workflow CSV artifact cleanup failed' in line]
+    assert len(warnings) == 2 and all(str(tmp_path) not in line for line in warnings)
+
+
 def test_timer_expiry_script_observes_with_one_real_cli_process(run_script, tmp_path):
     # Exercise the actual process/CLI/session boundary that caused the
     # former polling interval to exceed the approved one-second bracket.
@@ -2699,13 +2856,16 @@ def test_configuration_readback_script_plan_and_noninteractive_refusal(run_scrip
     settings = {'fixed-slew-status': {'rise_slew_a_per_us': 0.1, 'fall_slew_a_per_us': 0.2},
                 'von-status': {'threshold_v': 0, 'latch': 'off'}, 'short-status': {'short_state': 'ON'},
                 'average-status': {'average_count': 8}}
-    auto = run_script(['-Modes', 'readback', '-PlanOnly'])
-    assert auto.returncode == 0, auto.stdout + auto.stderr
+    auto = run_script(['-Modes', 'readback'])
+    assert auto.returncode == 2, auto.stdout + auto.stderr
+    assert 'requires an interactive console' in auto.stdout
     auto_path = Path(re.findall(r'Report: (.+?/shareable/report\.json)', auto.stdout)[-1])
     auto_text = auto_path.read_text(encoding='utf-8-sig')
     auto_report = json.loads(auto_text)
-    assert auto_report['overall_status'] == 'PLAN ONLY'
+    assert auto_report['overall_status'] == 'BLOCKED' and auto_report['validation_mode'] == 'live'
     assert auto_report['prechecks']['plan'] == 'PASS' and auto_report['modes'] == ['readback']
+    assert auto_report['prechecks']['preflight'] == 'NOT RUN'
+    assert auto_report['summary_counts']['total'] == auto_report['summary_counts']['not_run'] == len(expected)
     assert RESOURCE not in auto_text and not (auto_path.parents[1] / 'private').exists()
     assert [case['name'] for case in auto_report['cases']] == expected
     assert all(case['command'] == 'contributor-settings' and '--confirm-isolated' in case['arguments']
@@ -2718,7 +2878,7 @@ def test_configuration_readback_script_plan_and_noninteractive_refusal(run_scrip
         assert {'INP ON', '*TRG'}.isdisjoint(case['planned_writes'])
         assert all({'INP ON', '*TRG'}.isdisjoint(branch['writes'])
                    for branch in case.get('conditional_writes', []))
-    for options, status in [([], 'BLOCKED'), (['-PlanOnly', *baseline], 'PLAN ONLY'),
+    for options, status in [(['-PlanOnly', *baseline], 'PLAN ONLY'),
                             (['-ExpectedRiseSlew', '0.1'], 'BLOCKED')]:
         result = run_script(['-Modes', 'readback', *options])
         assert result.returncode == (0 if status == 'PLAN ONLY' else 2), result.stdout + result.stderr
@@ -2728,11 +2888,6 @@ def test_configuration_readback_script_plan_and_noninteractive_refusal(run_scrip
         assert report['prechecks']['plan'] == 'PASS'
         assert [case['command'] for case in report['cases'][:1]] == ['input-state']
         assert [case['name'] for case in report['cases']] == expected
-        if not options:
-            assert report['validation_mode'] == 'live'
-            assert report['cases'] == auto_report['cases']
-            assert 'requires an interactive console' in result.stdout
-            continue
         assert [case['command'] for case in report['cases'][3:7]] == ['fixed-status'] * 4
         assert all(case['arguments'] == ['--hardware-validation', 'readback']
                    for case in report['cases'][2:])
@@ -2901,7 +3056,9 @@ def assert_selected_modes_plan(result, mode, connection, resource, plan_only, sl
     }
     expected_extensions = {
         'workflow': ('workflow-measure-log', 'workflow-measure-until',
-                     'workflow-cc-timed-load', 'workflow-cc-discharge'),
+                     'workflow-cc-timed-load', 'workflow-cc-discharge',
+                     'workflow-measure-log-automatic', 'workflow-measure-until-automatic',
+                     'workflow-measure-log-maintain-on', 'workflow-measure-until-maintain-on'),
         'measurement-extensions': ('measurement-extensions-min-max', 'measurement-extensions-discharge',
                                    'measurement-extensions-average'),
         'auxiliary-controls': ('auxiliary-controls-von', 'auxiliary-controls-short', 'auxiliary-controls-slew'),
@@ -2985,7 +3142,8 @@ def assert_selected_modes_plan(result, mode, connection, resource, plan_only, sl
     if 'workflow' in selected:
         assert cases['workflow-measure-log']['queries'][:2] == ['*IDN?', 'INP:STAT?']
         assert cases['workflow-measure-until']['queries'] == ['*IDN?', 'INP:STAT?', 'MEAS:VOLT?']
-        for name in ('workflow-cc-timed-load', 'workflow-cc-discharge'):
+        for name in ('workflow-cc-timed-load', 'workflow-cc-discharge',
+                     'workflow-measure-log-maintain-on', 'workflow-measure-until-maintain-on'):
             assert {'INP ON', 'INP OFF'} <= set(cases[name]['planned_writes'])
             assert {'*IDN?', 'INP:STAT?', 'FUNC:MODE?', 'FUNC?', 'CURR:RANG?', 'CURR?', 'TRAN?',
                     'INP:SHOR:STAT?', 'INP:TIM?'} <= set(cases[name]['queries'])

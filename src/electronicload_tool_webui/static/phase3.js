@@ -1,6 +1,7 @@
 import { resultText } from "./presentation.js";
 import { compareTimestamps, compareJobOrder, uncertainFixedMutation, uncertainDynamicMutation, dynamicModeMutations, dynamicModeEvidence, liveTrustLost, pendingLoadMutation, modeEvidenceMissing } from "./state.js";
 import { decimalToken } from "./api.js";
+import { checkNumericFields } from "./dynamic-settings.js";
 
 // Presentation only. Core owns validation, safety, and instrument state.
 const specs = {
@@ -35,6 +36,7 @@ const newer = (time, entry) => !entry || compareTimestamps(time, entry.time) > 0
 const timeText = time => time ? new Date(time).toLocaleString() : "—";
 
 export function phase3Parameters(spec, readValue) {
+  checkNumericFields((spec.inputs || []).filter(([, , , kind]) => kind !== "enum").map(([id, , label, kind]) => [readValue(id), label, kind === "integer"]));
   const parameters = {}, numeric = [];
   for (const [id, param, , kind] of spec.inputs || []) {
     const raw = String(readValue(id)).trim();
@@ -229,7 +231,10 @@ export function createPhase3Controls({ state, el, t, submit, available, notify }
     if (el("basic-average-count").value !== draft) el("basic-average-count").value = draft;
     const stale = entry?.failure && compareObservation(entry.failure, entry.current) >= 0;
     text("basic-average-current", String(entry?.current?.value?.average_count ?? "—"));
-    text("basic-average-warning", stale ? t("staleState") : "");
+    const fieldMessage = !/^\d+$/.test(draft.trim()) || Number(draft) < 2 || Number(draft) > 16 ?
+      t("average_count") + ": " + t(draft.trim() ? "err.invalid_average_count" : "fieldRequired") : "";
+    text("basic-average-warning", [stale ? t("staleState") : "", fieldMessage].filter(Boolean).join(" · "));
+    text("phase-average-warning", fieldMessage);
     const valid = /^\d+$/.test(draft.trim()) && Number(draft) >= 2 && Number(draft) <= 16;
     el("basic-average-count").disabled = !state.context;
     el("basic-average-read").disabled = !available("average-status");
@@ -356,7 +361,7 @@ export function createPhase3Controls({ state, el, t, submit, available, notify }
     if (!spec?.apply || !available(spec.apply) || (selectedId === "average-setup" && el("basic-average-apply").disabled)) return;
     let request;
     try { request = phase3Parameters(spec, id => el(id).value); }
-    catch (_) { notify("invalidAuxDraft"); return; }
+    catch (error) { notify("invalidAuxDraft", error.fieldIssues ? error : ""); return; }
     return submit(spec.apply, request.parameters, request.numeric);
   });
   el("phase-error-all").addEventListener("click", () => {

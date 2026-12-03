@@ -1,5 +1,6 @@
 """Single slot, snapshots, bounded history, and cooperative shutdown."""
 
+import csv
 from concurrent.futures import ThreadPoolExecutor
 from threading import Event
 from time import monotonic, sleep
@@ -122,10 +123,21 @@ def wait_snapshot(manager, predicate, timeout=5):
     pytest.fail("Monitor state did not arrive.")
 
 
-def test_monitor_yields_io_to_foreground_and_stops_cooperatively(manager, monkeypatch):
+def test_monitor_yields_io_to_foreground_and_stops_cooperatively(manager, monkeypatch, tmp_path):
     current = context(manager, "simulate")
     reading, release_read, foreground, release_job = Event(), Event(), Event(), Event()
+    writing, release_write = Event(), Event()
     calls = []
+    writer = csv.DictWriter
+
+    class DelayedWriter(writer):
+        def writerow(self, row):
+            if row.get("sequence") == 1:
+                writing.set()
+                assert release_write.wait(3)
+            return super().writerow(row)
+
+    monkeypatch.setattr(csv, "DictWriter", DelayedWriter)
 
     def execute(command, snapshot, simulator):
         calls.append(command)
@@ -141,22 +153,32 @@ def test_monitor_yields_io_to_foreground_and_stops_cooperatively(manager, monkey
 
     monkeypatch.setattr(commands, "execute", execute)
     payload = {"context_generation": current["context_generation"]}
-    monitor = manager.start_monitor(payload)
+    target = tmp_path / "monitor.csv"
+    monitor = manager.start_monitor({**payload, "csv_output": {
+        "pc_output_dir": str(tmp_path), "filename": target.name}})
     try:
         assert reading.wait(1)
         job = submit(manager, current, "identify")
         assert manager.monitor_snapshot()["status"] == "busy"
         assert not foreground.is_set()
         release_read.set()
-        assert foreground.wait(2)
+        assert writing.wait(2)
+        assert foreground.wait(2)  # The CSV write is still blocked.
         assert calls == ["measure", "input-state", "identify"]
         sample = manager.monitor_snapshot()["samples"][-1]
         assert sample["power_w"] == 0.4  # Core's actual value, not V × I.
         manager.stop_monitor({**payload, "monitor_id": monitor["monitor_id"]})
-        wait_snapshot(manager, lambda s: not s["active"])
+        assert manager.monitor_snapshot()["active"]
+        release_write.set()
+        stopped = wait_snapshot(manager, lambda s: not s["active"])
+        assert stopped["csv_artifact"]["status"] == "complete"
+        assert stopped["csv_artifact"]["rows_written"] == 1
+        with target.open(encoding="utf-8", newline="") as file:
+            assert [row["sequence"] for row in csv.DictReader(file)] == ["1"]
         assert calls == ["measure", "input-state", "identify"]
     finally:
         release_read.set()
+        release_write.set()
         release_job.set()
     assert finish(manager, job["job_id"])["status"] == "completed"
     assert len(manager.history()) == 1
@@ -259,7 +281,7 @@ def test_monitor_waits_after_io_and_preserves_last_success_on_failure(manager, m
     assert len(times) == 2 and manager.history() == []
 
 
-def test_monitor_context_invalidation_and_shutdown_wait_for_read(manager, monkeypatch):
+def test_monitor_context_invalidation_and_shutdown_wait_for_read(manager, monkeypatch, tmp_path):
     current = context(manager, "simulate")
     entered, release = Event(), Event()
 
@@ -271,7 +293,9 @@ def test_monitor_context_invalidation_and_shutdown_wait_for_read(manager, monkey
         return {"input_state": "OFF"}
 
     monkeypatch.setattr(commands, "execute", execute)
-    manager.start_monitor({"context_generation": current["context_generation"]})
+    target = tmp_path / "context.csv"
+    manager.start_monitor({"context_generation": current["context_generation"], "csv_output": {
+        "pc_output_dir": str(tmp_path), "filename": target.name}})
     try:
         assert entered.wait(1)
         new = context(manager, "dry-run")
@@ -282,9 +306,13 @@ def test_monitor_context_invalidation_and_shutdown_wait_for_read(manager, monkey
         release.set()
     assert manager.shutdown()
     assert manager.monitor_snapshot()["samples"] == []
+    # A context invalidated during I/O must not publish or write the late sample.
+    with target.open(encoding="utf-8", newline="") as file:
+        assert list(csv.DictReader(file)) == []
+    target.unlink()  # Also verifies the recorder released the file on Windows.
 
 
-def test_monitor_bounded_sample_retention(manager, monkeypatch):
+def test_monitor_bounded_sample_retention(manager, monkeypatch, tmp_path):
     from electronicload_tool_webui import monitor
 
     current = context(manager, "simulate")
@@ -304,9 +332,10 @@ def test_monitor_bounded_sample_retention(manager, monkeypatch):
     monkeypatch.setattr(monitor, "INTERVAL", 0)
     monkeypatch.setattr(commands, "execute", execute)
     payload = {"context_generation": current["context_generation"]}
-    started = manager.start_monitor(payload)
+    started = manager.start_monitor({**payload, "csv_output": {
+        "pc_output_dir": str(tmp_path), "filename": "monitor.csv"}})
     try:
-        assert reached.wait(5)
+        assert reached.wait(10)
         manager.stop_monitor({**payload, "monitor_id": started["monitor_id"]})
     finally:
         release.set()
@@ -314,6 +343,35 @@ def test_monitor_bounded_sample_retention(manager, monkeypatch):
     assert len(stopped["samples"]) == 5000
     assert stopped["samples"][0]["sequence"] == 2
     assert stopped["samples"][-1]["sequence"] == 5001
+    with (tmp_path / "monitor.csv").open(encoding="utf-8", newline="") as file:
+        rows = list(csv.DictReader(file))
+    assert len(rows) == 5001 and rows[0]["sequence"] == "1"
+    assert stopped["csv_artifact"]["status"] == "complete"
+    assert manager.history() == []
+
+    target = tmp_path / "monitor.csv"
+    original = target.read_bytes()
+    before = count
+    manager.start_monitor({**payload, "csv_output": {
+        "pc_output_dir": str(tmp_path), "filename": target.name}})
+    duplicate = wait_snapshot(manager, lambda s: not s["active"])
+    assert duplicate["error"] == "monitor_csv_exists"
+    assert duplicate["csv_artifact"]["status"] == "not_confirmed"
+    assert target.read_bytes() == original and count == before
+
+    class FailedWriter(csv.DictWriter):
+        def writerow(self, row):
+            if isinstance(row.get("sequence"), int):
+                raise OSError("Synthetic disk failure")
+            return super().writerow(row)
+
+    monkeypatch.setattr(csv, "DictWriter", FailedWriter)
+    manager.start_monitor({**payload, "csv_output": {
+        "pc_output_dir": str(tmp_path), "filename": "failed.csv"}})
+    failed = wait_snapshot(manager, lambda s: not s["active"])
+    assert failed["error"] == "monitor_csv_failed" and failed["last_trust_loss"] is None
+    assert failed["csv_artifact"]["status"] == "incomplete" and failed["csv_artifact"]["rows_written"] == 0
+    assert len((tmp_path / "failed.csv").read_text(encoding="utf-8").splitlines()) == 1
     assert manager.history() == []
 
 
@@ -341,6 +399,47 @@ def test_system_query_simulator_is_persistent_and_separate(monkeypatch):
         assert not system.error_queue
     finally:
         assert manager.shutdown()
+
+def test_workflow_running_samples_are_incremental(manager, monkeypatch):
+    current = context(manager, "simulate")
+    entered, advance, second, release = Event(), Event(), Event(), Event()
+    rows = [{"sample_index": 1, "voltage_v": 5.0}, {"sample_index": 2, "voltage_v": 5.1}]
+
+    def execute(command, snapshot, simulator, parameters, *, on_sample, **kwargs):
+        on_sample(rows[0])
+        entered.set()
+        assert advance.wait(3)
+        on_sample(rows[1])
+        second.set()
+        assert release.wait(3)
+        return {"samples": rows, "sample_count": 2}
+
+    monkeypatch.setattr(commands, "execute", execute)
+    admitted = manager.submit({
+        "command": "measure-log", "parameters": {"interval_s": 1, "count": 2},
+        "runtime": {"mode": "simulate", "backend": "system",
+                    "planning_model_id": current["planning_model_id"],
+                    "context_generation": current["context_generation"]},
+    })
+    job_id = admitted["job_id"]
+    try:
+        assert entered.wait(1)
+        ref = manager.subscribe_job(job_id)
+        marker, snapshot = manager.stream_snapshot(ref, None)
+        assert snapshot["progress_offset"] == 0 and snapshot["progress_samples"] == rows[:1]
+        assert "progress_samples" not in manager.history()[0]
+        advance.set()
+        assert second.wait(1)
+        marker, snapshot = manager.stream_snapshot(ref, marker)
+        assert snapshot["progress_offset"] == 1 and snapshot["progress_samples"] == rows[1:]
+        assert manager.get(job_id)["progress_samples"] == rows
+    finally:
+        advance.set()
+        release.set()
+    final = finish(manager, job_id)
+    assert final["status"] == "completed" and final["result"]["samples"] == rows
+    assert "progress_samples" not in final
+
 
 @pytest.mark.parametrize("csv_close_error", [False, True])
 def test_trace_cancel_waits_for_cleanup_and_retained_terminal(manager, monkeypatch, tmp_path, csv_close_error):

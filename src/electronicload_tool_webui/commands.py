@@ -56,7 +56,7 @@ GROUPS = (
 )
 LONG_COMMANDS = frozenset({sequence.COMMAND, *workflows.COMMANDS})
 CANCELLABLE_COMMANDS = LONG_COMMANDS | {"trace-start"}
-WORKFLOW_CSV_COMMANDS = frozenset({*workflows.MEASUREMENT_COMMANDS, "cc-discharge"})
+WORKFLOW_CSV_COMMANDS = frozenset(workflows.COMMANDS)
 FIXED_COMMANDS = {"set-cc": "current", "set-cv": "voltage", "set-cr": "resistance", "set-cw": "power"}
 SYSTEM_INFORMATION_COMMANDS = ("identify", "scpi-version", "display-mode")
 SYSTEM_QUERY_JOBS = frozenset({"system-information", *readonly.SYSTEM_QUERIES})
@@ -427,7 +427,7 @@ def _verify_csv_target(filename, *, workflow):
 
 def execute(command: str, context: dict, simulator, parameters=None, *,
             system_query_simulator=None, trace_args=None, cancel=None, long_args=None,
-            execution_evidence=None) -> dict:
+            execution_evidence=None, on_sample=None) -> dict:
     """Call Core directly with the immutable admitted context."""
     mode = context["mode"]
     if command not in COMMANDS or mode not in MODES or (
@@ -454,7 +454,8 @@ def execute(command: str, context: dict, simulator, parameters=None, *,
             return sequence.execute(**common, **args, stop=cancel, execution_evidence=execution_evidence)
         if args["arguments"].get("csv"):
             _verify_csv_target(args["arguments"]["csv"], workflow=True)
-        return workflows.execute(command, **common, **args, stop=cancel, execution_evidence=execution_evidence)
+        return workflows.execute(command, **common, **args, stop=cancel, execution_evidence=execution_evidence,
+                                 **({"on_sample": on_sample} if on_sample is not None else {}))
     if command in trace.TRACE_COMMANDS:
         if command == "trace-start" and args["arguments"].get("csv"):
             _verify_csv_target(args["arguments"]["csv"], workflow=False)

@@ -139,9 +139,10 @@ export function createTraceControls({ state, el, t, submit, available, notify, s
     if (job.command === "trace-status" && newer(time, readback)) readback = { value: result, time };
     if (newer(time, current)) {
       const { samples, visa, ...settings } = result;
+      if (job.command === "trace-start" && state.clearedResults?.has(job.job_id)) delete settings.sample_count;
       current = { value: settings, time };
     }
-    if (job.command === "trace-start" && Array.isArray(result.samples) && newer(time, capture)) {
+    if (job.command === "trace-start" && !state.clearedResults?.has(job.job_id) && Array.isArray(result.samples) && newer(time, capture)) {
       capture = { value: result, time, artifact: job.csv_artifact };
     }
   }
@@ -162,13 +163,18 @@ export function createTraceControls({ state, el, t, submit, available, notify, s
       t("traceEstimated") + ": " + Number(value.estimated_duration_s.toPrecision(12)) + " s" :
       t(!context() ? "contextUnavailable" : validation?.status === "pending" ? "dynValidating" :
         validation?.status === "unavailable" ? "validationUnavailable" : "traceInvalid");
+    if (context() && !value && !el("trace-points").value.trim()) el("trace-preview").textContent += " · " + t("points") + ": " + t("fieldRequired");
+    if (context() && !value && !el("trace-interval").value.trim()) el("trace-preview").textContent += " · " + t("traceInterval") + ": " + t("fieldRequired");
     const csv = !!el("trace-csv").checked;
     for (const id of ["trace-filename", "trace-format", "trace-time"]) el(id).disabled = !context() || !csv;
     el("trace-output-root").textContent = el("pc-output-dir").value.trim() || t("pcOutputDefault");
     el("trace-start").disabled = !available("trace-start");
     const job = activeCapture();
+    el("trace-start").hidden = !!job;
+    el("trace-cancel").hidden = !job;
     el("trace-cancel").disabled = !job || job.cancel_requested || pendingCancel === job.job_id;
-    el("trace-cancel").textContent = t(job?.cancel_requested || pendingCancel ? "cancelRequested" : "traceCancel");
+    el("trace-cancel").dataset.i18n = job?.cancel_requested || pendingCancel ? "cancelRequested" : "traceCancel";
+    el("trace-cancel").textContent = t(el("trace-cancel").dataset.i18n);
     el("trace-job-status").textContent = job ? t(job.cancel_requested ? "cancelRequested" : job.status) +
       " · " + t("generation") + " " + job.context.context_generation : "";
     const shownSettings = context() && current?.value ? { ...current.value } : null;
@@ -236,5 +242,10 @@ export function createTraceControls({ state, el, t, submit, available, notify, s
     finally { pendingCancel = null; syncControls(); }
   });
   return { contextChanged, recordJob, recordTrustLoss, sync,
+    hasCapture: () => !!capture,
+    clearCapture: () => {
+      if (capture && current?.time === capture.time && current.value) delete current.value.sample_count;
+      capture = null;
+    },
     retryValidation: () => { if (validation?.status === "unavailable" && context()) edited(true); } };
 }

@@ -252,9 +252,8 @@ enable Input with Short ON.
 Read terminal result/error from JSONL or matching status. The Electronic
 Load Worker is memory-based; no result directory, implicit per-job file,
 event log, database or persistent history is required. TRACE returns its
-complete batch. Measure Log, Measure Until and Discharge return summaries
-and optionally one explicitly requested local CSV; Timed Load does not
-export samples. No Common streaming feature is adopted. Use explicit
+complete batch. The four basic workflows return summaries and bounded samples
+and optionally one explicitly requested local CSV, subject to the exact LIVE policy. No Common streaming feature is adopted. Use explicit
 non-existing output paths when requesting CSV and check error details for
 incomplete files. See the [result contract](electronicload-cli-jsonl-contract.md#csv-and-result-ownership).
 Keep current-run results and diagnostics only as required by the consumer;

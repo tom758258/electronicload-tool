@@ -77,9 +77,9 @@ export function activeLongJob(state, command) {
   return job || (pending?.command === command && pending.job_id && activeStatus(pending) &&
     !state.history.some(item => item.job_id === pending.job_id) ? pending : null);
 }
-export function beginLongSubmission(state, command, context) {
+export function beginLongSubmission(state, command, context, parameters = {}) {
   if (!longCommands.has(command) || context.mode === "dry-run") return null;
-  return state.pendingLong = { command, context };
+  return state.pendingLong = { command, context, ...(parameters.input_control === "automatic" ? { load_mutation_possible: true } : {}) };
 }
 export function acceptLongSubmission(state, pending, receipt) {
   if (!pending || state.pendingLong !== pending) return;
@@ -118,7 +118,7 @@ export function acceptLongSnapshot(state, job) {
 // Active or unconfirmed load work can change the last observation. Preserve
 // actual observations and times rather than fabricating ON or OFF.
 export function pendingLoadMutation(state) {
-  const changesLoad = job => ["sequence", "cc-timed-load", "cc-discharge"].includes(job.command);
+  const changesLoad = job => job.load_mutation_possible === true || ["sequence", "cc-timed-load", "cc-discharge"].includes(job.command);
   const pending = pendingLongSubmission(state);
   return !!state.context && state.context.mode !== "dry-run" &&
     (!!pendingBusyRecovery(state) || !!state.context.load_safety?.state ||
@@ -158,7 +158,7 @@ export function modeEvidenceMissing(state, time, job, scope = "mode") {
       compareJobOrder(state.history || [], gap, job)) >= 0));
 }
 export function createState() {
-  return { controls: createControlState(), context: null, groups: [], models: [], supported: [], history: [], results: new Map(),
+  return { controls: createControlState(), context: null, groups: [], models: [], supported: [], history: [], results: new Map(), clearedResults: new Set(), activeWorkflow: null,
     limits: { history: 0, monitor_samples: 0 },
     category: null, workspace: null, detail: null, detailId: null, detailRequest: 0, busy: false,
     updatingContext: false, polling: false, submitting: false, refreshing: false, notice: null, pendingLong: null, busyRecovery: null, modeEvidenceGaps: [] };
@@ -169,7 +169,7 @@ export function retainHistory(history, limit) {
 }
 export function resultKey(generation, command) { return `${generation}:${command}`; }
 export function recordResult(state, job) {
-  if (!["completed", "failed", "cancelled"].includes(job.status)) return;
+  if (!["completed", "failed", "cancelled"].includes(job.status) || state.clearedResults?.has(job.job_id)) return;
   const key = resultKey(job.context.context_generation, job.command);
   const entry = state.results.get(key) || {};
   if (job.status === "completed") { entry.success = job; entry.error = null; }
@@ -181,6 +181,7 @@ export function recordResult(state, job) {
   pruneResults(state, ids);
 }
 export function pruneResults(state, ids) {
+  for (const id of state.clearedResults || []) if (!ids.has(id)) state.clearedResults.delete(id);
   for (const [key, entry] of state.results) {
     if (entry.success && !ids.has(entry.success.job_id)) delete entry.success;
     if (entry.error && !ids.has(entry.error.job_id)) delete entry.error;

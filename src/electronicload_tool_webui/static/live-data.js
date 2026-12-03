@@ -120,6 +120,7 @@ function drawChart(chart, samples, key, name, unit, t) {
 export function createLiveData({ state, el, t, notify, onSample, onTrustLoss, onSafety }) {
   let generation = null, snapshot = null, samples = [], stream = null, pending = false, epoch = 0;
   let disconnected = false, syncing = false, lastTrustLoss = null;
+  let csvEnabled = false, csvFilename = "", clearedThrough = 0;
   const pointers = new Map();
   const current = () => !!state.context && state.context.context_generation === generation && (state.context.mode === "simulate" ||
     (state.context.mode === "live" && !!state.context.resource));
@@ -139,8 +140,22 @@ export function createLiveData({ state, el, t, notify, onSample, onTrustLoss, on
     const button = el("monitor-toggle");
     button.disabled = !current() || locked || pending || (running ? snapshot.status === "stopping" : disconnected || !state.context?.monitor_allowed);
     button.textContent = t(running ? (snapshot.status === "stopping" ? "monitor_stopping" : "stopMonitor") : "startMonitor");
-    button.className = running ? "danger" : "secondary";
+    button.className = running ? "danger" : "primary";
     button.setAttribute("aria-pressed", String(running));
+    const csvLocked = !current() || locked || pending || running || disconnected;
+    const artifact = snapshot?.csv_artifact;
+    el("monitor-clear-data").disabled = !current() || locked || !samples.length;
+    el("monitor-csv").checked = running ? !!artifact : csvEnabled;
+    el("monitor-csv").disabled = csvLocked;
+    // Keep the settings visible inside the popover, even when CSV is unchecked.
+    const shownFilename = running ? artifact?.filename ?? "" : csvFilename;
+    if (el("monitor-filename").value !== shownFilename) el("monitor-filename").value = shownFilename;
+    el("monitor-filename").disabled = csvLocked || !csvEnabled;
+    el("monitor-output-root").textContent = el("pc-output-dir").value.trim() || t("pcOutputDefault");
+    el("monitor-recording-folder-note").hidden = !running || !artifact;
+    el("monitor-csv-artifact").hidden = !artifact;
+    el("monitor-csv-artifact").textContent = artifact ?
+      artifact.filename + " · " + t("csv_" + artifact.status) + " · " + artifact.rows_written + " " + t("resultRows") : "";
   }
   function render() {
     const status = current() ? (snapshot?.status ?? "idle") : "unavailable";
@@ -149,7 +164,8 @@ export function createLiveData({ state, el, t, notify, onSample, onTrustLoss, on
       snapshot?.stale || ["busy","stopping"].includes(status) ? "warning" : status === "running" ? "ok" : "idle");
     el("monitor-status").textContent = [t("monitor_" + status),
       snapshot?.stale || disconnected ? t("stale") : "",
-      disconnected ? t("monitorDisconnected") : "", snapshot?.error || ""].filter(Boolean).join(" · ");
+      disconnected ? t("monitorDisconnected") : "", snapshot?.error?.startsWith("monitor_csv_") ?
+        t(snapshot.error) : snapshot?.error || ""].filter(Boolean).join(" · ");
     el("monitor-status").hidden = !(disconnected || snapshot?.error || snapshot?.stale);
     renderCharts();
     el("sample-count").textContent = samples.length + " / " + (state.limits.monitor_samples || "—");
@@ -223,7 +239,7 @@ export function createLiveData({ state, el, t, notify, onSample, onTrustLoss, on
   function setContext() {
     const next = state.context?.context_generation ?? null;
     if (generation !== next || !current()) {
-      ++epoch; closeStream(); generation = next; snapshot = null; samples = []; pointers.clear();
+      ++epoch; closeStream(); generation = next; snapshot = null; samples = []; clearedThrough = 0; pointers.clear();
       pending = false; disconnected = false; syncing = false; lastTrustLoss = null;
       el("sample-rows").replaceChildren();
       render();
@@ -231,10 +247,10 @@ export function createLiveData({ state, el, t, notify, onSample, onTrustLoss, on
   }
   function accept(value) {
     if (!current() || value.context_generation !== generation) return;
-    if (snapshot?.monitor_id !== value.monitor_id) samples = [];
+    if (snapshot?.monitor_id !== value.monitor_id) { samples = []; clearedThrough = 0; }
     else if (snapshot && value.revision < snapshot.revision) return;
     snapshot = value;
-    samples = retainSamples(samples, value.samples || [], state.limits.monitor_samples);
+    samples = retainSamples(samples, (value.samples || []).filter(row => row.sequence > clearedThrough), state.limits.monitor_samples);
     disconnected = false;
     onSafety?.(value.protection_safety, generation);
     if (samples.length) onSample(samples.at(-1));
@@ -279,7 +295,9 @@ export function createLiveData({ state, el, t, notify, onSample, onTrustLoss, on
     pending = true; sync();
     try {
       const value = await request("/api/monitor/" + (starting ? "start" : "stop"), "POST", {
-        context_generation: generation, ...(starting ? {} : { monitor_id: snapshot.monitor_id }),
+        context_generation: generation, ...(starting ?
+          (csvEnabled ? { csv_output: { pc_output_dir: el("pc-output-dir").value, filename: csvFilename } } : {}) :
+          { monitor_id: snapshot.monitor_id }),
       });
       if (epoch !== version || !current()) return;
       accept(value); attach();
@@ -307,6 +325,18 @@ export function createLiveData({ state, el, t, notify, onSample, onTrustLoss, on
     observer.observe(el("trend-chart"));
     for (const [, name] of quantities) observer.observe(el("trend-" + name + "-panel"));
   }
+  el("monitor-csv").addEventListener("change", () => {
+    if (!el("monitor-csv").disabled) { csvEnabled = el("monitor-csv").checked; sync(); }
+  });
+  el("monitor-filename").addEventListener("input", () => {
+    if (!el("monitor-filename").disabled) csvFilename = el("monitor-filename").value;
+  });
+  el("monitor-clear-data").addEventListener("click", () => {
+    if (el("monitor-clear-data").disabled || !samples.length) return;
+    clearedThrough = samples.at(-1).sequence;
+    samples = []; pointers.clear();
+    render();
+  });
   el("monitor-toggle").addEventListener("click", () => action(!snapshot?.active));
   for (const id of monitorPanels) {
     el(id + "-summary").addEventListener("click", event => {

@@ -1,5 +1,6 @@
 """WebUI public HTTP contracts, with the repository's no-hardware fixture."""
 
+from concurrent.futures import ThreadPoolExecutor
 from threading import Event
 from time import monotonic, sleep
 import re
@@ -298,6 +299,136 @@ def test_monitor_endpoints_and_session_scope(client):
     assert client.get("/api/monitor").json()["samples"] == []
     assert client.get(events).status_code == 404
     assert client.post("/api/monitor/start", json=payload).status_code == 409
+
+
+def test_monitor_csv_path_preparation_does_not_block_admission_or_stop(client, monkeypatch, tmp_path):
+    from electronicload_tool_webui import jobs
+
+    sim = select_mode(client, "simulate")
+    entered, release = Event(), Event()
+    resolve = jobs.csv_path
+
+    def slow_path(*args, **kwargs):
+        entered.set()
+        assert release.wait(10)
+        return resolve(*args, **kwargs)
+
+    monkeypatch.setattr(jobs, "csv_path", slow_path)
+    generation = {"context_generation": sim["context_generation"]}
+    body = payload(sim, "measure-log")
+    body["parameters"] = {"interval_s": 1, "count": 100}
+    with ThreadPoolExecutor(max_workers=3) as executor:
+        start = executor.submit(client.post, "/api/monitor/start", json={
+            **generation, "csv_output": {"pc_output_dir": str(tmp_path), "filename": "monitor.csv"}})
+        try:
+            assert entered.wait(3)
+            admitted = executor.submit(client.post, "/api/jobs", json=body).result(timeout=3)
+            assert admitted.status_code == 202
+            job_id = admitted.json()["job_id"]
+            stopped = executor.submit(client.post, f"/api/jobs/{job_id}/cancel",
+                                      json=generation).result(timeout=3)
+            assert stopped.status_code == 202
+        finally:
+            release.set()
+        started = start.result(timeout=5)
+    assert started.status_code == 200, started.text
+    assert client.post("/api/monitor/stop", json={
+        **generation, "monitor_id": started.json()["monitor_id"]}).status_code == 200
+    wait_monitor(client, lambda snapshot: not snapshot["active"])
+
+    # A slow Start must not create a new recording after a newer Start/Stop.
+    entered.clear()
+    release.clear()
+    delayed_output = {"pc_output_dir": str(tmp_path), "filename": "delayed.csv"}
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        delayed = executor.submit(client.post, "/api/monitor/start", json={
+            **generation, "csv_output": delayed_output})
+        try:
+            assert entered.wait(3)
+            newer = client.post("/api/monitor/start", json=generation)
+            assert newer.status_code == 200
+            assert client.post("/api/monitor/stop", json={
+                **generation, "monitor_id": newer.json()["monitor_id"]}).status_code == 200
+            wait_monitor(client, lambda snapshot: not snapshot["active"])
+        finally:
+            release.set()
+        assert delayed.result(timeout=5).status_code == 409
+    assert not (tmp_path / "delayed.csv").exists()
+    assert not client.get("/api/monitor").json()["active"]
+
+    # A Start received while already active is refused before slow path I/O.
+    entered.clear()
+    release.clear()
+    newer = client.post("/api/monitor/start", json=generation)
+    assert newer.status_code == 200
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        duplicate = executor.submit(client.post, "/api/monitor/start", json={
+            **generation, "csv_output": delayed_output})
+        try:
+            assert duplicate.result(timeout=3).status_code == 409
+            assert not entered.is_set()
+        finally:
+            release.set()
+    assert client.post("/api/monitor/stop", json={
+        **generation, "monitor_id": newer.json()["monitor_id"]}).status_code == 200
+    wait_monitor(client, lambda snapshot: not snapshot["active"])
+    assert not (tmp_path / "delayed.csv").exists()
+
+
+@pytest.mark.parametrize("csv_enabled", [False, True])
+@pytest.mark.parametrize("already_active", [False, True])
+def test_monitor_queued_start_cannot_outlive_stop(client, monkeypatch, tmp_path, csv_enabled, already_active):
+    import asyncio
+
+    sim = select_mode(client, "simulate")
+    generation = {"context_generation": sim["context_generation"]}
+    if already_active:
+        running = client.post("/api/monitor/start", json=generation)
+        assert running.status_code == 200
+
+    ready, release = Event(), Event()
+    original = asyncio.to_thread
+    delayed = False
+
+    def wait_for_release():
+        ready.set()
+        assert release.wait(10)
+
+    async def queued_thread(func, *args, **kwargs):
+        nonlocal delayed
+        if func == client.app.state.jobs.start_monitor and not delayed:
+            delayed = True
+            await original(wait_for_release)
+        return await original(func, *args, **kwargs)
+
+    monkeypatch.setattr(asyncio, "to_thread", queued_thread)
+    output = {"pc_output_dir": str(tmp_path), "filename": "queued.csv"}
+    body = {**generation, **({"csv_output": output} if csv_enabled else {})}
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        queued = executor.submit(client.post, "/api/monitor/start", json=body)
+        # An already-active request may be refused before entering the executor.
+        queued.add_done_callback(lambda _: ready.set())
+        try:
+            assert ready.wait(3)
+            if not already_active:
+                running = client.post("/api/monitor/start", json=generation)
+                assert running.status_code == 200
+            assert client.post("/api/monitor/stop", json={
+                **generation, "monitor_id": running.json()["monitor_id"]}).status_code == 200
+            wait_monitor(client, lambda snapshot: not snapshot["active"])
+        finally:
+            release.set()
+        assert queued.result(timeout=5).status_code == 409
+    assert not (tmp_path / "queued.csv").exists()
+    assert not client.get("/api/monitor").json()["active"]
+
+    # A fresh, explicit Start after Stop remains valid.
+    fresh = client.post("/api/monitor/start", json=body)
+    assert fresh.status_code == 200
+    wait_monitor(client, lambda snapshot: bool(snapshot["samples"]))
+    assert client.post("/api/monitor/stop", json={
+        **generation, "monitor_id": fresh.json()["monitor_id"]}).status_code == 200
+    wait_monitor(client, lambda snapshot: not snapshot["active"])
 
 
 def test_pc_output_folder_explicit_requests(client, monkeypatch, tmp_path):
@@ -1146,22 +1277,49 @@ def test_sequence_workflows_use_shared_simulator_and_csv(client, tmp_path, monke
     assert log["status"] == "completed", log
     assert log["result"]["sample_count"] == 2 and log["result"]["last_measurement"]["current_a"] == 0.1
     assert log["csv_artifact"] == {"filename": "log.csv", "status": "complete"}
+    url = f'/api/jobs/{log["job_id"]}'
+    summary = client.get(url + "?include_samples=false").json()
+    assert summary == {**log, "result": {k: v for k, v in log["result"].items() if k != "samples"}}
+    assert client.get(url).json() == log
     file = tmp_path / "runs" / "log.csv"
     original = file.read_bytes()
     assert b"sample_index,elapsed_s,voltage_v,current_a,power_w" in original
     duplicate = terminal(client, "measure-log", sim, {"interval_s": 0.001, "count": 1, "csv_output": output})
     assert duplicate["error"]["code"] == "workflow_csv_exists" and file.read_bytes() == original
+    url = f'/api/jobs/{duplicate["job_id"]}'
+    detail = duplicate["error"]["details"]
+    summary = client.get(url + "?include_samples=false").json()
+    assert summary == {**duplicate, "error": {**duplicate["error"], "details": {
+        k: v for k, v in detail.items() if k != "samples"}}}
+    assert client.get(url).json() == duplicate
     until = terminal(client, "measure-until", sim, {"metric": "current", "operator": "ge",
                      "threshold": 0.1, "interval_s": 0.001, "timeout_s": 1})
     assert until["status"] == "completed" and until["result"]["stop_reason"] == "condition_met"
     assert until["result"]["last_measurement"] == {"current_a": 0.1}
     assert "csv_artifact" not in until
     assert terminal(client, "input-state", sim)["result"]["input_state"] == "ON"
+    automatic = {"input_control": "automatic", "interval_s": 0.001, "count": 2}
+    body = payload(sim, "measure-log")
+    body["parameters"] = automatic
+    assert client.post("/api/jobs", json=body).status_code == 409
+    automatic["confirm_input_on"] = True
+    refused = terminal(client, "measure-log", sim, automatic)
+    assert refused["error"]["code"] == "input_not_off"
+    assert terminal(client, "input-state", sim)["result"]["input_state"] == "ON"
     assert terminal(client, "input-off", sim)["status"] == "completed"
+    measured = terminal(client, "measure-log", sim, automatic)
+    assert measured["status"] == "completed" and measured["result"]["cleanup"]["off_confirmed"]
+    assert measured["load_mutation_possible"] and measured["execution_evidence"]["input_observation"]["terminal"]
+    assert len(measured["result"]["samples"]) == 2
     timed = terminal(client, "cc-timed-load", sim, {"current": 0.1, "duration_s": 0.001, "confirm_input_on": True})
     assert timed["status"] == "completed", timed
     assert timed["result"]["cleanup"]["off_confirmed"] and "csv_artifact" not in timed
     assert timed["execution_evidence"]["input_observation"]["terminal"]
+    timed_csv = terminal(client, "cc-timed-load", sim, {"current": 0.1, "duration_s": 0.02,
+                         "interval_s": 0.001, "confirm_input_on": True,
+                         "csv_output": {**output, "filename": "timed.csv"}})
+    assert timed_csv["status"] == "completed", timed_csv
+    assert timed_csv["result"]["csv_written"] and timed_csv["csv_artifact"]["status"] == "complete"
     discharge = terminal(client, "cc-discharge", sim, {"current": 0.1, "cutoff_voltage": 12,
                          "timeout_s": 1, "confirm_input_on": True,
                          "csv_output": {**output, "filename": "discharge.csv"}})
@@ -1255,7 +1413,7 @@ def test_sequence_workflow_strict_admission(client, tmp_path):
         ("measure-log", {"interval_s": 1, "count": 1, "csv": str(tmp_path / "x.csv")}, 400),
         ("cc-timed-load", {"current": 0.1, "duration_s": 1}, 409),
         ("cc-timed-load", {"current": 0.1, "duration_s": 1, "confirm_input_on": True,
-                           "csv_output": {"pc_output_dir": "", "filename": ""}}, 400),
+                           "csv_output": {"pc_output_dir": "", "filename": "../timed.csv"}}, 400),
         ("cc-discharge", {"current": 0.1, "cutoff_voltage": 0, "timeout_s": 1, "confirm_input_on": True}, 400),
         ("measure-log", {"interval_s": 1, "count": 1,
                          "csv_output": {"pc_output_dir": str(tmp_path / "never"), "filename": "../x.csv"}}, 400),
@@ -1313,6 +1471,7 @@ def test_sequence_workflows_live_readonly_and_exact_policy(client, monkeypatch, 
         ("sequence", {"document": sequence_document(("set-cc", {"current": 0.1, "range": "low",
                                                                  "rise_slew": 0.1, "fall_slew": 0.1}))}),
         ("cc-timed-load", {"current": 0.2, "range": "low", "duration_s": 5, "confirm_input_on": True}),
+        ("measure-log", {"interval_s": 0.5, "count": 2, "input_control": "automatic", "confirm_input_on": True}),
         ("cc-discharge", {"current": 0.1, "range": "low", "cutoff_voltage": 4.5, "interval_s": 0.5,
                           "timeout_s": 6, "cutoff_capacity_ah": 0.00010, "confirm_input_on": True,
                           "csv_output": {"pc_output_dir": "", "filename": "test.csv"}}),
@@ -1343,22 +1502,23 @@ def test_sequence_workflows_live_readonly_and_exact_policy(client, monkeypatch, 
     assert load.io == before and not (tmp_path / "blocked.csv").exists()
 
 
-@pytest.mark.parametrize(("command", "complete"), [
-    ("sequence", False), ("cc-timed-load", False), ("cc-discharge", False),
-    ("measure-log", False), ("measure-until", False),
-    ("sequence", True), ("measure-log", True), ("measure-until", True),
+@pytest.mark.parametrize(("command", "complete", "automatic"), [
+    ("sequence", False, False), ("cc-timed-load", False, False), ("cc-discharge", False, False),
+    ("measure-log", False, False), ("measure-until", False, False), ("measure-log", False, True),
+    ("sequence", True, False), ("measure-log", True, False), ("measure-until", True, False),
 ])
-def test_sequence_workflow_cooperative_stop_through_real_simulator(client, monkeypatch, tmp_path, command, complete):
+def test_sequence_workflow_cooperative_stop_through_real_simulator(client, monkeypatch, tmp_path, command,
+                                                                     complete, automatic):
     from electronicload_tool_core.simulator import ControlSimulator
 
     entered, release = Event(), Event()
     write, query = ControlSimulator.write, ControlSimulator.query
-    powered = command in {"sequence", "cc-timed-load", "cc-discharge"}
+    powered = automatic or command in {"sequence", "cc-timed-load", "cc-discharge"}
     input_reads = 0
 
     def observe_write(self, text):
         result = write(self, text)
-        if powered and not complete and text == "INP ON" and self.input_on:
+        if powered and not automatic and not complete and text == "INP ON" and self.input_on:
             entered.set()
         return result
 
@@ -1388,6 +1548,9 @@ def test_sequence_workflow_cooperative_stop_through_real_simulator(client, monke
         "measure-until": {"metric": "voltage", "operator": "lt", "threshold": 1,
                           "interval_s": 60, "timeout_s": 120},
     }
+    if automatic:
+        assert terminal(client, "set-cc", current, {"current": 0.1, "range": "low"})["status"] == "completed"
+        settings[command].update(input_control="automatic", confirm_input_on=True)
     if complete and command == "sequence":
         settings[command] = {"document": sequence_document(("input-state", {}))}
     elif complete:
@@ -1432,6 +1595,11 @@ def test_sequence_workflow_cooperative_stop_through_real_simulator(client, monke
         observation = job["execution_evidence"]["input_observation"]
         assert observation["state"] == "OFF" and observation["terminal"]
         assert job["started_at"] <= observation["timestamp"] <= job["finished_at"]
+    if automatic:
+        details = job["error"]["details"]
+        assert details["input_control"] == "automatic"
+        assert details["sample_count"] == len(details["samples"]) == 1
+        assert details["samples"][0]["current_a"] == 0.1
     assert terminal(client, "input-state", current)["result"]["input_state"] == "OFF"
 
 

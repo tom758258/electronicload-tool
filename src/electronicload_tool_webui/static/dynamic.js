@@ -1,4 +1,4 @@
-import { renderResultPairs, resultText, errorText } from "./presentation.js";
+import { renderResultPairs, resultText, errorText, fieldErrorText } from "./presentation.js";
 import { request, jobBodyFits, validationFailure } from "./api.js";
 import { compareTimestamps, compareJobOrder, uncertainDynamicMutation, uncertainFixedMutation, dynamicModeMutations, liveTrustLost, pendingLoadMutation, currentInputValue, modeEvidenceMissing } from "./state.js";
 import { initialTransient, initialList, blankStep, integerToken, transientFields, transientRequest,
@@ -281,7 +281,7 @@ export function createDynamicControls({ state, el, t, submit, available, notify,
     const gen = generation;
     let req;
     try { req = builders[id](drafts[id]); }
-    catch (_) { revision.status = "invalid"; refresh(); return; }
+    catch (error) { revision.status = "invalid"; revision.fieldError = error.fieldIssues ? error : null; refresh(); return; }
     revision.status = "pending";
     refresh();
     if (!context()) return;
@@ -487,9 +487,12 @@ export function createDynamicControls({ state, el, t, submit, available, notify,
     renderForms();
     const v = validation[selected], req = v.req, hasContext = !!context();
     text("dyn-validation", v.status === "valid" ? t("dynValid") : v.status === "pending" ? t("dynValidating")
-      : t(v.status === "unavailable" ? "validationUnavailable" : "dynInvalid") + (v.message ? ": " + (v.errorCode === "invalid_request" && selected === "trigger" && /Trigger Timer interval must be 0\.01 through 999\.99 s/i.test(v.message) ? t("triggerIntervalValidation") + " — " + v.message : v.message) : ""));
+      : t(v.status === "unavailable" ? "validationUnavailable" : "dynInvalid") + (v.fieldError ? ": " + fieldErrorText(v.fieldError, t) : v.message ? ": " + (v.errorCode === "invalid_request" && selected === "trigger" && /Trigger Timer interval must be 0\.01 through 999\.99 s/i.test(v.message) ? t("triggerIntervalValidation") + " — " + v.message : v.message) : ""));
     const infiniteLive = selected === "list" && state.context?.mode === "live" && v.preview?.live_eligible !== true;
-    el("dynamic-apply").disabled = !hasContext || v.status !== "valid" || !available(req?.command) || infiniteLive;
+    const editCommand = selected === "transient" ? "set-transient-" + drafts.transient.function.toLowerCase() :
+      selected === "list" ? "set-list-cc" : "trigger-configure";
+    const explainFields = !!v.fieldError && state.context?.mode !== "live" && available(editCommand);
+    el("dynamic-apply").disabled = !hasContext || (!explainFields && (v.status !== "valid" || !available(req?.command) || infiniteLive));
     if (selected !== "trigger") renderPreview(selected);
     for (const [id, cmd] of [["dyn-list-save", "list-save"], ["dyn-list-recall", "list-recall"], ["dyn-list-exit", "list-exit"]]) el(id).disabled = !available(cmd);
     el("dyn-list-add").disabled = !hasContext || drafts.list.steps.length >= (listLimits().max_steps ?? 0);
@@ -544,6 +547,7 @@ export function createDynamicControls({ state, el, t, submit, available, notify,
   el("dynamic-apply").addEventListener("click", () => {
     if (!selected || !context()) return;
     const v = validation[selected], req = v.req;
+    if (v.fieldError) { notify("dynInvalid", v.fieldError); return; }
     if (v.status !== "valid" || !available(req.command) ||
         (selected === "list" && state.context.mode === "live" && v.preview?.live_eligible !== true)) return;
     return submit(req.command, req.parameters, req.numeric);
@@ -581,8 +585,12 @@ export function createDynamicControls({ state, el, t, submit, available, notify,
     el("dyn-" + command).addEventListener("click", () => {
       if (selected !== "list" || !context() || !available(command)) return;
       let slot;
-      try { slot = integerToken(el("dyn-list-slot").value); } catch (_) { return; }
-      if (!Number.isInteger(listLimits().min_slot) || slot < listLimits().min_slot || slot > listLimits().max_slot) return;
+      try { slot = integerToken(el("dyn-list-slot").value); } catch (_) {
+        notify("dynInvalid", { fieldIssues: [{ label: "dynSlot", key: el("dyn-list-slot").value ? "fieldInvalid" : "fieldRequired" }] }); return;
+      }
+      if (!Number.isInteger(listLimits().min_slot) || slot < listLimits().min_slot || slot > listLimits().max_slot) {
+        notify("dynInvalid", { fieldIssues: [{ label: "dynSlot", key: "fieldInvalid" }] }); return;
+      }
       const warning = t("dynSlot") + " " + slot + "\n" + t(command === "list-save" ? "dynSlotSaveWarning" : "dynSlotRecallWarning") +
         (state.context.mode === "dry-run" ? "\n" + t("dynSlotPlan") : "");
       if (globalThis.confirm(warning)) return submit(command, { slot });

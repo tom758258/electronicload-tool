@@ -1,4 +1,5 @@
-import { resultText } from "./presentation.js";
+import { resultText, fieldErrorText } from "./presentation.js";
+import { checkNumericFields } from "./dynamic-settings.js";
 import { decimalToken } from "./api.js";
 import { compareTimestamps, liveTrustLost, pendingLoadMutation, currentInputValue } from "./state.js";
 
@@ -107,7 +108,17 @@ export function createProtectionControls({ state, el, t, submit, available, capa
     el("protection-max-hint").textContent = limits ? t("protectionMaxHint")
       .replace("{write}", limits.hardware_power_write_max).replace("{read}", limits.hardware_power_readback_max)
       : t("protectionCoreHint");
-    el("protection-apply").disabled = !state.context || !parameters() || !available("protection-set");
+    const request = parameters();
+    el("protection-apply").disabled = !state.context || !request || !available("protection-set");
+    let hint = "";
+    if (selected && !request && state.context) {
+      hint = t("fieldNoEdits");
+      try {
+        checkNumericFields([...dirty.keys()].filter(field => field !== "software_current_enabled" && el("prot-" + field).value.trim())
+          .map(field => [el("prot-" + field).value, field]));
+      } catch (error) { if (error.fieldIssues) hint = fieldErrorText(error, t); }
+    }
+    el("protection-form-hint").textContent = hint;
     for (const field of fields) el("prot-" + field).disabled = !state.context;
     el("protection-use-readback").disabled = !Object.keys(readback).length || !state.context;
     el("protection-events").disabled = !available("protection-status");

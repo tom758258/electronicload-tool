@@ -65,6 +65,7 @@ async function verify(tempDir) {
   let activeJob = null, otherJob = null, releaseHistorical, releaseActive;
   let deferHistorical = false, deferActive = false, failHistorical = false;
   let boundedHistory = null, releaseEvicted, deferEvicted = false;
+  const historyDetailRequests = [];
   let extended = false, submitted = [], monitor = null, monitorStarts = 0, streamRead = null;
   let folderChoice = null, folderOpen = null, folderLocale = null;
   let fixedReadback = null, fixedReadError = false, auxiliaryFailure = false, systemFailure = false, configurationOverride = null;
@@ -150,8 +151,10 @@ async function verify(tempDir) {
     }
     if (extended && path === "/api/monitor/start") {
       monitorStarts++;
-      assert.equal(JSON.parse(options.body).context_generation, context.context_generation);
-      monitor = { context_generation: context.context_generation, monitor_id: "monitor-" + monitorStarts, active: true, status: "running", revision: 1, samples: [] };
+      const body = JSON.parse(options.body);
+      assert.equal(body.context_generation, context.context_generation);
+      monitor = { context_generation: context.context_generation, monitor_id: "monitor-" + monitorStarts, active: true, status: "running", revision: 1, samples: [],
+        ...(body.csv_output ? { csv_artifact: { filename: body.csv_output.filename, status: "recording", rows_written: 0 } } : {}) };
       return response(monitor);
     }
     if (extended && path === "/api/monitor/stop") {
@@ -246,7 +249,8 @@ async function verify(tempDir) {
       return response((boundedHistory ?? [activeJob, job, otherJob, identityJob].filter(Boolean)).map(({ result, error, ...summary }) => summary));
     }
     if (boundedHistory && path.startsWith("/api/jobs/")) {
-      const id = path.split("/").at(-1);
+      const [id, query] = path.split("/").at(-1).split("?");
+      historyDetailRequests.push(path);
       const item = boundedHistory.find(entry => entry.job_id === id);
       if (!item) return { ok: false, status: 404, json: async () => ({ error: { message: "Job is not available." } }) };
       if (missingModeDetail?.id === id) return { ok: false, status: missingModeDetail.status,
@@ -261,6 +265,15 @@ async function verify(tempDir) {
         const snapshot = JSON.parse(JSON.stringify(item));
         await new Promise(resolve => { releaseEvicted = resolve; });
         return response(snapshot);
+      }
+      if (query === "include_samples=false") {
+        const slim = { ...item };
+        if (item.result) { const { samples, ...result } = item.result; slim.result = result; }
+        if (item.error?.details) {
+          const { samples, ...details } = item.error.details;
+          slim.error = { ...item.error, details };
+        }
+        return response(slim);
       }
       return response(item);
     }
@@ -756,10 +769,28 @@ async function verify(tempDir) {
     }
   };
   assertMonitorPanels(true);
+  assert.equal(el("monitor-toggle").className, "primary");
+  assert.equal(el("monitor-output-panel").hidden, true);
+  assert.equal(el("monitor-filename").disabled, true);
+  el("monitor-output-options").events.click();
+  assert.equal(el("monitor-output-panel").hidden, false);
+  assert.equal(el("monitor-output-options").attributes["aria-expanded"], "true");
+  el("monitor-output-options").events.click();
+  assert.equal(el("monitor-output-panel").hidden, true);
   const beforeMonitorValues = ["live-voltage", "live-current", "live-power"].map(id => el(id).textContent);
+  el("pc-output-dir").value = "folder-A"; el("pc-output-dir").events.input();
+  el("monitor-csv").checked = true; el("monitor-csv").events.change();
+  el("monitor-filename").value = "monitor.csv"; el("monitor-filename").events.input();
   await el("monitor-toggle").events.click();
   await until(() => !!streamRead);
   assert.equal(monitorStarts, 1);
+  assert.equal(el("monitor-toggle").className, "danger");
+  assert.equal(el("monitor-filename").disabled, true);
+  assert.equal(el("monitor-recording-folder-note").hidden, false);
+  el("pc-output-dir").value = "folder-B"; el("pc-output-dir").events.input();
+  assert.equal(el("monitor-output-root").textContent, "folder-B");
+  assert.equal(el("monitor-recording-folder-note").hidden, false);
+  assert.match(el("monitor-csv-artifact").textContent, /monitor\.csv/);
   assertMonitorPanels(false);
   for (const id of monitorPanels) assert.equal(el(id + "-panel").open, false);
   assert.deepEqual(["live-voltage", "live-current", "live-power"].map(id => el(id).textContent), beforeMonitorValues);
@@ -828,10 +859,22 @@ async function verify(tempDir) {
   voltageChart.events.pointerleave();
   assert.equal(el("trend-voltage-hover").textContent, "");
   delete voltageChart.getBoundingClientRect;
+  assert.equal(el("monitor-clear-data").disabled, false);
+  const artifactBeforeClear = el("monitor-csv-artifact").textContent;
+  el("monitor-clear-data").events.click();
+  assert.equal(el("sample-count").textContent, "0 / 5000");
+  assert.equal(el("live-voltage").textContent, "6 V");
+  assert.equal(el("monitor-csv-artifact").textContent, artifactBeforeClear);
+  await el("refresh").events.click();
+  assert.equal(el("sample-count").textContent, "0 / 5000");
+  assert.equal(monitorStarts, 1);
   await el("monitor-toggle").events.click();
   assert.match(el("monitor-status").textContent, /Monitor stopped/);
+  assert.equal(el("monitor-toggle").className, "primary");
+  assert.equal(el("monitor-recording-folder-note").hidden, true);
+  el("monitor-csv").checked = false; el("monitor-csv").events.change();
   assertMonitorPanels(true);
-  assert.equal(el("sample-count").textContent, "3 / 5000");
+  assert.equal(el("sample-count").textContent, "0 / 5000");
   assert.equal(el("live-voltage").textContent, "6 V");
   assert.equal(el("live-current").textContent, "0.1 A");
   assert.equal(el("live-power").textContent, "0.4 W");
@@ -916,13 +959,17 @@ async function verify(tempDir) {
   await el("refresh").events.click();
   el("categories").children.find(button => button.dataset.catalogId === fixtureCatalog[1].id).events.click();
   assert.equal(el("result-fields").children[1].textContent, "0.2");
-  assert.match(el("workspace-error").textContent, /operation could not be completed/i);
+  assert.match(el("workspace-error").textContent, /later_error/);
+  assert.equal(el("workspace-error-detail").hidden, false);
+  await el("workspace-error-detail").events.click();
+  assert.equal(JSON.parse(el("raw-result").textContent).job_id, "failed-fixed");
   const newestFixed = { ...oldFixed, job_id: "newest-fixed", finished_at: "2026-01-05T00:00:01Z",
     result: { current_a: 0.3 } };
   boundedHistory = [newestFixed, failedFixed, newFixed, oldFixed];
   await el("refresh").events.click();
   assert.equal(el("result-fields").children[1].textContent, "0.3");
   assert.equal(el("workspace-error").textContent, "");
+  assert.equal(el("workspace-error-detail").hidden, true);
   const oldInput = { ...oldFixed, job_id: "old-input", command: "input-state", result: { input_state: "OFF" } };
   const newInput = { ...oldInput, job_id: "new-input", command: "input-on",
     finished_at: newerTime, result: { input_state: "ON" } };
@@ -2032,6 +2079,20 @@ async function verify(tempDir) {
   assert.equal(el("load-safety-warning").textContent, "");
   assert.equal(el("basic-input-value").textContent, "OFF");
   assert.equal(el("wf-start").disabled, false);
+  // History retains complete latest samples, but older jobs replay evidence only.
+  const recoveryHistory = boundedHistory;
+  const newestWorkflow = { ...historicalOff, context: { ...context }, job_id: "newest-workflow",
+    command: "measure-log", finished_at: "2026-01-03T00:00:09Z",
+    result: { sample_count: 1, samples: [{ sample_index: 1, voltage_v: 5 }], last_measurement: { voltage_v: 5 } } };
+  boundedHistory = [newestWorkflow, { ...newestWorkflow, job_id: "older-workflow",
+    finished_at: "2026-01-03T00:00:08Z" }, ...recoveryHistory];
+  historyDetailRequests.length = 0;
+  await el("refresh").events.click();
+  assert.ok(historyDetailRequests.includes("/api/jobs/newest-workflow"));
+  assert.ok(historyDetailRequests.includes("/api/jobs/older-workflow?include_samples=false"));
+  assert.ok(!historyDetailRequests.includes("/api/jobs/older-workflow"));
+  boundedHistory = recoveryHistory;
+  await el("refresh").events.click();
   // Context change resets drafts; restore only the explicit test input.
   el("wf-duration_s").value = "5"; el("wf-duration_s").events.input();
 
@@ -2052,9 +2113,9 @@ async function verify(tempDir) {
   select(5, 0);
   el("wf-current").value = ""; el("wf-current").events.input();
   el("wf-start").events.click();
-  assert.match(el("notice").textContent, /請輸入有效十進位數值/);
+  assert.match(el("notice").textContent, /必填欄位尚未填寫/);
   if (el("locale").value !== "en") el("locale").events.click();
-  assert.match(el("notice").textContent, /Enter a valid decimal number/);
+  assert.match(el("notice").textContent, /Required field is missing/);
 
   el("wf-current").value = "0.1"; el("wf-current").events.input();
   admissionFailure = "lost"; await el("wf-start").events.click();
@@ -2555,7 +2616,11 @@ async function verifyDynamic(tempDir) {
   assert.ok(el("dyn-transient-preview").children.some(node => node.attributes?.class === "wave"));
   change("dyn-transient-level_a", "");
   assert.equal(el("dyn-transient-preview").hasAttribute("hidden"), true);
-  assert.equal(el("dynamic-apply").disabled, true);
+  assert.equal(el("dynamic-apply").disabled, false);
+  assert.match(el("dyn-validation").textContent, /dynLevelA.*fieldRequired/);
+  el("dynamic-apply").events.click();
+  assert.equal(submitted.length, 0);
+  assert.equal(notices.at(-1)[1].fieldIssues[0].label, "dynLevelA");
   change("dyn-transient-level_a", "0.1");
   await waitValidation();
   assert.equal(el("dyn-transient-preview").hasAttribute("hidden"), false);
@@ -2922,6 +2987,16 @@ async function verifyJobSseAndNewEditors(tempDir) {
   assert.equal((await followJobStream("S", value => received.push(value.status))).status, "completed");
   assert.deepEqual(received, ["running", "completed"]);
   assert.equal(gets, 0);
+  const firstRow = { sample_index: 1, voltage_v: 5 };
+  const secondRow = { sample_index: 2, voltage_v: 5.1 };
+  const progress = [];
+  globalThis.fetch = async () => stream([
+    { ...running, command: "measure-log", progress_offset: 0, progress_samples: [firstRow] },
+    { ...running, command: "measure-log", progress_offset: 1, progress_samples: [secondRow] },
+    { ...terminal, command: "measure-log", result: { samples: [firstRow, secondRow] } },
+  ]);
+  await followJobStream("S", value => progress.push(value.progress_samples?.map(row => row.sample_index) || value.status));
+  assert.deepEqual(progress, [[1], [1, 2], "completed"]);
   globalThis.fetch = async path => {
     if (path.endsWith("/events")) return stream([running]);
     gets++; return { ok: true, json: async () => terminal };
@@ -2994,6 +3069,12 @@ async function verifyJobSseAndNewEditors(tempDir) {
     await until(() => el("trace-preview").textContent !== "dynValidating");
   };
   trace.contextChanged(); trace.sync({ id: "trace-capture" });
+  assert.equal(el("trace-start").hidden, false);
+  assert.equal(el("trace-cancel").hidden, true);
+  state.history = [running]; trace.sync({ id: "trace-capture" });
+  assert.equal(el("trace-start").hidden, true);
+  assert.equal(el("trace-cancel").hidden, false);
+  state.history = []; trace.sync({ id: "trace-capture" });
   el("trace-points").value = "3"; el("trace-points").events.input();
   assert.equal(el("trace-apply").disabled, true);
   await settled();
@@ -3307,12 +3388,19 @@ async function verifySequenceWorkflows(tempDir) {
   wf.contextChanged();
   const beforeInvalid = submissions.length;
   for (const id of ["measure-log", "measure-until", "timed-load", "discharge-test"]) {
-    wf.sync({ id }); el("wf-start").events.click();
+    wf.sync({ id });
+    assert.equal(el("wf-start").hidden, false);
+    assert.equal(el("wf-stop").hidden, true);
+    el("wf-start").events.click();
     const [key, error] = notices.at(-1);
     assert.equal(key, "wfInvalid");
-    assert.equal(error.translationKey, id === "measure-log" ? "seqInvalidInteger" : "seqInvalidDecimal");
-    setLocale("zh-TW"); assert.match(localizedText(error.translationKey), /請輸入有效/);
-    setLocale("en"); assert.match(localizedText(error.translationKey), /Enter a valid/);
+    assert.equal(error.translationKey, "fieldRequired");
+    assert.deepEqual(error.fieldIssues.map(issue => issue.label), {
+      "measure-log": ["count"], "measure-until": ["wfThreshold", "wfTimeout"],
+      "timed-load": ["current_a", "wfDuration"], "discharge-test": ["current_a", "wfCutoffV", "wfTimeout"],
+    }[id]);
+    setLocale("zh-TW"); assert.match(localizedText(error.translationKey), /必填欄位/);
+    setLocale("en"); assert.match(localizedText(error.translationKey), /Required field/);
   }
   assert.equal(submissions.length, beforeInvalid);
   wf.sync({ id: "measure-log" });
@@ -3336,11 +3424,12 @@ async function verifySequenceWorkflows(tempDir) {
   wf.sync({ id: "measure-log" });
   assert.equal(el("wf-duration_s").value, "3"); assert.equal(el("wf-csv").checked, false);
   wf.sync({ id: "timed-load" }); edit("current", "0.1"); edit("duration_s", "1");
-  assert.equal(el("wf-csv-panel").hidden, true);
+  assert.equal(el("wf-csv-panel").hidden, false);
   confirmed = false; const before = submissions.length; el("wf-start").events.click(); assert.equal(submissions.length, before);
   confirmed = true; el("wf-start").events.click();
   assert.equal(confirmation, "longConfirm");
-  assert.deepEqual(submissions.at(-1)[1], { current: "0.1", range: "auto", duration_s: "1", confirm_input_on: true });
+  assert.deepEqual(submissions.at(-1)[1], { current: "0.1", range: "auto", duration_s: "1", interval_s: "1",
+    csv_output: { pc_output_dir: "logs", filename: "" }, confirm_input_on: true });
   state.context = { ...context, context_generation: 3, mode: "live", resource: "ASRL999::INSTR", expected_model_id: "itech-it8812c" };
   wf.contextChanged(); wf.sync({ id: "discharge-test" });
   assert.equal(el("wf-csv").checked, false); assert.equal(el("wf-csv").disabled, true);
@@ -3391,6 +3480,8 @@ async function verifySequenceWorkflows(tempDir) {
     acceptLongSubmission(state, pending, { job_id: "origin", status: "queued" });
     if (command === "sequence") seq.sync({ id: workspace }); else wf.sync({ id: workspace });
     assert.equal(el(stop).disabled, false);
+    assert.equal(el(stop).hidden, false);
+    assert.equal(el(command === "sequence" ? "seq-run" : "wf-start").hidden, true);
     assert.equal(el(command === "sequence" ? "seq-progress-panel" : "wf-progress-panel").hidden, false);
     assert.equal(state.history.length, 0);
     await el(stop).events.click();

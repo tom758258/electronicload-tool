@@ -17,9 +17,11 @@ from electronicload_tool_core.identity import MODEL_ID
 from electronicload_tool_core.simulator import ControlSimulator, Simulator
 from electronicload_tool_core.control import list_repeat_is_infinite
 from electronicload_tool_core.visa import resource_identity
+from electronicload_tool_core.workflows import requires_input_on
 
 from . import commands
 from .monitor import Monitor
+from .desktop import csv_path
 
 HISTORY_LIMIT = 100
 
@@ -68,6 +70,7 @@ class JobManager:
         self._load_revision = 0
         self._closing = False
         self._shutdown_capture = None
+        self._monitor_start_revision = 0
         self._monitor = Monitor(self._cv, self._simulator, lambda: self._active is not None,
                                 self._invalidate_identity, self._record_monitor_input)
         self._context = {
@@ -416,6 +419,8 @@ class JobManager:
                 path = trace_args.get("arguments", {}).get("csv")
                 if path and mode != "dry-run":
                     job["csv_artifact"] = {"filename": Path(path).name, "status": "pending"}
+            if parameters.get("input_control") == "automatic" and command in commands.LONG_COMMANDS:
+                job["load_mutation_possible"] = mode != "dry-run"
             self._jobs[job_id] = job
             self._active = job_id
             try:
@@ -445,6 +450,10 @@ class JobManager:
                 and self._monitor.failed_resource_identity == resource_identity(job["context"]["resource"])
             )
         result = error = None
+        progress_rows = []
+        if job["command"] in commands.WORKFLOW_CSV_COMMANDS:
+            with self._cv:
+                job["progress_samples"] = progress_rows
         status = "failed"
         dispatched = False
         execution_evidence = {}
@@ -463,7 +472,9 @@ class JobManager:
             elif job["command"] in commands.LONG_COMMANDS:
                 dispatched = True
                 result = commands.execute(*args, parameters, long_args=trace_args, cancel=cancel,
-                                          execution_evidence=execution_evidence)
+                                          execution_evidence=execution_evidence,
+                                          **({"on_sample": progress_rows.append}
+                                             if job["command"] in commands.WORKFLOW_CSV_COMMANDS else {}))
             elif job["command"] in commands.SYSTEM_QUERY_JOBS:
                 result = commands.execute(*args, parameters,
                                           system_query_simulator=self._system_query_simulator)
@@ -498,6 +509,7 @@ class JobManager:
             error = {"code": "execution_failed", "message": "Command execution failed."}
         finally:
             with self._cv:
+                job.pop("progress_samples", None)
                 job.update(status=status, result=result, error=error, finished_at=timestamp(),
                            live_trust_lost=(status == "failed" and job["context"]["mode"] == "live"
                                             and (self._monitor.unsafe_live_error(error)
@@ -514,7 +526,7 @@ class JobManager:
                     actions = [step["action"] for step in parameters.get("document", {}).get("steps", [])]
                     job["load_mutation_possible"] = (dispatched and job["context"]["mode"] != "dry-run"
                         and not pre_execution_stop and not commands.pre_execution_csv_failure(error)
-                        and (job["command"] in {"cc-timed-load", "cc-discharge"} or any(
+                        and (requires_input_on(job["command"], parameters) or any(
                             action.startswith("set-") or action in {"input-on", "input-off"} for action in actions)))
                 if "csv_artifact" in job:
                     complete = (status == "completed" and (job["command"] == "trace-start"
@@ -588,18 +600,37 @@ class JobManager:
 
     def stream_snapshot(self, job, previous):
         with self._cv:
-            marker = (job["status"], job.get("cancel_requested"))
-            return marker, deepcopy(job) if marker != previous else None
+            count = len(job.get("progress_samples", ()))
+            marker = (job["status"], job.get("cancel_requested"), count)
+            if marker == previous:
+                return marker, None
+            snapshot = {key: deepcopy(value) for key, value in job.items() if key != "progress_samples"}
+            if "progress_samples" in job:
+                # First snapshot/reconnect starts at zero. Subsequent frames carry
+                # only the new rows; the status GET remains a full recovery snapshot.
+                offset = previous[2] if previous and previous[0] == job["status"] else 0
+                snapshot.update(progress_offset=offset,
+                                progress_samples=deepcopy(job["progress_samples"][offset:count]))
+            return marker, snapshot
 
-    def get(self, job_id):
+    def get(self, job_id, *, include_samples=True):
         with self._cv:
             if job_id not in self._jobs:
                 raise RequestError(404, "job_not_found", "Job is not available.")
-            return deepcopy(self._jobs[job_id])
+            job = self._jobs[job_id]
+            if not include_samples and job["command"] in commands.WORKFLOW_CSV_COMMANDS:
+                # Replay safety evidence without copying historical sample arrays.
+                job = dict(job)
+                if isinstance(job.get("result"), dict):
+                    job["result"] = {k: v for k, v in job["result"].items() if k != "samples"}
+                if isinstance(job.get("error"), dict) and isinstance(job["error"].get("details"), dict):
+                    job["error"] = {**job["error"], "details": {
+                        k: v for k, v in job["error"]["details"].items() if k != "samples"}}
+            return deepcopy(job)
 
     def history(self):
         with self._cv:
-            return [{k: deepcopy(v) for k, v in job.items() if k not in {"result", "error"}}
+            return [{k: deepcopy(v) for k, v in job.items() if k not in {"result", "error", "progress_samples"}}
                     for job in reversed(self._jobs.values())]
 
     def clear(self):
@@ -607,23 +638,53 @@ class JobManager:
             self._jobs = OrderedDict((key, job) for key, job in self._jobs.items()
                                      if key == self._active)
 
-    def start_monitor(self, payload):
-        exact_fields(payload, ("context_generation",))
+    def _check_monitor_start(self, generation):
+        self._check_generation(generation)
+        if self._closing:
+            raise RequestError(503, "shutting_down", "Server is stopping.")
+        if not self._monitor_context_allowed(self._context):
+            raise RequestError(403, "monitor_not_authorized",
+                               "Monitor requires Simulate or an explicit LIVE resource.")
+        self._check_trace_recovery("monitor", self._context)
+        self._check_load_recovery("monitor", self._context)
+        if self._monitor.running:
+            raise RequestError(409, "busy", "Monitor is already running or stopping.")
+
+    def prepare_monitor_start(self, payload):
+        exact_fields(payload, ("context_generation",), ("csv_output",))
+        if "csv_output" in payload:
+            exact_fields(payload["csv_output"], ("pc_output_dir", "filename"))
         with self._cv:
-            self._check_generation(payload["context_generation"])
-            if self._closing:
-                raise RequestError(503, "shutting_down", "Server is stopping.")
-            if not self._monitor_context_allowed(self._context):
-                raise RequestError(403, "monitor_not_authorized",
-                                   "Monitor requires Simulate or an explicit LIVE resource.")
-            self._check_trace_recovery("monitor", self._context)
-            self._check_load_recovery("monitor", self._context)
-            if self._monitor.running:
-                raise RequestError(409, "busy", "Monitor is already running or stopping.")
+            self._check_monitor_start(payload["context_generation"])
+            return self._monitor_start_revision
+
+    def _check_monitor_start_revision(self, generation, revision):
+        self._check_monitor_start(generation)
+        if revision != self._monitor_start_revision:
+            raise RequestError(409, "stale_context", "Monitor changed; refresh first.")
+
+    def start_monitor(self, payload, *, revision=None):
+        if revision is None:
+            revision = self.prepare_monitor_start(payload)
+        generation = payload["context_generation"]
+        target = None
+        if "csv_output" in payload:
+            output = payload["csv_output"]
+            with self._cv:
+                self._check_monitor_start_revision(generation, revision)
+            # Slow filesystem resolution must not reserve the instrument or
+            # block foreground work. Recheck admission and intervening starts.
             try:
-                self._monitor.start(deepcopy(self._context))
+                target = csv_path(output["pc_output_dir"], output["filename"], prefix="monitor")
+            except ValueError as exc:
+                raise invalid(str(exc)) from exc
+        with self._cv:
+            self._check_monitor_start_revision(generation, revision)
+            try:
+                self._monitor.start(deepcopy(self._context), csv_target=target)
             except RuntimeError as exc:
                 raise RequestError(503, "unavailable", "Monitor is unavailable.") from exc
+            self._monitor_start_revision += 1
             return self.monitor_snapshot()
 
     def stop_monitor(self, payload):
@@ -634,6 +695,7 @@ class JobManager:
             if (not isinstance(payload["monitor_id"], str)
                     or snapshot["monitor_id"] != payload["monitor_id"]):
                 raise RequestError(409, "stale_context", "Monitor changed; refresh first.")
+            self._monitor_start_revision += 1
             self._monitor.stop()
             return self.monitor_snapshot()
 
@@ -648,6 +710,7 @@ class JobManager:
         deadline = monotonic() + timeout
         with self._cv:
             self._closing = True
+            self._monitor_start_revision += 1
             self._monitor.stop()
             if self._active is not None:
                 # Retain even non-cancellable work across a timeout or history clear.

@@ -41,6 +41,65 @@ export function fillResultValue(element, value, key = "", translate = t) {
     const nested = node("dl"); nested.className = "result-pairs"; renderResultPairs(nested, value, "—", translate); element.append(nested);
   } else element.textContent = resultText(value, key, translate);
 }
+// Workflow terminal arrays are bounded by Core. Keep the table and reading
+// position across presentation updates instead of rebuilding thousands of rows.
+const workflowTables = new WeakMap();
+export function renderWorkflowSamples(target, rows, key, title, notify, translate = t) {
+  target.hidden = !Array.isArray(rows);
+  if (target.hidden) {
+    if (workflowTables.has(target)) { target.replaceChildren(); workflowTables.delete(target); }
+    return;
+  }
+  let view = workflowTables.get(target);
+  const fields = ["sample_index", "elapsed_s", "voltage_v", "current_a", "power_w", "capacity_ah"]
+    .filter(field => rows.some(row => Object.hasOwn(row, field)));
+  if (!view || view.key !== key || view.fields.join() !== fields.join()) {
+    const details = node("details"), summary = node("summary"), actions = node("div");
+    details.open = true;
+    actions.className = "workflow-samples-actions";
+    const count = node("span"), copy = node("button"), latest = node("button");
+    copy.type = latest.type = "button"; copy.className = latest.className = "secondary";
+    const wrap = node("div"); wrap.className = "table-scroll workflow-samples-scroll";
+    const table = node("table"), head = node("thead"), header = node("tr"), body = node("tbody");
+    const headings = fields.map(() => node("th"));
+    header.append(...headings); head.append(header); table.append(head, body); wrap.append(table);
+    actions.append(count, copy, latest); details.append(summary, actions, wrap); target.replaceChildren(details);
+    view = { key, fields, summary, count, copy, latest, wrap, body, headings, rows: [] };
+    workflowTables.set(target, view);
+    copy.addEventListener("click", async () => {
+      try {
+        const data = [view.fields.join(","), ...view.rows.map(row =>
+          view.fields.map(field => row[field] ?? "").join(","))].join("\n");
+        await navigator.clipboard.writeText(data);
+        notify("copied");
+      } catch (_) { notify("copyFailed"); }
+    });
+    latest.addEventListener("click", () => { wrap.scrollTop = wrap.scrollHeight; });
+  }
+  if (view.rows.length !== rows.length || view.rows.length === 0) {
+    const oldCount = view.rows.length;
+    const top = view.wrap.scrollTop || 0;
+    const follow = oldCount > 0 && view.wrap.scrollHeight - top - view.wrap.clientHeight <= 4;
+    const appendOnly = oldCount > 0 && rows.length > oldCount &&
+      rows[oldCount - 1]?.sample_index === view.rows[oldCount - 1]?.sample_index;
+    const tableRows = (appendOnly ? rows.slice(oldCount) : rows).map(item => {
+      const tr = node("tr");
+      tr.append(...fields.map(field => node("td", resultText(item[field], field, translate))));
+      return tr;
+    });
+    if (appendOnly) view.body.append(...tableRows);
+    else view.body.replaceChildren(...tableRows);
+    view.wrap.scrollTop = follow ? view.wrap.scrollHeight : top;
+  }
+  view.rows = rows;
+  view.summary.textContent = translate(title);
+  view.count.textContent = rows.length + " " + translate("resultRows");
+  view.copy.textContent = translate("wfCopySamples");
+  view.latest.textContent = translate("wfLatestSample");
+  view.headings.forEach((heading, i) => { heading.textContent = resultLabel(fields[i], translate); });
+  view.latest.disabled = view.copy.disabled = !rows.length;
+}
+
 export function renderResultPairs(target, value, empty = "—", translate = t) {
   target.textContent = ""; target.replaceChildren();
   if (!value || typeof value !== "object") { target.textContent = value == null ? empty : resultText(value, "", translate); return; }
@@ -51,9 +110,15 @@ export function renderResultPairs(target, value, empty = "—", translate = t) {
   }
 }
 
+export function fieldErrorText(error, translate = t) {
+  return (error.fieldIssues || []).map(({ key, label, step }) =>
+    (step == null ? "" : translate("dynStep") + " " + step + " · ") +
+    translate(label) + ": " + translate(key)).join(" · ");
+}
+
 // Localized operator presentation; API errors and raw Result Detail remain intact.
 export function errorText(error, translate = t) {
   const key = "err." + (error?.code || "generic");
   const localized = translate(key);
-  return localized !== key ? localized : translate("err.generic");
+  return localized !== key ? localized : translate("err.generic") + (error?.code ? " (" + error.code + ")" : "");
 }

@@ -1,5 +1,6 @@
 import { decimalToken, encodeParameters, jobBodyFits, request } from "./api.js";
-import { parseExactJson, NumberToken, exactKeys, integerToken, LIST_FILE_LIMIT } from "./dynamic-settings.js";
+import { parseExactJson, NumberToken, exactKeys, integerToken, LIST_FILE_LIMIT, checkNumericFields } from "./dynamic-settings.js";
+import { fieldErrorText } from "./presentation.js";
 import { activeLongJob } from "./state.js";
 
 const specs = {
@@ -29,6 +30,11 @@ function sequenceDecimal(value) {
 }
 
 export function sequenceRequest(draft) {
+  checkNumericFields([[draft.loop_count, "seqLoop", true], ...draft.steps.flatMap((step, index) => {
+    const keys = [...(specs[step.action] || []).filter(key => key !== "range")];
+    if (step.action === "set-cc" && (step.arguments.rise_slew || step.arguments.fall_slew)) keys.push("rise_slew", "fall_slew");
+    return keys.map(key => [step.arguments[key], fields[key], false, index + 1]);
+  })]);
   const loops = sequenceInteger(draft.loop_count);
   if (loops < 1 || loops > 255 || draft.steps.length < 1 || draft.steps.length > maxSteps ||
       loops * draft.steps.length > 10000) throw sequenceError("seqInvalidCount");
@@ -86,7 +92,7 @@ export function createSequenceControls({ state, el, t, submit, available, notify
   let generation = null, draft = initialDraft(), revision = 0, validated = null, pending = false, message = "";
   let selected = false, fileRead = 0, cards = null, locale = null, lastContext = null, retry = false;
   const context = () => state.context?.context_generation === generation ? state.context : null;
-  const displayError = error => error.translationKey ? t(error.translationKey) : error.message;
+  const displayError = error => error.fieldIssues ? fieldErrorText(error, t) : error.translationKey ? t(error.translationKey) : error.message;
   const locked = () => !context() || state.updatingContext || state.refreshing || state.submitting;
   const job = () => activeLongJob(state, "sequence");
   const change = (structural = false) => {
@@ -195,6 +201,8 @@ export function createSequenceControls({ state, el, t, submit, available, notify
     for (const id of ["sequence-editor", "seq-validate", "seq-run", "seq-stop"]) el(id).hidden = !selected;
     if (!selected) { el("seq-progress-panel").hidden = true; return; }
     const running = job();
+    el("seq-run").hidden = !!running;
+    el("seq-stop").hidden = !running;
     el("seq-progress-panel").hidden = !running;
     el("seq-loop").disabled = locked();
     if (el("seq-loop").value !== draft.loop_count) el("seq-loop").value = draft.loop_count;
@@ -205,7 +213,8 @@ export function createSequenceControls({ state, el, t, submit, available, notify
     el("seq-run").disabled = !available("sequence") || !validated || pending ||
       (context()?.mode === "live" && validated.preview.live_eligible === false);
     el("seq-stop").disabled = !running || !Object.hasOwn(running, "cancel_requested") || running.cancel_requested || stopJob.pending(running);
-    el("seq-stop").textContent = t(running?.cancel_requested || stopJob.pending(running) ? "cancelRequested" : "longStop");
+    el("seq-stop").dataset.i18n = running?.cancel_requested || stopJob.pending(running) ? "cancelRequested" : "longStop";
+    el("seq-stop").textContent = t(el("seq-stop").dataset.i18n);
     el("seq-job-status").textContent = running ? t(running.cancel_requested ? "cancelRequested" : running.status) +
       " · " + t("generation") + " " + running.context.context_generation : "";
     const expanded = /^\d+$/.test(draft.loop_count) ? Number(draft.loop_count) * draft.steps.length : null;

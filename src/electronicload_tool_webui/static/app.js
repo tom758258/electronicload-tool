@@ -1,6 +1,6 @@
-import { fillResultValue, resultLabel, renderResultPairs, resultText, errorText, commandLabel } from "./presentation.js";
+import { fillResultValue, resultLabel, renderResultPairs, renderWorkflowSamples, resultText, errorText, commandLabel, fieldErrorText } from "./presentation.js";
 import { request, jobPayload, configureRequestLimit } from "./api.js";
-import { t, localized, setLocale } from "./i18n.js";
+import { t, localized, setLocale, translationVariants } from "./i18n.js";
 import { active, followJobStream } from "./jobs.js";
 import { compareJobs, createState, recordResult, pruneResults, resultKey, retainHistory } from "./state.js";
 import { createBasicControls } from "./basic.js";
@@ -50,7 +50,7 @@ const live = createLiveData({ state, el, t, notify,
     void syncLiveIdentity();
   },
 });
-initializePcOutput(el, notify, () => { trace.sync(selected()); workflows.sync(selected()); });
+initializePcOutput(el, notify, () => { trace.sync(selected()); workflows.sync(selected()); live.sync(); });
 function make(tag, value) { const node = document.createElement(tag); node.textContent = value; return node; }
 function selected() { return state.groups.find(g => g.id === state.category)?.workspaces.find(w => w.id === state.workspace); }
 function errorNotice(error) { return error?.code ? { translationKey: "err." + error.code } : error.message; }
@@ -71,19 +71,27 @@ function admissionErrorNotice(error, parameters) {
   return t(key) !== key ? { translationKey: key } : { translationKey: "admissionCheckSettings" };
 }
 function notify(key, detail = "") {
-  state.notice = key ? { key, detail } : null;
+  state.notice = key ? { key, detail, workspace: selected()?.id, generation: state.context?.context_generation } : null;
   renderNotice();
   renderStateIndicators();
 }
 function renderNotice() {
   const detail = state.notice?.detail;
   const primary = state.notice ? [t(state.notice.key),
-    detail?.translationKey ? (detail.translationKey.startsWith("err.") ? errorText({ code: detail.translationKey.slice(4) }, t) : t(detail.translationKey)) : detail].filter(Boolean).join(" — ") : "";
+    detail?.fieldIssues ? fieldErrorText(detail, t) : detail?.translationKey ? (detail.translationKey.startsWith("err.") ? errorText({ code: detail.translationKey.slice(4) }, t) : t(detail.translationKey)) : detail].filter(Boolean).join(" — ") : "";
   const gap = state.modeEvidenceGaps.some(item => item.context.context_generation === state.context?.context_generation &&
     item.context.mode === state.context?.mode);
   const message = [primary, gap && state.notice?.key !== "modeHistoryUnconfirmed" ? t("modeHistoryUnconfirmed") : ""].filter(Boolean).join(" — ");
   el("notice").hidden = !message;
   text("notice", message);
+  const local = state.notice && state.notice.generation === state.context?.context_generation &&
+    (detail?.fieldIssues || ["wfInvalid","invalidFixedDraft","invalidAuxDraft","fieldNoEdits","requestRejected"].includes(state.notice.key));
+  const basic = local && detail?.target === "basic";
+  const workspace = local && !basic && state.notice.workspace === selected()?.id;
+  for (const [id, shown] of [["basic-form-notice", basic], ["workspace-form-notice", workspace]]) {
+    el(id).hidden = !shown;
+    text(id, shown ? primary : "");
+  }
 }
 function available(command) {
   const context = state.context;
@@ -105,6 +113,8 @@ function syncControls() {
   el("read").disabled = !available(selected()?.command);
   el("refresh").disabled = contextLocked || state.polling;
   el("clear").disabled = !context || contextLocked || state.polling || !!pendingBusyRecovery(state);
+  const clearResult = el("workspace-clear-result");
+  clearResult.disabled = !context || contextLocked || state.busy || state.polling || clearResult.dataset.hasResult !== "true";
   basic.sync(selected()); phase3.sync(selected()); dynamic.sync(selected());
   trace.sync(selected()); protection.sync(selected()); sequence.sync(selected()); workflows.sync(selected()); live.sync(); hideRepeatedResult();
 }
@@ -173,6 +183,7 @@ function renderCatalog() {
   renderWorkspace();
 }
 function renderWorkspace() {
+  renderNotice();
   const workspace = selected();
   if (!workspace) return;
   text("workspace-title", localized(workspace));
@@ -183,7 +194,21 @@ function renderWorkspace() {
   el("read").hidden = !workspace.implemented || long;
   el("long-result-detail").hidden = true;
   el("long-result-detail").replaceChildren();
+  el("workspace-error-detail").hidden = true;
+  delete el("workspace-error-detail").dataset.jobId;
+  const sampling = ["measure-log", "measure-until", "cc-timed-load", "cc-discharge", "trace-start"].includes(workspace.command);
+  const capture = workspace.id === "trace-capture";
+  const clearResult = el("workspace-clear-result");
+  clearResult.hidden = !sampling && !capture;
+  clearResult.dataset.hasResult = "false";
+  clearResult.disabled = true;
+  const running = state.activeWorkflow;
+  renderWorkflowSamples(el("workflow-running-samples"), running?.command === workspace.command &&
+    running.context.context_generation === state.context?.context_generation ? running.progress_samples : null,
+    running?.job_id, "wfRunningSamples", notify);
   if (!state.context) {
+    renderWorkflowSamples(el("workflow-samples"), null);
+    renderWorkflowSamples(el("workflow-later-samples"), null);
     text("workspace-availability", t(workspace.implemented ? "contextUnavailable" : "notImplemented"));
     text("workspace-update", t("workspaceUpdated") + ": —");
     text("workspace-message", t("noResult"));
@@ -210,14 +235,20 @@ function renderWorkspace() {
   if (latest("success") && entry.error && compareJobs(state.history, latest("success"), entry.error) > 0) entry.error = null;
   const partial = long ? entry.error?.error?.details : entry.error?.error?.details?.partial;
   const result = entry.success?.result || (partial && Object.keys(partial).length ? partial : null);
+  const workflow = ["measure-log", "measure-until", "cc-timed-load", "cc-discharge"].includes(workspace.command);
+  clearResult.dataset.hasResult = String(!!(entry.success || entry.error || (capture && trace.hasCapture())));
+  renderWorkflowSamples(el("workflow-samples"), workflow ? result?.samples : null,
+    (entry.success || entry.error)?.job_id, "wfMeasurementResults", notify);
+  renderWorkflowSamples(el("workflow-later-samples"), workflow && entry.success ? partial?.samples : null,
+    entry.error?.job_id, "wfLaterSamples", notify);
   const resultMode = (entry.success || entry.error)?.context.mode;
   text("workspace-message", !result ? t("noResult") : !entry.success ? t("partialResult")
     : t(resultMode === "dry-run" ? "plan" : resultMode === "live" ? "physicalResult" : "simulated") + (workspace.id === "input-control" && ["input-on","input-off"].includes(entry.success?.command) ? " · " + t("lastInputAction") + ": " + t(entry.success.command === "input-on" ? "inputOn" : "inputOff") : ""));
   el("result-fields").replaceChildren();
   if (result) {
     for (const [key, value] of Object.entries(result)) {
-      if ((workspace.id === "trace-capture" && key === "samples") || ["timestamp","read_timestamp_utc_plus_8","created_at","started_at","finished_at"].includes(key)) continue;
-      const label = ["measure-log", "measure-until"].includes(workspace.command) && key === "input_state"
+      if (((workspace.id === "trace-capture" || workflow) && key === "samples") || ["timestamp","read_timestamp_utc_plus_8","created_at","started_at","finished_at"].includes(key)) continue;
+      const label = ["measure-log", "measure-until"].includes(workspace.command) && result.input_control !== "automatic" && key === "input_state"
         ? t("initialInputState") : resultLabel(key);
       const dd = make("dd", "");
       dd.dataset.resultKey = key;
@@ -227,11 +258,17 @@ function renderWorkspace() {
       el("result-fields").append(make("dt", label), dd);
     }
   }
-  text("workspace-error", entry.error ? `${t(entry.error.status)}: ${errorText(entry.error.error, t)}` : "");
+  text("workspace-error", entry.error ? `${t(entry.error.status)}: ${entry.error.status === "cancelled" && entry.error.error?.code === "stopping" ? t("workflowStopped") : errorText(entry.error.error, t)}` : "");
+  el("workspace-error").className = entry.error?.status === "cancelled" ? "muted" : "error";
+  if (entry.error && state.history.some(job => job.job_id === entry.error.job_id)) {
+    el("workspace-error-detail").hidden = false;
+    el("workspace-error-detail").dataset.jobId = entry.error.job_id;
+  }
   if (long && entry.success && entry.error?.error?.details) {
     const panel = el("long-result-detail"), details = make("details", "");
     const evidence = make("dl", ""); evidence.className = "result-pairs";
-    renderResultPairs(evidence, entry.error.error.details);
+    const { samples, ...summary } = entry.error.error.details;
+    renderResultPairs(evidence, workflow ? summary : entry.error.error.details);
     details.append(make("summary", t("longLaterResult")), evidence);
     panel.append(details); panel.hidden = false;
   }
@@ -391,6 +428,12 @@ async function loadDetail(id) {
     }
   }
 }
+el("workspace-error-detail").addEventListener("click", async () => {
+  const id = el("workspace-error-detail").dataset.jobId;
+  if (!id || !state.history.some(job => job.job_id === id)) return;
+  await selectDetail(id);
+  el("detail-panel").scrollIntoView?.({ block: "nearest" });
+});
 async function selectDetail(id) {
   state.detailId = id;
   el("detail-panel").open = true;
@@ -445,7 +488,9 @@ function updateJob(job) {
     job = { ...job, cancel_requested: true };
   }
   acceptLongSnapshot(state, job);
-  const { result, error, ...summary } = job;
+  const { result, error, progress_samples, progress_offset, ...summary } = job;
+  if (active(job) && Array.isArray(progress_samples)) state.activeWorkflow = job;
+  else if (state.activeWorkflow?.job_id === job.job_id) state.activeWorkflow = null;
   // Enforce the local bound even if the following server history GET fails.
   state.history = retainHistory([summary, ...state.history.filter(item => item.job_id !== job.job_id)], state.limits.history);
   state.busy = active(job);
@@ -626,6 +671,7 @@ async function recoverHistoryViews(history, resume) {
   if (resume && state.context) {
     const generation = state.context.context_generation;
     const found = new Set();
+    const fullWorkflowSlots = new Set();
     const previousGaps = state.modeEvidenceGaps.filter(item =>
       item.context.context_generation === generation && item.context.mode === state.context.mode);
     // Retain at most the newest evicted gap per affected evidence scope.
@@ -649,8 +695,13 @@ async function recoverHistoryViews(history, resume) {
         summary.command.startsWith("protection-") || longCommands.has(summary.command) || summary.status === "failed";
       if (!replayEvidence && found.has(key)) continue;
       found.add(key);
+      const workflow = ["measure-log", "measure-until", "cc-timed-load", "cc-discharge"].includes(summary.command);
+      const slotKey = summary.command + ":" + (summary.status === "completed" ? "success" : "error");
+      // Keep the newest result/partial result complete; replay older safety
+      // evidence without downloading historical sample batches.
+      const evidenceOnly = workflow && (fullWorkflowSlots.has(slotKey) || state.clearedResults.has(summary.job_id));
       let result;
-      try { result = await request(`/api/jobs/${encodeURIComponent(summary.job_id)}`); }
+      try { result = await request(`/api/jobs/${encodeURIComponent(summary.job_id)}${evidenceOnly ? "?include_samples=false" : ""}`); }
       catch (err) {
         if (state.context?.context_generation !== generation) return false;
         // An evicted job is different from a missing detail for a retained job.
@@ -668,8 +719,11 @@ async function recoverHistoryViews(history, resume) {
       if (!state.history.some(item => item.job_id === summary.job_id)) continue;
       const entry = state.results.get(resultKey(generation, summary.command)) || {};
       const slot = result.status === "completed" ? "success" : "error";
-      if (!entry[slot] || compareJobs(state.history, result, entry[slot]) > 0) entry[slot] = result;
-      state.results.set(resultKey(generation, summary.command), entry);
+      if (!evidenceOnly && !state.clearedResults.has(result.job_id)) {
+        if (workflow) fullWorkflowSlots.add(slotKey);
+        if (!entry[slot] || compareJobs(state.history, result, entry[slot]) > 0) entry[slot] = result;
+        state.results.set(resultKey(generation, summary.command), entry);
+      }
       acceptLongSnapshot(state, result);
       basic.recordJob(result);
       phase3.recordJob(result);
@@ -689,7 +743,7 @@ async function recoverHistoryViews(history, resume) {
 async function submitOnce(command, parameters = {}, numeric = []) {
   if (!available(command)) return;
   const context = state.context;
-  const pending = beginLongSubmission(state, command, context);
+  const pending = beginLongSubmission(state, command, context, parameters);
   state.submitting = true; state.busy = true; syncControls(); notify(null);
   try {
     const job = await request("/api/jobs", "POST", jobPayload(context, command, parameters), numeric);
@@ -894,7 +948,15 @@ el("advanced-command-toggle").addEventListener("click", () => {
   el("advanced-command-toggle").dataset.expanded = String(el("advanced-command-toggle").dataset.expanded !== "true");
   renderPresentation();
 });
-const panels = [["supported","supported-panel"],["device-options","device-options-panel"]];
+for (const type of ["input", "change"]) document.addEventListener?.(type, event => {
+  if (state.notice?.detail?.fieldIssues && (el("basic-body").contains(event.target) ||
+      event.target.closest?.(".workspace-editor"))) notify(null);
+});
+const panels = [["supported","supported-panel"],["device-options","device-options-panel"],
+  ["monitor-output-options","monitor-output-panel"]];
+// Both language variants size the panel, independent of the selected locale.
+el("monitor-width-filename").textContent = translationVariants("field.filename").join("\n");
+el("monitor-width-hint").textContent = translationVariants("monitorCsvHint").join("\n");
 function showDevicePanel(id = null) {
   for (const [button, panel] of panels) {
     el(panel).hidden = panel !== id;
@@ -972,6 +1034,19 @@ el("refresh").addEventListener("click", async () => {
   catch (err) { notify("requestError", errorNotice(err)); }
   finally { state.refreshing = false; syncControls(); }
 });
+el("workspace-clear-result").addEventListener("click", () => {
+  const workspace = selected();
+  if (!workspace || !state.context || el("workspace-clear-result").disabled) return;
+  const commands = workspace.commands || [workspace.command];
+  const generation = state.context.context_generation;
+  for (const job of state.history) {
+    if (!active(job) && job.context.context_generation === generation && commands.includes(job.command))
+      state.clearedResults.add(job.job_id);
+  }
+  for (const command of commands) state.results.delete(resultKey(generation, command));
+  if (workspace.id === "trace-capture") trace.clearCapture();
+  renderWorkspace();
+});
 el("clear").addEventListener("click", async () => {
   // Do not delete the evidence needed to reconcile an unresolved busy refusal.
   if (!state.context || state.refreshing || state.updatingContext || state.submitting ||
@@ -985,6 +1060,7 @@ el("clear").addEventListener("click", async () => {
     state.history = state.history.filter(active);
     const ids = new Set(state.history.map(job => job.job_id));
     pruneResults(state, ids);
+    trace.clearCapture();
     if (state.detailId && !ids.has(state.detailId)) state.detailId = null;
     invalidateDetail();
     renderHistory(); renderWorkspace();
