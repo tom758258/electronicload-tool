@@ -360,7 +360,12 @@ restriction, VISA cleanup failure or CSV close failure of the job drained
 during the shutdown attempt reports Shutdown incomplete. Launcher Quit
 keeps the owned server available; after the failed attempt, the existing
 context and recovery gates remain authoritative and permit only their
-already-supported recovery operations in the affected mode. Retry Quit after
+already-supported recovery operations in the affected mode. If the owned drain
+times out, admission remains closed while work is still active; once it drains,
+the existing recovery gates apply without an extra Quit. After the listener
+starts exiting, wait for outstanding HTTP requests (including a native folder
+dialog) to finish and report the actual terminal result, not a recoverable
+server timeout. Retry Quit after
 successful recovery, or after inspecting a CSV-only or VISA close failure
 and independently making the DUT safe if needed. Communication loss requires
 independent manual safety action; no new recovery or exit override is provided. A standalone server whose exit is already initiated

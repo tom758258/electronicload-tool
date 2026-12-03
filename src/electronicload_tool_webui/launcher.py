@@ -190,9 +190,11 @@ class Launcher:
                 raise TimeoutError("Active job has not finished.")
             runtime.server.should_exit = True
             if thread is not None:
-                thread.join(SERVER_JOIN_TIMEOUT)
-                if thread.is_alive():
-                    raise TimeoutError("Server has not stopped.")
+                # After server exit starts, outstanding HTTP/native dialogs
+                # must finish; a stopped listener cannot offer Recovery.
+                thread.join()
+                if runtime.server.shutdown_incomplete:
+                    raise RuntimeError("Server exited with incomplete cleanup.")
         except Exception as exc:
             self.messages.put(("shutdown_failed", (runtime, str(exc))))
             return
@@ -217,6 +219,10 @@ class Launcher:
                         self.status.set(f"Shutdown incomplete: {message}")
                         self.closing = False
                         self.shutdown_incomplete = True
+                        if runtime.server.should_exit and self.thread is not None and not self.thread.is_alive():
+                            # Terminal server failure: no listener remains for
+                            # recovery. Dismiss the warning without retrying I/O.
+                            self.runtime = self.thread = None
                         self.quit_button.configure(state="normal")
                 elif value is self.runtime and not self.closing and not self.shutdown_incomplete:
                     if kind == "ready" and self.starting and self.thread.is_alive():

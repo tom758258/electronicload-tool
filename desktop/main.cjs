@@ -16,6 +16,8 @@ let mainWindow = null;
 let allowedOrigin = null;
 let initialThemeSync = Promise.resolve();
 let backendReady = false;
+let backendUrl = null;
+let windowLoaded = false;
 let shutdownPending = false;
 let allowAppExit = false;
 let fatalErrorShown = false;
@@ -69,6 +71,7 @@ function handleShutdownWriteError(error) {
   }
   shutdownPending = false;
   showShutdownIncomplete(`Could not request graceful shutdown: ${error.message}`);
+  showReadyWindow();
 }
 
 function requestDesktopExit() {
@@ -161,6 +164,21 @@ function initializeNativeThemeSynchronization() {
   }
 }
 
+// Readiness and page loading may finish while Quit is pending. Only an
+// unsuccessful shutdown may make the ready window available again.
+function showReadyWindow() {
+  if (!backendReady || !backendIsRunning() || shutdownPending || allowAppExit || fatalErrorShown) {
+    return;
+  }
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    if (windowLoaded && !mainWindow.isVisible()) mainWindow.show();
+    return;
+  }
+  void createMainWindow(backendUrl).catch((error) => {
+    handleElectronFatalError(`Could not initialize the Desktop WebUI: ${error.message}`);
+  });
+}
+
 async function createMainWindow(readyUrl) {
   const { width: workWidth, height: workHeight } =
     screen.getPrimaryDisplay().workAreaSize;
@@ -178,6 +196,7 @@ async function createMainWindow(readyUrl) {
     },
   });
   mainWindow = window;
+  windowLoaded = false;
 
   const guardNavigation = (event, targetUrl) => {
     if (!navigationIsAllowed(targetUrl)) {
@@ -219,14 +238,16 @@ async function createMainWindow(readyUrl) {
   window.on("closed", () => {
     if (mainWindow === window) {
       mainWindow = null;
+      windowLoaded = false;
     }
   });
 
   try {
     await window.loadURL(readyUrl.href);
     await initialThemeSync;
-    if (!window.isDestroyed()) {
-      window.show();
+    if (mainWindow === window && !window.isDestroyed()) {
+      windowLoaded = true;
+      showReadyWindow();
     }
   } catch (error) {
     handleElectronFatalError(`Could not load the Desktop WebUI: ${error.message}`);
@@ -245,8 +266,9 @@ function handleBackendEvent(event) {
       return;
     }
     backendReady = true;
+    backendUrl = readyUrl;
     allowedOrigin = readyUrl.origin;
-    void createMainWindow(readyUrl);
+    showReadyWindow();
     return;
   }
 
@@ -255,6 +277,7 @@ function handleBackendEvent(event) {
     showShutdownIncomplete(
       typeof event.message === "string" ? event.message : "Backend cleanup is still running."
     );
+    showReadyWindow();
     return;
   }
 

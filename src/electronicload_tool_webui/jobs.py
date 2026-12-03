@@ -69,6 +69,7 @@ class JobManager:
         self._load_warnings = {}
         self._load_revision = 0
         self._closing = False
+        self._shutdown_timed_out = False
         self._shutdown_capture = None
         self._monitor_start_revision = 0
         self._monitor = Monitor(self._cv, self._simulator, lambda: self._active is not None,
@@ -303,7 +304,7 @@ class JobManager:
             raise invalid("Model field is not applicable to this mode.")
         with self._cv:
             self._check_generation(payload["context_generation"])
-            if self._closing:
+            if self._admission_closed():
                 raise RequestError(503, "shutting_down", "Server is stopping.")
             normalized_resource = resource.strip() if resource is not None else None
             if mode != self._context["mode"] or normalized_resource != self._context["resource"]:
@@ -326,7 +327,7 @@ class JobManager:
             raise invalid("Only implemented settings may be validated.")
         with self._cv:
             self._check_generation(payload["context_generation"])
-            if self._closing:
+            if self._admission_closed():
                 raise RequestError(503, "shutting_down", "Server is stopping.")
             model_id = (self._context["expected_model_id"] if self._context["mode"] == "live"
                         else self._context["planning_model_id"])
@@ -349,7 +350,7 @@ class JobManager:
             raise invalid(str(exc)) from exc
         with self._cv:
             self._check_generation(payload["context_generation"])
-            if self._closing:
+            if self._admission_closed():
                 raise RequestError(503, "shutting_down", "Server is stopping.")
         return {"ok": True, "context_generation": payload["context_generation"],
                 **({"preview": preview} if preview is not None else {})}
@@ -386,7 +387,7 @@ class JobManager:
             # Core identifies the actual instrument in every LIVE command.
             # A prior Identify job is useful UI information, not a second
             # feature authorization or physical-validation requirement.
-            if self._closing:
+            if self._admission_closed():
                 raise RequestError(503, "shutting_down", "Server is stopping.")
             if self._active is not None:
                 raise RequestError(409, "busy", "A foreground job is already active.")
@@ -640,7 +641,7 @@ class JobManager:
 
     def _check_monitor_start(self, generation):
         self._check_generation(generation)
-        if self._closing:
+        if self._admission_closed():
             raise RequestError(503, "shutting_down", "Server is stopping.")
         if not self._monitor_context_allowed(self._context):
             raise RequestError(403, "monitor_not_authorized",
@@ -705,11 +706,21 @@ class JobManager:
             snapshot["protection_safety"] = self._protection_snapshot(self._context)
             return snapshot
 
+    def _admission_closed(self):
+        # All admission gates call this under _cv. Do not reopen while a
+        # timed-out owned Quit still has foreground or monitor work to drain.
+        # Afterwards the existing recovery gates decide what is legal.
+        if self._shutdown_timed_out and self._active is None and not self._monitor.running:
+            self._shutdown_timed_out = False
+            self._closing = False
+        return self._closing
+
     def shutdown(self, timeout=10.0, *, keep_open=True):
         """Drain owned work; distinguish a timeout from terminal cleanup failure."""
         deadline = monotonic() + timeout
         with self._cv:
             self._closing = True
+            self._shutdown_timed_out = False
             self._monitor_start_revision += 1
             self._monitor.stop()
             if self._active is not None:
@@ -721,6 +732,7 @@ class JobManager:
             while self._active is not None or self._monitor.running:
                 remaining = deadline - monotonic()
                 if remaining <= 0:
+                    self._shutdown_timed_out = keep_open
                     return False
                 self._cv.wait(remaining)
             capture = self._shutdown_capture or {}

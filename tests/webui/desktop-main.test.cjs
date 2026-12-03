@@ -50,6 +50,7 @@ async function desktop(options = {}) {
   class BrowserWindow extends EventEmitter {
     constructor(config) {
       super();
+      if (options.windowThrows) throw new Error("Window initialization failed");
       this.options = config;
       this.webContents = new EventEmitter();
       this.webContents.setWindowOpenHandler = (handler) => { this.popup = handler; };
@@ -63,6 +64,7 @@ async function desktop(options = {}) {
       return options.load ? options.load.promise : Promise.resolve();
     }
     isDestroyed() { return this.destroyed; }
+    isVisible() { return this.shown; }
     show() { this.shown = true; order.push("window.show"); }
     close() {
       const event = { prevented: false, preventDefault() { this.prevented = true; } };
@@ -346,8 +348,24 @@ test("App quit before ready requests cleanup without creating a window", async (
   assert.equal(h.app.quit().prevented, true);
   assert.equal(h.windows.length, 0);
   assert.deepEqual(h.writes, ['{"command":"shutdown"}\n']);
+  h.event({ event: "ready", url: readyUrl });
+  await flush();
+  assert.equal(h.windows.length, 0);
   h.exit();
   assert.equal(h.errors.length, 0);
+
+  const retry = await desktop();
+  retry.app.quit();
+  retry.event({ event: "ready", url: readyUrl });
+  await flush();
+  assert.equal(retry.windows.length, 0);
+  retry.event({ event: "shutdown_incomplete", message: "Recovery required" });
+  await flush();
+  assert.equal(retry.windows.length, 1);
+  assert.equal(retry.windows[0].shown, true);
+  retry.windows[0].close();
+  assert.equal(retry.writes.length, 2);
+  retry.exit();
 });
 
 test("Incomplete cleanup warns, stays open and permits another formal shutdown", async () => {
@@ -446,6 +464,23 @@ test("Nonzero exit during requested shutdown is not considered successful", asyn
 });
 
 test("Page load failure keeps the window hidden and requests graceful cleanup", async () => {
+  const failedWindow = await ready({ windowThrows: true });
+  assert.match(failedWindow.errors[0].message, /Window initialization failed/);
+  assert.deepEqual(failedWindow.writes, ['{"command":"shutdown"}\n']);
+  failedWindow.exit();
+
+  const pending = deferred();
+  const quitting = await ready({ load: pending });
+  quitting.app.quit();
+  pending.resolve();
+  await flush();
+  assert.equal(quitting.windows[0].shown, false);
+  quitting.event({ event: "shutdown_incomplete", message: "Recovery required" });
+  await flush();
+  assert.equal(quitting.windows[0].shown, true);
+  quitting.windows[0].close();
+  quitting.exit();
+
   const load = deferred();
   const h = await ready({ load });
   load.reject(new Error("Load failed"));

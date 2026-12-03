@@ -49,7 +49,7 @@ def test_shutdown_incomplete_keeps_runtime_and_can_retry(failure, capsys):
 
     server = SimpleNamespace(should_exit=False, shutdown_incomplete=False)
     runtime = SimpleNamespace(manager=SimpleNamespace(shutdown=drain), server=server)
-    thread = SimpleNamespace(join=lambda timeout: None, is_alive=lambda: not server.should_exit)
+    thread = SimpleNamespace(join=lambda: None, is_alive=lambda: not server.should_exit)
     assert not host.request_shutdown(runtime, thread)
     assert not server.should_exit
     assert json.loads(capsys.readouterr().out)["event"] == "shutdown_incomplete"
@@ -61,6 +61,42 @@ def test_shutdown_incomplete_keeps_runtime_and_can_retry(failure, capsys):
 def test_server_exit_fault_cannot_be_reported_as_clean(capsys):
     server = SimpleNamespace(should_exit=False, shutdown_incomplete=True)
     runtime = SimpleNamespace(manager=SimpleNamespace(shutdown=lambda timeout: True), server=server)
-    thread = SimpleNamespace(join=lambda timeout: None, is_alive=lambda: False)
-    assert not host.request_shutdown(runtime, thread)
-    assert json.loads(capsys.readouterr().out)["event"] == "shutdown_incomplete"
+    thread = SimpleNamespace(join=lambda: None, is_alive=lambda: False)
+    with pytest.raises(RuntimeError, match="Server exited with incomplete cleanup"):
+        host.request_shutdown(runtime, thread)
+    assert not capsys.readouterr().out
+
+
+def test_shutdown_waits_for_server_after_owned_work_drains(capsys):
+    from threading import Event
+
+    entered, release, waiting = Event(), Event(), Event()
+    server = SimpleNamespace(should_exit=False, shutdown_incomplete=False)
+    runtime = SimpleNamespace(manager=SimpleNamespace(shutdown=lambda timeout: True), server=server)
+
+    def serve():
+        entered.set()
+        assert release.wait(3)
+
+    thread = Thread(target=serve)
+    thread.start()
+    assert entered.wait(1)
+
+    def join():
+        waiting.set()
+        thread.join()
+
+    outcomes = []
+    shutdown = Thread(target=lambda: outcomes.append(host.request_shutdown(
+        runtime, SimpleNamespace(join=join))))
+    shutdown.start()
+    try:
+        assert waiting.wait(1)
+        assert server.should_exit and shutdown.is_alive()
+        assert not capsys.readouterr().out
+    finally:
+        release.set()
+        shutdown.join(3)
+        thread.join(3)
+    assert outcomes == [True]
+    assert not shutdown.is_alive()

@@ -161,9 +161,9 @@ def test_shutdown_incomplete_keeps_quit_retry_and_ignores_late_server_events(mon
     instance = launcher.Launcher.__new__(launcher.Launcher)
     runtime = SimpleNamespace(url="http://127.0.0.1:8450",
                               manager=SimpleNamespace(shutdown=shutdown),
-                              server=SimpleNamespace(should_exit=False))
+                              server=SimpleNamespace(should_exit=False, shutdown_incomplete=False))
     instance.runtime = runtime
-    instance.thread = SimpleNamespace(join=lambda timeout: None,
+    instance.thread = SimpleNamespace(join=lambda: None,
                                       is_alive=lambda: not runtime.server.should_exit)
     instance.closing = True
     instance.shutdown_incomplete = False

@@ -503,14 +503,16 @@ def test_trace_cancel_waits_for_cleanup_and_retained_terminal(manager, monkeypat
 
 
 @pytest.mark.parametrize("untrusted", [False, True])
-def test_shutdown_trace_cleanup_failure_preserves_recovery(manager, monkeypatch, untrusted):
+@pytest.mark.parametrize("timed_out", [False, True])
+def test_shutdown_trace_cleanup_failure_preserves_recovery(manager, monkeypatch, untrusted, timed_out):
     current = context(manager, "simulate")
-    entered = Event()
+    entered, release = Event(), Event()
 
     def execute(command, snapshot, simulator, parameters=None, **kwargs):
         if command == "trace-start":
             entered.set()
             assert kwargs["cancel"].wait(3)
+            assert release.wait(3)
             if untrusted:
                 raise LoadError("trace_session_untrusted", "Lost.", 3, input_state="UNKNOWN")
             raise LoadError("trace_cancel_feed_unconfirmed", "Feed active.", 3,
@@ -523,16 +525,28 @@ def test_shutdown_trace_cleanup_failure_preserves_recovery(manager, monkeypatch,
     monkeypatch.setattr(commands, "execute", execute)
     job_id = submit(manager, current, "trace-start")["job_id"]
     assert entered.wait(1)
-    with pytest.raises(ShutdownIncomplete, match="TRACE"):
-        manager.shutdown()
+    if timed_out:
+        try:
+            assert not manager.shutdown(timeout=0.01)
+            with pytest.raises(RequestError) as pending:
+                submit(manager, current, "input-state")
+            assert pending.value.status == 503
+        finally:
+            release.set()
+    else:
+        release.set()
+        with pytest.raises(ShutdownIncomplete, match="TRACE"):
+            manager.shutdown()
     final = finish(manager, job_id)
     assert final["status"] == "failed" and final["cancel_requested"]
     assert not manager.monitor_snapshot()["active"]
     manager.clear()
     context(manager, "dry-run")
     current = context(manager, "simulate")
-    with pytest.raises(ShutdownIncomplete, match="TRACE"):
-        manager.shutdown()
+    if not timed_out:
+        with pytest.raises(ShutdownIncomplete, match="TRACE"):
+            manager.shutdown()
+    # No second Quit is needed to unlock the original recovery gates.
     with pytest.raises(RequestError) as refused:
         submit(manager, current, "measure")
     assert refused.value.status == 409

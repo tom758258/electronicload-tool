@@ -7,7 +7,7 @@ import sys
 from threading import Thread
 from time import monotonic, sleep
 
-from .launcher import JOB_SHUTDOWN_TIMEOUT, SERVER_JOIN_TIMEOUT, STARTUP_TIMEOUT
+from .launcher import JOB_SHUTDOWN_TIMEOUT, STARTUP_TIMEOUT
 from .server import bind_local_socket, create_runtime
 
 
@@ -52,15 +52,16 @@ def request_shutdown(runtime, thread):
     try:
         if not runtime.manager.shutdown(JOB_SHUTDOWN_TIMEOUT):
             raise TimeoutError("Active job or monitor has not finished.")
-        runtime.server.should_exit = True
-        thread.join(SERVER_JOIN_TIMEOUT)
-        if thread.is_alive():
-            raise TimeoutError("Server has not stopped.")
-        if runtime.server.shutdown_incomplete:
-            raise RuntimeError("Server exited with incomplete cleanup.")
     except Exception as exc:
         emit("shutdown_incomplete", message=str(exc))
         return False
+    # Owned work has drained. Once server exit starts, outstanding HTTP
+    # requests (including native Folder Picker) must finish. Keep Quit
+    # pending until the actual terminal result, not a recoverable failure.
+    runtime.server.should_exit = True
+    thread.join()
+    if runtime.server.shutdown_incomplete:
+        raise RuntimeError("Server exited with incomplete cleanup.")
     return True
 
 
