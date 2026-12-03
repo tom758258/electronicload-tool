@@ -365,7 +365,10 @@ times out, admission remains closed while work is still active. If drain ends
 in a TRACE or load recovery restriction applicable to the drained job and
 current device context, existing recovery gates apply without an extra Quit;
 otherwise retry Quit to inspect the terminal drain result. An unrelated warning
-does not reopen admission, and any drain CSV/VISA fault is still reported.
+does not reopen admission. Unreported CSV/VISA drain faults survive a new
+Recovery job and history clear until reported by Quit. A Monitor CSV close
+fault during owned drain also reports incomplete, including on standalone
+exit; a file-only fault does not imply loss of instrument communication.
 After the listener starts exiting, wait for outstanding HTTP requests (including a native folder
 dialog) to finish and report the actual terminal result, not a recoverable
 server timeout. Retry Quit after
@@ -381,7 +384,11 @@ identity, and emits JSONL `{"event":"ready","url":"..."}` on stdout. Its only
 control command is stdin JSONL `{"command":"shutdown"}`. Diagnostics use
 stderr or structured `error` / `shutdown_incomplete` events. On an ordinary
 incomplete shutdown it keeps the running server available for the existing
-recovery operations; Electron does not kill it or claim Input OFF. Parent
+recovery operations; Electron does not kill it or claim Input OFF. If the
+Desktop window cannot initialize, an explicit fallback offers the existing
+validated local WebUI and a Quit retry, without starting another server.
+If the Tk listener has already exited, finish terminal drain and report
+the failure rather than offering unavailable HTTP recovery. Parent
 pipe EOF is an externally initiated exit: the existing standalone drain
 contract applies, including a nonzero exit on terminal cleanup failure.
 A Host exit with an error or unexpected exit is not a clean Desktop close.

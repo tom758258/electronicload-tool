@@ -371,6 +371,7 @@ def _capture_with_csv(session, config, expected, stop, cancel, csv_options):
         fields.extend(METADATA)
     fields.extend(TIME_COLUMNS[column] for column in columns)
     created = False
+    body_complete = False
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         try:
@@ -395,6 +396,7 @@ def _capture_with_csv(session, config, expected, stop, cancel, csv_options):
                     row[TIME_COLUMNS["delta"]] = str(interval)
                 writer.writerow(row)
             file.flush()
+            body_complete = True
     except LoadError as exc:
         if created:
             exc.details["csv_incomplete"] = True
@@ -407,8 +409,9 @@ def _capture_with_csv(session, config, expected, stop, cancel, csv_options):
             raise primary
         message = ("TRACE CSV is incomplete and was retained." if created
                    else "Could not create the requested TRACE CSV.")
+        details = {"csv_close_error": type(exc).__name__} if body_complete else {}
         raise LoadError("trace_csv_failed", message, 3, csv_incomplete=created,
-                        exception_type=type(exc).__name__) from exc
+                        exception_type=type(exc).__name__, **details) from exc
     return result
 
 

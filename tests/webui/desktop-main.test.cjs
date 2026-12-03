@@ -108,7 +108,10 @@ async function desktop(options = {}) {
     } },
     dialog: {
       showErrorBox: (title, message) => errors.push({ title, message }),
-      showMessageBox: (...args) => { warnings.push(args.at(-1)); return Promise.resolve(); },
+      showMessageBox: (...args) => {
+        warnings.push(args.at(-1));
+        return options.messageBox ? options.messageBox(args.at(-1)) : Promise.resolve();
+      },
     },
     screen: { getPrimaryDisplay: () => ({ workAreaSize: options.workArea || { width: 2560, height: 1440 } }) },
     session: options.sessionError ? {} : { defaultSession: { cookies } },
@@ -504,6 +507,36 @@ test("Page load failure keeps the window hidden and requests graceful cleanup", 
   assert.match(failedWindow.errors[0].message, /Window initialization failed/);
   assert.deepEqual(failedWindow.writes, ['{"command":"shutdown"}\n']);
   failedWindow.exit();
+
+  for (const fault of ["constructor", "load"]) {
+    const load = deferred();
+    const open = deferred(), retry = deferred();
+    const decisions = [open, retry];
+    const failed = await ready({
+      windowThrows: fault === "constructor",
+      load: fault === "load" ? load : undefined,
+      messageBox: () => decisions.shift().promise,
+    });
+    if (fault === "load") {
+      load.reject(new Error("Load failed"));
+      await flush();
+    }
+    failed.event({ event: "shutdown_incomplete", message: "TRACE recovery required" });
+    await flush();
+    assert.equal(failed.windows.some(window => window.shown), false);
+    assert.deepEqual([...failed.warnings[0].buttons], ["Open existing WebUI", "Retry Quit"]);
+    assert.match(failed.warnings[0].detail, /http:\/\/127\.0\.0\.1:49321/);
+    open.resolve({ response: 0 });
+    await flush();
+    assert.equal(failed.external.length, 1);
+    assert.equal(new URL(failed.external[0]).origin, new URL(readyUrl).origin);
+    assert.equal(failed.warnings.length, 2);
+    retry.resolve({ response: 1 });
+    await flush();
+    assert.equal(failed.writes.length, 2);
+    failed.exit();
+    assert.ok(failed.order.includes("app.quit"));
+  }
 
   const pending = deferred();
   const quitting = await ready({ load: pending });

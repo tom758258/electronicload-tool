@@ -212,7 +212,16 @@ class Launcher:
                         "Instrument Input OFF is not confirmed; independently make the DUT safe if needed."
                     ) from self.server_error
         except Exception as exc:
-            self.messages.put(("shutdown_failed", (runtime, str(exc))))
+            message = str(exc)
+            if thread is not None and not thread.is_alive():
+                if not runtime.server.should_exit:
+                    # No listener remains for Recovery. Drain owned work before
+                    # releasing ownership, preserving the original failure.
+                    runtime.manager.shutdown_for_exit()
+                    runtime.server.should_exit = True
+                message += (" WebUI listener has exited; recovery through it is unavailable. "
+                            "Instrument Input OFF is not confirmed; independently make the DUT safe if needed.")
+            self.messages.put(("shutdown_failed", (runtime, message)))
             return
         self.messages.put(("stopped", runtime))
 
@@ -246,6 +255,14 @@ class Launcher:
                                 self.show_fallback(f"{message} Enter a port and select Start.")
                                 continue
                         self.quit_button.configure(state="normal")
+                        if (self.runtime is runtime and self.thread is not None
+                                and not self.thread.is_alive()):
+                            # Listener died between failure and UI delivery.
+                            self.begin_stop()
+                elif (kind == "server_exited" and value is self.runtime and not self.closing
+                      and self.shutdown_incomplete and self.thread is not None
+                      and not self.thread.is_alive()):
+                    self.begin_stop()
                 elif value is self.runtime and not self.closing and not self.shutdown_incomplete:
                     if kind == "ready" and self.starting and self.thread.is_alive():
                         self.starting = False

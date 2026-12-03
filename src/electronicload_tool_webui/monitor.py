@@ -36,6 +36,7 @@ class Monitor:
         self.thread = None
         self.reading = False
         self.failure_revision = 0
+        self.csv_close_failure_revision = 0
         self.failed_generation = None
         self.failed_resource_identity = None
         self.last_trust_loss = None
@@ -288,6 +289,8 @@ class Monitor:
                 try:
                     file.close()
                 except OSError:
+                    with self.cv:
+                        self.csv_close_failure_revision += 1
                     csv_failure("monitor_csv_failed")
             with self.cv:
                 if csv_target is not None:

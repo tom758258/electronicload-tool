@@ -192,7 +192,8 @@ def test_shutdown_incomplete_keeps_quit_retry_and_ignores_late_server_events(mon
     assert instance.runtime is None and runtime.server.should_exit
 
 
-@pytest.mark.parametrize("outcome", ["clean", "exception", "cleanup_fault", "startup_exception"])
+@pytest.mark.parametrize("outcome", ["clean", "exception", "cleanup_fault", "startup_exception",
+                                     "dead_drain_fault", "dead_drain_timeout"])
 def test_launcher_terminal_result_controls_window_exit(outcome):
     from queue import Queue
     from threading import Event
@@ -208,15 +209,25 @@ def test_launcher_terminal_result_controls_window_exit(outcome):
 
     def run():
         assert release.wait(3)
-        if outcome in {"exception", "startup_exception"}:
+        if outcome in {"exception", "startup_exception", "dead_drain_fault", "dead_drain_timeout"}:
             raise RuntimeError("Injected terminal fault")
         server.shutdown_incomplete = outcome == "cleanup_fault"
 
     def drain(timeout):
         release.set()
-        return True
+        if outcome == "dead_drain_fault":
+            from electronicload_tool_webui.jobs import ShutdownIncomplete
+            raise ShutdownIncomplete("TRACE cleanup unconfirmed")
+        return outcome != "dead_drain_timeout"
 
-    runtime = SimpleNamespace(server=server, run=run, manager=SimpleNamespace(shutdown=drain))
+    terminal_drains = []
+
+    def drain_for_exit():
+        terminal_drains.append(True)
+        return False
+
+    runtime = SimpleNamespace(server=server, run=run, manager=SimpleNamespace(
+        shutdown=drain, shutdown_for_exit=drain_for_exit))
     instance.runtime = runtime
     instance.server_error = None
     instance.messages = Queue()
@@ -230,8 +241,13 @@ def test_launcher_terminal_result_controls_window_exit(outcome):
     instance.show_fallback = lambda message: events.append("fallback: " + message)
     instance.thread = Thread(target=instance.run_server, args=(runtime,))
     instance.thread.start()
+    if outcome.startswith("dead_drain_"):
+        release.set()
+        instance.thread.join(3)
+        assert not instance.thread.is_alive()
     instance.stop(runtime, instance.thread)
     instance.process_messages()
+    assert terminal_drains == ([True] if outcome.startswith("dead_drain_") else [])
     assert instance.runtime is None and instance.thread is None
     if outcome == "clean":
         assert events == ["destroy"]
@@ -240,8 +256,10 @@ def test_launcher_terminal_result_controls_window_exit(outcome):
         assert events[0].startswith("Shutdown incomplete:")
         if outcome == "startup_exception":
             assert events[1].startswith("fallback:")
-        elif outcome == "exception":
+        elif outcome == "exception" or outcome.startswith("dead_drain_"):
             assert "Input OFF is not confirmed" in events[0]
+            if outcome.startswith("dead_drain_"):
+                assert "listener has exited" in events[0]
         instance.quit()
         assert events[-1] == "destroy"
 

@@ -334,7 +334,8 @@ def test_trace_csv_pretrigger_header_and_complete_batch(clock, tmp_path, csv_for
         assert Decimal(second["estimated_delta_t_s"]) == Decimal(session.trace_interval)
 
 
-def test_trace_csv_exclusive_creation_and_write_failure(clock, tmp_path, monkeypatch):
+@pytest.mark.parametrize("failure", ["write", "close"])
+def test_trace_csv_exclusive_creation_and_write_failure(clock, tmp_path, monkeypatch, failure):
     path = tmp_path / "capture.csv"
     path.write_text("pre-existing data")
     session = RecordingVISA()
@@ -351,11 +352,35 @@ def test_trace_csv_exclusive_creation_and_write_failure(clock, tmp_path, monkeyp
             raise OSError("simulated disk failure")
         return original(self, row)
 
-    monkeypatch.setattr(csv.DictWriter, "writerow", fail_on_second)
+    if failure == "write":
+        monkeypatch.setattr(csv.DictWriter, "writerow", fail_on_second)
+    else:
+        from pathlib import Path
+        real_open = Path.open
+
+        class CloseFailure:
+            def __init__(self, file):
+                self.file = file
+
+            def __enter__(self):
+                return self.file
+
+            def __exit__(self, *exc):
+                self.file.close()
+                raise OSError("simulated close failure")
+
+        def open_file(target, *args, **kwargs):
+            file = real_open(target, *args, **kwargs)
+            return CloseFailure(file) if target == path and args and args[0] == "x" else file
+
+        monkeypatch.setattr(Path, "open", open_file)
     with pytest.raises(LoadError) as caught:
         start(session, csv=str(path))
     assert caught.value.code == "trace_csv_failed" and caught.value.details["csv_incomplete"]
-    assert len(path.read_text().splitlines()) == 2 and session.calls.count("TRIG") == 1
+    assert caught.value.details.get("csv_close_error") == ("OSError" if failure == "close" else None)
+    assert len(path.read_text().splitlines()) >= 2 and session.calls.count("TRIG") == 1
+    if failure == "write":
+        assert len(path.read_text().splitlines()) == 2
 
 
 def test_trace_cli_entry_points_and_live_refusal(capsys, tmp_path):

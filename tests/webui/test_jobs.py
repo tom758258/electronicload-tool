@@ -375,6 +375,58 @@ def test_monitor_bounded_sample_retention(manager, monkeypatch, tmp_path):
     assert manager.history() == []
 
 
+@pytest.mark.parametrize("keep_open", [True, False])
+@pytest.mark.parametrize("close_failed", [False, True])
+def test_monitor_csv_close_during_shutdown(manager, monkeypatch, tmp_path, keep_open, close_failed):
+    from pathlib import Path
+
+    current = context(manager, "simulate")
+    target = tmp_path / "drain.csv"
+    entered, release = Event(), Event()
+    real_open = Path.open
+
+    class ClosingFile:
+        def __init__(self, file):
+            self.file = file
+
+        def __getattr__(self, name):
+            return getattr(self.file, name)
+
+        def close(self):
+            entered.set()
+            assert release.wait(3)
+            self.file.close()
+            if close_failed:
+                raise OSError("synthetic close failure")
+
+    def open_file(path, *args, **kwargs):
+        file = real_open(path, *args, **kwargs)
+        return ClosingFile(file) if path == target and args and args[0] == "x" else file
+
+    monkeypatch.setattr(Path, "open", open_file)
+    manager.start_monitor({"context_generation": current["context_generation"],
+                           "csv_output": {"pc_output_dir": str(tmp_path), "filename": target.name}})
+    wait_snapshot(manager, lambda s: s.get("csv_artifact", {}).get("rows_written", 0) >= 1)
+    try:
+        assert not manager.shutdown(timeout=0.01, keep_open=keep_open)
+        assert entered.wait(1)
+    finally:
+        release.set()
+    stopped = wait_snapshot(manager, lambda s: not s["active"])
+    assert stopped["csv_artifact"]["status"] == ("incomplete" if close_failed else "complete")
+    if close_failed:
+        assert stopped["error"] == "monitor_csv_failed"
+        assert stopped["last_trust_loss"] is None
+    if keep_open and close_failed:
+        with pytest.raises(ShutdownIncomplete, match="Monitor CSV close failed"):
+            manager.shutdown()
+        assert manager.shutdown()
+    elif keep_open:
+        assert manager.shutdown()
+    else:
+        assert manager.shutdown_for_exit() is not close_failed
+
+
 def test_system_query_simulator_is_persistent_and_separate(monkeypatch):
     from electronicload_tool_core.simulator import Simulator
     from electronicload_tool_webui import jobs
@@ -819,7 +871,7 @@ def test_protection_terminal_projects_current_context(manager, monkeypatch, targ
 
 @pytest.mark.parametrize("outcome", ["stopped", "completed", "cleanup", "csv",
                                      "visa", "visa_completed", "csv_completed", "csv_pre_execution",
-                                     "cleanup_timeout", "csv_other_context"])
+                                     "cleanup_timeout", "csv_other_context", "cleanup_csv_retry"])
 def test_workflow_stop_retains_slot_and_terminal_evidence(manager, monkeypatch, tmp_path, outcome):
     if outcome == "csv_other_context":
         def fail_trace(*args, **kwargs):
@@ -836,9 +888,13 @@ def test_workflow_stop_retains_slot_and_terminal_evidence(manager, monkeypatch, 
         assert manager.context()["trace_safety"]["state"] == "session_untrusted"
     current = context(manager, "simulate")
     entered, stopping, release = Event(), Event(), Event()
+    recovery_entered, recovery_release = Event(), Event()
 
     def execute(command, snapshot, simulator, parameters=None, **kwargs):
         if command == "input-state":
+            if outcome == "cleanup_csv_retry":
+                recovery_entered.set()
+                assert recovery_release.wait(3)
             return {"input_state": "OFF"}
         assert command == "cc-discharge"
         entered.set()
@@ -847,9 +903,12 @@ def test_workflow_stop_retains_slot_and_terminal_evidence(manager, monkeypatch, 
         assert release.wait(3)
         if outcome == "completed":
             return {"input_state": "OFF", "csv_written": True}
-        if outcome in {"cleanup", "cleanup_timeout"}:
+        if outcome in {"cleanup", "cleanup_timeout", "cleanup_csv_retry"}:
+            details = ({"csv_incomplete": True, "csv_close_error": "OSError"}
+                       if outcome == "cleanup_csv_retry" else {})
             raise LoadError("workflow_cleanup_unconfirmed", "OFF unconfirmed", 3, input_state="ON",
-                            cleanup={"required": True, "attempted": True, "off_confirmed": False})
+                            cleanup={"required": True, "attempted": True, "off_confirmed": False},
+                            **details)
         if outcome == "csv_pre_execution":
             raise LoadError("workflow_csv_failed", "CSV preparation and close failed.", 3,
                             input_state="UNKNOWN", workflow_execution_started=False,
@@ -877,7 +936,7 @@ def test_workflow_stop_retains_slot_and_terminal_evidence(manager, monkeypatch, 
                     "context_generation": current["context_generation"]}})
     job_id = accepted["job_id"]
     quit_fault = outcome in {"visa", "visa_completed", "csv_completed", "csv_pre_execution",
-                             "csv_other_context", "cleanup_timeout"}
+                             "csv_other_context", "cleanup_timeout", "cleanup_csv_retry"}
     try:
         assert entered.wait(1)
         if quit_fault:
@@ -897,6 +956,22 @@ def test_workflow_stop_retains_slot_and_terminal_evidence(manager, monkeypatch, 
     assert job["load_mutation_possible"] is (outcome != "csv_pre_execution")
     if outcome in {"csv", "csv_completed", "csv_pre_execution", "csv_other_context"}:
         assert job["csv_artifact"]["status"] == "incomplete"
+    if outcome == "cleanup_csv_retry":
+        assert job["error"]["details"]["csv_close_error"] == "OSError"
+        assert job["csv_artifact"]["status"] == "incomplete"
+        manager.clear()
+        recovery = submit(manager, current, "input-state")
+        try:
+            assert recovery_entered.wait(1)
+            assert not manager.shutdown(timeout=0.01)
+        finally:
+            recovery_release.set()
+        assert finish(manager, recovery["job_id"])["status"] == "completed"
+        assert manager.context()["load_safety"]["state"] is None
+        with pytest.raises(ShutdownIncomplete, match="Job CSV close failed"):
+            manager.shutdown()
+        assert manager.shutdown()
+        return
     if quit_fault and outcome != "cleanup_timeout":
         with pytest.raises(RequestError) as pending:
             submit(manager, current)

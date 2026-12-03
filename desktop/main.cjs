@@ -39,6 +39,10 @@ function showFatalError(message) {
 }
 
 function showShutdownIncomplete(message) {
+  if (fatalErrorShown) {
+    void showFatalRecoveryOptions(message);
+    return;
+  }
   const options = {
     type: "warning",
     title: "Electronic Load Tool",
@@ -49,6 +53,42 @@ function showShutdownIncomplete(message) {
     void dialog.showMessageBox(mainWindow, options);
   } else {
     void dialog.showMessageBox(options);
+  }
+}
+
+// A failed window cannot offer Recovery. Offer the existing owned URL
+// and an explicit Quit retry, never a new server or hardware session.
+async function showFatalRecoveryOptions(message) {
+  if (!backendIsRunning()) return;
+  const url = backendReady ? backendUrl.href : null;
+  const options = {
+    type: "warning",
+    title: "Electronic Load Tool",
+    message: "Cleanup is not complete; the Desktop window is unavailable.",
+    detail: (message || "Backend cleanup is still running.") +
+      " Instrument Input OFF is not confirmed; independently make the DUT safe if needed." +
+      (url ? ` Existing WebUI: ${url}` : ""),
+    buttons: url ? ["Open existing WebUI", "Retry Quit"] : ["Retry Quit"],
+    defaultId: 0,
+    cancelId: url ? 1 : 0,
+    noLink: true,
+  };
+  try {
+    const result = await dialog.showMessageBox(options);
+    if (!backendIsRunning() || shutdownPending || !result) return;
+    if (url && result.response === 0) {
+      try {
+        await shell.openExternal(url);
+      } catch (error) {
+        dialog.showErrorBox("Electronic Load Tool", `Open ${url} manually: ${error.message}`);
+      }
+      // Keep the explicit Quit control available after opening the browser.
+      void showFatalRecoveryOptions(message);
+    } else if (result.response === options.cancelId) {
+      requestDesktopExit();
+    }
+  } catch (error) {
+    dialog.showErrorBox("Electronic Load Tool", options.detail + " " + error.message);
   }
 }
 
