@@ -35,7 +35,8 @@ preferences persist in Electron's profile across ports; browser settings remain
 origin-local. Shutdown uses the existing Job Manager; incomplete shutdown
 keeps the server available when possible. If the Desktop window is unavailable,
 use the fallback dialog or its notification-area controls to open the existing
-WebUI or explicitly retry Quit. Dismiss/Esc does not request shutdown.
+WebUI or explicitly retry Quit. If the notification area is unavailable, use
+the native Recovery window menu. Dismiss/Esc does not request shutdown.
 A lost parent pipe initiates the
 existing standalone exit/drain contract, not a forced kill. Process exit is
 not Input OFF evidence. Independently make the DUT safe if communication is lost.
@@ -56,6 +57,9 @@ The **Build Windows** workflow runs only by manual dispatch. Choose `bundle`
 (Python Onedir) or `desktop` (combined Electron directory, default). It stages
 one `electronicload-tool` root directory in a downloadable ZIP and smokes the
 actual archive after extraction to a path containing spaces and Unicode.
+The smoke checks the bundled CLI Help assets and executes the frozen
+`user-guide` in both languages from an unrelated working directory, verifying
+its file URI without opening a browser. Native browser opening is a manual check.
 The existing Tests workflow owns automatic source and Python packaging checks;
 Windows executable builds are not triggered by pull requests. Formal release
 modes are separate.

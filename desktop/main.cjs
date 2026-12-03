@@ -23,6 +23,7 @@ let allowAppExit = false;
 let fatalErrorShown = false;
 let backendErrorShown = false;
 let recoveryTray = null;
+let recoveryWindow = null;
 let recoveryDialogOpen = false;
 let pendingRecoveryMessage = null;
 let incompleteMessage = null;
@@ -78,10 +79,69 @@ function canRecover() {
   return backendIsRunning() && !backendErrorShown && !shutdownPending && !allowAppExit;
 }
 
-function disposeRecoveryTray() {
+function disposeRecoveryControls() {
   if (recoveryTray) {
     recoveryTray.destroy();
     recoveryTray = null;
+  }
+  if (recoveryWindow) {
+    const window = recoveryWindow;
+    recoveryWindow = null;
+    if (!window.isDestroyed()) window.destroy();
+  }
+}
+
+function recoveryActions(url) {
+  const items = [];
+  if (url) items.push({ label: "Open existing WebUI", click: () => {
+    if (pendingRecoveryMessage === null) void openRecoveryUrl(url);
+  } });
+  items.push({ label: "Retry Quit", click: () => {
+    // Do not consume another drain result before the queued one is shown.
+    if (canRecover() && pendingRecoveryMessage === null) requestDesktopExit();
+  } });
+  return items;
+}
+
+// A native menu remains usable even if the recovery page's renderer fails.
+// This is a presentation-only window, never a second Host or WebUI session.
+function ensureRecoveryWindow(url) {
+  if (recoveryTray || !canRecover()) return;
+  if (recoveryWindow && !recoveryWindow.isDestroyed()) return;
+  let window;
+  try {
+    window = new BrowserWindow({
+      width: 640, height: 320, show: false, autoHideMenuBar: false,
+      title: "Electronic Load Tool — cleanup incomplete; Input OFF not confirmed",
+      icon: path.join(__dirname, "assets", "electronicload-icon.ico"),
+      webPreferences: {
+        nodeIntegration: false, contextIsolation: true, sandbox: true, webSecurity: true,
+      },
+    });
+    window.setMenu(Menu.buildFromTemplate([{ label: "Recovery", submenu: recoveryActions(url) }]));
+    window.webContents.on("will-navigate", event => event.preventDefault());
+    window.webContents.on("will-redirect", event => event.preventDefault());
+    window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+    window.on("close", event => {
+      if (recoveryWindow !== window || backendProcess === null || allowAppExit) return;
+      // Closing the recovery surface is not an implicit retry.
+      event.preventDefault();
+      if (canRecover()) void showFatalRecoveryOptions(incompleteMessage);
+    });
+    recoveryWindow = window;
+    window.show();
+    const content = "<!doctype html><meta charset='utf-8'><title>Electronic Load Tool — Recovery</title>" +
+      "<h2>Cleanup is not complete.</h2><p>Instrument Input OFF is not confirmed.</p>" +
+      "<p>Use the Recovery menu to open the existing WebUI or explicitly Retry Quit.</p>" +
+      "<p>Independently make the DUT safe if needed.</p>";
+    void window.loadURL("data:text/html;charset=utf-8," + encodeURIComponent(content)).catch(() => {
+      // The native menu and title remain available without the page.
+    });
+  } catch (error) {
+    recoveryWindow = null;
+    if (window && !window.isDestroyed()) window.destroy();
+    dialog.showErrorBox("Electronic Load Tool",
+      `Recovery window unavailable: ${error.message}. Instrument Input OFF is not confirmed.`);
   }
 }
 
@@ -105,14 +165,8 @@ function ensureRecoveryTray(url) {
   let tray;
   try {
     tray = new Tray(path.join(__dirname, "assets", "electronicload-icon.ico"));
-    const items = [];
-    if (url) items.push({ label: "Open existing WebUI", click: () => void openRecoveryUrl(url) });
-    items.push({ label: "Retry Quit", click: () => {
-      // Do not consume another drain result before the queued one is shown.
-      if (canRecover() && pendingRecoveryMessage === null) requestDesktopExit();
-    } });
     tray.setToolTip("Electronic Load Tool — cleanup incomplete");
-    tray.setContextMenu(Menu.buildFromTemplate(items));
+    tray.setContextMenu(Menu.buildFromTemplate(recoveryActions(url)));
     recoveryTray = tray;
   } catch (error) {
     if (tray) tray.destroy();
@@ -139,7 +193,9 @@ async function showFatalRecoveryOptions(message) {
     return;
   }
   const url = backendReady ? backendUrl.href : null;
-  ensureRecoveryTray(url);
+  // Do not create a second surface if the native recovery window already exists.
+  if (!recoveryWindow) ensureRecoveryTray(url);
+  if (!recoveryTray) ensureRecoveryWindow(url);
   const retryId = url ? 1 : 0;
   const options = {
     type: "warning",
@@ -148,7 +204,9 @@ async function showFatalRecoveryOptions(message) {
     detail: (message || "Backend cleanup is still running.") +
       " Instrument Input OFF is not confirmed; independently make the DUT safe if needed." +
       (url ? ` Existing WebUI: ${url}` : "") +
-      (recoveryTray ? " Recovery controls remain in the notification area." : ""),
+      (recoveryTray ? " Recovery controls remain in the notification area." :
+        recoveryWindow ? " Recovery controls remain in the Recovery window menu." :
+        " Recovery controls could not be created; do not force termination."),
     buttons: url ? ["Open existing WebUI", "Retry Quit", "Dismiss"] : ["Retry Quit", "Dismiss"],
     defaultId: url ? 0 : 1,
     cancelId: url ? 2 : 1,
@@ -442,7 +500,7 @@ function handleBackendEvent(event) {
     pendingRecoveryMessage = null;
     incompleteMessage = null;
     backendErrorShown = true;
-    disposeRecoveryTray();
+    disposeRecoveryControls();
     showFatalError(`The Desktop backend could not continue: ${message}${pending}${safety}`);
   }
 }
@@ -530,7 +588,6 @@ function startBackend() {
       backendProcess = null;
     }
     shutdownPending = false;
-    disposeRecoveryTray();
 
     if (!gracefulExit && !backendErrorShown) {
       const detail = signal ? `signal ${signal}` : `exit code ${code}`;
@@ -542,6 +599,7 @@ function startBackend() {
     pendingRecoveryMessage = null;
     incompleteMessage = null;
     allowAppExit = true;
+    disposeRecoveryControls();
     app.quit();
   });
 }

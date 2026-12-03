@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import os
 from pathlib import Path
 from queue import Queue
 import re
@@ -178,6 +179,46 @@ def worker_smoke(exe):
         cleanup(process)
 
 
+def check_tcl_notice(root):
+    tcl_data = root / "_internal" / "_tcl_data"
+    tk_data = root / "_internal" / "_tk_data"
+    for data in (tcl_data, tk_data):
+        notice = data / "license.terms"
+        assert notice.is_file() and notice.stat().st_size > 0, notice
+    init = (tcl_data / "init.tcl").read_text(encoding="utf-8")
+    version = re.search(r"(?m)^package require -exact Tcl (\S+)\s*$", init)
+    assert version, "Packaged Tcl version not found in init.tcl"
+    if re.fullmatch(r"8\.6\.(12|13|14|15|16|17)", version[1]):
+        upstream = Path(__file__).resolve().parent / "licenses" / "tcl-8.6.license.terms"
+        assert (tcl_data / "license.terms").read_text(encoding="utf-8") == upstream.read_text(
+            encoding="utf-8"), "Packaged Tcl license differs from upstream notice"
+
+
+def cli_guide_smoke(cli, root):
+    help_root = root / "_internal" / "electronicload_tool_cli" / "help"
+    source = Path(__file__).resolve().parents[1] / "src" / "electronicload_tool_cli" / "help"
+    for name in ("cli.html", "cli.zh-TW.html", "supported-models.html",
+                 "supported-models.zh-TW.html", "help.css", "help.js"):
+        asset = help_root / name
+        assert asset.is_file() and asset.stat().st_size > 0, asset
+        assert asset.read_bytes() == (source / name).read_bytes(), asset
+    # Observe the real frozen CLI's browser URI without opening a GUI, as
+    # in the other Tool projects. Do not derive the expected path from CLI.
+    browser = f'"{Path(sys.executable).as_posix()}" -c "print(__import__(\'sys\').argv[1])" %s'
+    environment = {**os.environ, "BROWSER": browser}
+    with TemporaryDirectory(prefix="CLI guide 測試 ", dir=root.parent) as cwd:
+        for flags, name in (((), "cli.html"), (("--lang", "en"), "cli.html"),
+                            (("--lang", "zh-TW"), "cli.zh-TW.html")):
+            result = subprocess.run([str(cli), "user-guide", *flags], env=environment,
+                                    cwd=cwd, capture_output=True, text=True,
+                                    encoding="utf-8", timeout=45)
+            expected = (help_root / name).as_uri()
+            assert result.returncode == 0 and result.stdout.strip() == expected, (
+                f"Frozen CLI User Guide {name}: expected {expected!r}, "
+                f"exit={result.returncode}, stdout={result.stdout!r}, stderr={result.stderr!r}")
+    print("Frozen CLI User Guide smoke passed (en, zh-TW).")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
@@ -191,9 +232,7 @@ def main():
         assert file.is_file(), file
     assert list(root.rglob("_internal")) == [root / "_internal"]
     assert not (root / "resources/backend").exists()
-    for runtime_data in ("_tcl_data", "_tk_data"):
-        notice = root / "_internal" / runtime_data / "license.terms"
-        assert notice.is_file() and notice.stat().st_size > 0, notice
+    check_tcl_notice(root)
     if args.desktop:
         assert (root / "Electronic Load Tool.exe").is_file()
         assert (root / "resources/app.asar").is_file()
@@ -207,6 +246,7 @@ def main():
     invalid = subprocess.run([str(cli), "--not-a-real-option"], capture_output=True,
                              cwd=root, timeout=45)
     assert invalid.returncode == 2 and invalid.stderr
+    cli_guide_smoke(cli, root)
     worker_smoke(cli)
     host_smoke(host)
     host_smoke(host, eof=True)

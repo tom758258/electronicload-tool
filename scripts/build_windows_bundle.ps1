@@ -24,7 +24,7 @@ import tkinter as tk
 root = tk.Tk()
 root.withdraw()
 root.update()
-print(root.tk.call("info", "patchlevel"))
+print(root.tk.call('info', 'patchlevel'))
 root.destroy()
 '@
 $TclVersion = & $Python -c $TkProbe
@@ -58,13 +58,20 @@ foreach ($Name in $NoticeFiles) {
 # Source: https://github.com/tcltk/tcl/blob/core-8-6-15/license.terms
 $TclNotice = Join-Path $BundlePath "_internal\_tcl_data\license.terms"
 $TkNotice = Join-Path $BundlePath "_internal\_tk_data\license.terms"
+$KnownTclVersion = $TclVersion -match '^8\.6\.(12|13|14|15|16|17)$'
+$SourceTclNotice = Join-Path $PSScriptRoot "licenses\tcl-8.6.license.terms"
 if (-not (Test-Path -LiteralPath $TclNotice -PathType Leaf)) {
-    if ($TclVersion -notmatch '^8\.6\.(12|13|14|15|16|17)$') {
+    if (-not $KnownTclVersion) {
         throw "Missing upstream Tcl license for runtime $TclVersion; verify and supply its original notice."
     }
-    $SourceTclNotice = Join-Path $PSScriptRoot "licenses\tcl-8.6.license.terms"
     Copy-Item -LiteralPath $SourceTclNotice -Destination $TclNotice -Force
-    if ((Get-FileHash -LiteralPath $SourceTclNotice).Hash -ne (Get-FileHash -LiteralPath $TclNotice).Hash) {
+}
+if ($KnownTclVersion) {
+    # Compare all known-version notices, including ones already present.
+    # Accept only line-ending conversion by Git or the upstream distributor.
+    $ExpectedNotice = (Get-Content -LiteralPath $SourceTclNotice -Raw) -replace "`r`n", "`n"
+    $ActualNotice = (Get-Content -LiteralPath $TclNotice -Raw) -replace "`r`n", "`n"
+    if ($ActualNotice -cne $ExpectedNotice) {
         throw "Tcl license notice differs from upstream copy."
     }
 }

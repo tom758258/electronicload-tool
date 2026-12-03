@@ -51,7 +51,8 @@ async function desktop(options = {}) {
   class BrowserWindow extends EventEmitter {
     constructor(config) {
       super();
-      if (options.windowThrows) throw new Error("Window initialization failed");
+      const recovery = config.title.includes("cleanup incomplete");
+      if (recovery ? options.recoveryWindowThrows : options.windowThrows) throw new Error("Window initialization failed");
       this.options = config;
       this.webContents = new EventEmitter();
       this.webContents.setWindowOpenHandler = (handler) => { this.popup = handler; };
@@ -68,6 +69,8 @@ async function desktop(options = {}) {
     isVisible() { return this.shown; }
     show() { this.shown = true; order.push("window.show"); }
     hide() { this.shown = false; }
+    setMenu(menu) { this.menu = menu; }
+    destroy() { this.destroyed = true; this.shown = false; this.emit("closed"); }
     close() {
       const event = { prevented: false, preventDefault() { this.prevented = true; } };
       this.emit("close", event);
@@ -105,9 +108,15 @@ async function desktop(options = {}) {
   const electron = {
     app, BrowserWindow, nativeTheme,
     Tray: class {
-      constructor(icon) { this.icon = icon; this.destroyed = false; trays.push(this); }
+      constructor(icon) {
+        if (options.trayThrows) throw new Error("Tray initialization failed");
+        this.icon = icon; this.destroyed = false; trays.push(this);
+      }
       setToolTip() {}
-      setContextMenu(items) { this.items = items; }
+      setContextMenu(items) {
+        if (options.trayMenuThrows) throw new Error("Tray menu failed");
+        this.items = items;
+      }
       destroy() { this.destroyed = true; }
     },
     Menu: { buildFromTemplate: items => items },
@@ -665,6 +674,52 @@ test("Fallback rejection or Esc retains explicit tray controls", async () => {
   h.trays[0].items.find(item => item.label === "Retry Quit").click();
   assert.equal(h.writes.length, 2);
   h.exit();
+});
+
+test("Tray failure leaves a native Recovery menu after Esc or dialog rejection", async () => {
+  for (const trayFailure of ["trayThrows", "trayMenuThrows"]) {
+    for (const windowThrows of [false, true]) {
+      for (const reject of [false, true]) {
+        const h = await ready({ [trayFailure]: true, windowThrows,
+          messageBox: opts => reject ? Promise.reject(new Error("Dialog unavailable")) :
+            Promise.resolve({ response: opts.cancelId }) });
+        if (!windowThrows) {
+          h.windows[0].webContents.emit("render-process-gone", {}, { reason: "crashed" });
+        }
+        h.event({ event: "shutdown_incomplete", message: "Monitor CSV close failed" });
+        await flush();
+        const recovery = h.windows.at(-1);
+        assert.equal(recovery.shown, true);
+        assert.equal(h.trays.every(tray => tray.destroyed), true);
+        assert.equal(h.writes.length, 1);
+        assert.match(h.warnings[0].detail, /Monitor CSV close failed/);
+        const menu = recovery.menu[0].submenu;
+        const retry = menu.find(item => item.label === "Retry Quit");
+        const open = menu.find(item => item.label === "Open existing WebUI");
+        assert.equal(recovery.close().prevented, true);
+        await flush();
+        assert.equal(h.writes.length, 1);
+        open.click();
+        await flush();
+        assert.deepEqual(h.external, [readyUrl + "/"]);
+        retry.click();
+        retry.click();
+        assert.equal(h.writes.length, 2);
+        h.event({ event: "shutdown_incomplete", message: "Second cleanup warning" });
+        await flush();
+        assert.equal(h.windows.at(-1), recovery);
+        assert.match(h.warnings.at(-1).detail, /Second cleanup warning/);
+        h.event({ event: "error", message: "Listener exited" });
+        await flush();
+        assert.equal(recovery.destroyed, true);
+        retry.click();
+        open.click();
+        assert.equal(h.writes.length, 2);
+        assert.equal(h.external.length, 1);
+        h.exit(1);
+      }
+    }
+  }
 });
 
 test("Tray retry preserves a newer incomplete result while the old dialog is pending", async () => {
