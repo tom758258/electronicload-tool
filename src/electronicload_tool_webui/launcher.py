@@ -50,6 +50,7 @@ class Launcher:
         self.runtime = None
         self.thread = None
         self.server_error = None
+        self.pending_shutdown_failure = None
         self.closing = False
         self.shutdown_incomplete = False
         self.starting = False
@@ -133,6 +134,7 @@ class Launcher:
             return
         self.runtime = runtime
         self.server_error = None
+        self.pending_shutdown_failure = None
         self.starting = True
         if runtime.port != DEFAULT_PORT:
             self.automatic.set(False)
@@ -221,6 +223,11 @@ class Launcher:
                     raise RuntimeError("WebUI server failed.") from self.server_error
         except Exception as exc:
             message = str(exc)
+            # A recoverable drain may consume a CSV/VISA fault before the
+            # listener exits, even before Tk processes the queued warning.
+            # Keep it until this owner finishes or starts a new runtime.
+            if isinstance(exc, ShutdownIncomplete):
+                self.pending_shutdown_failure = message
             if listener_exiting():
                 thread.join()
                 # No listener remains for Recovery. Report the original issue
@@ -230,7 +237,8 @@ class Launcher:
                     message += f" Listener error: {type(self.server_error).__name__}: {self.server_error}."
                 # If the listener exited during the first drain, that attempt
                 # may already have consumed a terminal CSV/VISA fault.
-                prior = {"prior_failure": str(exc)} if isinstance(exc, ShutdownIncomplete) else {}
+                prior = ({"prior_failure": self.pending_shutdown_failure}
+                         if self.pending_shutdown_failure is not None else {})
                 if runtime.server.finish_owned_drain(**prior):
                     message += " Terminal drain completed."
                 else:

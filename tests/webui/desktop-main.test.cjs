@@ -667,6 +667,93 @@ test("Fallback rejection or Esc retains explicit tray controls", async () => {
   h.exit();
 });
 
+test("Tray retry preserves a newer incomplete result while the old dialog is pending", async () => {
+  for (const response of [0, 1, 2]) {
+    const first = deferred(), next = deferred();
+    const choices = [first, next];
+    const h = await ready({ windowThrows: true, messageBox: () => choices.shift().promise });
+    h.event({ event: "shutdown_incomplete", message: "Initial timeout" });
+    await flush();
+    const retry = h.trays[0].items.find(item => item.label === "Retry Quit");
+    retry.click();
+    h.event({ event: "shutdown_incomplete", message: "Monitor CSV close failed" });
+    await flush();
+    retry.click(); // The newer result has not been presented yet.
+    assert.equal(h.writes.length, 2);
+    first.resolve({ response });
+    await flush();
+    assert.equal(h.warnings.length, 2);
+    assert.match(h.warnings[1].detail, /Monitor CSV close failed/);
+    assert.deepEqual(h.external, []);
+    assert.equal(h.writes.length, 2); // No stale Open or Retry.
+    next.resolve({ response: h.warnings[1].cancelId });
+    await flush();
+    retry.click();
+    assert.equal(h.writes.length, 3);
+    h.exit();
+    assert.equal(h.trays[0].destroyed, true);
+  }
+
+  const decision = deferred();
+  const terminal = await ready({ windowThrows: true, messageBox: () => decision.promise });
+  terminal.event({ event: "shutdown_incomplete", message: "First warning" });
+  await flush();
+  terminal.trays[0].items.find(item => item.label === "Retry Quit").click();
+  terminal.event({ event: "shutdown_incomplete", message: "Second warning" });
+  terminal.event({ event: "error", message: "Listener exited" });
+  decision.resolve({ response: 1 });
+  await flush();
+  assert.equal(terminal.warnings.length, 1);
+  assert.equal(terminal.writes.length, 2);
+  assert.equal(terminal.trays[0].destroyed, true);
+  assert.match(terminal.errors.at(-1).message, /Second warning/);
+  terminal.exit(1);
+
+  const exited = await ready({ windowThrows: true });
+  exited.exited(1);
+  exited.event({ event: "shutdown_incomplete", message: "Late cleanup fault" });
+  exited.exit(1);
+  assert.match(exited.errors.at(-1).message, /Late cleanup fault/);
+});
+
+test("Renderer loss and a late initial load rejection request only one automatic Quit", async () => {
+  for (const late of [false, true]) {
+    const load = deferred(), decision = deferred();
+    const h = await ready({ load, messageBox: () => decision.promise });
+    h.windows[0].webContents.emit("render-process-gone", {}, { reason: "crashed" });
+    assert.equal(h.writes.length, 1);
+    if (late) h.event({ event: "shutdown_incomplete", message: "Recovery required" });
+    load.reject(new Error("Renderer load failed"));
+    await flush();
+    if (!late) h.event({ event: "shutdown_incomplete", message: "Recovery required" });
+    await flush();
+    assert.equal(h.errors.length, 1);
+    assert.equal(h.writes.length, 1);
+    decision.resolve({ response: h.warnings[0].cancelId });
+    await flush();
+    assert.equal(h.writes.length, 1);
+    h.trays[0].items.find(item => item.label === "Retry Quit").click();
+    assert.equal(h.writes.length, 2);
+    h.exit();
+  }
+});
+
+test("An ordinary incomplete warning dialog failure reports the original fault", async () => {
+  const h = await ready({ messageBox: () => Promise.reject(new Error("Dialog unavailable")) });
+  h.windows[0].close();
+  h.event({ event: "shutdown_incomplete", message: "Monitor CSV close failed" });
+  await flush();
+  assert.match(h.errors[0].message, /Monitor CSV close failed/);
+  assert.match(h.errors[0].message, /Dialog unavailable/);
+  assert.match(h.errors[0].message, /Input OFF is not confirmed/);
+  assert.equal(h.windows[0].shown, true);
+  assert.equal(h.trays.length, 0);
+  assert.equal(h.writes.length, 1);
+  h.windows[0].close();
+  assert.equal(h.writes.length, 2);
+  h.exit();
+});
+
 test("Delayed recovery browser failure cannot point to an exited Host", async () => {
   for (const terminal of [false, true]) {
     const decision = deferred(), external = deferred(), next = deferred();

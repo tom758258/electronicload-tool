@@ -24,6 +24,7 @@ let fatalErrorShown = false;
 let backendErrorShown = false;
 let recoveryTray = null;
 let recoveryDialogOpen = false;
+let pendingRecoveryMessage = null;
 
 function backendIsRunning() {
   return (
@@ -42,7 +43,7 @@ function showFatalError(message) {
   dialog.showErrorBox("Electronic Load Tool", message);
 }
 
-function showShutdownIncomplete(message) {
+async function showShutdownIncomplete(message) {
   if (fatalErrorShown) {
     void showFatalRecoveryOptions(message);
     return;
@@ -53,10 +54,16 @@ function showShutdownIncomplete(message) {
     message: "Cleanup is not complete.",
     detail: message || "Close the window again later to retry graceful shutdown.",
   };
-  if (mainWindow && !mainWindow.isDestroyed()) {
-    void dialog.showMessageBox(mainWindow, options);
-  } else {
-    void dialog.showMessageBox(options);
+  try {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      await dialog.showMessageBox(mainWindow, options);
+    } else {
+      await dialog.showMessageBox(options);
+    }
+  } catch (error) {
+    // The failed warning must not hide a consumed cleanup fault.
+    dialog.showErrorBox("Electronic Load Tool",
+      `Cleanup warning: ${options.detail} Could not display the warning dialog: ${error.message}. Instrument Input OFF is not confirmed.`);
   }
 }
 
@@ -93,7 +100,10 @@ function ensureRecoveryTray(url) {
     tray = new Tray(path.join(__dirname, "assets", "electronicload-icon.ico"));
     const items = [];
     if (url) items.push({ label: "Open existing WebUI", click: () => void openRecoveryUrl(url) });
-    items.push({ label: "Retry Quit", click: () => { if (canRecover()) requestDesktopExit(); } });
+    items.push({ label: "Retry Quit", click: () => {
+      // Do not consume another drain result before the queued one is shown.
+      if (canRecover() && pendingRecoveryMessage === null) requestDesktopExit();
+    } });
     tray.setToolTip("Electronic Load Tool — cleanup incomplete");
     tray.setContextMenu(Menu.buildFromTemplate(items));
     recoveryTray = tray;
@@ -107,7 +117,20 @@ function ensureRecoveryTray(url) {
 // A failed window cannot offer Recovery. Offer the existing owned URL
 // and an explicit Quit retry, never a new server or hardware session.
 async function showFatalRecoveryOptions(message) {
-  if (!canRecover() || recoveryDialogOpen) return;
+  if (!canRecover()) {
+    // A child can exit before its final stdout lines have drained.
+    // Carry an undelivered warning into the terminal report in that case.
+    if (!backendErrorShown && !allowAppExit) {
+      pendingRecoveryMessage = message || "Backend cleanup is still running.";
+    }
+    return;
+  }
+  if (recoveryDialogOpen) {
+    // A tray retry can finish while the previous warning is still open.
+    // Preserve the new result and invalidate the older dialog's actions.
+    pendingRecoveryMessage = message || "Backend cleanup is still running.";
+    return;
+  }
   const url = backendReady ? backendUrl.href : null;
   ensureRecoveryTray(url);
   const retryId = url ? 1 : 0;
@@ -129,7 +152,7 @@ async function showFatalRecoveryOptions(message) {
   recoveryDialogOpen = true;
   try {
     const result = await dialog.showMessageBox(options);
-    if (!canRecover() || !result) return;
+    if (!canRecover() || !result || pendingRecoveryMessage !== null) return;
     if (url && result.response === 0) {
       await openRecoveryUrl(url);
       reopen = canRecover();
@@ -143,8 +166,13 @@ async function showFatalRecoveryOptions(message) {
     }
   } finally {
     recoveryDialogOpen = false;
-    if (retry && canRecover()) requestDesktopExit();
-    else if (reopen && canRecover()) void showFatalRecoveryOptions(message);
+    if (canRecover()) {
+      const pending = pendingRecoveryMessage;
+      pendingRecoveryMessage = null;
+      if (pending !== null) void showFatalRecoveryOptions(pending);
+      else if (retry) requestDesktopExit();
+      else if (reopen) void showFatalRecoveryOptions(message);
+    }
   }
 }
 
@@ -166,7 +194,7 @@ function handleShutdownWriteError(error) {
     return;
   }
   shutdownPending = false;
-  showShutdownIncomplete(`Could not request graceful shutdown: ${error.message}`);
+  void showShutdownIncomplete(`Could not request graceful shutdown: ${error.message}`);
   showReadyWindow();
 }
 
@@ -178,10 +206,13 @@ function requestDesktopExit() {
     app.quit();
     return;
   }
-  requestBackendShutdown();
+  if (pendingRecoveryMessage === null) requestBackendShutdown();
 }
 
 function handleElectronFatalError(message) {
+  // Renderer loss and loadURL rejection can report the same failed window
+  // on opposite sides of a recoverable Quit. Only the first initiates it.
+  if (fatalErrorShown || backendErrorShown || allowAppExit) return;
   showFatalError(message);
   if (backendProcess !== null) {
     requestBackendShutdown();
@@ -378,7 +409,7 @@ function handleBackendEvent(event) {
 
   if (event.event === "shutdown_incomplete" && !backendErrorShown) {
     shutdownPending = false;
-    showShutdownIncomplete(
+    void showShutdownIncomplete(
       typeof event.message === "string" ? event.message : "Backend cleanup is still running."
     );
     showReadyWindow();
@@ -389,9 +420,11 @@ function handleBackendEvent(event) {
     const message = typeof event.message === "string" ? event.message : "Unknown backend error.";
     const safety = backendReady
       ? " Instrument Input OFF is not confirmed; independently make the DUT safe if needed." : "";
+    const pending = pendingRecoveryMessage === null ? "" : ` Earlier cleanup warning: ${pendingRecoveryMessage}`;
+    pendingRecoveryMessage = null;
     backendErrorShown = true;
     disposeRecoveryTray();
-    showFatalError(`The Desktop backend could not continue: ${message}${safety}`);
+    showFatalError(`The Desktop backend could not continue: ${message}${pending}${safety}`);
   }
 }
 
@@ -482,9 +515,11 @@ function startBackend() {
 
     if (!gracefulExit && !backendErrorShown) {
       const detail = signal ? `signal ${signal}` : `exit code ${code}`;
-      showFatalError(`The Desktop backend exited unexpectedly (${detail}). Instrument Input OFF is not confirmed; independently make the DUT safe if needed.`);
+      const pending = pendingRecoveryMessage === null ? "" : ` Earlier cleanup warning: ${pendingRecoveryMessage}`;
+      showFatalError(`The Desktop backend exited unexpectedly (${detail}).${pending} Instrument Input OFF is not confirmed; independently make the DUT safe if needed.`);
     }
 
+    pendingRecoveryMessage = null;
     allowAppExit = true;
     app.quit();
   });

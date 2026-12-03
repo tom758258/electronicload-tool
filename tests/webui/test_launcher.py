@@ -109,6 +109,7 @@ def test_failed_startup_cleans_owned_server_before_retry(monkeypatch):
 
     calls = []
     instance = launcher.Launcher.__new__(launcher.Launcher)
+    instance.pending_shutdown_failure = None
     runtime = SimpleNamespace(url="http://127.0.0.1:8450")
     instance.runtime = runtime
     instance.thread = SimpleNamespace(is_alive=lambda: True)
@@ -164,6 +165,7 @@ def test_shutdown_incomplete_keeps_quit_retry_and_ignores_late_server_events(mon
         return True
 
     instance = launcher.Launcher.__new__(launcher.Launcher)
+    instance.pending_shutdown_failure = None
     runtime = SimpleNamespace(url="http://127.0.0.1:8450",
                               manager=SimpleNamespace(shutdown=shutdown),
                               server=SimpleNamespace(should_exit=False, shutdown_incomplete=False))
@@ -226,6 +228,7 @@ def test_incomplete_quit_rechecks_listener_after_early_exit_notification(monkeyp
     runtime = SimpleNamespace(server=server, run=run,
                               manager=SimpleNamespace(shutdown=lambda timeout: False))
     instance = launcher.Launcher.__new__(launcher.Launcher)
+    instance.pending_shutdown_failure = None
     instance.runtime = runtime
     instance.server_error = None
     instance.closing = False
@@ -273,6 +276,7 @@ def test_launcher_terminal_result_controls_window_exit(outcome):
     from electronicload_tool_webui import launcher
 
     instance = launcher.Launcher.__new__(launcher.Launcher)
+    instance.pending_shutdown_failure = None
     release = Event()
     events = []
     server = SimpleNamespace(should_exit=False, shutdown_incomplete=False,
@@ -348,8 +352,8 @@ def test_launcher_terminal_result_controls_window_exit(outcome):
 
 
 @pytest.mark.parametrize("close_failed", [False, True])
-@pytest.mark.parametrize("during_quit", [False, True])
-def test_dead_listener_drain_retains_monitor_close_result(monkeypatch, tmp_path, close_failed, during_quit):
+@pytest.mark.parametrize("listener_exit", ["before", "during", "queued", "shown"])
+def test_dead_listener_drain_retains_monitor_close_result(monkeypatch, tmp_path, close_failed, listener_exit):
     from pathlib import Path
     from queue import Queue
     from types import SimpleNamespace
@@ -385,9 +389,10 @@ def test_dead_listener_drain_retains_monitor_close_result(monkeypatch, tmp_path,
             "csv_output": {"pc_output_dir": str(tmp_path), "filename": target.name},
         })
         instance = launcher.Launcher.__new__(launcher.Launcher)
+        instance.pending_shutdown_failure = None
         instance.messages = Queue()
-        instance.server_error = None if during_quit else RuntimeError("Listener failed")
-        alive = during_quit
+        instance.server_error = RuntimeError("Listener failed") if listener_exit == "before" else None
+        alive = listener_exit != "before"
         first_shutdown = runtime.manager.shutdown
 
         def shutdown(*args, **kwargs):
@@ -395,7 +400,7 @@ def test_dead_listener_drain_retains_monitor_close_result(monkeypatch, tmp_path,
             try:
                 return first_shutdown(*args, **kwargs)
             finally:
-                if kwargs.get("keep_open", True):
+                if kwargs.get("keep_open", True) and listener_exit == "during":
                     alive = False
                     instance.server_error = RuntimeError("Listener failed")
 
@@ -410,9 +415,43 @@ def test_dead_listener_drain_retains_monitor_close_result(monkeypatch, tmp_path,
                 sleep(0.02)
             else:
                 pytest.fail("SIM Monitor did not write a sample")
-            instance.stop(runtime, thread)
-            kind, (_, message) = instance.messages.get_nowait()
-            assert kind == "shutdown_terminal"
+            if listener_exit in {"queued", "shown"}:
+                # A successful close is not recoverable; use a timeout
+                # to exercise the same automatic terminal path without a fault.
+                if not close_failed:
+                    monkeypatch.setattr(runtime.manager, "shutdown",
+                                        lambda *args, **kwargs: False if kwargs.get("keep_open", True)
+                                        else first_shutdown(*args, **kwargs))
+                events = []
+                instance.runtime = runtime
+                instance.thread = thread
+                instance.closing = True
+                instance.shutdown_incomplete = False
+                instance.starting = False
+                instance.retry_after_stop = False
+                instance.startup_error = ""
+                instance.root = SimpleNamespace(after=lambda *args: None)
+                instance.status = SimpleNamespace(set=events.append)
+                instance.lock_controls = lambda locked: None
+                instance.quit_button = SimpleNamespace(configure=lambda **kwargs: None)
+                monkeypatch.setattr(launcher, "Thread", lambda target, args, **kwargs:
+                                    SimpleNamespace(start=lambda: target(*args)))
+                instance.stop(runtime, thread)
+                if listener_exit == "shown":
+                    instance.process_messages()
+                    assert events[-1].startswith("Shutdown incomplete:")
+                alive = False
+                instance.server_error = RuntimeError("Listener failed")
+                instance.messages.put(("server_exited", runtime))
+                instance.process_messages()
+                instance.process_messages()
+                assert instance.runtime is None and instance.thread is None
+                message = events[-1]
+                assert message.startswith("WebUI exited:")
+            else:
+                instance.stop(runtime, thread)
+                kind, (_, message) = instance.messages.get_nowait()
+                assert kind == "shutdown_terminal"
             assert "Listener error: RuntimeError: Listener failed" in message
             assert "Input OFF is not confirmed" in message
             assert ("Terminal drain completed." in message) is not close_failed
