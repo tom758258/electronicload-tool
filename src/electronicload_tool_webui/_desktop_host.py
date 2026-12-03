@@ -22,6 +22,7 @@ def emit(event, **fields):
 def read_commands(fd, commands):
     """Read a private bounded JSONL pipe without a buffered stdin shutdown lock."""
     buffer = b""
+    discarding = False
     try:
         while True:
             chunk = os.read(fd, 4096)
@@ -30,15 +31,16 @@ def read_commands(fd, commands):
             buffer += chunk
             while b"\n" in buffer:
                 line, buffer = buffer.split(b"\n", 1)
-                if len(line) <= 4096:
+                if not discarding and len(line) <= 4096:
                     try:
                         if json.loads(line) == {"command": "shutdown"}:
                             commands.put("shutdown")
                     except (ValueError, UnicodeError, RecursionError):
                         pass
+                discarding = False
             if len(buffer) > 4096:
-                # A malformed oversized private frame is a protocol failure.
-                break
+                discarding = True
+                buffer = b""
     except OSError:
         pass
     finally:
@@ -97,13 +99,18 @@ def main():
                 continue
             if command == "shutdown":
                 if request_shutdown(runtime, thread):
+                    if errors:
+                        raise RuntimeError("Owned WebUI failed during shutdown.") from errors[0]
                     return 0
             elif command == "eof":
                 # Parent is gone: use the existing externally initiated exit
                 # contract. Drain owned work; no kill, implicit OFF or VISA retry.
                 runtime.server.should_exit = True
                 thread.join()
-                return 1 if errors or runtime.server.shutdown_incomplete else 0
+                if errors or runtime.server.shutdown_incomplete:
+                    print("Desktop parent lost; terminal cleanup not confirmed.", file=sys.stderr)
+                    return 1
+                return 0
         raise RuntimeError("Owned WebUI exited unexpectedly.")
     except Exception as exc:
         emit("error", message=f"{type(exc).__name__}: {exc}")

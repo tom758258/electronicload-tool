@@ -44,7 +44,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build_desktop.ps1
 .\.venv\Scripts\python.exe scripts/desktop_bundle_smoke.py dist/desktop/win-unpacked --desktop
 ```
 
-Windows Desktop Bundle Workflow 建置並驗證搬移後的實際目錄。Windows
+Windows Desktop Bundle Workflow 於封裝變更或手動觸發時建置並驗證搬移後的實際目錄；既有 Tests Workflow 負責原始碼生命週期測試。Windows
 人工 GUI 驗證包含 Desktop、Tk Launcher、原生 Theme、雙語、DPI、剪貼簿、
 Help、Folder Picker/Open Folder、SIM Workflow/Monitor/CSV 及合作式關閉。
 上述檢查不使用實體儀器。遵循 [測試規範](testing-guidelines.md)，正式發行另行處理。

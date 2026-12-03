@@ -19,6 +19,7 @@ def test_private_pipe_accepts_only_shutdown_and_reports_eof():
         thread = Thread(target=host.read_commands, args=(read_fd, commands))
         thread.start()
         os.write(write_fd, b'not json\n{"command":"other"}\n{"command":"shutdown","extra":1}\n')
+        os.write(write_fd, b"x" * 4200 + b'{"command":"shutdown"}\n')
         os.write(write_fd, b'{"command":"shut')
         os.write(write_fd, b'down"}\n')
         os.close(write_fd)

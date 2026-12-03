@@ -27,7 +27,8 @@ def analyze(entry, datas, hidden):
                     pathex=[str(SRC)], datas=datas, hiddenimports=hidden)
 
 cli = analyze("cli", [*METADATA, *CLI_HELP], VISA)
-launcher = analyze("launcher", [*METADATA, *STATIC], VISA + UVICORN)
+launcher = analyze("launcher", [*METADATA, *STATIC,
+                                (str(ICON), "electronicload_tool_webui/assets")], VISA + UVICORN)
 host = analyze("host", [*METADATA, *STATIC], VISA + UVICORN)
 
 def executable(analysis, name, console):

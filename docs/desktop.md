@@ -49,7 +49,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build_desktop.ps1
 .\.venv\Scripts\python.exe scripts/desktop_bundle_smoke.py dist/desktop/win-unpacked --desktop
 ```
 
-The Windows Desktop bundle workflow builds and smokes the relocated directory.
+The Windows Desktop bundle workflow builds and smokes the relocated directory for packaging changes or manual dispatch. The existing Tests workflow owns source lifecycle tests.
 Manual Windows GUI verification covers the Desktop and Tk Launcher, native
 theme, both languages, DPI, clipboard, Help, Folder Picker/Open Folder, SIM
 Workflow/Monitor/CSV and cooperative close. Do not use real hardware for these

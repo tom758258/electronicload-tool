@@ -72,6 +72,12 @@ foreach ($relative in @("electronicload_tool_webui\static", "electronicload_tool
         throw "Duplicate assets outside _internal: $relative"
     }
 }
+$LauncherIcon = Join-Path $InternalRoot "electronicload_tool_webui\assets\electronicload-icon.ico"
+if (-not (Test-Path -LiteralPath $LauncherIcon -PathType Leaf) -or
+    (Get-FileHash -LiteralPath $LauncherIcon).Hash -ne
+    (Get-FileHash -LiteralPath (Join-Path $DesktopRoot "assets\electronicload-icon.ico")).Hash) {
+    throw "Missing or different Launcher icon."
+}
 foreach ($distribution in @("electronicload_tool", "pyvisa", "fastapi", "uvicorn", "starlette", "pydantic", "anyio")) {
     $MetadataDirectories = @(Get-ChildItem -LiteralPath $InternalRoot -Directory -Filter "$distribution-*.dist-info")
     if ($MetadataDirectories.Count -ne 1 -or -not (Test-Path -LiteralPath (Join-Path $MetadataDirectories[0].FullName "METADATA") -PathType Leaf)) {

@@ -260,7 +260,9 @@ function handleBackendEvent(event) {
 
   if (event.event === "error") {
     const message = typeof event.message === "string" ? event.message : "Unknown backend error.";
-    showFatalError(`The Desktop backend could not continue: ${message}`);
+    const safety = backendReady
+      ? " Instrument Input OFF is not confirmed; independently make the DUT safe if needed." : "";
+    showFatalError(`The Desktop backend could not continue: ${message}${safety}`);
   }
 }
 

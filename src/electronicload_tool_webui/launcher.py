@@ -2,6 +2,8 @@
 
 import argparse
 import errno
+from pathlib import Path
+import sys
 from queue import Empty, Queue
 from threading import Thread
 from time import monotonic, sleep
@@ -40,6 +42,15 @@ class Launcher:
         self.startup_error = ""
         self.messages = Queue()
         root.title("Electronic Load Tool WebUI Launcher")
+        if sys.platform == "win32":
+            icon = Path(__file__).with_name("assets") / "electronicload-icon.ico"
+            if not icon.is_file():
+                icon = Path(__file__).resolve().parents[2] / "desktop/assets/electronicload-icon.ico"
+            if icon.is_file():
+                try:
+                    root.iconbitmap(default=str(icon))
+                except tk.TclError:
+                    pass  # Icon availability must not prevent launcher operation.
         root.protocol("WM_DELETE_WINDOW", self.quit)
         frame = tk.Frame(root, padx=16, pady=14)
         frame.grid(row=0, column=0, sticky="nsew")
