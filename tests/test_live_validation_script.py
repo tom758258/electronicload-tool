@@ -51,7 +51,7 @@ def run_script(tmp_path):
         directory.mkdir()
         env[name] = str(directory)
     def run(extra, *, source_limits=False, mode_array=None, preflight=False, resource=RESOURCE,
-            harness=None, extra_env=None, windows_powershell=False):
+            harness=None, extra_env=None, windows_powershell=False, batch=None):
         engine = powershell
         policy = []
         if windows_powershell and os.name == 'nt':
@@ -91,6 +91,26 @@ def run_script(tmp_path):
                 "        Invoke-Expression $node.Extent.Text\n"
                 "    }\n}\n" + harness, encoding='utf-8')
             args = [str(harness_path)]
+        if batch is not None:
+            # Pure fake-response harnesses only. Each invocation of the file
+            # creates a fresh script scope; no live entry point, real timing
+            # subprocess or mutable scenario state is shared.
+            assert harness is not None and not extra and mode_array is None and not extra_env
+            batch_path = tmp_path / "batch.ps1"
+            quoted = str(harness_path).replace("'", "''")
+            batch_path.write_text(
+                "$ErrorActionPreference = 'Stop'\n"
+                "$results = @(foreach ($case in (ConvertFrom-Json $env:VALIDATION_TEST_BATCH)) {\n"
+                "    try {\n"
+                f"        $output = @(& '{quoted}' -Scenario ([string]$case) *>&1)\n"
+                "        @{code=0;stdout=($output -join \"`n\");stderr=''}\n"
+                "    } catch { @{code=1;stdout='';stderr=$_.ToString()} }\n"
+                "})\n"
+                "ConvertTo-Json -InputObject $results -Depth 4 -Compress\n",
+                encoding="utf-8",
+            )
+            args = [str(batch_path)]
+            extra_env = {"VALIDATION_TEST_BATCH": json.dumps(batch)}
         args += extra
         if mode_array is None:
             invocation = ['-File', *args]
@@ -104,6 +124,12 @@ def run_script(tmp_path):
             env={**env, **(extra_env or {})},
             stdin=subprocess.DEVNULL, text=True, capture_output=True, timeout=180)
         assert not (tmp_path / 'visa-attempt').exists(), result.stdout + result.stderr
+        if batch is not None:
+            assert result.returncode == 0, result.stdout + result.stderr
+            outcomes = json.loads(result.stdout)
+            assert len(outcomes) == len(batch)
+            return [subprocess.CompletedProcess([scenario], item["code"], item["stdout"], item["stderr"])
+                    for scenario, item in zip(batch, outcomes, strict=True)]
         return result
 
     return run
@@ -400,17 +426,18 @@ def test_source_precheck_rejects_overrides(run_script, mode, expected, extra):
     assert expected in result.stdout
 
 
-@pytest.mark.parametrize('scenario,calls,code', [
-    ('cw', ['start-state', 'prepare-cc', 'prepare-cc-readback', 'software-current-original'], None),
-    ('readback-cc', ['software-current-original'], None),
-    ('on', ['start-state'], 'input_not_off'),
-    ('short-on', ['start-state'], 'unsafe_mode'),
-    ('readback-short-unknown', [], 'unsafe_mode'),
-    ('list', ['start-state'], 'unsafe_mode'),
-    ('mismatch', ['start-state', 'prepare-cc', 'prepare-cc-readback'], 'readback_mismatch'),
-])
-def test_protection_gates_snapshot_on_fixed_cc_and_input_off(run_script, scenario, calls, code):
-    result = run_script(['-Scenario', scenario], harness="""
+@pytest.mark.validation_safety
+def test_protection_gates_snapshot_on_fixed_cc_and_input_off(run_script):
+    cases = [
+        ('cw', ['start-state', 'prepare-cc', 'prepare-cc-readback', 'software-current-original'], None),
+        ('readback-cc', ['software-current-original'], None),
+        ('on', ['start-state'], 'input_not_off'),
+        ('short-on', ['start-state'], 'unsafe_mode'),
+        ('readback-short-unknown', [], 'unsafe_mode'),
+        ('list', ['start-state'], 'unsafe_mode'),
+        ('mismatch', ['start-state', 'prepare-cc', 'prepare-cc-readback'], 'readback_mismatch'),
+    ]
+    results = run_script([], batch=[scenario for scenario, calls, code in cases], harness="""
 $script:protectionTrials = @(@{name='software-current'})
 $script:calls = @()
 $names = @('start-state','prepare-cc','prepare-cc-readback','software-current-original')
@@ -447,9 +474,11 @@ catch {
 }
 @{calls=$script:calls;error_code=$failure.error_code} | ConvertTo-Json -Compress
 """)
-    assert result.returncode == 0, result.stdout + result.stderr
-    assert json.loads(result.stdout.splitlines()[-1]) == {'calls': calls, 'error_code': code}
+    for (scenario, calls, code), result in zip(cases, results, strict=True):
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert json.loads(result.stdout.splitlines()[-1]) == {'calls': calls, 'error_code': code}
 
+@pytest.mark.validation_safety
 def test_protection_defaults_refusal_leaves_restore_not_run(run_script, tmp_path):
     fake_cli = tmp_path / 'fake_protection_cli.py'
     fake_cli.write_text(
@@ -586,6 +615,7 @@ def test_hardware_script_mode_plans(run_script, selection, modes):
         assert result.stdout.count('Report: ') == 1
 
 
+@pytest.mark.validation_safety
 def test_default_usb_and_explicit_asrl_full_plan_share_the_matrix(run_script):
     usb = run_script(['-PlanOnly'])
     asrl = run_script(['-Connection', 'asrl', '-Modes', 'full', '-PlanOnly'], resource=ASRL)
@@ -804,21 +834,22 @@ def test_input_timer_is_also_selectable_with_modes(run_script):
     assert all(case['status'] == 'NOT RUN' for case in refused_report['cases'])
 
 
-@pytest.mark.parametrize('scenario,launches,status,code', [
-    ('normal-expiry-query-delay', 1, 'PASS', None),
-    ('early-expiry-within-resolution', 1, 'PASS', None),
-    ('late-on-observation', 1, 'PASS', None),
-    ('crossing-off', 1, 'FAIL', 'timer_automatic_off_unconfirmed'),
-    ('unbracketed-off', 1, 'FAIL', 'timer_automatic_off_unconfirmed'),
-    ('stays-on', 1, 'FAIL', 'timer_expiry_unconfirmed'),
-    ('invalid', 1, 'FAIL', 'readback_mismatch'),
-    ('late-off', 1, 'FAIL', 'timer_expiry_unconfirmed'),
-    ('late-on-confirmation', 0, 'FAIL', 'timer_expiry_unconfirmed'),
-    ('early-off', 1, 'FAIL', 'timer_expiry_early'),
-    ('unconfirmed-timing', 1, 'FAIL', 'timer_timing_unconfirmed'),
-])
-def test_timer_expiry_requires_automatic_off_within_scpi_window(run_script, scenario, launches, status, code):
-    result = run_script(['-Scenario', scenario], harness="""
+@pytest.mark.validation_safety
+def test_timer_expiry_requires_automatic_off_within_scpi_window(run_script):
+    cases = [
+        ('normal-expiry-query-delay', 1, 'PASS', None),
+        ('early-expiry-within-resolution', 1, 'PASS', None),
+        ('late-on-observation', 1, 'PASS', None),
+        ('crossing-off', 1, 'FAIL', 'timer_automatic_off_unconfirmed'),
+        ('unbracketed-off', 1, 'FAIL', 'timer_automatic_off_unconfirmed'),
+        ('stays-on', 1, 'FAIL', 'timer_expiry_unconfirmed'),
+        ('invalid', 1, 'FAIL', 'readback_mismatch'),
+        ('late-off', 1, 'FAIL', 'timer_expiry_unconfirmed'),
+        ('late-on-confirmation', 0, 'FAIL', 'timer_expiry_unconfirmed'),
+        ('early-off', 1, 'FAIL', 'timer_expiry_early'),
+        ('unconfirmed-timing', 1, 'FAIL', 'timer_timing_unconfirmed'),
+    ]
+    results = run_script([], batch=[scenario for scenario, launches, status, code in cases], harness="""
 $script:watch = @{ElapsedMilliseconds=1000}
 $script:timerOnStartMs = 0
 $script:timerOnConfirmedMs = 500
@@ -873,20 +904,22 @@ $entry = $script:report.results[0]
 @{launches=$script:launches;status=$entry.status;error_code=$entry.error_code;
   bracket=$entry.timer_expiry_bracket} | ConvertTo-Json -Depth 4 -Compress
 """)
-    assert result.returncode == 0, result.stdout + result.stderr
-    evidence = json.loads(result.stdout.splitlines()[-1])
-    bracket = evidence.pop('bracket')
-    assert evidence == {'launches': launches, 'status': status, 'error_code': code}
-    if status == 'PASS':
-        assert 0 <= bracket['uncertainty_ns'] <= bracket['resolution_ns'] == 10**9
-        assert bracket['first_off_completed_ns'] >= bracket['expected_expiry_ns']
-        assert bracket['uncertainty_ns'] == bracket['first_off_completed_ns'] - bracket['last_on_started_ns']
+    for (scenario, launches, status, code), result in zip(cases, results, strict=True):
+        assert result.returncode == 0, result.stdout + result.stderr
+        evidence = json.loads(result.stdout.splitlines()[-1])
+        bracket = evidence.pop('bracket')
+        assert evidence == {'launches': launches, 'status': status, 'error_code': code}
+        if status == 'PASS':
+            assert 0 <= bracket['uncertainty_ns'] <= bracket['resolution_ns'] == 10**9
+            assert bracket['first_off_completed_ns'] >= bracket['expected_expiry_ns']
+            assert bracket['uncertainty_ns'] == bracket['first_off_completed_ns'] - bracket['last_on_started_ns']
 
 @pytest.mark.parametrize('scenario,code', [
     ('late-readback', 'timer_expiry_unconfirmed'),
     ('command-timeout', 'deadline_expired'),
     ('observation-timeout', 'timer_expiry_unconfirmed'),
 ])
+@pytest.mark.validation_safety
 def test_timer_expiry_preserves_cleanup_when_communication_is_trusted(run_script, tmp_path, scenario, code):
     fake_cli = tmp_path / 'fake_timer_cli.py'
     fake_cli.write_text(
@@ -962,6 +995,7 @@ catch {
 
 
 @pytest.mark.parametrize('scenario', ['timely', 'late-on', 'late-on-with-trigger'])
+@pytest.mark.validation_safety
 def test_input_timer_on_subprocess_respects_scpi_deadline(run_script, tmp_path, scenario):
     write_stamp = tmp_path / 'on-write-ns'
     with (tmp_path / 'sitecustomize.py').open('a', encoding='utf-8') as preload:
@@ -1065,6 +1099,7 @@ try {
     ('Timer', 'input-on', 7_000_000_000, 'timer_expiry_unconfirmed'),
     ('Workflow', 'cc-timed-load', 11_000_000_000, 'workflow_cleanup_unconfirmed'),
 ])
+@pytest.mark.validation_safety
 def test_powered_deadline_notifies_operator_before_waiting_for_stuck_process(run_script, scenario, command, deadline,
                                                                            code):
     result = run_script(['-Scenario', scenario], harness="""
@@ -1233,6 +1268,7 @@ ConvertTo-Json -InputObject $outcomes -Compress
             assert (message is None) if accepted else (locations[scenario] in message)
 
 
+@pytest.mark.validation_safety
 def test_workflow_csv_finalizer_preserves_reporting(run_script, tmp_path):
     # Reuse the parsed real finally block, with independent files and report state.
     scenarios = ('minimal', 'debug', 'debug-failure')
@@ -1290,6 +1326,7 @@ ConvertTo-Json -InputObject $outcomes -Compress
     assert len(warnings) == 2 and all(str(tmp_path) not in line for line in warnings)
 
 
+@pytest.mark.validation_safety
 def test_timer_expiry_script_observes_with_one_real_cli_process(run_script, tmp_path):
     # Exercise the actual process/CLI/session boundary that caused the
     # former polling interval to exceed the approved one-second bracket.
@@ -1360,6 +1397,7 @@ $entry = $script:report.results[0]
 
 
 @pytest.mark.parametrize('scenario', ['timed', 'early-drop', 'voltage', 'late-off-reply', 'discharge-drop'])
+@pytest.mark.validation_safety
 def test_contributor_workflow_script_accepts_bounded_duration_evidence_after_confirmed_off(run_script, tmp_path, scenario):
     with (tmp_path / 'sitecustomize.py').open('a', encoding='utf-8') as preload:
         preload.write("""
@@ -1478,6 +1516,7 @@ Save-Report
     assert workflow['load_evidence_source'] == 'instrument_current_samples'
 
 
+@pytest.mark.validation_safety
 def test_contributor_settings_displays_private_baseline_before_write_and_keeps_it_out_of_report(run_script, tmp_path):
     with (tmp_path / 'sitecustomize.py').open('a', encoding='utf-8') as preload:
         preload.write("""
@@ -1633,6 +1672,7 @@ Save-Report
     assert '0.536' not in report_text and not (report_dir / 'private').exists()
 
 
+@pytest.mark.validation_safety
 def test_selected_modes_report_actual_checks(run_script, tmp_path):
     # Exercise the real preflight dispatch with a harmless child script, not an interactive VISA run.
     stub = tmp_path / 'check.ps1'
@@ -1686,6 +1726,7 @@ ConvertTo-Json -InputObject $results -Depth 5 -Compress
 
 
 @pytest.mark.parametrize('windows_powershell', [False, True] if os.name == 'nt' else [False])
+@pytest.mark.validation_safety
 def test_selected_modes_confirm_preparation_before_start(run_script, windows_powershell):
     # PlanOnly and redirected-input refusal exit before the interactive
     # boundary. Exercise the real start/transition functions without VISA.
@@ -1796,6 +1837,7 @@ ConvertTo-Json -InputObject $results -Depth 8 -Compress
             assert 'OVERWRITE' not in answers[1]['prompt'] and 'ISOLATED' not in answers[1]['prompt']
 
 
+@pytest.mark.validation_safety
 def test_protection_prompts_only_for_physical_source_transitions(run_script):
     # Use the real Protection orchestrator and powered-trial function with
     # fake command results. No VISA, console or elapsed loading is involved.
@@ -1890,6 +1932,7 @@ ConvertTo-Json -InputObject $results -Depth 6 -Compress
 
 
 @pytest.mark.parametrize('scenario', ['cancel', 'success', 'persistent', 'late-clean', 'untrusted', 'unexpected-on', 'unexpected-on-off', 'final-fault'])
+@pytest.mark.validation_safety
 def test_protection_cancel_restores_original_settings(run_script, scenario):
     # Real finally/restore path; only command exchanges and operator input are fake.
     result = run_script([scenario], harness="""
@@ -2046,6 +2089,7 @@ foreach ($name in $restoreNames) {
 
 
 @pytest.mark.parametrize("original_limit", ["250", "260"])
+@pytest.mark.validation_safety
 def test_protection_restores_original_hardware_power_max_via_named_default(
     run_script, original_limit,
 ):
@@ -2095,6 +2139,7 @@ Restore-Protection 'protection-default-hardware-power' $original @('hardware_pow
 
 
 @pytest.mark.parametrize('scenario', ['success', 'mixed', 'baseline_mismatch', 'trial_failure', 'restore_mismatch'])
+@pytest.mark.validation_safety
 def test_selected_execution_loop_has_no_repeated_operator_prompts(run_script, scenario):
     # Execute the real selected-mode loop with controlled CLI responses.
     # Timer, both Workflow loads and Sequence must proceed after the initial
@@ -2336,6 +2381,7 @@ def test_trace_validation_script_plan_only_and_noninteractive_refusal(run_script
     'untrusted', 'feed_unconfirmed', 'off_unconfirmed', 'restore_mismatch',
     'transient_success', 'transient_failure',
 ])
+@pytest.mark.validation_safety
 def test_managed_trigger_lifecycle_uses_original_snapshot(run_script, scenario):
     # Exercise the real selected-mode loop and shared restoration functions.
     # The controlled replies never open VISA or request a new operator confirmation.
@@ -2515,6 +2561,7 @@ try { Invoke-Expression $loop.Extent.Text } catch {
 
 
 @pytest.mark.parametrize('scenario', ['success', 'trusted-failure', 'untrusted', 'restore-mismatch'])
+@pytest.mark.validation_safety
 def test_trigger_fixed_baseline_restores_only_with_confirmed_off(run_script, scenario):
     # Real batch orchestration and cleanup; no physical VISA or operator input.
     result = run_script([scenario], harness="""
@@ -2666,6 +2713,7 @@ def test_trigger_validation_script_plan_and_noninteractive_refusal(run_script):
 
 
 @pytest.mark.parametrize('ready', [True, False])
+@pytest.mark.validation_safety
 def test_external_trigger_confirms_equipment_before_input_on(run_script, ready):
     # Exercise the actual trial with scripted instrument replies and clock.
     result = run_script(['ready' if ready else 'cancel'], harness="""
@@ -2744,11 +2792,12 @@ $entry = $script:report.results | Where-Object { $_.name -ceq 'trigger-external-
     assert 'capture-ready message' in result.stdout
 
 
-@pytest.mark.parametrize('source', ['HOLD', 'BUS'])
-@pytest.mark.parametrize('scenario', ['baseline', 'uncertain-write', 'waveform', 'identity', 'unknown'])
-def test_software_trigger_failure_attribution(run_script, source, scenario):
+@pytest.mark.validation_safety
+def test_software_trigger_failure_attribution(run_script):
     # Real trial and cleanup; only CLI exchanges and clock are fake.
-    result = run_script([f'{source}:{scenario}'], harness="""
+    cases = [(source, scenario) for scenario in ('baseline', 'uncertain-write', 'waveform', 'identity', 'unknown')
+             for source in ('HOLD', 'BUS')]
+    results = run_script([], batch=[f'{source}:{scenario}' for source, scenario in cases], harness="""
 $source, $fault = $Scenario.Split(':')
 $prefix = "trigger-$($source.ToLowerInvariant())"
 $script:watch = @{ElapsedMilliseconds=0}
@@ -2808,28 +2857,29 @@ try {
 }
 @{cases=$script:report.results;calls=$script:calls;off_confirmed=$script:triggerOffConfirmed} | ConvertTo-Json -Depth 8 -Compress
 """)
-    assert result.returncode == 0, result.stdout + result.stderr
-    evidence = json.loads(result.stdout.splitlines()[-1])
-    prefix = f'trigger-{source.lower()}'
-    cases = {case['name']: case for case in evidence['cases']}
-    dispatch, observed = cases[f'{prefix}-dispatch'], cases[f'{prefix}-observed']
-    if scenario in {'waveform', 'baseline', 'identity'}:
-        assert dispatch['status'] == ('PASS' if scenario == 'waveform' else 'NOT RUN')
-        assert dispatch['trigger_dispatch_exchange'] == ('CONFIRMED' if scenario == 'waveform' else 'NOT ATTEMPTED')
-        assert 'error_code' not in dispatch
-        assert observed['status'] == 'FAIL'
-        assert observed['error_code'] == ('identity_mismatch' if scenario == 'identity' else 'trigger_observation_unconfirmed')
-        assert observed['error_diagnostics']['software_trigger_write_confirmed'] is (scenario == 'waveform')
-    else:
-        assert dispatch['status'] == 'FAIL'
-        assert dispatch['trigger_dispatch_exchange'] == ('UNKNOWN' if scenario == 'unknown' else 'UNCONFIRMED')
-        assert observed['status'] == 'NOT RUN' and observed['error_code'] == 'observation_blocked_by_dispatch'
-    if scenario in {'uncertain-write', 'identity', 'unknown'}:
-        assert not evidence['off_confirmed']
-        assert f'{prefix}-off' not in evidence['calls'] and f'{prefix}-release' not in evidence['calls']
-    else:
-        assert evidence['off_confirmed']
-        assert evidence['calls'][-2:] == [f'{prefix}-off', f'{prefix}-release']
+    for (source, scenario), result in zip(cases, results, strict=True):
+        assert result.returncode == 0, result.stdout + result.stderr
+        evidence = json.loads(result.stdout.splitlines()[-1])
+        prefix = f'trigger-{source.lower()}'
+        cases = {case['name']: case for case in evidence['cases']}
+        dispatch, observed = cases[f'{prefix}-dispatch'], cases[f'{prefix}-observed']
+        if scenario in {'waveform', 'baseline', 'identity'}:
+            assert dispatch['status'] == ('PASS' if scenario == 'waveform' else 'NOT RUN')
+            assert dispatch['trigger_dispatch_exchange'] == ('CONFIRMED' if scenario == 'waveform' else 'NOT ATTEMPTED')
+            assert 'error_code' not in dispatch
+            assert observed['status'] == 'FAIL'
+            assert observed['error_code'] == ('identity_mismatch' if scenario == 'identity' else 'trigger_observation_unconfirmed')
+            assert observed['error_diagnostics']['software_trigger_write_confirmed'] is (scenario == 'waveform')
+        else:
+            assert dispatch['status'] == 'FAIL'
+            assert dispatch['trigger_dispatch_exchange'] == ('UNKNOWN' if scenario == 'unknown' else 'UNCONFIRMED')
+            assert observed['status'] == 'NOT RUN' and observed['error_code'] == 'observation_blocked_by_dispatch'
+        if scenario in {'uncertain-write', 'identity', 'unknown'}:
+            assert not evidence['off_confirmed']
+            assert f'{prefix}-off' not in evidence['calls'] and f'{prefix}-release' not in evidence['calls']
+        else:
+            assert evidence['off_confirmed']
+            assert evidence['calls'][-2:] == [f'{prefix}-off', f'{prefix}-release']
 
 
 @pytest.mark.parametrize('windows_powershell', [False, True] if os.name == 'nt' else [False])

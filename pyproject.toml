@@ -54,6 +54,7 @@ electronicload_tool_webui = ["static/*.html", "static/*.css", "static/*.js", "st
 testpaths = ["tests"]
 addopts = "--basetemp=.tmp_tests/pytest"
 cache_dir = ".tmp_tests/pytest-cache"
+markers = ["validation_safety: isolated safety/report harnesses and full transport plan matrix"]
 
 [tool.ruff]
 line-length = 100

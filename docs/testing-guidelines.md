@@ -49,10 +49,16 @@ the shared test fixture or the tests invoked by the script run the PowerShell
 contracts on Windows Python 3.13. The validation filter lists these dependencies
 explicitly, including the module owning the manifest command; unrelated Worker
 client changes do not trigger PowerShell validation.
-The existing two Windows jobs partition `test_live_validation_script.py` using
+Windows partitions `test_live_validation_script.py` using
 `-k preflight` and `-k "not preflight"`. Preflight-only test names include
-`preflight`; plan, refusal, report and safety harness tests do not. Both groups
-use the child-process VISA blocker. Default and Trigger preflight retain the
+`preflight`; plan, refusal, report and safety harness tests do not. The latter
+group runs two independent Windows jobs with complementary marker expressions
+(`validation_safety` and `not validation_safety`); the aggregate check requires
+both to succeed. Full USB/ASRL and fake-response safety/report harnesses are in
+the marked group. Related pure fake-response scenarios may share a PowerShell
+process using separate script scopes, checking every scenario's result;
+real subprocess/deadline, full plan and entry-point checks remain isolated.
+All groups use the child-process VISA blocker. Default and Trigger preflight retain the
 Windows PowerShell 5.1 boundary; Trigger also retains the existing pwsh check.
 A missing required PowerShell executable fails CI.
 Keep the default preflight's included checks and distinct focused-switch
