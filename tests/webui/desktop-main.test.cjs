@@ -537,6 +537,34 @@ test("Page load failure keeps the window hidden and requests graceful cleanup", 
     failed.exit();
     assert.ok(failed.order.includes("app.quit"));
 
+    // A pending fallback dialog must not open a dead listener or retry
+    // Quit after a terminal Host error, even while its pipes are still open.
+    for (const response of [0, 1]) {
+      const decision = deferred(), failedLoad = deferred();
+      const terminal = await ready({
+        windowThrows: fault === "constructor",
+        load: fault === "load" ? failedLoad : undefined,
+        messageBox: () => decision.promise,
+      });
+      if (fault === "load") {
+        failedLoad.reject(new Error("Load failed"));
+        await flush();
+      }
+      terminal.event({ event: "shutdown_incomplete", message: "Recovery pending" });
+      await flush();
+      assert.equal(terminal.warnings.length, 1);
+      terminal.event({ event: "error", message: "Listener exited during shutdown" });
+      terminal.event({ event: "shutdown_incomplete", message: "Stale recovery" });
+      decision.resolve({ response });
+      await flush();
+      assert.deepEqual(terminal.external, []);
+      assert.equal(terminal.warnings.length, 1);
+      assert.equal(terminal.writes.length, 1);
+      assert.match(terminal.errors[1].message, /Input OFF is not confirmed/);
+      terminal.exit(1);
+      assert.ok(terminal.order.includes("app.quit"));
+    }
+
     for (const terminalEvent of [true, false]) {
       const failedLoad = deferred();
       const terminal = await ready({

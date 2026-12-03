@@ -36,7 +36,8 @@ def test_private_pipe_accepts_only_shutdown_and_reports_eof():
 
 
 @pytest.mark.parametrize("failure", ["timeout", "cleanup"])
-def test_shutdown_incomplete_keeps_runtime_and_can_retry(failure, capsys):
+@pytest.mark.parametrize("listener_exits", [False, True])
+def test_shutdown_incomplete_keeps_runtime_and_can_retry(failure, listener_exits, capsys):
     attempts = []
 
     def drain(timeout):
@@ -48,8 +49,16 @@ def test_shutdown_incomplete_keeps_runtime_and_can_retry(failure, capsys):
         return True
 
     server = SimpleNamespace(should_exit=False, shutdown_incomplete=False)
-    runtime = SimpleNamespace(manager=SimpleNamespace(shutdown=drain), server=server)
+    # The socket may close before the server thread returns.
+    sock = SimpleNamespace(fileno=lambda: -1 if listener_exits and attempts else 1)
+    runtime = SimpleNamespace(manager=SimpleNamespace(shutdown=drain), server=server, socket=sock)
     thread = SimpleNamespace(join=lambda: None, is_alive=lambda: not server.should_exit)
+    if listener_exits:
+        with pytest.raises(RuntimeError, match="WebUI listener exited during shutdown"):
+            host.request_shutdown(runtime, thread)
+        assert not capsys.readouterr().out
+        assert len(attempts) == 1
+        return
     assert not host.request_shutdown(runtime, thread)
     assert not server.should_exit
     assert json.loads(capsys.readouterr().out)["event"] == "shutdown_incomplete"
@@ -146,7 +155,9 @@ def test_shutdown_waits_for_server_after_owned_work_drains(monkeypatch, capsys):
 
 
 @pytest.mark.parametrize("close_failed", [False, True])
-def test_host_drains_monitor_after_unexpected_listener_exit(monkeypatch, tmp_path, capsys, close_failed):
+@pytest.mark.parametrize("during_quit", [False, True])
+def test_host_drains_monitor_after_unexpected_listener_exit(
+        monkeypatch, tmp_path, capsys, close_failed, during_quit):
     """A real owned server fails before its normal shutdown, with SIM work active."""
     import asyncio
     import sys
@@ -206,20 +217,39 @@ def test_host_drains_monitor_after_unexpected_listener_exit(monkeypatch, tmp_pat
                 sleep(0.01)
             else:
                 raise AssertionError("SIM Monitor did not write a sample.")
-            fail_listener.set()
+            if not during_quit:
+                fail_listener.set()
 
+    original_shutdown = runtime.manager.shutdown
+
+    def shutdown(*args, **kwargs):
+        if during_quit and kwargs.get("keep_open", True):
+            # Inject listener exit during the owned attempt, before it times
+            # out. The real terminal drain still owns the active SIM Monitor.
+            fail_listener.set()
+            deadline = monotonic() + 5
+            while sock.fileno() >= 0 and monotonic() < deadline:
+                sleep(0.01)
+            assert sock.fileno() < 0
+            return False
+        return original_shutdown(*args, **kwargs)
+
+    monkeypatch.setattr(runtime.manager, "shutdown", shutdown)
     monkeypatch.setattr(runtime.server, "main_loop", fail_main_loop)
     monkeypatch.setattr(host, "bind_local_socket", lambda port: sock)
     monkeypatch.setattr(host, "create_runtime", lambda bound: runtime)
     monkeypatch.setattr(host, "emit", emit)
     monkeypatch.setattr(host, "sys", SimpleNamespace(
         stdin=SimpleNamespace(fileno=lambda: 0), stderr=sys.stderr))
-    monkeypatch.setattr(host, "read_commands", lambda fd, commands: None)
+    monkeypatch.setattr(host, "read_commands",
+                        lambda fd, commands: commands.put("shutdown") if during_quit else None)
     try:
         assert host.main() == 1
         events = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
         assert [event["event"] for event in events] == (
             ["ready", "error", "error"] if close_failed else ["ready", "error"])
+        if during_quit:
+            assert "WebUI listener exited during shutdown" in events[1]["message"]
         assert runtime.server.shutdown_drained
         assert runtime.server.shutdown_incomplete is close_failed
         if close_failed:

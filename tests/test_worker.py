@@ -1520,7 +1520,8 @@ def test_trace_worker_simulation_returns_full_batch_and_preserves_decimal_tokens
 
 
 @pytest.mark.parametrize("scenario", [
-    "cancel", "stop", "feed_still_next", "visa_timeout", "out_of_sync", "deadline", "data_timeout",
+    "cancel", "cancel_close_failed", "stop", "feed_still_next", "visa_timeout", "out_of_sync",
+    "deadline", "data_timeout",
 ])
 def test_trace_worker_cancel_stop_and_recovery(scenario, tmp_path, monkeypatch):
     from http.server import ThreadingHTTPServer
@@ -1540,6 +1541,31 @@ def test_trace_worker_cancel_stop_and_recovery(scenario, tmp_path, monkeypatch):
     now = 0
     if scenario == "deadline":
         monkeypatch.setattr(trace, "monotonic", lambda: now)
+    if scenario == "cancel_close_failed":
+        real_open = Path.open
+
+        class CloseFailure:
+            def __init__(self, file):
+                self.file = file
+
+            def __getattr__(self, name):
+                return getattr(self.file, name)
+
+            def __enter__(self):
+                self.file.__enter__()
+                return self
+
+            def __exit__(self, *args):
+                self.file.__exit__(*args)
+                raise OSError("injected TRACE CSV close failure")
+
+        def open_file(target, *args, **kwargs):
+            file = real_open(target, *args, **kwargs)
+            if target == (tmp_path / "cancelled.csv").resolve() and args and args[0] == "x":
+                return CloseFailure(file)
+            return file
+
+        monkeypatch.setattr(Path, "open", open_file)
 
     class HoldingVISA(ControlSimulator):
         def write(self, command):
@@ -1679,7 +1705,12 @@ def test_trace_worker_cancel_stop_and_recovery(scenario, tmp_path, monkeypatch):
                 assert run('measure')['ok']
                 assert http(urls['status_url'])[1]['trace_safety'] is None
             else:
-                assert terminal['state'] == 'cancelled' and status['trace_safety'] is None
+                assert terminal['state'] == ('failed' if scenario == 'cancel_close_failed'
+                                             else 'cancelled')
+                assert terminal['error']['code'] == 'trace_cancelled'
+                assert terminal['error']['details'].get('csv_close_error') == (
+                    'OSError' if scenario == 'cancel_close_failed' else None)
+                assert status['trace_safety'] is None
                 assert run('input-off')['result']['input_state'] == 'OFF'
         finally:
             server.shutdown()

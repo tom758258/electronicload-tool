@@ -53,6 +53,12 @@ def request_shutdown(runtime, thread):
         if not runtime.manager.shutdown(JOB_SHUTDOWN_TIMEOUT):
             raise TimeoutError("Active job or monitor has not finished.")
     except Exception as exc:
+        # A listener can exit while the owned drain waits. Runtime.run closes
+        # the socket before the server thread returns; neither state permits
+        # HTTP Recovery. The outer owner completes the terminal drain.
+        if (runtime.server.should_exit or not thread.is_alive()
+                or runtime.socket.fileno() < 0):
+            raise RuntimeError(f"WebUI listener exited during shutdown: {exc}") from exc
         emit("shutdown_incomplete", message=str(exc))
         return False
     # Owned work has drained. Once server exit starts, outstanding HTTP

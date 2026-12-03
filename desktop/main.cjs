@@ -61,7 +61,7 @@ function showShutdownIncomplete(message) {
 // A failed window cannot offer Recovery. Offer the existing owned URL
 // and an explicit Quit retry, never a new server or hardware session.
 async function showFatalRecoveryOptions(message) {
-  if (!backendIsRunning()) return;
+  if (!backendIsRunning() || backendErrorShown) return;
   const url = backendReady ? backendUrl.href : null;
   const options = {
     type: "warning",
@@ -77,7 +77,7 @@ async function showFatalRecoveryOptions(message) {
   };
   try {
     const result = await dialog.showMessageBox(options);
-    if (!backendIsRunning() || shutdownPending || !result) return;
+    if (!backendIsRunning() || backendErrorShown || shutdownPending || !result) return;
     if (url && result.response === 0) {
       try {
         await shell.openExternal(url);
@@ -95,7 +95,7 @@ async function showFatalRecoveryOptions(message) {
 }
 
 function requestBackendShutdown() {
-  if (!backendIsRunning() || shutdownPending) {
+  if (!backendIsRunning() || backendErrorShown || shutdownPending) {
     return;
   }
 
@@ -108,7 +108,7 @@ function requestBackendShutdown() {
 }
 
 function handleShutdownWriteError(error) {
-  if (!error || !shutdownPending) {
+  if (!error || !shutdownPending || backendErrorShown) {
     return;
   }
   shutdownPending = false;
@@ -211,7 +211,7 @@ function initializeNativeThemeSynchronization() {
 // Readiness and page loading may finish while Quit is pending. Only an
 // unsuccessful shutdown may make the ready window available again.
 function showReadyWindow() {
-  if (!backendReady || !backendIsRunning() || shutdownPending || allowAppExit || fatalErrorShown) {
+  if (!backendReady || !backendIsRunning() || shutdownPending || allowAppExit || fatalErrorShown || backendErrorShown) {
     return;
   }
   if (mainWindow && !mainWindow.isDestroyed()) {
@@ -303,7 +303,7 @@ function handleBackendEvent(event) {
     return;
   }
 
-  if (event.event === "ready" && !backendReady) {
+  if (event.event === "ready" && !backendReady && !backendErrorShown) {
     const readyUrl = parseReadyUrl(event.url);
     if (!readyUrl) {
       handleElectronFatalError("The Desktop backend returned an invalid local URL.");
@@ -316,7 +316,7 @@ function handleBackendEvent(event) {
     return;
   }
 
-  if (event.event === "shutdown_incomplete") {
+  if (event.event === "shutdown_incomplete" && !backendErrorShown) {
     shutdownPending = false;
     showShutdownIncomplete(
       typeof event.message === "string" ? event.message : "Backend cleanup is still running."

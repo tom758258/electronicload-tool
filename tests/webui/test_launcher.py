@@ -197,6 +197,71 @@ def test_shutdown_incomplete_keeps_quit_retry_and_ignores_late_server_events(mon
     assert instance.runtime is None and runtime.server.should_exit
 
 
+def test_incomplete_quit_rechecks_listener_after_early_exit_notification(monkeypatch):
+    from queue import Queue
+    from threading import Event
+    from types import SimpleNamespace
+
+    from electronicload_tool_webui import launcher
+
+    notified, release = Event(), Event()
+    events, drains = [], []
+
+    class ExitQueue(Queue):
+        def put(self, item):
+            super().put(item)
+            if item[0] == "server_exited":
+                notified.set()
+                assert release.wait(3)
+
+    def run():
+        raise RuntimeError("Injected listener fault")
+
+    def finish():
+        drains.append("terminal")
+        return True
+
+    server = SimpleNamespace(should_exit=False, shutdown_incomplete=False, started=True,
+                             finish_owned_drain=finish)
+    runtime = SimpleNamespace(server=server, run=run,
+                              manager=SimpleNamespace(shutdown=lambda timeout: False))
+    instance = launcher.Launcher.__new__(launcher.Launcher)
+    instance.runtime = runtime
+    instance.server_error = None
+    instance.closing = False
+    instance.shutdown_incomplete = True
+    instance.starting = False
+    instance.retry_after_stop = False
+    instance.startup_error = ""
+    instance.messages = ExitQueue()
+    instance.root = SimpleNamespace(after=lambda *args: None)
+    instance.status = SimpleNamespace(set=events.append)
+    instance.lock_controls = lambda locked: None
+    instance.quit_button = SimpleNamespace(configure=lambda **kwargs: None)
+    instance.thread = Thread(target=instance.run_server, args=(runtime,))
+    sender = instance.thread
+    monkeypatch.setattr(launcher, "Thread", lambda target, args, **kwargs:
+                        SimpleNamespace(start=lambda: target(*args)))
+    sender.start()
+    try:
+        assert notified.wait(3) and sender.is_alive()
+        instance.process_messages()
+        assert not drains
+    finally:
+        release.set()
+        sender.join(3)
+    assert not sender.is_alive()
+    instance.process_messages()
+    instance.process_messages()
+    assert drains == ["terminal"]
+    assert instance.runtime is None and instance.thread is None
+    assert events[-1].startswith("WebUI exited:")
+    assert "Terminal drain completed." in events[-1]
+    assert "Input OFF is not confirmed" in events[-1]
+    instance.process_messages()
+    assert drains == ["terminal"]
+
+
 @pytest.mark.parametrize("outcome", ["clean", "exception", "cleanup_fault", "startup_exception",
                                      "dead_drain_fault", "dead_drain_timeout",
                                      "dead_drain_timeout_clean"])
@@ -265,7 +330,8 @@ def test_launcher_terminal_result_controls_window_exit(outcome):
         assert events == ["destroy"]
     else:
         assert "destroy" not in events
-        assert events[0].startswith("Shutdown incomplete:")
+        assert events[0].startswith("WebUI exited:")
+        assert "Initial shutdown issue:" in events[0]
         if outcome == "startup_exception":
             assert events[1].startswith("fallback:")
         elif outcome == "exception" or outcome.startswith("dead_drain_"):
@@ -274,6 +340,9 @@ def test_launcher_terminal_result_controls_window_exit(outcome):
                 assert "listener has exited" in events[0]
                 assert ("Monitor CSV close failed" in events[0]) == (
                     outcome != "dead_drain_timeout_clean")
+                assert ("Terminal drain completed." in events[0]) == (
+                    outcome == "dead_drain_timeout_clean")
+                assert "Listener error: RuntimeError: Injected terminal fault" in events[0]
         instance.quit()
         assert events[-1] == "destroy"
 

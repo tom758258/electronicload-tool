@@ -207,22 +207,26 @@ class Launcher:
                 if runtime.server.shutdown_incomplete:
                     raise RuntimeError("Server exited with incomplete cleanup.")
                 if self.server_error is not None:
-                    raise RuntimeError(
-                        f"WebUI server failed ({type(self.server_error).__name__}). "
-                        "Instrument Input OFF is not confirmed; independently make the DUT safe if needed."
-                    ) from self.server_error
+                    raise RuntimeError("WebUI server failed.") from self.server_error
         except Exception as exc:
             message = str(exc)
             if thread is not None and not thread.is_alive():
-                # No listener remains for Recovery. Complete the terminal drain
-                # once, retaining both the earlier warning and its actual result.
-                if not runtime.server.finish_owned_drain():
+                # No listener remains for Recovery. Report the original issue
+                # as history and the terminal result as the current state.
+                message = f"Initial shutdown issue: {message}"
+                if self.server_error is not None:
+                    message += f" Listener error: {type(self.server_error).__name__}: {self.server_error}."
+                if runtime.server.finish_owned_drain():
+                    message += " Terminal drain completed."
+                else:
                     detail = runtime.server.shutdown_error or "Terminal cleanup was not confirmed."
                     message += f" Terminal drain failed: {detail}"
                 runtime.server.should_exit = True
                 message += (" WebUI listener has exited; recovery through it is unavailable. "
                             "Instrument Input OFF is not confirmed; independently make the DUT safe if needed.")
-            self.messages.put(("shutdown_failed", (runtime, message)))
+                self.messages.put(("shutdown_terminal", (runtime, message)))
+            else:
+                self.messages.put(("shutdown_failed", (runtime, message)))
             return
         self.messages.put(("stopped", runtime))
 
@@ -239,15 +243,17 @@ class Launcher:
                     else:
                         self.root.destroy()
                         return
-                elif kind == "shutdown_failed":
+                elif kind in {"shutdown_failed", "shutdown_terminal"}:
                     runtime, message = value
                     if runtime is self.runtime:
-                        self.status.set(f"Shutdown incomplete: {message}")
+                        terminal = kind == "shutdown_terminal"
+                        prefix = "WebUI exited" if terminal else "Shutdown incomplete"
+                        self.status.set(f"{prefix}: {message}")
                         self.closing = False
-                        self.shutdown_incomplete = True
-                        if runtime.server.should_exit and self.thread is not None and not self.thread.is_alive():
-                            # Terminal server failure: no listener remains for
-                            # recovery. Dismiss the warning without retrying I/O.
+                        self.shutdown_incomplete = not terminal
+                        if terminal:
+                            # The owner already joined/drained the dead listener.
+                            # Dismiss the warning without retrying I/O.
                             self.runtime = self.thread = None
                             if (self.retry_after_stop and not runtime.server.started
                                     and not runtime.server.shutdown_incomplete and self.server_error is not None):
@@ -256,14 +262,6 @@ class Launcher:
                                 self.show_fallback(f"{message} Enter a port and select Start.")
                                 continue
                         self.quit_button.configure(state="normal")
-                        if (self.runtime is runtime and self.thread is not None
-                                and not self.thread.is_alive()):
-                            # Listener died between failure and UI delivery.
-                            self.begin_stop()
-                elif (kind == "server_exited" and value is self.runtime and not self.closing
-                      and self.shutdown_incomplete and self.thread is not None
-                      and not self.thread.is_alive()):
-                    self.begin_stop()
                 elif value is self.runtime and not self.closing and not self.shutdown_incomplete:
                     if kind == "ready" and self.starting and self.thread.is_alive():
                         self.starting = False
@@ -277,6 +275,12 @@ class Launcher:
                         self.begin_stop(retry=True, message="WebUI server did not remain ready")
         except Empty:
             pass
+        # A server_exited notification is queued before its sender returns.
+        # Recheck ownership on every poll after an incomplete Quit, including
+        # when the only notification was consumed while the thread was alive.
+        if (self.runtime is not None and not self.closing and self.shutdown_incomplete
+                and self.thread is not None and not self.thread.is_alive()):
+            self.begin_stop()
         self.root.after(50, self.process_messages)
 
 
