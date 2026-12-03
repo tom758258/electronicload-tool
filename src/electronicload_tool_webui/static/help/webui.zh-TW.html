@@ -59,6 +59,7 @@
 electronicload-tool-webui-launcher
 </code></pre>
 <p>也可以執行 <code>electronicload-tool-webui</code>，開啟 <code>http://127.0.0.1:8450</code>。兩個入口都支援 <code>--port</code> 與 <code>--version</code>。 Launcher 需要具有圖形介面的 Python/Tk 環境。它會自動啟動 Server， 確認自身 Server 就緒後開啟瀏覽器，並保留執行視窗供 Quit 使用。 未明確指定 Port 時，可選擇其他可用的本機 Port，請使用畫面所顯示的網址； 明確指定的 Port 被占用時會提示錯誤，不會任意更換。若啟動未完成， 待自身 Server 停止後，可輸入 Port 並按 Start 重試。WebUI 僅綁定數字 IPv4 loopback， 不支援遠端主機服務。</p>
+<p>使用 Windows Desktop Bundle 時，保留完整應用程式目錄並開啟 <code>Electronic Load Tool.exe</code>。它會啟動自己的本機 Server，在獨立視窗呈現相同 WebUI。 也可開啟 <code>electronicload-tool-webui-launcher.exe</code> 於瀏覽器操作。Desktop 重啟後 保留外觀與語言偏好，與系統瀏覽器的設定分離。不同程序不應同時控制同一台儀器。</p>
 <h2 id="介面與說明">介面與說明</h2>
 <p>Header 的外觀（系統／淺色／深色）、語言與說明可在操作時使用。Help 依目前語言及 Theme 開啟獨立本機分頁；Server 須維持運作，不需要外部網路。收合區塊不清除資料或停止工作。</p>
 <h2 id="device-resource-與執行模式">Device / Resource 與執行模式</h2>
@@ -166,7 +167,7 @@ electronicload-tool-webui-launcher
 <h2 id="job-history-與-result-detail">Job History 與 Result Detail</h2>
 <p>Job History 於記憶體內保留最近 100 筆已結束工作及活動工作。選擇 Result Detail 可檢視及複製結構化結果。切換工作區、語言與佈景主題不會操作儀器。 SSE 連線中斷時可透過狀態查詢及重新訂閱復原，亦可使用 Refresh 同步，不重送命令。前景工作使用受 Session 保護的 SSE 快照，Live Data 維持獨立 SSE 串流。 Clear History 只清除已結束的工作。重新啟動 Server 將清除工作歷程與模擬狀態。 沒有持久化歷程或隱式檔案輸出。</p>
 <h2 id="停止關閉與安全">停止、關閉與安全</h2>
-<p>請使用 Launcher 的 Quit 停止監控、等待活動工作結束後停止 Server。關閉逾時會顯示錯誤， 而不是強制中止 Core 呼叫。TRACE、Sequence 或 Workflow 清理未確認，或 Quit 等待的工作 發生 VISA 清理失敗或 CSV 關檔失敗，會顯示 Shutdown incomplete，保留 Launcher 與 Server。 依適用復原步驟成功復原後再按 Quit；若僅 CSV 關檔或 VISA 關閉失敗，檢查錯誤並視需要 獨立確保 DUT 安全後可重試。通訊失信須人工獨立處置安全， 不提供復原 override。已進入退出流程的獨立 Server 會回報清理失敗，不宣稱成功關閉。 關閉瀏覽器頁籤不會停止 Server，也不代表儀器 Input OFF。</p>
+<p>關閉 Desktop 視窗或使用 Launcher 的 Quit 停止監控、等待活動工作結束後停止 Server。關閉逾時會顯示錯誤， 而不是強制中止 Core 呼叫。TRACE、Sequence 或 Workflow 清理未確認，或 Quit 等待的工作 發生 VISA 清理失敗或 CSV 關檔失敗，會顯示 Shutdown incomplete；Server 仍運作時保留 Desktop 或 Launcher 與 Server 供復原。 依適用復原步驟成功復原後再按 Quit；若僅 CSV 關檔或 VISA 關閉失敗，檢查錯誤並視需要 獨立確保 DUT 安全後可重試。通訊失信須人工獨立處置安全， 不提供復原 override。已進入退出流程的獨立 Server 會回報清理失敗，不宣稱成功關閉。 關閉瀏覽器頁籤不會停止 Server，也不代表儀器 Input OFF。關閉 Desktop 或程序異常退出也不是 Input OFF 證據。</p>
 <h2 id="支援裝置">支援裝置</h2>
 <p>目前支援 ITECH IT8812C（<code>itech-it8812c</code>），使用明確 USB INSTR 或 ASRL INSTR（RS-232）Resource 與 System VISA。能力或模擬支援不等於任意 LIVE 組合的授權。請參閱 <a href="supported-models.zh-TW.html">支援型號</a> 及畫面 Supported Devices。</p>
 <h2 id="疑難排解">疑難排解</h2>

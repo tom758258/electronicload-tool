@@ -8,6 +8,7 @@ import re
 import subprocess
 import sys
 from threading import Thread
+from tempfile import TemporaryDirectory
 from time import monotonic, sleep
 from urllib.request import ProxyHandler, Request, build_opener
 
@@ -62,6 +63,50 @@ def cleanup(process):
         process.stdout.close()
 
 
+def poll_snapshot(get, predicate, description):
+    deadline = monotonic() + 10
+    while monotonic() < deadline:
+        snapshot = get()
+        if predicate(snapshot):
+            return snapshot
+        sleep(0.05)
+    raise TimeoutError(description)
+
+
+def exercise_workflow(origin, headers, runtime, folder):
+    job = json.loads(call(origin + "/api/jobs", {
+        "command": "measure-log", "runtime": runtime,
+        "parameters": {"interval_s": 0.2, "count": 2,
+                       "csv_output": {"pc_output_dir": str(folder), "filename": "workflow.csv"}},
+    }, headers))
+    stream = call(origin + job["events_url"], headers=headers).decode()
+    events = [json.loads(line[6:]) for line in stream.splitlines() if line.startswith("data: ")]
+    assert events and events[-1]["status"] == "completed", events[-1:]
+    terminal = json.loads(call(origin + job["status_url"], headers=headers))
+    assert terminal["result"]["sample_count"] == 2
+    assert terminal["csv_artifact"]["status"] == "complete"
+    assert len((folder / "workflow.csv").read_text(encoding="utf-8").splitlines()) == 3
+
+
+def exercise_monitor(origin, headers, generation, folder, *, eof):
+    snapshot = json.loads(call(origin + "/api/monitor/start", {
+        "context_generation": generation,
+        "csv_output": {"pc_output_dir": str(folder), "filename": "monitor.csv"},
+    }, headers))
+
+    def get():
+        return json.loads(call(origin + "/api/monitor", headers=headers))
+
+    poll_snapshot(get, lambda value: value.get("csv_artifact", {}).get("rows_written", 0) >= 1,
+                  "Monitor produced no CSV row.")
+    if not eof:
+        call(origin + "/api/monitor/stop", {"context_generation": generation,
+             "monitor_id": snapshot["monitor_id"]}, headers)
+        stopped = poll_snapshot(get, lambda value: not value["active"], "Monitor did not stop.")
+        assert stopped["csv_artifact"]["status"] == "complete"
+    assert len((folder / "monitor.csv").read_text(encoding="utf-8").splitlines()) >= 2
+
+
 def host_smoke(exe, *, eof=False):
     process, events = start(exe)
     try:
@@ -77,10 +122,11 @@ def host_smoke(exe, *, eof=False):
             assert call(origin + "/static/" + asset)
         context = json.loads(call(origin + "/api/context",
                                  {"mode": "simulate", "context_generation": 0}, headers))
+        runtime = {"mode": "simulate", "backend": "system",
+                   "planning_model_id": context["planning_model_id"],
+                   "context_generation": context["context_generation"]}
         job = json.loads(call(origin + "/api/jobs", {"command": "measure", "parameters": {},
-            "runtime": {"mode": "simulate", "backend": "system",
-                        "planning_model_id": context["planning_model_id"],
-                        "context_generation": context["context_generation"]}}, headers))
+                                                    "runtime": runtime}, headers))
         deadline = monotonic() + 10
         while monotonic() < deadline:
             result = json.loads(call(origin + job["status_url"], headers=headers))
@@ -90,13 +136,20 @@ def host_smoke(exe, *, eof=False):
             sleep(0.05)
         else:
             raise TimeoutError("SIM job did not finish.")
-        if eof:
-            process.stdin.close()
-        else:
-            process.stdin.write('{"command":"shutdown"}\n')
-            process.stdin.flush()
-        finish(process)
-        assert events.get(timeout=5) is None
+        with TemporaryDirectory(prefix="offline-", dir=exe.parent) as temporary:
+            folder = Path(temporary)
+            if not eof:
+                exercise_workflow(origin, headers, runtime, folder)
+            exercise_monitor(origin, headers, context["context_generation"], folder, eof=eof)
+            if eof:
+                process.stdin.close()
+            else:
+                process.stdin.write('{"command":"shutdown"}\n')
+                process.stdin.flush()
+            finish(process)
+            assert events.get(timeout=5) is None
+            # Successful shutdown has released the file even with active Monitor.
+            (folder / "monitor.csv").rename(folder / "monitor-closed.csv")
     finally:
         cleanup(process)
 
@@ -108,6 +161,15 @@ def worker_smoke(exe):
         assert ready["schema_version"] == 3
         status = json.loads(call(ready["status_url"]))
         assert status["worker_state"] == "running"
+        accepted = json.loads(call(ready["command_url"], {
+            "schema_version": 3, "command": "measure", "arguments": {},
+            "context": {"mode": "simulate", "planning_model_id": "itech-it8812c"},
+        }, {"Content-Type": "application/json"}))
+        assert accepted["worker_job_id"]
+        for name in ("job_accepted", "job_started", "job_finished"):
+            update = event(events, name)
+            assert update["worker_job_id"] == accepted["worker_job_id"]
+        assert update["state"] == "succeeded"
         call(ready["stop_url"], {"schema_version": 3}, {"Content-Type": "application/json"})
         summary = event(events, "summary")
         assert summary["ok"] and summary["exit_code"] == 0

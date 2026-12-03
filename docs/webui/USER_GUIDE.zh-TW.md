@@ -20,6 +20,11 @@ Launcher 需要具有圖形介面的 Python/Tk 環境。它會自動啟動 Serve
 待自身 Server 停止後，可輸入 Port 並按 Start 重試。WebUI 僅綁定數字 IPv4 loopback，
 不支援遠端主機服務。
 
+使用 Windows Desktop Bundle 時，保留完整應用程式目錄並開啟
+`Electronic Load Tool.exe`。它會啟動自己的本機 Server，在獨立視窗呈現相同 WebUI。
+也可開啟 `electronicload-tool-webui-launcher.exe` 於瀏覽器操作。Desktop 重啟後
+保留外觀與語言偏好，與系統瀏覽器的設定分離。不同程序不應同時控制同一台儀器。
+
 ## 介面與說明
 
 Header 的外觀（系統／淺色／深色）、語言與說明可在操作時使用。Help 依目前語言及 Theme 開啟獨立本機分頁；Server 須維持運作，不需要外部網路。收合區塊不清除資料或停止工作。
@@ -299,13 +304,13 @@ Clear History 只清除已結束的工作。重新啟動 Server 將清除工作�
 
 ## 停止、關閉與安全
 
-請使用 Launcher 的 Quit 停止監控、等待活動工作結束後停止 Server。關閉逾時會顯示錯誤，
+關閉 Desktop 視窗或使用 Launcher 的 Quit 停止監控、等待活動工作結束後停止 Server。關閉逾時會顯示錯誤，
 而不是強制中止 Core 呼叫。TRACE、Sequence 或 Workflow 清理未確認，或 Quit 等待的工作
-發生 VISA 清理失敗或 CSV 關檔失敗，會顯示 Shutdown incomplete，保留 Launcher 與 Server。
+發生 VISA 清理失敗或 CSV 關檔失敗，會顯示 Shutdown incomplete；Server 仍運作時保留 Desktop 或 Launcher 與 Server 供復原。
 依適用復原步驟成功復原後再按 Quit；若僅 CSV 關檔或 VISA 關閉失敗，檢查錯誤並視需要
 獨立確保 DUT 安全後可重試。通訊失信須人工獨立處置安全，
 不提供復原 override。已進入退出流程的獨立 Server 會回報清理失敗，不宣稱成功關閉。
-關閉瀏覽器頁籤不會停止 Server，也不代表儀器 Input OFF。
+關閉瀏覽器頁籤不會停止 Server，也不代表儀器 Input OFF。關閉 Desktop 或程序異常退出也不是 Input OFF 證據。
 
 ## 支援裝置
 
