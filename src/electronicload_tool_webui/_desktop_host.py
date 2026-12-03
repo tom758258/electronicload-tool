@@ -108,19 +108,24 @@ def main():
                 # contract. Drain owned work; no kill, implicit OFF or VISA retry.
                 runtime.server.should_exit = True
                 thread.join()
-                if errors or runtime.server.shutdown_incomplete:
+                if errors or not runtime.server.finish_owned_drain():
                     print("Desktop parent lost; terminal cleanup not confirmed.", file=sys.stderr)
-                    return 1
+                    raise RuntimeError("Desktop parent lost; terminal cleanup not confirmed.")
                 return 0
         raise RuntimeError("Owned WebUI exited unexpectedly.")
     except Exception as exc:
         emit("error", message=f"{type(exc).__name__}: {exc}")
-        if runtime is not None and thread is not None and thread.is_alive():
-            # Startup failed or the control channel is unavailable. There is
-            # no reliable UI owner; use the standalone server exit contract.
-            runtime.server.should_exit = True
-            thread.join()
-        elif sock is not None:
+        if runtime is not None:
+            # The listener may have failed before reaching Uvicorn shutdown.
+            # Join it before taking over its terminal drain; do not leave a
+            # non-daemon Monitor or an active job behind a dead HTTP listener.
+            if thread is not None and thread.is_alive():
+                runtime.server.should_exit = True
+                thread.join()
+            if not runtime.server.finish_owned_drain():
+                detail = runtime.server.shutdown_error or "Terminal cleanup was not confirmed."
+                emit("error", message=f"Terminal drain failed: {detail}")
+        if sock is not None:
             sock.close()
         return 1
 

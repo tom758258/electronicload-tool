@@ -796,13 +796,15 @@ class JobManager:
             raise ShutdownIncomplete(message)
         return True
 
-    def shutdown_for_exit(self):
-        """Drain a server already exiting; never spin on a terminal cleanup fault."""
+    def shutdown_for_exit(self, *, on_failure=None):
+        """Drain a server already exiting; optionally report its terminal fault."""
         logger = logging.getLogger(__name__)
         try:
             while not self.shutdown(keep_open=False):
                 logger.error("Shutdown incomplete; waiting for owned work.")
         except ShutdownIncomplete as exc:
             logger.error("Shutdown incomplete: %s", exc)
+            if on_failure is not None:
+                on_failure(str(exc))
             return False
         return True

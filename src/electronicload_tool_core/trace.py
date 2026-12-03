@@ -372,6 +372,7 @@ def _capture_with_csv(session, config, expected, stop, cancel, csv_options):
     fields.extend(TIME_COLUMNS[column] for column in columns)
     created = False
     body_complete = False
+    body_error = None
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         try:
@@ -379,39 +380,44 @@ def _capture_with_csv(session, config, expected, stop, cancel, csv_options):
         except FileExistsError as exc:
             raise LoadError("trace_csv_exists", "TRACE CSV already exists.", 3) from exc
         with file:
-            created = True
-            writer = csv.DictWriter(file, fields)
-            writer.writeheader()
-            file.flush()
-            result = _capture(session, config, expected, stop, cancel)
-            interval = Decimal(config["interval_s"])
-            for sample in result["samples"]:
-                row = {READ_TIMESTAMP: result[READ_TIMESTAMP], **sample}
-                if csv_format == "full":
-                    row.update(config)
-                index = sample["sample_index"]
-                if "elapsed" in columns:
-                    row[TIME_COLUMNS["elapsed"]] = str(_scaled(interval, index - 1))
-                if "delta" in columns and index != 1:
-                    row[TIME_COLUMNS["delta"]] = str(interval)
-                writer.writerow(row)
-            file.flush()
-            body_complete = True
+            try:
+                created = True
+                writer = csv.DictWriter(file, fields)
+                writer.writeheader()
+                file.flush()
+                result = _capture(session, config, expected, stop, cancel)
+                interval = Decimal(config["interval_s"])
+                for sample in result["samples"]:
+                    row = {READ_TIMESTAMP: result[READ_TIMESTAMP], **sample}
+                    if csv_format == "full":
+                        row.update(config)
+                    index = sample["sample_index"]
+                    if "elapsed" in columns:
+                        row[TIME_COLUMNS["elapsed"]] = str(_scaled(interval, index - 1))
+                    if "delta" in columns and index != 1:
+                        row[TIME_COLUMNS["delta"]] = str(interval)
+                    writer.writerow(row)
+                file.flush()
+                body_complete = True
+            except (LoadError, OSError) as exc:
+                body_error = exc
+                raise
     except LoadError as exc:
         if created:
             exc.details["csv_incomplete"] = True
         raise
     except OSError as exc:
-        if isinstance(exc.__context__, LoadError):
+        close_failed = body_complete or (body_error is not None and exc is not body_error)
+        if close_failed and isinstance(body_error, LoadError):
             # A close error must never hide an acquisition fault or cancel.
-            primary = exc.__context__
-            primary.details.update(csv_incomplete=True, csv_close_error=type(exc).__name__)
-            raise primary
+            body_error.details.update(csv_incomplete=True, csv_close_error=type(exc).__name__)
+            raise body_error
         message = ("TRACE CSV is incomplete and was retained." if created
                    else "Could not create the requested TRACE CSV.")
-        details = {"csv_close_error": type(exc).__name__} if body_complete else {}
+        details = {"csv_close_error": type(exc).__name__} if close_failed else {}
+        primary = body_error if body_error is not None else exc
         raise LoadError("trace_csv_failed", message, 3, csv_incomplete=created,
-                        exception_type=type(exc).__name__, **details) from exc
+                        exception_type=type(primary).__name__, **details) from primary
     return result
 
 

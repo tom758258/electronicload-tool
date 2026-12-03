@@ -387,8 +387,10 @@ incomplete shutdown it keeps the running server available for the existing
 recovery operations; Electron does not kill it or claim Input OFF. If the
 Desktop window cannot initialize, an explicit fallback offers the existing
 validated local WebUI and a Quit retry, without starting another server.
-If the Tk listener has already exited, finish terminal drain and report
-the failure rather than offering unavailable HTTP recovery. Parent
+If either owned listener has already exited, finish terminal drain and report
+its actual result as well as the original failure rather than offering
+unavailable HTTP recovery. A Desktop initialization error must not suppress a
+later, distinct terminal Host error. Parent
 pipe EOF is an externally initiated exit: the existing standalone drain
 contract applies, including a nonzero exit on terminal cleanup failure.
 A Host exit with an error or unexpected exit is not a clean Desktop close.

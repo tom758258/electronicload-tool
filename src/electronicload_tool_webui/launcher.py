@@ -214,11 +214,12 @@ class Launcher:
         except Exception as exc:
             message = str(exc)
             if thread is not None and not thread.is_alive():
-                if not runtime.server.should_exit:
-                    # No listener remains for Recovery. Drain owned work before
-                    # releasing ownership, preserving the original failure.
-                    runtime.manager.shutdown_for_exit()
-                    runtime.server.should_exit = True
+                # No listener remains for Recovery. Complete the terminal drain
+                # once, retaining both the earlier warning and its actual result.
+                if not runtime.server.finish_owned_drain():
+                    detail = runtime.server.shutdown_error or "Terminal cleanup was not confirmed."
+                    message += f" Terminal drain failed: {detail}"
+                runtime.server.should_exit = True
                 message += (" WebUI listener has exited; recovery through it is unavailable. "
                             "Instrument Input OFF is not confirmed; independently make the DUT safe if needed.")
             self.messages.put(("shutdown_failed", (runtime, message)))

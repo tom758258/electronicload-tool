@@ -536,6 +536,28 @@ test("Page load failure keeps the window hidden and requests graceful cleanup", 
     assert.equal(failed.writes.length, 2);
     failed.exit();
     assert.ok(failed.order.includes("app.quit"));
+
+    for (const terminalEvent of [true, false]) {
+      const failedLoad = deferred();
+      const terminal = await ready({
+        windowThrows: fault === "constructor",
+        load: fault === "load" ? failedLoad : undefined,
+      });
+      if (fault === "load") {
+        failedLoad.reject(new Error("Load failed"));
+        await flush();
+      }
+      if (terminalEvent) {
+        const error = { event: "error", message: "Server exited with incomplete cleanup." };
+        terminal.event(error);
+        terminal.event(error);
+      }
+      terminal.exit(1);
+      assert.equal(terminal.errors.length, 2);
+      assert.match(terminal.errors[1].message, /Input OFF is not confirmed/);
+      assert.match(terminal.errors[1].message, terminalEvent ? /incomplete cleanup/ : /exit code 1/);
+      assert.ok(terminal.order.includes("app.quit"));
+    }
   }
 
   const pending = deferred();

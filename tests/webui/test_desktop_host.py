@@ -143,3 +143,93 @@ def test_shutdown_waits_for_server_after_owned_work_drains(monkeypatch, capsys):
         assert responses == [{"selected": False, "folder_path": None}]
         assert outcomes == [True]
         assert not server.is_alive() and not shutdown.is_alive()
+
+
+@pytest.mark.parametrize("close_failed", [False, True])
+def test_host_drains_monitor_after_unexpected_listener_exit(monkeypatch, tmp_path, capsys, close_failed):
+    """A real owned server fails before its normal shutdown, with SIM work active."""
+    import asyncio
+    import sys
+    from threading import Event
+    from time import monotonic, sleep
+
+    from electronicload_tool_webui.server import bind_local_socket, create_runtime
+
+    sock = bind_local_socket(0)
+    runtime = create_runtime(sock)
+    fail_listener = Event()
+    original_emit = host.emit
+
+    if close_failed:
+        from pathlib import Path
+
+        real_open = Path.open
+
+        class CloseFailure:
+            def __init__(self, file):
+                self.file = file
+
+            def __getattr__(self, name):
+                return getattr(self.file, name)
+
+            def close(self):
+                self.file.close()
+                raise OSError("injected Monitor close failure")
+
+        def open_file(target, *args, **kwargs):
+            file = real_open(target, *args, **kwargs)
+            if target == (tmp_path / "monitor.csv").resolve() and args and args[0] == "x":
+                return CloseFailure(file)
+            return file
+
+        monkeypatch.setattr(Path, "open", open_file)
+
+    async def fail_main_loop():
+        deadline = monotonic() + 8
+        while not fail_listener.is_set() and monotonic() < deadline:
+            await asyncio.sleep(0.01)
+        raise RuntimeError("Injected listener failure")
+
+    def emit(event, **fields):
+        original_emit(event, **fields)
+        if event == "ready":
+            context = runtime.manager.update_context({"mode": "simulate", "context_generation": 0})
+            runtime.manager.start_monitor({
+                "context_generation": context["context_generation"],
+                "csv_output": {"pc_output_dir": str(tmp_path), "filename": "monitor.csv"},
+            })
+            deadline = monotonic() + 5
+            while monotonic() < deadline:
+                snapshot = runtime.manager.monitor_snapshot()
+                if snapshot.get("csv_artifact", {}).get("rows_written", 0) >= 1:
+                    break
+                sleep(0.01)
+            else:
+                raise AssertionError("SIM Monitor did not write a sample.")
+            fail_listener.set()
+
+    monkeypatch.setattr(runtime.server, "main_loop", fail_main_loop)
+    monkeypatch.setattr(host, "bind_local_socket", lambda port: sock)
+    monkeypatch.setattr(host, "create_runtime", lambda bound: runtime)
+    monkeypatch.setattr(host, "emit", emit)
+    monkeypatch.setattr(host, "sys", SimpleNamespace(
+        stdin=SimpleNamespace(fileno=lambda: 0), stderr=sys.stderr))
+    monkeypatch.setattr(host, "read_commands", lambda fd, commands: None)
+    try:
+        assert host.main() == 1
+        events = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+        assert [event["event"] for event in events] == (
+            ["ready", "error", "error"] if close_failed else ["ready", "error"])
+        assert runtime.server.shutdown_drained
+        assert runtime.server.shutdown_incomplete is close_failed
+        if close_failed:
+            assert "Monitor CSV close failed" in events[-1]["message"]
+        assert not runtime.manager.monitor_snapshot()["active"]
+        assert runtime.manager.monitor_snapshot()["csv_artifact"]["status"] == (
+            "incomplete" if close_failed else "complete")
+        (tmp_path / "monitor.csv").rename(tmp_path / "closed.csv")
+    finally:
+        fail_listener.set()
+        if runtime.manager.monitor_snapshot()["active"]:
+            runtime.manager.shutdown_for_exit()
+        sock.close()

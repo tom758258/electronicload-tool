@@ -21,6 +21,7 @@ let windowLoaded = false;
 let shutdownPending = false;
 let allowAppExit = false;
 let fatalErrorShown = false;
+let backendErrorShown = false;
 
 function backendIsRunning() {
   return (
@@ -30,10 +31,11 @@ function backendIsRunning() {
   );
 }
 
+const fatalMessages = new Set();
+
 function showFatalError(message) {
-  if (fatalErrorShown) {
-    return;
-  }
+  if (fatalMessages.has(message)) return;
+  fatalMessages.add(message);
   fatalErrorShown = true;
   dialog.showErrorBox("Electronic Load Tool", message);
 }
@@ -327,6 +329,7 @@ function handleBackendEvent(event) {
     const message = typeof event.message === "string" ? event.message : "Unknown backend error.";
     const safety = backendReady
       ? " Instrument Input OFF is not confirmed; independently make the DUT safe if needed." : "";
+    backendErrorShown = true;
     showFatalError(`The Desktop backend could not continue: ${message}${safety}`);
   }
 }
@@ -415,7 +418,7 @@ function startBackend() {
     }
     shutdownPending = false;
 
-    if (!gracefulExit && !fatalErrorShown) {
+    if (!gracefulExit && !backendErrorShown) {
       const detail = signal ? `signal ${signal}` : `exit code ${code}`;
       showFatalError(`The Desktop backend exited unexpectedly (${detail}). Instrument Input OFF is not confirmed; independently make the DUT safe if needed.`);
     }

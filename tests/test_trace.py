@@ -334,7 +334,7 @@ def test_trace_csv_pretrigger_header_and_complete_batch(clock, tmp_path, csv_for
         assert Decimal(second["estimated_delta_t_s"]) == Decimal(session.trace_interval)
 
 
-@pytest.mark.parametrize("failure", ["write", "close"])
+@pytest.mark.parametrize("failure", ["write", "close", "write_and_close"])
 def test_trace_csv_exclusive_creation_and_write_failure(clock, tmp_path, monkeypatch, failure):
     path = tmp_path / "capture.csv"
     path.write_text("pre-existing data")
@@ -352,18 +352,20 @@ def test_trace_csv_exclusive_creation_and_write_failure(clock, tmp_path, monkeyp
             raise OSError("simulated disk failure")
         return original(self, row)
 
-    if failure == "write":
+    if failure in {"write", "write_and_close"}:
         monkeypatch.setattr(csv.DictWriter, "writerow", fail_on_second)
-    else:
-        from pathlib import Path
+    if failure in {"close", "write_and_close"}:
         real_open = Path.open
 
         class CloseFailure:
             def __init__(self, file):
                 self.file = file
 
+            def __getattr__(self, name):
+                return getattr(self.file, name)
+
             def __enter__(self):
-                return self.file
+                return self
 
             def __exit__(self, *exc):
                 self.file.close()
@@ -377,10 +379,15 @@ def test_trace_csv_exclusive_creation_and_write_failure(clock, tmp_path, monkeyp
     with pytest.raises(LoadError) as caught:
         start(session, csv=str(path))
     assert caught.value.code == "trace_csv_failed" and caught.value.details["csv_incomplete"]
-    assert caught.value.details.get("csv_close_error") == ("OSError" if failure == "close" else None)
-    assert len(path.read_text().splitlines()) >= 2 and session.calls.count("TRIG") == 1
-    if failure == "write":
+    assert caught.value.details.get("csv_close_error") == ("OSError" if failure != "write" else None)
+    assert session.calls.count("TRIG") == 1
+    assert len(path.read_text().splitlines()) >= 2
+    if failure != "close":
         assert len(path.read_text().splitlines()) == 2
+    else:
+        assert len(path.read_text().splitlines()) > 2
+    assert str(caught.value.__cause__) == (
+        "simulated close failure" if failure == "close" else "simulated disk failure")
 
 
 def test_trace_cli_entry_points_and_live_refusal(capsys, tmp_path):

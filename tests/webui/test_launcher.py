@@ -65,6 +65,11 @@ def test_readiness_and_shutdown(monkeypatch, cleanup_failed):
             thread.join(5)
         assert not thread.is_alive()
         assert runtime.server.shutdown_incomplete is cleanup_failed
+        assert runtime.server.shutdown_drained
+        terminal_error = runtime.server.shutdown_error
+        assert ("TRACE" in terminal_error) if cleanup_failed else terminal_error is None
+        assert runtime.server.finish_owned_drain() is not cleanup_failed
+        assert runtime.server.shutdown_error == terminal_error
         assert not runtime.manager.monitor_snapshot()["active"]
         if cleanup_failed:
             assert runtime.manager.get(job["job_id"])["status"] == "failed"
@@ -193,7 +198,8 @@ def test_shutdown_incomplete_keeps_quit_retry_and_ignores_late_server_events(mon
 
 
 @pytest.mark.parametrize("outcome", ["clean", "exception", "cleanup_fault", "startup_exception",
-                                     "dead_drain_fault", "dead_drain_timeout"])
+                                     "dead_drain_fault", "dead_drain_timeout",
+                                     "dead_drain_timeout_clean"])
 def test_launcher_terminal_result_controls_window_exit(outcome):
     from queue import Queue
     from threading import Event
@@ -209,7 +215,8 @@ def test_launcher_terminal_result_controls_window_exit(outcome):
 
     def run():
         assert release.wait(3)
-        if outcome in {"exception", "startup_exception", "dead_drain_fault", "dead_drain_timeout"}:
+        if outcome in {"exception", "startup_exception", "dead_drain_fault", "dead_drain_timeout",
+                       "dead_drain_timeout_clean"}:
             raise RuntimeError("Injected terminal fault")
         server.shutdown_incomplete = outcome == "cleanup_fault"
 
@@ -218,16 +225,21 @@ def test_launcher_terminal_result_controls_window_exit(outcome):
         if outcome == "dead_drain_fault":
             from electronicload_tool_webui.jobs import ShutdownIncomplete
             raise ShutdownIncomplete("TRACE cleanup unconfirmed")
-        return outcome != "dead_drain_timeout"
+        return not outcome.startswith("dead_drain_timeout")
 
     terminal_drains = []
 
-    def drain_for_exit():
+    def finish_owned_drain():
+        if not outcome.startswith("dead_drain_"):
+            return not server.shutdown_incomplete
         terminal_drains.append(True)
-        return False
+        server.shutdown_error = (None if outcome == "dead_drain_timeout_clean"
+                                 else "Monitor CSV close failed.")
+        return server.shutdown_error is None
 
-    runtime = SimpleNamespace(server=server, run=run, manager=SimpleNamespace(
-        shutdown=drain, shutdown_for_exit=drain_for_exit))
+    server.shutdown_error = None
+    server.finish_owned_drain = finish_owned_drain
+    runtime = SimpleNamespace(server=server, run=run, manager=SimpleNamespace(shutdown=drain))
     instance.runtime = runtime
     instance.server_error = None
     instance.messages = Queue()
@@ -260,6 +272,8 @@ def test_launcher_terminal_result_controls_window_exit(outcome):
             assert "Input OFF is not confirmed" in events[0]
             if outcome.startswith("dead_drain_"):
                 assert "listener has exited" in events[0]
+                assert ("Monitor CSV close failed" in events[0]) == (
+                    outcome != "dead_drain_timeout_clean")
         instance.quit()
         assert events[-1] == "destroy"
 
