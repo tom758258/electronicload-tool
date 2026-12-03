@@ -522,6 +522,20 @@ For packaging, dependency, or entry-point changes:
 Focused packaging checks do not imply full release acceptance or authorization
 for real-instrument validation.
 
+## Desktop and Windows Onedir checks
+
+For Desktop lifecycle or bundle changes, run the focused Host and Launcher
+tests and `node --test tests/webui/desktop-main.test.cjs`. Check actual Windows
+x64 artifacts using `scripts/build_desktop.ps1` and
+`scripts/desktop_bundle_smoke.py dist/desktop/win-unpacked --desktop`, including
+a relocated directory with spaces and Unicode. Verify the shared Runtime and
+assets, CLI/Worker JSON/JSONL, instance readiness, SIM jobs and cooperative
+Host exit. The Node harness tests window and process ownership without an
+instrument; Windows native GUI checks are distinct (see [Desktop](desktop.md)).
+Do not infer real GUI or LIVE validation from a successful build or smoke.
+Preserve the existing wheel/sdist packaging checks. No formal release or
+physical validation is implied by this work.
+
 ## Reporting
 
 Report each planned check as `PASS`, `FAIL`, `SKIP`, `BLOCKED`, or `NOT RUN`, with

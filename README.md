@@ -70,7 +70,7 @@ Fixed Mode, Input Control, VON, Short, CR-LED, Current Slow Rise, Input Timer,
 Measurement, Min/Max, Discharge Measurement, Average, Transient Setup, LIST Editor,
 Trigger Setup, TRACE Capture, Protection Setup, Sequence Editor, Measure Log, Measure Until, Timed Load, Discharge Test and Live Data monitoring
 using the shared Core LIVE policy and applicable offline modes. Discovery is
-explicit and passive. No Desktop component is implemented.
+explicit and passive. The Windows Desktop uses the same WebUI and Core.
 
 ### VISA Connections and LIVE Support
 
@@ -147,7 +147,21 @@ archive from the repository root using the installed development dependency:
 .\.venv\Scripts\python.exe -m build
 ```
 
-No Desktop or standalone executable bundle is implemented.
+Windows x64 Desktop uses Electron and one PyInstaller Onedir bundle.
+From a Windows x64 checkout with Node.js 22 (22.12 or newer) and working Tcl/Tk:
+
+```powershell
+uv sync --all-extras --locked --link-mode=copy
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build_desktop.ps1
+```
+
+Open `dist/desktop/win-unpacked/Electronic Load Tool.exe`. The same directory
+contains the CLI/Worker, WebUI Launcher and private WebUI Host executables,
+with one shared `_internal`. Keep the complete directory together. The
+Python-only bundle is available via `scripts/build_windows_bundle.ps1`.
+System VISA is still required for supported LIVE operations. For source mode
+run `npm ci --prefix desktop` and `npm start --prefix desktop`.
+See [Desktop build and verification](docs/desktop.md).
 
 ## Test
 

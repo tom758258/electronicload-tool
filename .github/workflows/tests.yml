@@ -38,6 +38,7 @@ jobs:
             node --input-type=module --check < "$file"
           done
           node tests/webui/test_frontend.mjs
+          node --test tests/webui/desktop-main.test.cjs
 
   pytest-linux:
     name: Linux Python ${{ matrix.python-version }}

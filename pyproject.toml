@@ -19,6 +19,7 @@ webui = ["fastapi>=0.115.0", "uvicorn>=0.30.0"]
 all = ["fastapi>=0.115.0", "uvicorn>=0.30.0"]
 dev = [
     "build",
+    "pyinstaller>=6.0; sys_platform == 'win32'",
     "pytest>=8",
     "ruff",
     "fastapi>=0.115.0",

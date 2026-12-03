@@ -1,0 +1,121 @@
+"""Private Electron host using the same runtime and cleanup as the Tk launcher."""
+
+import json
+import os
+from queue import Empty, Queue
+import sys
+from threading import Thread
+from time import monotonic, sleep
+
+from .launcher import JOB_SHUTDOWN_TIMEOUT, SERVER_JOIN_TIMEOUT, STARTUP_TIMEOUT
+from .server import bind_local_socket, create_runtime
+
+
+def emit(event, **fields):
+    # A closed parent pipe must not interrupt the owned server's cleanup.
+    try:
+        print(json.dumps({"event": event, **fields}, ensure_ascii=True), flush=True)
+    except (BrokenPipeError, OSError):
+        pass
+
+
+def read_commands(fd, commands):
+    """Read a private bounded JSONL pipe without a buffered stdin shutdown lock."""
+    buffer = b""
+    try:
+        while True:
+            chunk = os.read(fd, 4096)
+            if not chunk:
+                break
+            buffer += chunk
+            while b"\n" in buffer:
+                line, buffer = buffer.split(b"\n", 1)
+                if len(line) <= 4096:
+                    try:
+                        if json.loads(line) == {"command": "shutdown"}:
+                            commands.put("shutdown")
+                    except (ValueError, UnicodeError, RecursionError):
+                        pass
+            if len(buffer) > 4096:
+                # A malformed oversized private frame is a protocol failure.
+                break
+    except OSError:
+        pass
+    finally:
+        commands.put("eof")
+
+
+def request_shutdown(runtime, thread):
+    """A failed owned shutdown must leave the server available for recovery."""
+    try:
+        if not runtime.manager.shutdown(JOB_SHUTDOWN_TIMEOUT):
+            raise TimeoutError("Active job or monitor has not finished.")
+        runtime.server.should_exit = True
+        thread.join(SERVER_JOIN_TIMEOUT)
+        if thread.is_alive():
+            raise TimeoutError("Server has not stopped.")
+        if runtime.server.shutdown_incomplete:
+            raise RuntimeError("Server exited with incomplete cleanup.")
+    except Exception as exc:
+        emit("shutdown_incomplete", message=str(exc))
+        return False
+    return True
+
+
+def main():
+    runtime = None
+    thread = None
+    errors = []
+    sock = None
+    commands = Queue()
+    try:
+        sock = bind_local_socket(0)
+        runtime = create_runtime(sock)
+
+        def serve():
+            try:
+                runtime.run()
+            except BaseException as exc:
+                errors.append(exc)
+
+        thread = Thread(target=serve, name="eload-desktop-webui-server")
+        thread.start()
+        deadline = monotonic() + STARTUP_TIMEOUT
+        while thread.is_alive() and monotonic() < deadline:
+            if runtime.ready():
+                break
+            sleep(0.05)
+        else:
+            raise RuntimeError("Owned WebUI did not become ready.")
+        emit("ready", url=runtime.url)
+        Thread(target=read_commands, args=(sys.stdin.fileno(), commands),
+               name="eload-desktop-control", daemon=True).start()
+        while thread.is_alive():
+            try:
+                command = commands.get(timeout=0.1)
+            except Empty:
+                continue
+            if command == "shutdown":
+                if request_shutdown(runtime, thread):
+                    return 0
+            elif command == "eof":
+                # Parent is gone: use the existing externally initiated exit
+                # contract. Drain owned work; no kill, implicit OFF or VISA retry.
+                runtime.server.should_exit = True
+                thread.join()
+                return 1 if errors or runtime.server.shutdown_incomplete else 0
+        raise RuntimeError("Owned WebUI exited unexpectedly.")
+    except Exception as exc:
+        emit("error", message=f"{type(exc).__name__}: {exc}")
+        if runtime is not None and thread is not None and thread.is_alive():
+            # Startup failed or the control channel is unavailable. There is
+            # no reliable UI owner; use the standalone server exit contract.
+            runtime.server.should_exit = True
+            thread.join()
+        elif sock is not None:
+            sock.close()
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -367,6 +367,18 @@ independent manual safety action; no new recovery or exit override is provided. 
 drains owned work, reports terminal cleanup failure and exits unsuccessfully
 rather than indefinitely retrying cleanup. Neither exit nor retry confirms OFF.
 
+The private Electron Desktop Host uses the same owned runtime and manager.
+It binds an OS-selected numeric IPv4 loopback port, checks service and instance
+identity, and emits JSONL `{"event":"ready","url":"..."}` on stdout. Its only
+control command is stdin JSONL `{"command":"shutdown"}`. Diagnostics use
+stderr or structured `error` / `shutdown_incomplete` events. On an ordinary
+incomplete shutdown it keeps the running server available for the existing
+recovery operations; Electron does not kill it or claim Input OFF. Parent
+pipe EOF is an externally initiated exit: the existing standalone drain
+contract applies, including a nonzero exit on terminal cleanup failure.
+A Host exit with an error or unexpected exit is not a clean Desktop close.
+No additional HTTP route, Core capability, or LIVE authorization is implied.
+
 TRACE uses Core's validated settings and native full batch. CSV is omitted
 entirely when disabled. Optional `csv_output` is an object with exactly
 `pc_output_dir`, `filename`, `format` (data/full) and `time_columns`

@@ -1,0 +1,57 @@
+name: Windows Desktop bundle
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-desktop-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  desktop:
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          architecture: x64
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+      - name: Install uv
+        run: python -m pip install --upgrade uv
+      - name: Install locked dependencies
+        run: uv sync --python 3.13 --all-extras --locked --link-mode=copy
+      - name: Desktop lifecycle tests
+        run: |
+          node --test tests/webui/desktop-main.test.cjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          uv run --no-sync python -m pytest -q tests/webui/test_desktop_host.py tests/webui/test_launcher.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Build shared Windows Onedir and Electron directory
+        shell: pwsh
+        run: |
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/build_desktop.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Smoke moved actual bundle (no hardware)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $target = '.tmp_tests/desktop smoke 測試'
+          New-Item -ItemType Directory -Path $target -Force | Out-Null
+          Copy-Item -Path 'dist/desktop/win-unpacked/*' -Destination $target -Recurse -Force
+          & .\.venv\Scripts\python.exe scripts/desktop_bundle_smoke.py $target --desktop
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Upload Windows Onedir bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: electronicload-tool-windows-x64
+          path: dist/desktop/win-unpacked/
+          if-no-files-found: error
+          retention-days: 7
