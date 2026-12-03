@@ -191,7 +191,10 @@ class Runtime:
                 self.trace_safety is not None and command in {"input-state", "input-off"}
                 and exc.code in {"query_failed", "write_failed", "invalid_response", "invalid_identity"}
             )
-            state = "cancelled" if exc.code == "trace_cancelled" else "failed"
+            # A cancellation with a failed CSV close is not a clean cancel.
+            # Preserve its domain error and artifact evidence for consumers.
+            state = ("cancelled" if exc.code == "trace_cancelled"
+                     and not exc.details.get("csv_close_error") else "failed")
             outcome = {"state": state, "ok": False, "result": None,
                        "error": _error("execution", exc.code, str(exc), exc.details)}
         except Exception as exc:

@@ -375,6 +375,58 @@ def test_monitor_bounded_sample_retention(manager, monkeypatch, tmp_path):
     assert manager.history() == []
 
 
+@pytest.mark.parametrize("keep_open", [True, False])
+@pytest.mark.parametrize("close_failed", [False, True])
+def test_monitor_csv_close_during_shutdown(manager, monkeypatch, tmp_path, keep_open, close_failed):
+    from pathlib import Path
+
+    current = context(manager, "simulate")
+    target = tmp_path / "drain.csv"
+    entered, release = Event(), Event()
+    real_open = Path.open
+
+    class ClosingFile:
+        def __init__(self, file):
+            self.file = file
+
+        def __getattr__(self, name):
+            return getattr(self.file, name)
+
+        def close(self):
+            entered.set()
+            assert release.wait(3)
+            self.file.close()
+            if close_failed:
+                raise OSError("synthetic close failure")
+
+    def open_file(path, *args, **kwargs):
+        file = real_open(path, *args, **kwargs)
+        return ClosingFile(file) if path == target and args and args[0] == "x" else file
+
+    monkeypatch.setattr(Path, "open", open_file)
+    manager.start_monitor({"context_generation": current["context_generation"],
+                           "csv_output": {"pc_output_dir": str(tmp_path), "filename": target.name}})
+    wait_snapshot(manager, lambda s: s.get("csv_artifact", {}).get("rows_written", 0) >= 1)
+    try:
+        assert not manager.shutdown(timeout=0.01, keep_open=keep_open)
+        assert entered.wait(1)
+    finally:
+        release.set()
+    stopped = wait_snapshot(manager, lambda s: not s["active"])
+    assert stopped["csv_artifact"]["status"] == ("incomplete" if close_failed else "complete")
+    if close_failed:
+        assert stopped["error"] == "monitor_csv_failed"
+        assert stopped["last_trust_loss"] is None
+    if keep_open and close_failed:
+        with pytest.raises(ShutdownIncomplete, match="Monitor CSV close failed"):
+            manager.shutdown()
+        assert manager.shutdown()
+    elif keep_open:
+        assert manager.shutdown()
+    else:
+        assert manager.shutdown_for_exit() is not close_failed
+
+
 def test_system_query_simulator_is_persistent_and_separate(monkeypatch):
     from electronicload_tool_core.simulator import Simulator
     from electronicload_tool_webui import jobs
@@ -503,14 +555,16 @@ def test_trace_cancel_waits_for_cleanup_and_retained_terminal(manager, monkeypat
 
 
 @pytest.mark.parametrize("untrusted", [False, True])
-def test_shutdown_trace_cleanup_failure_preserves_recovery(manager, monkeypatch, untrusted):
+@pytest.mark.parametrize("timed_out", [False, True])
+def test_shutdown_trace_cleanup_failure_preserves_recovery(manager, monkeypatch, untrusted, timed_out):
     current = context(manager, "simulate")
-    entered = Event()
+    entered, release = Event(), Event()
 
     def execute(command, snapshot, simulator, parameters=None, **kwargs):
         if command == "trace-start":
             entered.set()
             assert kwargs["cancel"].wait(3)
+            assert release.wait(3)
             if untrusted:
                 raise LoadError("trace_session_untrusted", "Lost.", 3, input_state="UNKNOWN")
             raise LoadError("trace_cancel_feed_unconfirmed", "Feed active.", 3,
@@ -523,16 +577,28 @@ def test_shutdown_trace_cleanup_failure_preserves_recovery(manager, monkeypatch,
     monkeypatch.setattr(commands, "execute", execute)
     job_id = submit(manager, current, "trace-start")["job_id"]
     assert entered.wait(1)
-    with pytest.raises(ShutdownIncomplete, match="TRACE"):
-        manager.shutdown()
+    if timed_out:
+        try:
+            assert not manager.shutdown(timeout=0.01)
+            with pytest.raises(RequestError) as pending:
+                submit(manager, current, "input-state")
+            assert pending.value.status == 503
+        finally:
+            release.set()
+    else:
+        release.set()
+        with pytest.raises(ShutdownIncomplete, match="TRACE"):
+            manager.shutdown()
     final = finish(manager, job_id)
     assert final["status"] == "failed" and final["cancel_requested"]
     assert not manager.monitor_snapshot()["active"]
     manager.clear()
     context(manager, "dry-run")
     current = context(manager, "simulate")
-    with pytest.raises(ShutdownIncomplete, match="TRACE"):
-        manager.shutdown()
+    if not timed_out:
+        with pytest.raises(ShutdownIncomplete, match="TRACE"):
+            manager.shutdown()
+    # No second Quit is needed to unlock the original recovery gates.
     with pytest.raises(RequestError) as refused:
         submit(manager, current, "measure")
     assert refused.value.status == 409
@@ -804,13 +870,31 @@ def test_protection_terminal_projects_current_context(manager, monkeypatch, targ
 
 
 @pytest.mark.parametrize("outcome", ["stopped", "completed", "cleanup", "csv",
-                                     "visa", "visa_completed", "csv_completed", "csv_pre_execution"])
+                                     "visa", "visa_completed", "csv_completed", "csv_pre_execution",
+                                     "cleanup_timeout", "csv_other_context", "cleanup_csv_retry"])
 def test_workflow_stop_retains_slot_and_terminal_evidence(manager, monkeypatch, tmp_path, outcome):
+    if outcome == "csv_other_context":
+        def fail_trace(*args, **kwargs):
+            raise LoadError("trace_session_untrusted", "Lost.", 3, input_state="UNKNOWN")
+
+        monkeypatch.setattr(commands, "execute", fail_trace)
+        live = manager.update_context({"mode": "live", "resource": "ASRL999::INSTR",
+                                       "context_generation": 0})
+        trace = manager.submit({"command": "trace-start", "parameters": {}, "runtime": {
+            "mode": "live", "backend": "system", "resource": live["resource"],
+            "expected_model_id": live["expected_model_id"],
+            "context_generation": live["context_generation"]}})
+        assert finish(manager, trace["job_id"])["status"] == "failed"
+        assert manager.context()["trace_safety"]["state"] == "session_untrusted"
     current = context(manager, "simulate")
     entered, stopping, release = Event(), Event(), Event()
+    recovery_entered, recovery_release = Event(), Event()
 
     def execute(command, snapshot, simulator, parameters=None, **kwargs):
         if command == "input-state":
+            if outcome == "cleanup_csv_retry":
+                recovery_entered.set()
+                assert recovery_release.wait(3)
             return {"input_state": "OFF"}
         assert command == "cc-discharge"
         entered.set()
@@ -819,9 +903,12 @@ def test_workflow_stop_retains_slot_and_terminal_evidence(manager, monkeypatch, 
         assert release.wait(3)
         if outcome == "completed":
             return {"input_state": "OFF", "csv_written": True}
-        if outcome == "cleanup":
+        if outcome in {"cleanup", "cleanup_timeout", "cleanup_csv_retry"}:
+            details = ({"csv_incomplete": True, "csv_close_error": "OSError"}
+                       if outcome == "cleanup_csv_retry" else {})
             raise LoadError("workflow_cleanup_unconfirmed", "OFF unconfirmed", 3, input_state="ON",
-                            cleanup={"required": True, "attempted": True, "off_confirmed": False})
+                            cleanup={"required": True, "attempted": True, "off_confirmed": False},
+                            **details)
         if outcome == "csv_pre_execution":
             raise LoadError("workflow_csv_failed", "CSV preparation and close failed.", 3,
                             input_state="UNKNOWN", workflow_execution_started=False,
@@ -829,13 +916,13 @@ def test_workflow_stop_retains_slot_and_terminal_evidence(manager, monkeypatch, 
                             csv_incomplete=True, csv_close_error="OSError", stop_reason="error")
         details = {"input_state": "OFF", "cleanup": {"required": True, "off_confirmed": True},
                    "stop_reason": "stopped"}
-        if outcome in {"csv", "csv_completed"}:
+        if outcome in {"csv", "csv_completed", "csv_other_context"}:
             details.update(csv_incomplete=True, csv_close_error="OSError")
         if outcome in {"visa", "visa_completed"}:
             details.update(cleanup_errors=[{"code": "cleanup_failed", "message": "Could not close session."}])
-        if outcome in {"visa_completed", "csv_completed"}:
+        if outcome in {"visa_completed", "csv_completed", "csv_other_context"}:
             details["stop_reason"] = "voltage_cutoff"
-            if outcome == "csv_completed":
+            if outcome in {"csv_completed", "csv_other_context"}:
                 raise LoadError("workflow_csv_failed", "CSV close failed.", 3, **details)
             raise LoadError("cleanup_failed", "VISA cleanup failed.", 3, **details)
         raise LoadError("stopping", "Stopped", 3, **details)
@@ -848,7 +935,8 @@ def test_workflow_stop_retains_slot_and_terminal_evidence(manager, monkeypatch, 
         "runtime": {"mode": "simulate", "backend": "system", "planning_model_id": current["planning_model_id"],
                     "context_generation": current["context_generation"]}})
     job_id = accepted["job_id"]
-    quit_fault = outcome in {"visa", "visa_completed", "csv_completed", "csv_pre_execution"}
+    quit_fault = outcome in {"visa", "visa_completed", "csv_completed", "csv_pre_execution",
+                             "csv_other_context", "cleanup_timeout", "cleanup_csv_retry"}
     try:
         assert entered.wait(1)
         if quit_fault:
@@ -866,9 +954,31 @@ def test_workflow_stop_retains_slot_and_terminal_evidence(manager, monkeypatch, 
     job = finish(manager, job_id)
     assert job["status"] == {"stopped": "cancelled", "completed": "completed"}.get(outcome, "failed")
     assert job["load_mutation_possible"] is (outcome != "csv_pre_execution")
-    if outcome in {"csv", "csv_completed", "csv_pre_execution"}:
+    if outcome in {"csv", "csv_completed", "csv_pre_execution", "csv_other_context"}:
         assert job["csv_artifact"]["status"] == "incomplete"
-    if quit_fault:
+    if outcome == "cleanup_csv_retry":
+        assert job["error"]["details"]["csv_close_error"] == "OSError"
+        assert job["csv_artifact"]["status"] == "incomplete"
+        manager.clear()
+        recovery = submit(manager, current, "input-state")
+        try:
+            assert recovery_entered.wait(1)
+            assert not manager.shutdown(timeout=0.01)
+        finally:
+            recovery_release.set()
+        assert finish(manager, recovery["job_id"])["status"] == "completed"
+        assert manager.context()["load_safety"]["state"] is None
+        with pytest.raises(ShutdownIncomplete, match="Job CSV close failed"):
+            manager.shutdown()
+        assert manager.shutdown()
+        return
+    if quit_fault and outcome != "cleanup_timeout":
+        with pytest.raises(RequestError) as pending:
+            submit(manager, current)
+        assert pending.value.status == 503
+        with pytest.raises(RequestError) as pending_monitor:
+            manager.start_monitor({"context_generation": current["context_generation"]})
+        assert pending_monitor.value.status == 503
         if outcome == "csv_pre_execution":
             assert job["error"]["details"]["workflow_execution_started"] is False
             assert not job["live_trust_lost"]
@@ -878,11 +988,17 @@ def test_workflow_stop_retains_slot_and_terminal_evidence(manager, monkeypatch, 
         assert manager.context()["load_safety"]["state"] is None
         manager.clear()
         expected = "CSV close failed" if outcome.startswith("csv_") else "VISA cleanup failed"
-        with pytest.raises(ShutdownIncomplete, match=expected):
+        with pytest.raises(ShutdownIncomplete, match=expected) as warning:
             manager.shutdown()
+        if outcome == "csv_other_context":
+            assert "TRACE" in str(warning.value)
+            assert finish(manager, submit(manager, current, "input-state")["job_id"])["status"] == "completed"
+            # The old LIVE restriction survives; final exit must not claim clean cleanup.
+            assert not manager.shutdown_for_exit()
+            return
         # The failed attempt keeps the server available, with no invented OFF warning.
         assert finish(manager, submit(manager, current, "input-state")["job_id"])["status"] == "completed"
-    if outcome == "cleanup":
+    if outcome in {"cleanup", "cleanup_timeout"}:
         warning = manager.context()["load_safety"]
         assert warning["state"] == "off_unconfirmed"
         manager.clear()
@@ -890,10 +1006,12 @@ def test_workflow_stop_retains_slot_and_terminal_evidence(manager, monkeypatch, 
         assert context(manager, "dry-run")["load_safety"]["state"] is None
         current = context(manager, "simulate")
         assert current["load_safety"] == warning and not current["monitor_allowed"]
-        with pytest.raises(ShutdownIncomplete, match="Input OFF"):
-            manager.shutdown()
-        with pytest.raises(RequestError):
+        if outcome == "cleanup":
+            with pytest.raises(ShutdownIncomplete, match="Input OFF"):
+                manager.shutdown()
+        with pytest.raises(RequestError) as restricted:
             submit(manager, current)
+        assert restricted.value.status == 409
         assert finish(manager, submit(manager, current, "input-state")["job_id"])["status"] == "completed"
         assert manager.context()["load_safety"]["state"] is None
     assert manager.shutdown()

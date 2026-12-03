@@ -2,6 +2,8 @@
 
 import argparse
 import errno
+from pathlib import Path
+import sys
 from queue import Empty, Queue
 from threading import Thread
 from time import monotonic, sleep
@@ -11,7 +13,6 @@ from . import __version__
 from .server import DEFAULT_PORT, bind_local_socket, create_runtime, parse_port
 
 JOB_SHUTDOWN_TIMEOUT = 10.0
-SERVER_JOIN_TIMEOUT = 3.0
 STARTUP_TIMEOUT = 15.0
 
 
@@ -27,12 +28,29 @@ def bind_port(port, *, automatic):
     raise OSError("No available default port in the configured range.")
 
 
+def _apply_window_icon(root):
+    if sys.platform != "win32":
+        return
+    import tkinter as tk
+
+    try:
+        icon = Path(__file__).with_name("assets") / "electronicload-icon.ico"
+        if not icon.is_file():
+            icon = Path(__file__).resolve().parents[2] / "desktop/assets/electronicload-icon.ico"
+        if icon.is_file():
+            root.iconbitmap(default=str(icon))
+    except (OSError, tk.TclError):
+        pass  # Icon availability must not prevent launcher operation.
+
+
 class Launcher:
     def __init__(self, root, port, *, automatic):
         import tkinter as tk
         self.root = root
         self.runtime = None
         self.thread = None
+        self.server_error = None
+        self.pending_shutdown_failure = None
         self.closing = False
         self.shutdown_incomplete = False
         self.starting = False
@@ -40,6 +58,7 @@ class Launcher:
         self.startup_error = ""
         self.messages = Queue()
         root.title("Electronic Load Tool WebUI Launcher")
+        _apply_window_icon(root)
         root.protocol("WM_DELETE_WINDOW", self.quit)
         frame = tk.Frame(root, padx=16, pady=14)
         frame.grid(row=0, column=0, sticky="nsew")
@@ -114,6 +133,8 @@ class Launcher:
             self.show_fallback(f"Cannot start WebUI: {exc}. Enter a port and select Start.")
             return
         self.runtime = runtime
+        self.server_error = None
+        self.pending_shutdown_failure = None
         self.starting = True
         if runtime.port != DEFAULT_PORT:
             self.automatic.set(False)
@@ -136,6 +157,9 @@ class Launcher:
     def run_server(self, runtime):
         try:
             runtime.run()
+        except BaseException as exc:
+            # Join must distinguish a terminal exception from a clean exit.
+            self.server_error = exc
         finally:
             self.messages.put(("server_exited", runtime))
 
@@ -174,16 +198,62 @@ class Launcher:
             self.messages.put(("shutdown_failed", (self.runtime, str(exc))))
 
     def stop(self, runtime, thread):
+        from .jobs import ShutdownIncomplete
+
+        def listener_exiting():
+            return thread is not None and (
+                runtime.server.should_exit or self.server_error is not None or not thread.is_alive())
+
         try:
+            # A dead/closing listener cannot offer recovery. Do not consume a
+            # cleanup fault via keep_open=True before the terminal drain.
+            if listener_exiting():
+                thread.join()
+                raise RuntimeError("WebUI listener has exited.")
             if not runtime.manager.shutdown(JOB_SHUTDOWN_TIMEOUT):
                 raise TimeoutError("Active job has not finished.")
+            # An explicit Retry that successfully drained owned work has
+            # acknowledged the previous fault. Do not mark a later, unrelated
+            # listener failure as a failure of this completed drain.
+            self.pending_shutdown_failure = None
             runtime.server.should_exit = True
             if thread is not None:
-                thread.join(SERVER_JOIN_TIMEOUT)
-                if thread.is_alive():
-                    raise TimeoutError("Server has not stopped.")
+                # After server exit starts, outstanding HTTP/native dialogs
+                # must finish; a stopped listener cannot offer Recovery.
+                thread.join()
+                if runtime.server.shutdown_incomplete:
+                    raise RuntimeError("Server exited with incomplete cleanup.")
+                if self.server_error is not None:
+                    raise RuntimeError("WebUI server failed.") from self.server_error
         except Exception as exc:
-            self.messages.put(("shutdown_failed", (runtime, str(exc))))
+            message = str(exc)
+            # A recoverable drain may consume a CSV/VISA fault before the
+            # listener exits, even before Tk processes the queued warning.
+            # Keep it until this owner finishes or starts a new runtime.
+            if isinstance(exc, ShutdownIncomplete):
+                self.pending_shutdown_failure = message
+            if listener_exiting():
+                thread.join()
+                # No listener remains for Recovery. Report the original issue
+                # as history and the terminal result as the current state.
+                message = f"Initial shutdown issue: {message}"
+                if self.server_error is not None:
+                    message += f" Listener error: {type(self.server_error).__name__}: {self.server_error}."
+                # If the listener exited during the first drain, that attempt
+                # may already have consumed a terminal CSV/VISA fault.
+                prior = ({"prior_failure": self.pending_shutdown_failure}
+                         if self.pending_shutdown_failure is not None else {})
+                if runtime.server.finish_owned_drain(**prior):
+                    message += " Terminal drain completed."
+                else:
+                    detail = runtime.server.shutdown_error or "Terminal cleanup was not confirmed."
+                    message += f" Terminal drain failed: {detail}"
+                runtime.server.should_exit = True
+                message += (" WebUI listener has exited; recovery through it is unavailable. "
+                            "Instrument Input OFF is not confirmed; independently make the DUT safe if needed.")
+                self.messages.put(("shutdown_terminal", (runtime, message)))
+            else:
+                self.messages.put(("shutdown_failed", (runtime, message)))
             return
         self.messages.put(("stopped", runtime))
 
@@ -200,12 +270,24 @@ class Launcher:
                     else:
                         self.root.destroy()
                         return
-                elif kind == "shutdown_failed":
+                elif kind in {"shutdown_failed", "shutdown_terminal"}:
                     runtime, message = value
                     if runtime is self.runtime:
-                        self.status.set(f"Shutdown incomplete: {message}")
+                        terminal = kind == "shutdown_terminal"
+                        prefix = "WebUI exited" if terminal else "Shutdown incomplete"
+                        self.status.set(f"{prefix}: {message}")
                         self.closing = False
-                        self.shutdown_incomplete = True
+                        self.shutdown_incomplete = not terminal
+                        if terminal:
+                            # The owner already joined/drained the dead listener.
+                            # Dismiss the warning without retrying I/O.
+                            self.runtime = self.thread = None
+                            if (self.retry_after_stop and not runtime.server.started
+                                    and not runtime.server.shutdown_incomplete and self.server_error is not None):
+                                # A startup failure can offer an explicit port retry.
+                                # Never report a failed terminal run as stopped.
+                                self.show_fallback(f"{message} Enter a port and select Start.")
+                                continue
                         self.quit_button.configure(state="normal")
                 elif value is self.runtime and not self.closing and not self.shutdown_incomplete:
                     if kind == "ready" and self.starting and self.thread.is_alive():
@@ -220,6 +302,12 @@ class Launcher:
                         self.begin_stop(retry=True, message="WebUI server did not remain ready")
         except Empty:
             pass
+        # A server_exited notification is queued before its sender returns.
+        # Recheck ownership on every poll after an incomplete Quit, including
+        # when the only notification was consumed while the thread was alive.
+        if (self.runtime is not None and not self.closing and self.shutdown_incomplete
+                and self.thread is not None and not self.thread.is_alive()):
+            self.begin_stop()
         self.root.after(50, self.process_messages)
 
 

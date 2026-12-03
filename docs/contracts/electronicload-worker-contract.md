@@ -429,6 +429,8 @@ The job thread can attempt one Feed stop and verify it when communication
 remains reliable.
 
 Successful cancellation finishes with `state: "cancelled"` and `ok: false`.
+If cancellation also encounters a CSV close failure, the terminal state is
+`failed` and retains the cancellation error and incomplete CSV evidence.
 Worker Stop aborts an incomplete Start as `failed`. Completion or failure
 can win a race with cancellation. Before sending a subsequent command, wait
 for the matching terminal or its equivalent `last_job` snapshot and an empty

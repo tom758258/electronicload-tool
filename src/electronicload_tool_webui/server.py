@@ -82,12 +82,35 @@ def create_runtime(sock):
                             proxy_headers=False, lifespan="on", ws="none")
     class OwnedServer(uvicorn.Server):
         shutdown_incomplete = False
+        shutdown_drained = False
+        shutdown_error = None
+
+        def finish_owned_drain(self, *, prior_failure=None):
+            # Called on the server's exit path or by its owner after join.
+            # Cache the terminal result; never retry completed cleanup.
+            if not self.shutdown_drained:
+                self.shutdown_incomplete = not app.state.jobs.shutdown_for_exit(
+                    on_failure=self.record_shutdown_error)
+                self.shutdown_drained = True
+            # An owned Quit can report and consume a drain fault just as the
+            # listener exits. Retain that fault in the terminal result.
+            if prior_failure:
+                prior = str(prior_failure)
+                if not self.shutdown_error:
+                    self.shutdown_error = prior
+                elif prior not in self.shutdown_error:
+                    self.shutdown_error = f"{prior} {self.shutdown_error}"
+                self.shutdown_incomplete = True
+            return not self.shutdown_incomplete
+
+        def record_shutdown_error(self, message):
+            self.shutdown_error = message
 
         async def shutdown(self, sockets=None):
             # Close monitor streams and drain I/O before Uvicorn waits for clients.
             # Once Uvicorn is already exiting, report a terminal cleanup fault
             # without retrying instrument operations or claiming a successful exit.
-            self.shutdown_incomplete = not await asyncio.to_thread(app.state.jobs.shutdown_for_exit)
+            await asyncio.to_thread(self.finish_owned_drain)
             await super().shutdown(sockets=sockets)
 
     return Runtime(sock, OwnedServer(config), app.state.jobs, instance_id, port)
@@ -101,7 +124,12 @@ def main(argv=None):
     try:
         with bind_local_socket(args.port) as sock:
             runtime = create_runtime(sock)
-            runtime.run()
+            try:
+                runtime.run()
+            finally:
+                # The standalone server is also its own owner if run exits
+                # before Uvicorn's shutdown (for example a main-loop error).
+                runtime.server.finish_owned_drain()
             return 0 if runtime.server.started and not runtime.server.shutdown_incomplete else 1
     except (OSError, RuntimeError) as exc:
         parser.exit(1, f"Cannot start WebUI: {exc}\n")

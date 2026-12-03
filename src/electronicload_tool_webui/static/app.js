@@ -12,6 +12,7 @@ import { createTraceControls } from "./trace.js";
 import { createProtectionControls } from "./protection.js";
 import { createSequenceControls } from "./sequence.js";
 import { createWorkflowControls, createLongStop } from "./workflows.js";
+import { getSetting, setSetting } from "./preferences.js";
 import { longCommands, pendingLoadMutation, pendingLongSubmission, beginLongSubmission, acceptLongSubmission,
   rejectLongSubmission, reconcileLongHistory, acceptLongSnapshot, pendingBusyRecovery, historyEvidenceScopes } from "./state.js";
 
@@ -899,8 +900,6 @@ function renderSupported() {
   el("supported-empty").hidden = rows.length !== 0;
 }
 function renderAll() { renderContext(false); renderResourceOptions(); renderCatalog(); renderHistory(); renderDetail(); renderSupported(); renderNotice(); basic.renderValues(); live.render(); renderPresentation(); hideRepeatedResult(); }
-function getSetting(key, fallback) { try { return localStorage.getItem(key) ?? fallback; } catch (_) { return fallback; } }
-function setSetting(key, value) { try { localStorage.setItem(key, value); } catch (_) {} }
 function theme(value) { document.documentElement.dataset.theme = ["system", "light", "dark"].includes(value) ? value : "system"; }
 function updateHelpLink() {
   const page = el("locale").value === "zh-TW" ? "webui.zh-TW.html" : "webui.html";

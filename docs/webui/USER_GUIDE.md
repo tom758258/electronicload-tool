@@ -21,6 +21,14 @@ explicit port is reported instead of silently changed. If startup cannot
 complete, enter a port and select Start after the owned server has stopped.
 The WebUI binds only to numeric IPv4 loopback. Remote hosting is unsupported.
 
+For the Windows Desktop bundle, keep the full application directory together
+and open `Electronic Load Tool.exe`. It starts its own local server and
+displays the same WebUI in an independent window. Alternatively open
+`electronicload-tool-webui-launcher.exe` for browser operation. The Desktop
+remembers its appearance and language across restarts; its settings are
+separate from the system browser. Do not control the same instrument from
+multiple processes at once.
+
 ## Interface and Help
 
 Use Appearance (System / Light / Dark), Language and Help in the header. Help opens a separate local tab in the selected language and theme; the server must remain running, but no external network is required. Collapsing panels does not clear data or stop work.
@@ -339,17 +347,17 @@ or implicit file output.
 
 ## Stop, shutdown and safety
 
-Use the launcher's Quit control to stop monitoring, drain the active job and stop the server.
+Close the Desktop window or use the launcher's Quit control to stop monitoring, drain the active job and stop the server.
 A shutdown timeout is reported rather than terminating an active Core call.
 An unresolved TRACE, Sequence or Workflow cleanup, VISA cleanup failure or
 CSV close failure of the job drained during Quit reports Shutdown incomplete
-and leaves the launcher and server available. Use the applicable recovery
+and leaves the Desktop or launcher and server available for recovery while the server remains running. Use the applicable recovery
 steps before retrying Quit, or inspect a CSV-only or VISA close failure and
 independently make the DUT safe if needed. Lost communication requires independent manual
 safety action; no recovery override is provided. An already-exiting
 standalone server reports cleanup failure rather than claiming successful
 shutdown. Closing the browser tab does not stop the server or turn an
-instrument OFF.
+instrument OFF. A Desktop close or unexpected process exit is not Input OFF evidence.
 
 ## Supported devices
 

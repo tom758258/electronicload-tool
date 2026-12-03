@@ -69,7 +69,10 @@ class JobManager:
         self._load_warnings = {}
         self._load_revision = 0
         self._closing = False
+        self._shutdown_timed_out = False
         self._shutdown_capture = None
+        self._shutdown_faults = set()
+        self._shutdown_monitor_close_revision = None
         self._monitor_start_revision = 0
         self._monitor = Monitor(self._cv, self._simulator, lambda: self._active is not None,
                                 self._invalidate_identity, self._record_monitor_input)
@@ -303,7 +306,7 @@ class JobManager:
             raise invalid("Model field is not applicable to this mode.")
         with self._cv:
             self._check_generation(payload["context_generation"])
-            if self._closing:
+            if self._admission_closed():
                 raise RequestError(503, "shutting_down", "Server is stopping.")
             normalized_resource = resource.strip() if resource is not None else None
             if mode != self._context["mode"] or normalized_resource != self._context["resource"]:
@@ -326,7 +329,7 @@ class JobManager:
             raise invalid("Only implemented settings may be validated.")
         with self._cv:
             self._check_generation(payload["context_generation"])
-            if self._closing:
+            if self._admission_closed():
                 raise RequestError(503, "shutting_down", "Server is stopping.")
             model_id = (self._context["expected_model_id"] if self._context["mode"] == "live"
                         else self._context["planning_model_id"])
@@ -349,7 +352,7 @@ class JobManager:
             raise invalid(str(exc)) from exc
         with self._cv:
             self._check_generation(payload["context_generation"])
-            if self._closing:
+            if self._admission_closed():
                 raise RequestError(503, "shutting_down", "Server is stopping.")
         return {"ok": True, "context_generation": payload["context_generation"],
                 **({"preview": preview} if preview is not None else {})}
@@ -386,7 +389,7 @@ class JobManager:
             # Core identifies the actual instrument in every LIVE command.
             # A prior Identify job is useful UI information, not a second
             # feature authorization or physical-validation requirement.
-            if self._closing:
+            if self._admission_closed():
                 raise RequestError(503, "shutting_down", "Server is stopping.")
             if self._active is not None:
                 raise RequestError(409, "busy", "A foreground job is already active.")
@@ -640,7 +643,7 @@ class JobManager:
 
     def _check_monitor_start(self, generation):
         self._check_generation(generation)
-        if self._closing:
+        if self._admission_closed():
             raise RequestError(503, "shutting_down", "Server is stopping.")
         if not self._monitor_context_allowed(self._context):
             raise RequestError(403, "monitor_not_authorized",
@@ -705,28 +708,69 @@ class JobManager:
             snapshot["protection_safety"] = self._protection_snapshot(self._context)
             return snapshot
 
+    def _admission_closed(self):
+        # All admission gates call this under _cv. Do not reopen while a
+        # timed-out owned Quit still has foreground or monitor work to drain.
+        # If drain ends in a recovery restriction, the existing gates decide
+        # what is legal. Other outcomes retain the explicit Quit retry.
+        if self._shutdown_timed_out and self._active is None and not self._monitor.running:
+            drained = (self._shutdown_capture or {}).get("context")
+            # A warning from another mode/resource is not recovery for this drain.
+            if (drained is not None and self._protection_key(drained) == self._protection_key(self._context)
+                    and (self._recovery_commands(drained) is not None
+                         or self._load_recovery(drained) is not None)):
+                self._shutdown_timed_out = False
+                self._closing = False
+        return self._closing
+
+    def _retain_shutdown_faults(self):
+        # Retain only bounded, unreported fault categories, not job history.
+        capture = self._shutdown_capture or {}
+        error = capture.get("error") or {}
+        details = error.get("details") or {}
+        if error.get("code") == "cleanup_failed" or details.get("cleanup_errors"):
+            self._shutdown_faults.add(
+                "VISA cleanup failed. Inspect the Job error and independently make the DUT safe "
+                "if needed before retrying Quit. No automatic reconnection.")
+        if details.get("csv_close_error"):
+            self._shutdown_faults.add(
+                "TRACE CSV close failed. Inspect the incomplete file before retrying Quit."
+                if capture.get("command") == "trace-start" else
+                "Job CSV close failed. Inspect the incomplete file before retrying Quit.")
+
     def shutdown(self, timeout=10.0, *, keep_open=True):
         """Drain owned work; distinguish a timeout from terminal cleanup failure."""
         deadline = monotonic() + timeout
         with self._cv:
             self._closing = True
+            self._shutdown_timed_out = False
             self._monitor_start_revision += 1
+            if self._monitor.running and self._shutdown_monitor_close_revision is None:
+                self._shutdown_monitor_close_revision = self._monitor.csv_close_failure_revision
             self._monitor.stop()
             if self._active is not None:
                 # Retain even non-cancellable work across a timeout or history clear.
-                self._shutdown_capture = self._jobs[self._active]
+                # A new recovery job must not overwrite an unreported drain fault.
+                active = self._jobs[self._active]
+                if active is not self._shutdown_capture:
+                    self._retain_shutdown_faults()
+                    self._shutdown_capture = active
                 if self._cancel_event is not None:
                     self._shutdown_capture["cancel_requested"] = True
                     self._cancel_event.set()
             while self._active is not None or self._monitor.running:
                 remaining = deadline - monotonic()
                 if remaining <= 0:
+                    self._shutdown_timed_out = keep_open
                     return False
                 self._cv.wait(remaining)
-            capture = self._shutdown_capture or {}
-            error = capture.get("error") or {}
-            details = error.get("details") or {}
+            self._retain_shutdown_faults()
             self._shutdown_capture = None
+            if (self._shutdown_monitor_close_revision is not None and
+                    self._monitor.csv_close_failure_revision > self._shutdown_monitor_close_revision):
+                self._shutdown_faults.add(
+                    "Monitor CSV close failed. Inspect the incomplete file before retrying Quit.")
+            self._shutdown_monitor_close_revision = None
             message = None
             if self._trace_safety:
                 if any(safety["state"] == "session_untrusted" for safety in self._trace_safety.values()):
@@ -738,13 +782,10 @@ class JobManager:
             elif self._load_warnings:
                 message = ("Sequence or Workflow Input OFF is unconfirmed. Independently make the DUT safe; "
                            "follow the load recovery warning before retrying Quit.")
-            elif error.get("code") == "cleanup_failed" or details.get("cleanup_errors"):
-                message = ("VISA cleanup failed. Inspect the Job error and independently make the DUT safe "
-                           "if needed before retrying Quit. No automatic reconnection.")
-            elif details.get("csv_close_error"):
-                message = ("TRACE CSV close failed. Inspect the incomplete file before retrying Quit."
-                           if capture.get("command") == "trace-start" else
-                           "Job CSV close failed. Inspect the incomplete file before retrying Quit.")
+            # A recovery restriction must not hide any unreported drain fault.
+            if self._shutdown_faults:
+                message = " ".join(filter(None, [message, *sorted(self._shutdown_faults)]))
+                self._shutdown_faults.clear()
             if message and keep_open:
                 # The shutdown attempt ended unsuccessfully. Existing recovery
                 # gates, not a permanent shutdown gate, control admission.
@@ -755,13 +796,15 @@ class JobManager:
             raise ShutdownIncomplete(message)
         return True
 
-    def shutdown_for_exit(self):
-        """Drain a server already exiting; never spin on a terminal cleanup fault."""
+    def shutdown_for_exit(self, *, on_failure=None):
+        """Drain a server already exiting; optionally report its terminal fault."""
         logger = logging.getLogger(__name__)
         try:
             while not self.shutdown(keep_open=False):
                 logger.error("Shutdown incomplete; waiting for owned work.")
         except ShutdownIncomplete as exc:
             logger.error("Shutdown incomplete: %s", exc)
+            if on_failure is not None:
+                on_failure(str(exc))
             return False
         return True

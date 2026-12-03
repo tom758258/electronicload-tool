@@ -30,6 +30,8 @@ jobs:
         run: python -c "from pathlib import Path; Path('.tmp_tests').mkdir(exist_ok=True)"
       - name: Run Ruff
         run: uv run --no-sync python -m ruff check src tests
+      - name: Collect PowerShell validation tests without executing scripts
+        run: uv run --no-sync python -m pytest --collect-only --strict-markers -q tests/test_live_validation_script.py
       - name: Check WebUI JavaScript modules
         shell: bash
         run: |
@@ -38,6 +40,7 @@ jobs:
             node --input-type=module --check < "$file"
           done
           node tests/webui/test_frontend.mjs
+          node --test tests/webui/desktop-main.test.cjs
 
   pytest-linux:
     name: Linux Python ${{ matrix.python-version }}
@@ -271,6 +274,7 @@ jobs:
               - 'uv.lock'
               - '.github/workflows/tests.yml'
             packaging:
+              - 'README.md'
               - 'src/electronicload_tool_webui/**'
               - 'tests/webui/installed_smoke.py'
               - 'pyproject.toml'
@@ -300,12 +304,20 @@ jobs:
       - name: Run offline PowerShell preflight contracts (fake VISA only)
         run: uv run --no-sync python -m pytest -q -rs --durations=12 tests/test_live_validation_script.py -k preflight
 
-  windows-live-validation:
-    name: Windows Live Validation script contracts
+  windows-live-validation-partition:
+    name: Windows Live Validation (${{ matrix.group }})
     needs: detect-validation-changes
     if: needs.detect-validation-changes.outputs.validation == 'true'
     runs-on: windows-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - group: plan and invocation
+            marker: 'not validation_safety'
+          - group: safety and full matrix
+            marker: 'validation_safety'
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-python@v6
@@ -318,7 +330,16 @@ jobs:
       - name: Prepare ignored test directory
         run: python -c "from pathlib import Path; Path('.tmp_tests').mkdir(exist_ok=True)"
       - name: Run Windows Live Validation script tests (fake VISA only)
-        run: uv run --no-sync python -m pytest -q -rs --durations=12 tests/test_live_validation_script.py -k "not preflight"
+        run: uv run --no-sync python -m pytest -q -rs --strict-markers --durations=20 tests/test_live_validation_script.py -k "not preflight" -m "${{ matrix.marker }}"
+
+  windows-live-validation:
+    name: Windows Live Validation script contracts
+    needs: [detect-validation-changes, windows-live-validation-partition]
+    if: always() && needs.detect-validation-changes.outputs.validation == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require both complementary validation partitions
+        run: test "${{ needs.windows-live-validation-partition.result }}" = success
 
   package-smoke:
     name: Python packaging smoke

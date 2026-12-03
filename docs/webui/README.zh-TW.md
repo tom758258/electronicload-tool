@@ -48,6 +48,14 @@ Launcher 需要具有圖形介面的 Python/Tk 環境。它會自動啟動 Serve
 待自身 Server 停止後，可輸入 Port 並按 Start 重試。WebUI 僅綁定數字 IPv4 loopback，
 不支援遠端主機服務。
 
+## Windows Desktop
+
+在完整 Windows Desktop 資料夾內開啟 `Electronic Load Tool.exe`。
+Desktop 以動態 Port 啟動自己的本機 Server，在獨立視窗載入相同 WebUI。
+關閉視窗時要求與 Launcher Quit 相同的合作式 Shutdown；若清理未完成，
+依既有警示及 Recovery 規則處理後重試。關閉視窗不代表 Input OFF。
+見 [Desktop](../desktop.zh-TW.md)。
+
 <a id="use-the-workbench"></a>
 
 ## 使用命令工作區

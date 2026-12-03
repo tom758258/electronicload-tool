@@ -43,6 +43,15 @@ explicit port is reported instead of silently changed. If startup cannot
 complete, enter a port and select Start after the owned server has stopped.
 The WebUI binds only to numeric IPv4 loopback. Remote hosting is unsupported.
 
+## Windows Desktop
+
+Open `Electronic Load Tool.exe` in the complete Windows Desktop directory.
+The Desktop starts its own local server with a dynamic port and loads the same
+WebUI in a standalone window. Close the window to request the same cooperative
+shutdown as Launcher Quit. If cleanup is incomplete, inspect the existing
+warnings and retry only under the existing recovery rules. Closing a window
+does not confirm Input OFF. See [Desktop](../desktop.md).
+
 ## Use the workbench
 
 See the [WebUI User Guide](USER_GUIDE.md). Header Help opens the local guide in the selected language and theme. No external network is required; the server must remain running.

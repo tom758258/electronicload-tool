@@ -19,6 +19,7 @@ webui = ["fastapi>=0.115.0", "uvicorn>=0.30.0"]
 all = ["fastapi>=0.115.0", "uvicorn>=0.30.0"]
 dev = [
     "build",
+    "pyinstaller>=6.0; sys_platform == 'win32'",
     "pytest>=8",
     "ruff",
     "fastapi>=0.115.0",
@@ -53,6 +54,7 @@ electronicload_tool_webui = ["static/*.html", "static/*.css", "static/*.js", "st
 testpaths = ["tests"]
 addopts = "--basetemp=.tmp_tests/pytest"
 cache_dir = ".tmp_tests/pytest-cache"
+markers = ["validation_safety: isolated safety/report harnesses and full transport plan matrix"]
 
 [tool.ruff]
 line-length = 100

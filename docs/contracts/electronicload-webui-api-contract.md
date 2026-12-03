@@ -360,12 +360,44 @@ restriction, VISA cleanup failure or CSV close failure of the job drained
 during the shutdown attempt reports Shutdown incomplete. Launcher Quit
 keeps the owned server available; after the failed attempt, the existing
 context and recovery gates remain authoritative and permit only their
-already-supported recovery operations in the affected mode. Retry Quit after
+already-supported recovery operations in the affected mode. If the owned drain
+times out, admission remains closed while work is still active. If drain ends
+in a TRACE or load recovery restriction applicable to the drained job and
+current device context, existing recovery gates apply without an extra Quit;
+otherwise retry Quit to inspect the terminal drain result. An unrelated warning
+does not reopen admission. Unreported CSV/VISA drain faults survive a new
+Recovery job and history clear until reported by Quit. A Monitor CSV close
+fault during owned drain also reports incomplete, including on standalone
+exit; a file-only fault does not imply loss of instrument communication.
+After the listener starts exiting, wait for outstanding HTTP requests (including a native folder
+dialog) to finish and report the actual terminal result, not a recoverable
+server timeout. Retry Quit after
 successful recovery, or after inspecting a CSV-only or VISA close failure
 and independently making the DUT safe if needed. Communication loss requires
 independent manual safety action; no new recovery or exit override is provided. A standalone server whose exit is already initiated
 drains owned work, reports terminal cleanup failure and exits unsuccessfully
 rather than indefinitely retrying cleanup. Neither exit nor retry confirms OFF.
+
+The private Electron Desktop Host uses the same owned runtime and manager.
+It binds an OS-selected numeric IPv4 loopback port, checks service and instance
+identity, and emits JSONL `{"event":"ready","url":"..."}` on stdout. Its only
+control command is stdin JSONL `{"command":"shutdown"}`. Diagnostics use
+stderr or structured `error` / `shutdown_incomplete` events. On an ordinary
+incomplete shutdown it keeps the running server available for the existing
+recovery operations; Electron does not kill it or claim Input OFF. If the
+Desktop window cannot initialize or its renderer fails, an explicit fallback
+offers the existing validated local WebUI and a Quit retry, without starting
+another server. Recovery controls remain in the notification area if the dialog
+is dismissed or fails, or in a native Recovery window menu if the notification
+area cannot be created. Dismissing the dialog does not request Quit.
+If either owned listener has already exited, finish terminal drain and report
+its actual result as well as the original failure rather than offering
+unavailable HTTP recovery. A Desktop initialization error must not suppress a
+later, distinct terminal Host error. Parent
+pipe EOF is an externally initiated exit: the existing standalone drain
+contract applies, including a nonzero exit on terminal cleanup failure.
+A Host exit with an error or unexpected exit is not a clean Desktop close.
+No additional HTTP route, Core capability, or LIVE authorization is implied.
 
 TRACE uses Core's validated settings and native full batch. CSV is omitted
 entirely when disabled. Optional `csv_output` is an object with exactly

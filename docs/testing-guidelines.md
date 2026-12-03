@@ -49,10 +49,19 @@ the shared test fixture or the tests invoked by the script run the PowerShell
 contracts on Windows Python 3.13. The validation filter lists these dependencies
 explicitly, including the module owning the manifest command; unrelated Worker
 client changes do not trigger PowerShell validation.
-The existing two Windows jobs partition `test_live_validation_script.py` using
+Windows partitions `test_live_validation_script.py` using
 `-k preflight` and `-k "not preflight"`. Preflight-only test names include
-`preflight`; plan, refusal, report and safety harness tests do not. Both groups
-use the child-process VISA blocker. Default and Trigger preflight retain the
+`preflight`; plan, refusal, report and safety harness tests do not. The latter
+group runs two independent Windows jobs with complementary marker expressions
+(`validation_safety` and `not validation_safety`); the aggregate check requires
+both to succeed. Full USB/ASRL and fake-response safety/report harnesses are in
+the marked group. Related pure fake-response scenarios may share a PowerShell
+process using separate script scopes, checking every scenario's result;
+real subprocess/deadline, full plan and entry-point checks remain isolated.
+Code quality also collects the PowerShell test module with strict markers
+without executing PowerShell or accessing hardware. This checks import-time
+parametrization and marker registration before relying on Windows execution.
+All groups use the child-process VISA blocker. Default and Trigger preflight retain the
 Windows PowerShell 5.1 boundary; Trigger also retains the existing pwsh check.
 A missing required PowerShell executable fails CI.
 Keep the default preflight's included checks and distinct focused-switch
@@ -521,6 +530,22 @@ For packaging, dependency, or entry-point changes:
 
 Focused packaging checks do not imply full release acceptance or authorization
 for real-instrument validation.
+
+## Desktop and Windows Onedir checks
+
+For Desktop lifecycle or bundle changes, run the focused Host and Launcher
+tests and `node --test tests/webui/desktop-main.test.cjs`. Check actual Windows
+x64 artifacts using `scripts/build_desktop.ps1` and
+`scripts/desktop_bundle_smoke.py dist/desktop/win-unpacked --desktop`, including
+a relocated directory with spaces and Unicode. Verify the shared Runtime and
+assets, CLI/Worker JSON/JSONL, instance readiness, SIM jobs and cooperative
+Host exit. The Node harness tests window and process ownership without an
+instrument; Windows native GUI checks are distinct (see [Desktop](desktop.md)).
+Do not infer real GUI or LIVE validation from a successful build or smoke.
+The manual Build Windows workflow selects bundle or desktop, stages a ZIP with
+one application root and smokes the extracted archive. It is separate from
+PR/push Tests. Preserve the existing wheel/sdist packaging checks. No formal release or
+physical validation is implied by this work.
 
 ## Reporting
 

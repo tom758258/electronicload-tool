@@ -71,7 +71,7 @@ WebUI 支援 System Information、Configuration Readback、SCPI Error Queue、Fi
 Input Control、VON、Short、CR-LED、Current Slow Rise、Input Timer、Measurement、
 Min/Max、Discharge Measurement、Average、Transient Setup、LIST Editor、Trigger Setup、TRACE Capture、Protection Setup、Sequence Editor、Measure Log、Measure Until、Timed Load、Discharge Test
 及即時監控，使用共用 Core LIVE 政策及適用離線模式。
-Resource 探索須明確啟動且僅被動列舉。尚未實作 Desktop 元件。
+Resource 探索須明確啟動且僅被動列舉。Windows Desktop 共用相同 WebUI 及 Core。
 
 <a id="visa-connections-and-live-support"></a>
 
@@ -149,7 +149,21 @@ Short ON/OFF 與明確 Input OFF）使用同一模擬 Worker。
 .\.venv\Scripts\python.exe -m build
 ```
 
-尚未實作 Desktop 或獨立執行檔 Bundle。
+Windows x64 Desktop 採 Electron 與單一 PyInstaller Onedir Bundle。
+在具備 Node.js 22（22.12 以上）及可用 Tcl/Tk 的 Windows x64 開發環境：
+
+```powershell
+uv sync --all-extras --locked --link-mode=copy
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build_desktop.ps1
+```
+
+開啟 `dist/desktop/win-unpacked/Electronic Load Tool.exe`。同資料夾
+包含 CLI/Worker、WebUI Launcher 及私有 WebUI Host 執行檔，並共用唯一
+`_internal`，搬移時須保留完整目錄。可用
+`scripts/build_windows_bundle.ps1` 建置純 Python Bundle。
+支援的 LIVE 操作仍須安裝 System VISA。原始碼模式可執行
+`npm ci --prefix desktop` 及 `npm start --prefix desktop`。
+見 [Desktop 建置與驗證](docs/desktop.zh-TW.md)。
 
 <a id="test"></a>
 
