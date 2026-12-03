@@ -274,6 +274,7 @@ jobs:
               - 'uv.lock'
               - '.github/workflows/tests.yml'
             packaging:
+              - 'README.md'
               - 'src/electronicload_tool_webui/**'
               - 'tests/webui/installed_smoke.py'
               - 'pyproject.toml'

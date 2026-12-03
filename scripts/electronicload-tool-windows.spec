@@ -31,15 +31,15 @@ launcher = analyze("launcher", [*METADATA, *STATIC,
                                 (str(ICON), "electronicload_tool_webui/assets")], VISA + UVICORN)
 host = analyze("host", [*METADATA, *STATIC], VISA + UVICORN)
 
-def executable(analysis, name, console):
+def executable(analysis, name, console, *, product_icon=True):
+    options = {"icon": str(ICON)} if product_icon else {}
     return EXE(PYZ(analysis.pure), analysis.scripts, exclude_binaries=True,
-               name=name, console=console, contents_directory="_internal",
-               icon=str(ICON))
+               name=name, console=console, contents_directory="_internal", **options)
 
 COLLECT(
     executable(cli, "electronicload-tool", True),
     executable(launcher, "electronicload-tool-webui-launcher", False),
-    executable(host, "electronicload-tool-webui-host", True),
+    executable(host, "electronicload-tool-webui-host", True, product_icon=False),
     cli.binaries, cli.datas, launcher.binaries, launcher.datas, host.binaries, host.datas,
     name="electronicload-tool",
 )

@@ -13,6 +13,7 @@ on:
       - 'src/electronicload_tool_cli/**'
       - 'src/electronicload_tool_core/**'
       - 'LICENSE'
+      - 'README.md'
       - 'tests/webui/desktop-main.test.cjs'
       - 'tests/webui/test_desktop_host.py'
       - 'pyproject.toml'

@@ -133,9 +133,13 @@ async function desktop(options = {}) {
     event(payload) { children[0].stdout.write(JSON.stringify(payload) + "\n"); },
     line(text) { children[0].stdout.write(text); },
     theme(value, name = cookieName) { saved = value; cookies.emit("changed", {}, { name }); },
-    exit(code = 0, signal = null) {
+    exited(code = 0, signal = null) {
       children[0].exitCode = code;
       children[0].signalCode = signal;
+      children[0].emit("exit", code, signal);
+    },
+    exit(code = 0, signal = null) {
+      this.exited(code, signal);
       order.push("host.close");
       children[0].emit("close", code, signal);
     },
@@ -181,8 +185,11 @@ test("Windows bundle workflow covers frozen source and asset inputs", () => {
     "src/electronicload_tool_cli/worker.py",
     "src/electronicload_tool_cli/help/cli.html",
     "src/electronicload_tool_core/control.py",
-    "LICENSE", "uv.lock", "desktop/main.cjs",
+    "LICENSE", "README.md", "uv.lock", "desktop/main.cjs",
   ]) assert.ok(matches(file), `Frozen input does not trigger bundle CI: ${file}`);
+  const testsWorkflow = fs.readFileSync(path.join(root, ".github/workflows/tests.yml"), "utf8");
+  const packaging = testsWorkflow.split("            packaging:\n")[1].split("\n\n")[0];
+  assert.match(packaging, /^\s+- 'README\.md'$/m);
   for (const file of ["docs/testing-guidelines.md", "tests/test_control_core.py"]) {
     assert.equal(matches(file), false, `Unrelated input triggers bundle CI: ${file}`);
   }
@@ -357,6 +364,11 @@ test("Window close and app quit send one shutdown and wait for Host close", asyn
   assert.ok(!h.order.includes("app.quit"));
   assert.equal(h.windows[0].destroyed, false);
   await flush();
+  h.exited();
+  assert.equal(h.windows[0].close().prevented, true);
+  assert.equal(h.app.quit().prevented, true);
+  assert.equal(h.writes.length, 1);
+  assert.ok(!h.order.includes("app.quit"));
   h.exit();
   assert.equal(h.errors.length, 0);
   assert.deepEqual(h.order.slice(-3), ["shutdown.write", "host.close", "app.quit"]);
@@ -468,6 +480,11 @@ test("Host startup error event is displayed and process exit ends Desktop", asyn
 test("Unexpected Host exit or signal displays an error and ends Desktop", async () => {
   for (const [code, signal] of [[0, null], [1, null], [null, "SIGTERM"]]) {
     const h = await ready();
+    h.exited(code, signal);
+    assert.equal(h.windows[0].close().prevented, true);
+    assert.equal(h.app.quit().prevented, true);
+    assert.deepEqual(h.writes, []);
+    assert.ok(!h.order.includes("app.quit"));
     h.exit(code, signal);
     assert.equal(h.errors.length, 1);
     assert.match(h.errors[0].message, /exited unexpectedly/);

@@ -711,10 +711,14 @@ class JobManager:
         # timed-out owned Quit still has foreground or monitor work to drain.
         # If drain ends in a recovery restriction, the existing gates decide
         # what is legal. Other outcomes retain the explicit Quit retry.
-        if (self._shutdown_timed_out and self._active is None and not self._monitor.running
-                and (self._trace_safety or self._load_warnings)):
-            self._shutdown_timed_out = False
-            self._closing = False
+        if self._shutdown_timed_out and self._active is None and not self._monitor.running:
+            drained = (self._shutdown_capture or {}).get("context")
+            # A warning from another mode/resource is not recovery for this drain.
+            if (drained is not None and self._protection_key(drained) == self._protection_key(self._context)
+                    and (self._recovery_commands(drained) is not None
+                         or self._load_recovery(drained) is not None)):
+                self._shutdown_timed_out = False
+                self._closing = False
         return self._closing
 
     def shutdown(self, timeout=10.0, *, keep_open=True):
@@ -752,13 +756,16 @@ class JobManager:
             elif self._load_warnings:
                 message = ("Sequence or Workflow Input OFF is unconfirmed. Independently make the DUT safe; "
                            "follow the load recovery warning before retrying Quit.")
-            elif error.get("code") == "cleanup_failed" or details.get("cleanup_errors"):
-                message = ("VISA cleanup failed. Inspect the Job error and independently make the DUT safe "
-                           "if needed before retrying Quit. No automatic reconnection.")
-            elif details.get("csv_close_error"):
-                message = ("TRACE CSV close failed. Inspect the incomplete file before retrying Quit."
-                           if capture.get("command") == "trace-start" else
-                           "Job CSV close failed. Inspect the incomplete file before retrying Quit.")
+            # An older recovery restriction must not hide this drain's fault.
+            if error.get("code") == "cleanup_failed" or details.get("cleanup_errors"):
+                fault = ("VISA cleanup failed. Inspect the Job error and independently make the DUT safe "
+                         "if needed before retrying Quit. No automatic reconnection.")
+                message = f"{message} {fault}" if message else fault
+            if details.get("csv_close_error"):
+                fault = ("TRACE CSV close failed. Inspect the incomplete file before retrying Quit."
+                         if capture.get("command") == "trace-start" else
+                         "Job CSV close failed. Inspect the incomplete file before retrying Quit.")
+                message = f"{message} {fault}" if message else fault
             if message and keep_open:
                 # The shutdown attempt ended unsuccessfully. Existing recovery
                 # gates, not a permanent shutdown gate, control admission.

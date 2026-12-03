@@ -75,7 +75,9 @@ function handleShutdownWriteError(error) {
 }
 
 function requestDesktopExit() {
-  if (!backendIsRunning()) {
+  // The child is still owned until close, even after exitCode is set.
+  // Do not bypass terminal-result handling while its pipes are draining.
+  if (backendProcess === null) {
     allowAppExit = true;
     app.quit();
     return;
@@ -85,7 +87,7 @@ function requestDesktopExit() {
 
 function handleElectronFatalError(message) {
   showFatalError(message);
-  if (backendIsRunning()) {
+  if (backendProcess !== null) {
     requestBackendShutdown();
     return;
   }
@@ -229,7 +231,7 @@ async function createMainWindow(readyUrl) {
   });
 
   window.on("close", (event) => {
-    if (allowAppExit || !backendIsRunning()) {
+    if (allowAppExit || backendProcess === null) {
       return;
     }
     event.preventDefault();
@@ -384,7 +386,7 @@ function startBackend() {
 }
 
 app.on("before-quit", (event) => {
-  if (allowAppExit || !backendIsRunning()) {
+  if (allowAppExit || backendProcess === null) {
     return;
   }
   event.preventDefault();
@@ -392,7 +394,7 @@ app.on("before-quit", (event) => {
 });
 
 app.on("window-all-closed", () => {
-  if (!backendIsRunning()) {
+  if (backendProcess === null) {
     allowAppExit = true;
     app.quit();
   }

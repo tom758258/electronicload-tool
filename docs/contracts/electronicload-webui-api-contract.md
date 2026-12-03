@@ -362,9 +362,11 @@ keeps the owned server available; after the failed attempt, the existing
 context and recovery gates remain authoritative and permit only their
 already-supported recovery operations in the affected mode. If the owned drain
 times out, admission remains closed while work is still active. If drain ends
-in a TRACE or load recovery restriction, existing recovery gates apply without
-an extra Quit; otherwise retry Quit to inspect the terminal drain result. After the listener
-starts exiting, wait for outstanding HTTP requests (including a native folder
+in a TRACE or load recovery restriction applicable to the drained job and
+current device context, existing recovery gates apply without an extra Quit;
+otherwise retry Quit to inspect the terminal drain result. An unrelated warning
+does not reopen admission, and any drain CSV/VISA fault is still reported.
+After the listener starts exiting, wait for outstanding HTTP requests (including a native folder
 dialog) to finish and report the actual terminal result, not a recoverable
 server timeout. Retry Quit after
 successful recovery, or after inspecting a CSV-only or VISA close failure

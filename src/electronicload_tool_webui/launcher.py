@@ -28,12 +28,28 @@ def bind_port(port, *, automatic):
     raise OSError("No available default port in the configured range.")
 
 
+def _apply_window_icon(root):
+    if sys.platform != "win32":
+        return
+    import tkinter as tk
+
+    try:
+        icon = Path(__file__).with_name("assets") / "electronicload-icon.ico"
+        if not icon.is_file():
+            icon = Path(__file__).resolve().parents[2] / "desktop/assets/electronicload-icon.ico"
+        if icon.is_file():
+            root.iconbitmap(default=str(icon))
+    except (OSError, tk.TclError):
+        pass  # Icon availability must not prevent launcher operation.
+
+
 class Launcher:
     def __init__(self, root, port, *, automatic):
         import tkinter as tk
         self.root = root
         self.runtime = None
         self.thread = None
+        self.server_error = None
         self.closing = False
         self.shutdown_incomplete = False
         self.starting = False
@@ -41,15 +57,7 @@ class Launcher:
         self.startup_error = ""
         self.messages = Queue()
         root.title("Electronic Load Tool WebUI Launcher")
-        if sys.platform == "win32":
-            icon = Path(__file__).with_name("assets") / "electronicload-icon.ico"
-            if not icon.is_file():
-                icon = Path(__file__).resolve().parents[2] / "desktop/assets/electronicload-icon.ico"
-            if icon.is_file():
-                try:
-                    root.iconbitmap(default=str(icon))
-                except tk.TclError:
-                    pass  # Icon availability must not prevent launcher operation.
+        _apply_window_icon(root)
         root.protocol("WM_DELETE_WINDOW", self.quit)
         frame = tk.Frame(root, padx=16, pady=14)
         frame.grid(row=0, column=0, sticky="nsew")
@@ -124,6 +132,7 @@ class Launcher:
             self.show_fallback(f"Cannot start WebUI: {exc}. Enter a port and select Start.")
             return
         self.runtime = runtime
+        self.server_error = None
         self.starting = True
         if runtime.port != DEFAULT_PORT:
             self.automatic.set(False)
@@ -146,6 +155,9 @@ class Launcher:
     def run_server(self, runtime):
         try:
             runtime.run()
+        except BaseException as exc:
+            # Join must distinguish a terminal exception from a clean exit.
+            self.server_error = exc
         finally:
             self.messages.put(("server_exited", runtime))
 
@@ -194,6 +206,11 @@ class Launcher:
                 thread.join()
                 if runtime.server.shutdown_incomplete:
                     raise RuntimeError("Server exited with incomplete cleanup.")
+                if self.server_error is not None:
+                    raise RuntimeError(
+                        f"WebUI server failed ({type(self.server_error).__name__}). "
+                        "Instrument Input OFF is not confirmed; independently make the DUT safe if needed."
+                    ) from self.server_error
         except Exception as exc:
             self.messages.put(("shutdown_failed", (runtime, str(exc))))
             return
@@ -222,6 +239,12 @@ class Launcher:
                             # Terminal server failure: no listener remains for
                             # recovery. Dismiss the warning without retrying I/O.
                             self.runtime = self.thread = None
+                            if (self.retry_after_stop and not runtime.server.started
+                                    and not runtime.server.shutdown_incomplete and self.server_error is not None):
+                                # A startup failure can offer an explicit port retry.
+                                # Never report a failed terminal run as stopped.
+                                self.show_fallback(f"{message} Enter a port and select Start.")
+                                continue
                         self.quit_button.configure(state="normal")
                 elif value is self.runtime and not self.closing and not self.shutdown_incomplete:
                     if kind == "ready" and self.starting and self.thread.is_alive():

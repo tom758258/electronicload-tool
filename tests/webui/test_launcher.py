@@ -163,6 +163,7 @@ def test_shutdown_incomplete_keeps_quit_retry_and_ignores_late_server_events(mon
                               manager=SimpleNamespace(shutdown=shutdown),
                               server=SimpleNamespace(should_exit=False, shutdown_incomplete=False))
     instance.runtime = runtime
+    instance.server_error = None
     instance.thread = SimpleNamespace(join=lambda: None,
                                       is_alive=lambda: not runtime.server.should_exit)
     instance.closing = True
@@ -189,3 +190,86 @@ def test_shutdown_incomplete_keeps_quit_retry_and_ignores_late_server_events(mon
     instance.process_messages()
     assert calls[-2:] == ["drain", "destroy"]
     assert instance.runtime is None and runtime.server.should_exit
+
+
+@pytest.mark.parametrize("outcome", ["clean", "exception", "cleanup_fault", "startup_exception"])
+def test_launcher_terminal_result_controls_window_exit(outcome):
+    from queue import Queue
+    from threading import Event
+    from types import SimpleNamespace
+
+    from electronicload_tool_webui import launcher
+
+    instance = launcher.Launcher.__new__(launcher.Launcher)
+    release = Event()
+    events = []
+    server = SimpleNamespace(should_exit=False, shutdown_incomplete=False,
+                             started=outcome != "startup_exception")
+
+    def run():
+        assert release.wait(3)
+        if outcome in {"exception", "startup_exception"}:
+            raise RuntimeError("Injected terminal fault")
+        server.shutdown_incomplete = outcome == "cleanup_fault"
+
+    def drain(timeout):
+        release.set()
+        return True
+
+    runtime = SimpleNamespace(server=server, run=run, manager=SimpleNamespace(shutdown=drain))
+    instance.runtime = runtime
+    instance.server_error = None
+    instance.messages = Queue()
+    instance.closing = True
+    instance.shutdown_incomplete = False
+    instance.retry_after_stop = outcome == "startup_exception"
+    instance.startup_error = "Startup failed"
+    instance.root = SimpleNamespace(after=lambda *args: None, destroy=lambda: events.append("destroy"))
+    instance.status = SimpleNamespace(set=events.append)
+    instance.quit_button = SimpleNamespace(configure=lambda **kwargs: None)
+    instance.show_fallback = lambda message: events.append("fallback: " + message)
+    instance.thread = Thread(target=instance.run_server, args=(runtime,))
+    instance.thread.start()
+    instance.stop(runtime, instance.thread)
+    instance.process_messages()
+    assert instance.runtime is None and instance.thread is None
+    if outcome == "clean":
+        assert events == ["destroy"]
+    else:
+        assert "destroy" not in events
+        assert events[0].startswith("Shutdown incomplete:")
+        if outcome == "startup_exception":
+            assert events[1].startswith("fallback:")
+        elif outcome == "exception":
+            assert "Input OFF is not confirmed" in events[0]
+        instance.quit()
+        assert events[-1] == "destroy"
+
+
+@pytest.mark.parametrize("mode", ["source", "frozen", "missing", "tk_error", "other_platform"])
+def test_launcher_window_icon(monkeypatch, tmp_path, mode):
+    import sys
+    from types import SimpleNamespace
+
+    from electronicload_tool_webui import launcher
+
+    class FakeTclError(Exception):
+        pass
+
+    monkeypatch.setitem(sys.modules, "tkinter", SimpleNamespace(TclError=FakeTclError))
+    monkeypatch.setattr(launcher.sys, "platform", "linux" if mode == "other_platform" else "win32")
+    module = tmp_path / ("_internal" if mode == "frozen" else "src") / "electronicload_tool_webui" / "launcher.py"
+    monkeypatch.setattr(launcher, "__file__", str(module))
+    asset = (module.with_name("assets") if mode == "frozen" else tmp_path / "desktop" / "assets") / "electronicload-icon.ico"
+    if mode != "missing":
+        asset.parent.mkdir(parents=True)
+        asset.write_bytes(b"icon fixture")
+    calls = []
+
+    def iconbitmap(*, default):
+        calls.append(default)
+        if mode == "tk_error":
+            raise FakeTclError("Invalid icon")
+
+    launcher._apply_window_icon(SimpleNamespace(iconbitmap=iconbitmap))
+    assert calls == ([] if mode in {"missing", "other_platform"} else [str(asset)])
