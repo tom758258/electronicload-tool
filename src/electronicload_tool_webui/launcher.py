@@ -13,7 +13,6 @@ from . import __version__
 from .server import DEFAULT_PORT, bind_local_socket, create_runtime, parse_port
 
 JOB_SHUTDOWN_TIMEOUT = 10.0
-SERVER_JOIN_TIMEOUT = 3.0
 STARTUP_TIMEOUT = 15.0
 
 

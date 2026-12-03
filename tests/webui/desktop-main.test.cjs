@@ -169,6 +169,25 @@ test("Desktop metadata and lock match the Python distribution and source entry p
   assert.equal(lock.packages["node_modules/electron"].version, metadata.devDependencies.electron);
 });
 
+test("Windows bundle workflow covers frozen source and asset inputs", () => {
+  const workflow = fs.readFileSync(path.join(root, ".github/workflows/build-windows.yml"), "utf8");
+  const paths = [...workflow.matchAll(/^\s+- '([^']+)'\s*$/gm)].map(match => match[1]);
+  const matches = file => paths.some(pattern => pattern.endsWith("/**")
+    ? file.startsWith(pattern.slice(0, -2)) : file === pattern);
+  for (const file of [
+    "src/electronicload_tool_webui/static/preferences.js",
+    "src/electronicload_tool_webui/static/help/webui.html",
+    "src/electronicload_tool_webui/jobs.py",
+    "src/electronicload_tool_cli/worker.py",
+    "src/electronicload_tool_cli/help/cli.html",
+    "src/electronicload_tool_core/control.py",
+    "LICENSE", "uv.lock", "desktop/main.cjs",
+  ]) assert.ok(matches(file), `Frozen input does not trigger bundle CI: ${file}`);
+  for (const file of ["docs/testing-guidelines.md", "tests/test_control_core.py"]) {
+    assert.equal(matches(file), false, `Unrelated input triggers bundle CI: ${file}`);
+  }
+});
+
 test("Host uses the repository venv, module, hidden process and separate pipes", async () => {
   const h = await desktop();
   assert.equal(h.launches.length, 1);

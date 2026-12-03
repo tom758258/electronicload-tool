@@ -709,8 +709,10 @@ class JobManager:
     def _admission_closed(self):
         # All admission gates call this under _cv. Do not reopen while a
         # timed-out owned Quit still has foreground or monitor work to drain.
-        # Afterwards the existing recovery gates decide what is legal.
-        if self._shutdown_timed_out and self._active is None and not self._monitor.running:
+        # If drain ends in a recovery restriction, the existing gates decide
+        # what is legal. Other outcomes retain the explicit Quit retry.
+        if (self._shutdown_timed_out and self._active is None and not self._monitor.running
+                and (self._trace_safety or self._load_warnings)):
             self._shutdown_timed_out = False
             self._closing = False
         return self._closing

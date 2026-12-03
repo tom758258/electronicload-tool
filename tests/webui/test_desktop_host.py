@@ -67,36 +67,79 @@ def test_server_exit_fault_cannot_be_reported_as_clean(capsys):
     assert not capsys.readouterr().out
 
 
-def test_shutdown_waits_for_server_after_owned_work_drains(capsys):
+def test_shutdown_waits_for_server_after_owned_work_drains(monkeypatch, capsys):
+    """Exercise an outstanding native dialog request on the actual owned server."""
+    import re
     from threading import Event
+    from time import monotonic, sleep
+    from urllib.request import build_opener, ProxyHandler, Request
 
-    entered, release, waiting = Event(), Event(), Event()
-    server = SimpleNamespace(should_exit=False, shutdown_incomplete=False)
-    runtime = SimpleNamespace(manager=SimpleNamespace(shutdown=lambda timeout: True), server=server)
+    from electronicload_tool_webui import desktop
+    from electronicload_tool_webui.server import bind_local_socket, create_runtime
 
-    def serve():
+    entered, release, finished = Event(), Event(), Event()
+    responses, outcomes, errors = [], [], []
+
+    def picker(locale):
         entered.set()
-        assert release.wait(3)
+        assert release.wait(8)
+        return None
 
-    thread = Thread(target=serve)
-    thread.start()
-    assert entered.wait(1)
+    monkeypatch.setattr(desktop, "select_directory_with_dialog", picker)
+    # Bound the old join-timeout path for a fast regression check; current
+    # Host must wait for the actual terminal result regardless of this value.
+    monkeypatch.setattr(host, "SERVER_JOIN_TIMEOUT", 0.01, raising=False)
+    opener = build_opener(ProxyHandler({}))
+    with bind_local_socket(0) as sock:
+        runtime = create_runtime(sock)
+        server = Thread(target=runtime.run)
+        server.start()
+        request_thread = shutdown = None
+        try:
+            deadline = monotonic() + 5
+            while not runtime.ready() and monotonic() < deadline:
+                sleep(0.02)
+            assert runtime.ready()
+            with opener.open(runtime.url, timeout=3) as response:
+                token = re.search(r'name="webui-session" content="([^"]+)"',
+                                  response.read().decode())[1]
+            request = Request(runtime.url + "/api/pc-output/select-folder", data=b"{}",
+                              headers={"Content-Type": "application/json", "Origin": runtime.url,
+                                       "X-WebUI-Session": token})
 
-    def join():
-        waiting.set()
-        thread.join()
+            def select():
+                try:
+                    with opener.open(request, timeout=8) as response:
+                        responses.append(json.load(response))
+                except Exception as exc:
+                    errors.append(exc)
 
-    outcomes = []
-    shutdown = Thread(target=lambda: outcomes.append(host.request_shutdown(
-        runtime, SimpleNamespace(join=join))))
-    shutdown.start()
-    try:
-        assert waiting.wait(1)
-        assert server.should_exit and shutdown.is_alive()
-        assert not capsys.readouterr().out
-    finally:
-        release.set()
-        shutdown.join(3)
-        thread.join(3)
-    assert outcomes == [True]
-    assert not shutdown.is_alive()
+            def quit_host():
+                try:
+                    outcomes.append(host.request_shutdown(runtime, server))
+                finally:
+                    finished.set()
+
+            request_thread = Thread(target=select)
+            request_thread.start()
+            assert entered.wait(3)
+            shutdown = Thread(target=quit_host)
+            shutdown.start()
+            deadline = monotonic() + 3
+            while not runtime.server.should_exit and monotonic() < deadline:
+                sleep(0.01)
+            assert runtime.server.should_exit
+            assert not finished.wait(0.05)
+            assert not capsys.readouterr().out
+        finally:
+            release.set()
+            if request_thread is not None:
+                request_thread.join(8)
+            runtime.server.should_exit = True
+            server.join(8)
+            if shutdown is not None:
+                shutdown.join(8)
+        assert not errors
+        assert responses == [{"selected": False, "folder_path": None}]
+        assert outcomes == [True]
+        assert not server.is_alive() and not shutdown.is_alive()

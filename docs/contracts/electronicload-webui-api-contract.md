@@ -361,8 +361,9 @@ during the shutdown attempt reports Shutdown incomplete. Launcher Quit
 keeps the owned server available; after the failed attempt, the existing
 context and recovery gates remain authoritative and permit only their
 already-supported recovery operations in the affected mode. If the owned drain
-times out, admission remains closed while work is still active; once it drains,
-the existing recovery gates apply without an extra Quit. After the listener
+times out, admission remains closed while work is still active. If drain ends
+in a TRACE or load recovery restriction, existing recovery gates apply without
+an extra Quit; otherwise retry Quit to inspect the terminal drain result. After the listener
 starts exiting, wait for outstanding HTTP requests (including a native folder
 dialog) to finish and report the actual terminal result, not a recoverable
 server timeout. Retry Quit after
