@@ -29,7 +29,9 @@ Host 驗證自己的 Loopback Service Instance 後才送出 ready。Electron
 僅載入已驗證 Origin 並使用 Sandbox；僅允許指定同源 Help 在系統瀏覽器
 開啟。Theme／Language 偏好保存在 Electron Profile，跨 Port 保留；
 一般瀏覽器維持各 Origin 的既有設定。Shutdown 使用既有 Job Manager；
-若未完成，在仍可用時保留 Server。父程序 Pipe 失去連線時採既有
+若未完成，在仍可用時保留 Server。Desktop 視窗無法使用時，可由復原對話框
+或通知區控制開啟原 WebUI、明確重試 Quit；Dismiss／Esc 不會要求關閉。
+父程序 Pipe 失去連線時採既有
 Standalone Exit/Drain 契約，不強制終止。程序退出不是 Input OFF 證據；
 失去通訊時須獨立使 DUT 安全。
 
@@ -44,7 +46,11 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build_desktop.ps1
 .\.venv\Scripts\python.exe scripts/desktop_bundle_smoke.py dist/desktop/win-unpacked --desktop
 ```
 
-Windows Desktop Bundle Workflow 於封裝變更或手動觸發時建置並驗證搬移後的實際目錄；既有 Tests Workflow 負責原始碼生命週期測試。Windows
+**Build Windows** Workflow 僅手動觸發，可選 `bundle`（Python Onedir）或
+`desktop`（合併 Electron 目錄，預設）。產物為含單一 `electronicload-tool`
+根目錄的 ZIP，解壓到含空白及中文的路徑後進行實際封裝煙測。
+既有 Tests Workflow 負責自動原始碼與 Python 封裝測試；PR 不自動建置
+Windows EXE。正式發行模式另行處理。Windows
 人工 GUI 驗證包含 Desktop、Tk Launcher、原生 Theme、雙語、DPI、剪貼簿、
 Help、Folder Picker/Open Folder、SIM Workflow/Monitor/CSV 及合作式關閉。
 上述檢查不使用實體儀器。遵循 [測試規範](testing-guidelines.md)，正式發行另行處理。

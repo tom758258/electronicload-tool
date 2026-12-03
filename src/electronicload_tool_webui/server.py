@@ -85,13 +85,22 @@ def create_runtime(sock):
         shutdown_drained = False
         shutdown_error = None
 
-        def finish_owned_drain(self):
+        def finish_owned_drain(self, *, prior_failure=None):
             # Called on the server's exit path or by its owner after join.
             # Cache the terminal result; never retry completed cleanup.
             if not self.shutdown_drained:
                 self.shutdown_incomplete = not app.state.jobs.shutdown_for_exit(
                     on_failure=self.record_shutdown_error)
                 self.shutdown_drained = True
+            # An owned Quit can report and consume a drain fault just as the
+            # listener exits. Retain that fault in the terminal result.
+            if prior_failure:
+                prior = str(prior_failure)
+                if not self.shutdown_error:
+                    self.shutdown_error = prior
+                elif prior not in self.shutdown_error:
+                    self.shutdown_error = f"{prior} {self.shutdown_error}"
+                self.shutdown_incomplete = True
             return not self.shutdown_incomplete
 
         def record_shutdown_error(self, message):

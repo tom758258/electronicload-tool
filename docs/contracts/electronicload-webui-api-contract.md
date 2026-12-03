@@ -385,8 +385,10 @@ control command is stdin JSONL `{"command":"shutdown"}`. Diagnostics use
 stderr or structured `error` / `shutdown_incomplete` events. On an ordinary
 incomplete shutdown it keeps the running server available for the existing
 recovery operations; Electron does not kill it or claim Input OFF. If the
-Desktop window cannot initialize, an explicit fallback offers the existing
-validated local WebUI and a Quit retry, without starting another server.
+Desktop window cannot initialize or its renderer fails, an explicit fallback
+offers the existing validated local WebUI and a Quit retry, without starting
+another server. Recovery controls remain in the notification area if the dialog
+is dismissed or fails; dismissing the dialog does not request Quit.
 If either owned listener has already exited, finish terminal drain and report
 its actual result as well as the original failure rather than offering
 unavailable HTTP recovery. A Desktop initialization error must not suppress a

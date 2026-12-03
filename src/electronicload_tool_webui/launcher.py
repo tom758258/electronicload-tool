@@ -196,7 +196,18 @@ class Launcher:
             self.messages.put(("shutdown_failed", (self.runtime, str(exc))))
 
     def stop(self, runtime, thread):
+        from .jobs import ShutdownIncomplete
+
+        def listener_exiting():
+            return thread is not None and (
+                runtime.server.should_exit or self.server_error is not None or not thread.is_alive())
+
         try:
+            # A dead/closing listener cannot offer recovery. Do not consume a
+            # cleanup fault via keep_open=True before the terminal drain.
+            if listener_exiting():
+                thread.join()
+                raise RuntimeError("WebUI listener has exited.")
             if not runtime.manager.shutdown(JOB_SHUTDOWN_TIMEOUT):
                 raise TimeoutError("Active job has not finished.")
             runtime.server.should_exit = True
@@ -210,13 +221,17 @@ class Launcher:
                     raise RuntimeError("WebUI server failed.") from self.server_error
         except Exception as exc:
             message = str(exc)
-            if thread is not None and not thread.is_alive():
+            if listener_exiting():
+                thread.join()
                 # No listener remains for Recovery. Report the original issue
                 # as history and the terminal result as the current state.
                 message = f"Initial shutdown issue: {message}"
                 if self.server_error is not None:
                     message += f" Listener error: {type(self.server_error).__name__}: {self.server_error}."
-                if runtime.server.finish_owned_drain():
+                # If the listener exited during the first drain, that attempt
+                # may already have consumed a terminal CSV/VISA fault.
+                prior = {"prior_failure": str(exc)} if isinstance(exc, ShutdownIncomplete) else {}
+                if runtime.server.finish_owned_drain(**prior):
                     message += " Terminal drain completed."
                 else:
                     detail = runtime.server.shutdown_error or "Terminal cleanup was not confirmed."

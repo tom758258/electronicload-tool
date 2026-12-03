@@ -155,7 +155,7 @@ def test_shutdown_waits_for_server_after_owned_work_drains(monkeypatch, capsys):
 
 
 @pytest.mark.parametrize("close_failed", [False, True])
-@pytest.mark.parametrize("during_quit", [False, True])
+@pytest.mark.parametrize("during_quit", [None, "timeout", "completed_drain"])
 def test_host_drains_monitor_after_unexpected_listener_exit(
         monkeypatch, tmp_path, capsys, close_failed, during_quit):
     """A real owned server fails before its normal shutdown, with SIM work active."""
@@ -231,7 +231,10 @@ def test_host_drains_monitor_after_unexpected_listener_exit(
             while sock.fileno() >= 0 and monotonic() < deadline:
                 sleep(0.01)
             assert sock.fileno() < 0
-            return False
+            if during_quit == "timeout":
+                return False
+            # Exercise the real owned drain after listener exit as well. A
+            # consumed close fault must survive the terminal drain.
         return original_shutdown(*args, **kwargs)
 
     monkeypatch.setattr(runtime.manager, "shutdown", shutdown)
@@ -246,10 +249,14 @@ def test_host_drains_monitor_after_unexpected_listener_exit(
     try:
         assert host.main() == 1
         events = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
-        assert [event["event"] for event in events] == (
-            ["ready", "error", "error"] if close_failed else ["ready", "error"])
-        if during_quit:
+        assert [event["event"] for event in events] == ["ready", "error", "error"]
+        assert "Listener error: RuntimeError: Injected listener failure" in events[-1]["message"]
+        assert ("Terminal drain completed." in events[-1]["message"]) is not close_failed
+        assert ("Terminal drain failed:" in events[-1]["message"]) is close_failed
+        if during_quit == "timeout" or (during_quit == "completed_drain" and close_failed):
             assert "WebUI listener exited during shutdown" in events[1]["message"]
+        elif during_quit == "completed_drain":
+            assert "Owned WebUI failed during shutdown" in events[1]["message"]
         assert runtime.server.shutdown_drained
         assert runtime.server.shutdown_incomplete is close_failed
         if close_failed:

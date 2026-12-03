@@ -347,6 +347,87 @@ def test_launcher_terminal_result_controls_window_exit(outcome):
         assert events[-1] == "destroy"
 
 
+@pytest.mark.parametrize("close_failed", [False, True])
+@pytest.mark.parametrize("during_quit", [False, True])
+def test_dead_listener_drain_retains_monitor_close_result(monkeypatch, tmp_path, close_failed, during_quit):
+    from pathlib import Path
+    from queue import Queue
+    from types import SimpleNamespace
+
+    from electronicload_tool_webui import launcher
+
+    target = (tmp_path / "monitor.csv").resolve()
+    real_open = Path.open
+
+    class CloseFailure:
+        def __init__(self, file):
+            self.file = file
+
+        def __getattr__(self, name):
+            return getattr(self.file, name)
+
+        def close(self):
+            self.file.close()
+            raise OSError("injected Monitor close failure")
+
+    def open_file(path, *args, **kwargs):
+        file = real_open(path, *args, **kwargs)
+        if close_failed and path == target and args and args[0] == "x":
+            return CloseFailure(file)
+        return file
+
+    monkeypatch.setattr(Path, "open", open_file)
+    with bind_local_socket(0) as sock:
+        runtime = create_runtime(sock)
+        context = runtime.manager.update_context({"mode": "simulate", "context_generation": 0})
+        runtime.manager.start_monitor({
+            "context_generation": context["context_generation"],
+            "csv_output": {"pc_output_dir": str(tmp_path), "filename": target.name},
+        })
+        instance = launcher.Launcher.__new__(launcher.Launcher)
+        instance.messages = Queue()
+        instance.server_error = None if during_quit else RuntimeError("Listener failed")
+        alive = during_quit
+        first_shutdown = runtime.manager.shutdown
+
+        def shutdown(*args, **kwargs):
+            nonlocal alive
+            try:
+                return first_shutdown(*args, **kwargs)
+            finally:
+                if kwargs.get("keep_open", True):
+                    alive = False
+                    instance.server_error = RuntimeError("Listener failed")
+
+        monkeypatch.setattr(runtime.manager, "shutdown", shutdown)
+        thread = SimpleNamespace(is_alive=lambda: alive, join=lambda: None)
+        try:
+            deadline = monotonic() + 5
+            while monotonic() < deadline:
+                snapshot = runtime.manager.monitor_snapshot()
+                if snapshot.get("csv_artifact", {}).get("rows_written", 0) >= 1:
+                    break
+                sleep(0.02)
+            else:
+                pytest.fail("SIM Monitor did not write a sample")
+            instance.stop(runtime, thread)
+            kind, (_, message) = instance.messages.get_nowait()
+            assert kind == "shutdown_terminal"
+            assert "Listener error: RuntimeError: Listener failed" in message
+            assert "Input OFF is not confirmed" in message
+            assert ("Terminal drain completed." in message) is not close_failed
+            assert ("Terminal drain failed: " in message) is close_failed
+            assert ("Monitor CSV close failed" in message) is close_failed
+            assert runtime.server.shutdown_incomplete is close_failed
+            assert not runtime.manager.monitor_snapshot()["active"]
+            assert runtime.manager.monitor_snapshot()["csv_artifact"]["status"] == (
+                "incomplete" if close_failed else "complete")
+            target.rename(tmp_path / "closed.csv")
+        finally:
+            if runtime.manager.monitor_snapshot()["active"]:
+                runtime.manager.shutdown_for_exit()
+
+
 @pytest.mark.parametrize("mode", ["source", "frozen", "missing", "tk_error", "other_platform"])
 def test_launcher_window_icon(monkeypatch, tmp_path, mode):
     import sys

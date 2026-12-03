@@ -29,6 +29,7 @@ async function desktop(options = {}) {
   const order = [];
   const children = [];
   const external = [];
+  const trays = [];
   const cookies = new EventEmitter();
   let saved = options.preference;
   cookies.get = async (filter) => {
@@ -66,6 +67,7 @@ async function desktop(options = {}) {
     isDestroyed() { return this.destroyed; }
     isVisible() { return this.shown; }
     show() { this.shown = true; order.push("window.show"); }
+    hide() { this.shown = false; }
     close() {
       const event = { prevented: false, preventDefault() { this.prevented = true; } };
       this.emit("close", event);
@@ -102,9 +104,16 @@ async function desktop(options = {}) {
   }
   const electron = {
     app, BrowserWindow, nativeTheme,
+    Tray: class {
+      constructor(icon) { this.icon = icon; this.destroyed = false; trays.push(this); }
+      setToolTip() {}
+      setContextMenu(items) { this.items = items; }
+      destroy() { this.destroyed = true; }
+    },
+    Menu: { buildFromTemplate: items => items },
     shell: { openExternal(url) {
       external.push(url);
-      return options.externalError ? Promise.reject(new Error("Browser failed")) : Promise.resolve();
+      return options.externalPromise || (options.externalError ? Promise.reject(new Error("Browser failed")) : Promise.resolve());
     } },
     dialog: {
       showErrorBox: (title, message) => errors.push({ title, message }),
@@ -132,7 +141,7 @@ async function desktop(options = {}) {
   vm.runInContext(source, context, { filename: mainPath });
   await flush();
   return {
-    app, nativeTheme, windows, errors, warnings, writes, launches, order, children, external,
+    app, nativeTheme, windows, errors, warnings, writes, launches, order, children, external, trays,
     event(payload) { children[0].stdout.write(JSON.stringify(payload) + "\n"); },
     line(text) { children[0].stdout.write(text); },
     theme(value, name = cookieName) { saved = value; cookies.emit("changed", {}, { name }); },
@@ -176,26 +185,23 @@ test("Desktop metadata and lock match the Python distribution and source entry p
   assert.equal(lock.packages["node_modules/electron"].version, metadata.devDependencies.electron);
 });
 
-test("Windows bundle workflow covers frozen source and asset inputs", () => {
+test("Windows build is manual, with downloadable bundle and Desktop ZIPs", () => {
   const workflow = fs.readFileSync(path.join(root, ".github/workflows/build-windows.yml"), "utf8");
-  const paths = [...workflow.matchAll(/^\s+- '([^']+)'\s*$/gm)].map(match => match[1]);
-  const matches = file => paths.some(pattern => pattern.endsWith("/**")
-    ? file.startsWith(pattern.slice(0, -2)) : file === pattern);
-  for (const file of [
-    "src/electronicload_tool_webui/static/preferences.js",
-    "src/electronicload_tool_webui/static/help/webui.html",
-    "src/electronicload_tool_webui/jobs.py",
-    "src/electronicload_tool_cli/worker.py",
-    "src/electronicload_tool_cli/help/cli.html",
-    "src/electronicload_tool_core/control.py",
-    "LICENSE", "README.md", "uv.lock", "desktop/main.cjs",
-  ]) assert.ok(matches(file), `Frozen input does not trigger bundle CI: ${file}`);
+  assert.match(workflow, /^name: Build Windows$/m);
+  assert.match(workflow, /^  workflow_dispatch:$/m);
+  assert.doesNotMatch(workflow, /^  (pull_request|push):/m);
+  assert.match(workflow, /build_mode:[\s\S]*?type: choice[\s\S]*?default: desktop[\s\S]*?- bundle[\s\S]*?- desktop/);
+  assert.match(workflow, /cancel-in-progress: false/);
+  assert.match(workflow, /build_windows_bundle\.ps1/);
+  assert.match(workflow, /build_desktop\.ps1/);
+  assert.match(workflow, /electronicload-tool-\$mode-windows-x64\.zip/);
+  assert.match(workflow, /retention-days: 30/);
+  assert.match(workflow, /compression-level: 0/);
+  assert.match(workflow, /Expand-Archive/);
+  assert.match(workflow, /desktop_bundle_smoke\.py/);
   const testsWorkflow = fs.readFileSync(path.join(root, ".github/workflows/tests.yml"), "utf8");
   const packaging = testsWorkflow.split("            packaging:\n")[1].split("\n\n")[0];
   assert.match(packaging, /^\s+- 'README\.md'$/m);
-  for (const file of ["docs/testing-guidelines.md", "tests/test_control_core.py"]) {
-    assert.equal(matches(file), false, `Unrelated input triggers bundle CI: ${file}`);
-  }
 });
 
 test("Host uses the repository venv, module, hidden process and separate pipes", async () => {
@@ -524,7 +530,7 @@ test("Page load failure keeps the window hidden and requests graceful cleanup", 
     failed.event({ event: "shutdown_incomplete", message: "TRACE recovery required" });
     await flush();
     assert.equal(failed.windows.some(window => window.shown), false);
-    assert.deepEqual([...failed.warnings[0].buttons], ["Open existing WebUI", "Retry Quit"]);
+    assert.deepEqual([...failed.warnings[0].buttons], ["Open existing WebUI", "Retry Quit", "Dismiss"]);
     assert.match(failed.warnings[0].detail, /http:\/\/127\.0\.0\.1:49321/);
     open.resolve({ response: 0 });
     await flush();
@@ -609,6 +615,85 @@ test("Page load failure keeps the window hidden and requests graceful cleanup", 
   assert.deepEqual(h.writes, ['{"command":"shutdown"}\n']);
   assert.ok(!h.order.includes("app.quit"));
   h.exit();
+});
+
+test("Renderer crash uses the existing owned recovery and no new Host", async () => {
+  const decision = deferred();
+  const h = await ready({ messageBox: () => decision.promise });
+  assert.equal(h.windows[0].shown, true);
+  h.windows[0].webContents.emit("render-process-gone", {}, { reason: "crashed" });
+  assert.equal(h.windows[0].shown, false);
+  assert.match(h.errors[0].message, /renderer stopped/);
+  assert.equal(h.writes.length, 1);
+  h.event({ event: "shutdown_incomplete", message: "Recovery required" });
+  await flush();
+  assert.deepEqual([...h.warnings[0].buttons], ["Open existing WebUI", "Retry Quit", "Dismiss"]);
+  assert.equal(h.trays.length, 1);
+  decision.resolve({ response: h.warnings[0].cancelId });
+  await flush();
+  assert.equal(h.writes.length, 1); // Esc only dismisses.
+  assert.equal(h.trays[0].destroyed, false);
+  h.trays[0].items.find(item => item.label === "Retry Quit").click();
+  assert.equal(h.writes.length, 2);
+  assert.equal(h.launches.length, 1);
+  h.exit();
+  assert.equal(h.trays[0].destroyed, true);
+});
+
+test("Fallback rejection or Esc retains explicit tray controls", async () => {
+  for (const withUrl of [true, false]) {
+    const h = await desktop({ windowThrows: true, messageBox: opts =>
+      Promise.resolve({ response: opts.cancelId }) });
+    h.event({ event: "ready", url: withUrl ? readyUrl : "invalid" });
+    await flush();
+    h.event({ event: "shutdown_incomplete", message: "Recovery required" });
+    await flush();
+    assert.equal(h.writes.length, 1);
+    assert.equal(h.trays.length, 1);
+    assert.equal(h.trays[0].items.some(item => item.label === "Open existing WebUI"), withUrl);
+    h.trays[0].items.find(item => item.label === "Retry Quit").click();
+    assert.equal(h.writes.length, 2);
+    h.exit();
+    assert.equal(h.trays[0].destroyed, true);
+  }
+  const h = await ready({ windowThrows: true,
+    messageBox: () => Promise.reject(new Error("Dialog unavailable")) });
+  h.event({ event: "shutdown_incomplete", message: "Recovery required" });
+  await flush();
+  assert.match(h.errors[1].message, /Dialog unavailable/);
+  assert.equal(h.trays[0].destroyed, false);
+  h.trays[0].items.find(item => item.label === "Retry Quit").click();
+  assert.equal(h.writes.length, 2);
+  h.exit();
+});
+
+test("Delayed recovery browser failure cannot point to an exited Host", async () => {
+  for (const terminal of [false, true]) {
+    const decision = deferred(), external = deferred(), next = deferred();
+    const choices = [decision, next];
+    const h = await ready({ windowThrows: true, externalPromise: external.promise,
+      messageBox: () => choices.shift().promise });
+    h.event({ event: "shutdown_incomplete", message: "Recovery required" });
+    await flush();
+    decision.resolve({ response: 0 });
+    await flush();
+    assert.equal(h.external.length, 1);
+    if (terminal) {
+      h.event({ event: "error", message: "Listener exited" });
+      await flush();
+      assert.equal(h.trays[0].destroyed, true);
+    }
+    external.reject(new Error("Browser failed"));
+    await flush();
+    assert.equal(h.errors.some(error => error.message.includes("manually")), !terminal);
+    assert.equal(h.warnings.length, terminal ? 1 : 2);
+    if (!terminal) {
+      next.resolve({ response: h.warnings[1].cancelId });
+      await flush();
+    }
+    assert.equal(h.writes.length, 1);
+    h.exit(1);
+  }
 });
 
 test("Only same-origin bundled Help opens externally with the current theme", async () => {

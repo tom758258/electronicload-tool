@@ -3,7 +3,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const readline = require("node:readline");
 
-const { app, BrowserWindow, dialog, nativeTheme, screen, session, shell } = require("electron");
+const { app, BrowserWindow, dialog, Menu, nativeTheme, screen, session, shell, Tray } = require("electron");
 
 const SHUTDOWN_COMMAND = `${JSON.stringify({ command: "shutdown" })}\n`;
 const THEME_COOKIE_NAME = "electronicload-tool.webui.theme";
@@ -22,6 +22,8 @@ let shutdownPending = false;
 let allowAppExit = false;
 let fatalErrorShown = false;
 let backendErrorShown = false;
+let recoveryTray = null;
+let recoveryDialogOpen = false;
 
 function backendIsRunning() {
   return (
@@ -58,39 +60,91 @@ function showShutdownIncomplete(message) {
   }
 }
 
+// Only a still-owned, reachable Host may offer recovery controls.
+function canRecover() {
+  return backendIsRunning() && !backendErrorShown && !shutdownPending && !allowAppExit;
+}
+
+function disposeRecoveryTray() {
+  if (recoveryTray) {
+    recoveryTray.destroy();
+    recoveryTray = null;
+  }
+}
+
+async function openRecoveryUrl(url) {
+  if (!canRecover()) return;
+  try {
+    await shell.openExternal(url);
+  } catch (error) {
+    // The Host may have exited while the OS was opening the browser.
+    if (canRecover()) {
+      dialog.showErrorBox("Electronic Load Tool", `Open ${url} manually: ${error.message}`);
+    }
+  }
+}
+
+// Only create a tray when the window cannot offer Recovery. This keeps
+// explicit controls available even if the dialog is dismissed or fails.
+function ensureRecoveryTray(url) {
+  if (recoveryTray || !canRecover()) return;
+  let tray;
+  try {
+    tray = new Tray(path.join(__dirname, "assets", "electronicload-icon.ico"));
+    const items = [];
+    if (url) items.push({ label: "Open existing WebUI", click: () => void openRecoveryUrl(url) });
+    items.push({ label: "Retry Quit", click: () => { if (canRecover()) requestDesktopExit(); } });
+    tray.setToolTip("Electronic Load Tool — cleanup incomplete");
+    tray.setContextMenu(Menu.buildFromTemplate(items));
+    recoveryTray = tray;
+  } catch (error) {
+    if (tray) tray.destroy();
+    dialog.showErrorBox("Electronic Load Tool",
+      `Recovery tray unavailable: ${error.message}. Instrument Input OFF is not confirmed.`);
+  }
+}
+
 // A failed window cannot offer Recovery. Offer the existing owned URL
 // and an explicit Quit retry, never a new server or hardware session.
 async function showFatalRecoveryOptions(message) {
-  if (!backendIsRunning() || backendErrorShown) return;
+  if (!canRecover() || recoveryDialogOpen) return;
   const url = backendReady ? backendUrl.href : null;
+  ensureRecoveryTray(url);
+  const retryId = url ? 1 : 0;
   const options = {
     type: "warning",
     title: "Electronic Load Tool",
     message: "Cleanup is not complete; the Desktop window is unavailable.",
     detail: (message || "Backend cleanup is still running.") +
       " Instrument Input OFF is not confirmed; independently make the DUT safe if needed." +
-      (url ? ` Existing WebUI: ${url}` : ""),
-    buttons: url ? ["Open existing WebUI", "Retry Quit"] : ["Retry Quit"],
-    defaultId: 0,
-    cancelId: url ? 1 : 0,
+      (url ? ` Existing WebUI: ${url}` : "") +
+      (recoveryTray ? " Recovery controls remain in the notification area." : ""),
+    buttons: url ? ["Open existing WebUI", "Retry Quit", "Dismiss"] : ["Retry Quit", "Dismiss"],
+    defaultId: url ? 0 : 1,
+    cancelId: url ? 2 : 1,
     noLink: true,
   };
+  let reopen = false;
+  let retry = false;
+  recoveryDialogOpen = true;
   try {
     const result = await dialog.showMessageBox(options);
-    if (!backendIsRunning() || backendErrorShown || shutdownPending || !result) return;
+    if (!canRecover() || !result) return;
     if (url && result.response === 0) {
-      try {
-        await shell.openExternal(url);
-      } catch (error) {
-        dialog.showErrorBox("Electronic Load Tool", `Open ${url} manually: ${error.message}`);
-      }
-      // Keep the explicit Quit control available after opening the browser.
-      void showFatalRecoveryOptions(message);
-    } else if (result.response === options.cancelId) {
-      requestDesktopExit();
+      await openRecoveryUrl(url);
+      reopen = canRecover();
+    } else if (result.response === retryId) {
+      // Esc / cancelId only dismisses the dialog; it must not send Quit.
+      retry = true;
     }
   } catch (error) {
-    dialog.showErrorBox("Electronic Load Tool", options.detail + " " + error.message);
+    if (canRecover()) {
+      dialog.showErrorBox("Electronic Load Tool", options.detail + " " + error.message);
+    }
+  } finally {
+    recoveryDialogOpen = false;
+    if (retry && canRecover()) requestDesktopExit();
+    else if (reopen && canRecover()) void showFatalRecoveryOptions(message);
   }
 }
 
@@ -249,6 +303,12 @@ async function createMainWindow(readyUrl) {
   };
   window.webContents.on("will-navigate", guardNavigation);
   window.webContents.on("will-redirect", guardNavigation);
+  window.webContents.on("render-process-gone", (_event, details) => {
+    if (mainWindow !== window || window.isDestroyed() || allowAppExit || backendErrorShown || fatalErrorShown) return;
+    windowLoaded = false;
+    window.hide();
+    handleElectronFatalError(`The Desktop renderer stopped (${details.reason}).`);
+  });
   window.webContents.setWindowOpenHandler(({ url }) => {
     try {
       const target = new URL(url);
@@ -330,6 +390,7 @@ function handleBackendEvent(event) {
     const safety = backendReady
       ? " Instrument Input OFF is not confirmed; independently make the DUT safe if needed." : "";
     backendErrorShown = true;
+    disposeRecoveryTray();
     showFatalError(`The Desktop backend could not continue: ${message}${safety}`);
   }
 }
@@ -417,6 +478,7 @@ function startBackend() {
       backendProcess = null;
     }
     shutdownPending = false;
+    disposeRecoveryTray();
 
     if (!gracefulExit && !backendErrorShown) {
       const detail = signal ? `signal ${signal}` : `exit code ${code}`;

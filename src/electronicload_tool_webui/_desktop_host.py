@@ -114,7 +114,9 @@ def main():
                 # contract. Drain owned work; no kill, implicit OFF or VISA retry.
                 runtime.server.should_exit = True
                 thread.join()
-                if errors or not runtime.server.finish_owned_drain():
+                if errors:
+                    raise RuntimeError("Owned WebUI failed during parent pipe EOF.") from errors[0]
+                if not runtime.server.finish_owned_drain():
                     print("Desktop parent lost; terminal cleanup not confirmed.", file=sys.stderr)
                     raise RuntimeError("Desktop parent lost; terminal cleanup not confirmed.")
                 return 0
@@ -128,9 +130,18 @@ def main():
             if thread is not None and thread.is_alive():
                 runtime.server.should_exit = True
                 thread.join()
-            if not runtime.server.finish_owned_drain():
+            from .jobs import ShutdownIncomplete
+
+            cause = exc.__cause__
+            prior = {"prior_failure": str(cause)} if isinstance(cause, ShutdownIncomplete) else {}
+            drained = runtime.server.finish_owned_drain(**prior)
+            listener = (f"Listener error: {type(errors[0]).__name__}: {errors[0]}. " if errors else "")
+            if drained:
+                result = "Terminal drain completed."
+            else:
                 detail = runtime.server.shutdown_error or "Terminal cleanup was not confirmed."
-                emit("error", message=f"Terminal drain failed: {detail}")
+                result = f"Terminal drain failed: {detail}"
+            emit("error", message=listener + result)
         if sock is not None:
             sock.close()
         return 1

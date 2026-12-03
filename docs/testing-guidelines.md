@@ -542,7 +542,9 @@ assets, CLI/Worker JSON/JSONL, instance readiness, SIM jobs and cooperative
 Host exit. The Node harness tests window and process ownership without an
 instrument; Windows native GUI checks are distinct (see [Desktop](desktop.md)).
 Do not infer real GUI or LIVE validation from a successful build or smoke.
-Preserve the existing wheel/sdist packaging checks. No formal release or
+The manual Build Windows workflow selects bundle or desktop, stages a ZIP with
+one application root and smokes the extracted archive. It is separate from
+PR/push Tests. Preserve the existing wheel/sdist packaging checks. No formal release or
 physical validation is implied by this work.
 
 ## Reporting

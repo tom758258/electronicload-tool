@@ -33,7 +33,10 @@ Electron loads only the validated origin with sandboxing, and opens only
 allowlisted same-origin Help pages in the system browser. Theme and language
 preferences persist in Electron's profile across ports; browser settings remain
 origin-local. Shutdown uses the existing Job Manager; incomplete shutdown
-keeps the server available when possible. A lost parent pipe initiates the
+keeps the server available when possible. If the Desktop window is unavailable,
+use the fallback dialog or its notification-area controls to open the existing
+WebUI or explicitly retry Quit. Dismiss/Esc does not request shutdown.
+A lost parent pipe initiates the
 existing standalone exit/drain contract, not a forced kill. Process exit is
 not Input OFF evidence. Independently make the DUT safe if communication is lost.
 
@@ -49,7 +52,13 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build_desktop.ps1
 .\.venv\Scripts\python.exe scripts/desktop_bundle_smoke.py dist/desktop/win-unpacked --desktop
 ```
 
-The Windows Desktop bundle workflow builds and smokes the relocated directory for packaging changes or manual dispatch. The existing Tests workflow owns source lifecycle tests.
+The **Build Windows** workflow runs only by manual dispatch. Choose `bundle`
+(Python Onedir) or `desktop` (combined Electron directory, default). It stages
+one `electronicload-tool` root directory in a downloadable ZIP and smokes the
+actual archive after extraction to a path containing spaces and Unicode.
+The existing Tests workflow owns automatic source and Python packaging checks;
+Windows executable builds are not triggered by pull requests. Formal release
+modes are separate.
 Manual Windows GUI verification covers the Desktop and Tk Launcher, native
 theme, both languages, DPI, clipboard, Help, Folder Picker/Open Folder, SIM
 Workflow/Monitor/CSV and cooperative close. Do not use real hardware for these
