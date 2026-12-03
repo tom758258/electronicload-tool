@@ -204,6 +204,7 @@ def test_identity_keeps_detected_and_canonical_fields_separate():
     assert identity.canonical_model == "IT8812C"
     assert identity.model_id == MODEL_ID
     assert identity.serial == "PRIVATE-SERIAL"
+    assert identity.public_result()["model_id"] == MODEL_ID
     assert "PRIVATE-SERIAL" not in str(identity.public_result())
     assert "PRIVATE-SERIAL" not in repr(identity)
 
@@ -521,3 +522,15 @@ def test_it8812c_slew_readback_uses_scpi_max_without_widening_writes(fake_visa, 
     with pytest.raises(LoadError) as failure:
         validate_fixed_cc_slew("low" if selector == "6" else "high", rate, rate)
     assert failure.value.code == "slew_out_of_range"
+
+def test_input_state_cleanup_failure_retains_last_confirmed_state(fake_visa):
+    fake_visa.responses["INP:STAT?"] = "0"
+    fake_visa.failures["session_close"] = OSError("PRIVATE-RESOURCE")
+    with pytest.raises(LoadError) as exc:
+        execute("input-state", resource=RESOURCE)
+    assert exc.value.code == "cleanup_failed"
+    assert exc.value.details["phase"] == "cleanup"
+    assert exc.value.details["input_state"] == "OFF"
+    assert exc.value.details["cleanup_errors"]
+    assert fake_visa.calls.count("INP:STAT?") == 1
+    assert "PRIVATE-RESOURCE" not in str(exc.value.as_dict())

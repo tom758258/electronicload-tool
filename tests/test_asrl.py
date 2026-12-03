@@ -292,6 +292,10 @@ def test_asrl_product_cli_uses_exact_session(asrl_library, capsys, command, opti
     assert main([command, "--resource", ASRL_SCOPE["resource"], "--json", *options]) == 0
     result = json.loads(capsys.readouterr().out)["result"]
     assert result["transport"] == "asrl" and "validation_only" not in result
+    if command == "identify":
+        assert result["resource"] == ASRL_SCOPE["resource"]
+        assert result["model_id"] == "itech-it8812c" and result["product_supported"] is True
+        assert result["backend"] == "system" and result["identity_status"] == "identified"
     assert [event[1:] for event in asrl_library.events if event[0] == "query"] == [
         ("*IDN?", 1000), *((query, 5000) for query in queries),
     ]

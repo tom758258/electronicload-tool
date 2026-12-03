@@ -122,7 +122,7 @@ PowerShell 會在明確傳入 `--resource`（CLI）或 `-Resource`（驗證腳�
 
 | 指令族 | 指令 | 參考 |
 | --- | --- | --- |
-| 設定與診斷 | `--help`, `--version`, `manifest`, `list-resources`, `identify`, `scpi-version`, `display-mode`, `error` | [連線](#resource-discovery-and-live-connection)、[系統查詢](#system-queries) |
+| 設定與診斷 | `--help`, `--version`, `manifest`, `capabilities`, `list-resources`, `identify`, `scpi-version`, `display-mode`, `error` | [連線](#resource-discovery-and-live-connection)、[系統查詢](#system-queries) |
 | 量測與 Average | `measure`, `measure-min-max`, `measure-discharge`, `set-average`, `average-status` | [儀器行為](#instrument-behavior)、[量測擴充](#measurement-extensions) |
 | Input 與 Fixed | `input-state`, `input-on`, `input-off`, `set-cc`, `set-cv`, `set-cr`, `set-cw` | [Fixed 模式與 Input 控制](#fixed-modes-and-input-control)、[Auto Range](#fixed-software-auto-range) |
 | Readback | `readback`, `fixed-status`, `fixed-slew-status` | [設定讀回](#configuration-readback) |
@@ -141,6 +141,12 @@ PowerShell 會在明確傳入 `--resource`（CLI）或 `-Resource`（驗證腳�
 
 ## Resource 探索與實機連線
 
+<a id="offline-capabilities"></a>
+
+### 離線能力資訊
+
+`capabilities --json` 與 `capabilities --model itech-it8812c --json` 回傳由 Core 管理的規劃資訊，不開啟 VISA、不偵測儀器、不回退至其他型號。請參閱 [CLI 合約](../contracts/electronicload-cli-jsonl-contract.md) 及[支援型號](../core/supported-models.zh-TW.md)。Foreground 動作沿用既有 Worker 命令。VON 與成對 CC slew 需要相容的 Fixed CC，且 Input/Short/Transient/Timer 為 OFF。持續生效的 Slow Rise 限制非 CC 模式選擇；實機 Timer 可關閉 Input（模擬不倒數）。兩者皆不隱含停用。依 [Foreground 復原矩陣](../contracts/electronicload-orchestrator-workflows.md) 保留失敗階段、嘗試旗標與最後確認的狀態；Worker Stop 不等於 Input OFF。
+
 <a id="visa-resource-discovery"></a>
 
 ### VISA Resource 探索
@@ -157,8 +163,7 @@ PowerShell 會在明確傳入 `--resource`（CLI）或 `-Resource`（驗證腳�
 `Resources:` 或 `Live resources:`，並為實機回應者顯示 `IDN:`。
 探索的文字與 JSON 可能含有**真實 Resource 名稱及 IDN 序號**：
 僅供本機診斷使用，不應發布未遮蔽的輸出。
-若要核對一個操作人員選定的 ASRL INSTR Resource，使用 `identify` 搭配
-[ASRL Contributor 驗證範圍](#asrl-contributor-validation)。
+若要核對一個操作人員明確選定的 Product ASRL INSTR Resource，使用 `identify --resource RESOURCE --json`。Contributor 的序列埠參數覆寫仍有獨立範圍。探索結果包含 Resource 資訊及各探測失敗的 `probe_errors`；失敗探測不列為已發現設備。不得自動探測未知 COM 埠。
 
 <a id="visa-connection-behavior"></a>
 

@@ -27,6 +27,7 @@ Command syntax, sequences and contributor procedures belong to the
 | Module | Responsibility |
 | --- | --- |
 | `identity.py`, `discovery.py` | Physical identity parsing and explicit resource discovery |
+| `capabilities.py` | Offline foreground planning metadata derived from Core validation and model policy |
 | `visa.py`, `errors.py` | Connection validation, USB/ASRL session lifetime, communication and error handling |
 | `readonly.py`, `readback.py` | Identity, measurement and system queries, configuration readback |
 | `control.py` | Fixed, Transient and LIST settings, range and parameter validation, Input and auxiliary controls |

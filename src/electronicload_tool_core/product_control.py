@@ -17,7 +17,13 @@ def _fixed_setup(session, command, settings, stop):
     scope = command.removeprefix("set-")
     snapshot = native._perform(session, command, scope, settings,
                                native._sequence(scope, settings), stop, identified=True)
-    return {**snapshot, **readback._fixed(session, scope.upper())}
+    try:
+        final = readback._fixed(session, scope.upper(), expected=settings)
+    except LoadError as exc:
+        exc.details.setdefault("phase", "readback")
+        exc.details["previous_readback"] = snapshot
+        raise
+    return {**snapshot, **final}
 
 
 def _timer_off(session):
@@ -219,18 +225,41 @@ def execute(command, *, resource, model_id, asrl, stop, current, voltage, resist
         value = {"set-cc": current, "set-cv": voltage, "set-cr": resistance,
                  "set-cr-led": resistance}[command]
         range_name = c.resolve_fixed_range(command, value, range_name)
-    with open_request_session(resource, asrl, c.open_session, model_id=model_id) as (session, runtime):
-        require_trusted_session(session)
-        if command in c.AVERAGE_COMMANDS:
-            result = c._average(session, command, count, stop)
-        else:
-            parse_identity(c._query(session, "*IDN?"))
-            result = _dispatch(session, command, stop=stop, current=current, voltage=voltage,
-                               resistance=resistance, power=power, range_name=range_name,
-                               confirmed=confirmed, transient=transient, list_configuration=list_configuration,
-                               slot=slot, rise_slew=rise_slew, fall_slew=fall_slew, latch=latch,
-                               vdrop=vdrop, trigger_source=trigger_source, trigger_interval=trigger_interval)
+    result = None
+    phase = "open"
+    try:
+        with open_request_session(resource, asrl, c.open_session, model_id=model_id) as (session, runtime):
+            require_trusted_session(session)
+            if command in c.AVERAGE_COMMANDS:
+                phase = "execution"
+                result = c._average(session, command, count, stop)
+            else:
+                phase = "identity"
+                parse_identity(c._query(session, "*IDN?"))
+                phase = "execution"
+                result = _dispatch(session, command, stop=stop, current=current, voltage=voltage,
+                                   resistance=resistance, power=power, range_name=range_name,
+                                   confirmed=confirmed, transient=transient, list_configuration=list_configuration,
+                                   slot=slot, rise_slew=rise_slew, fall_slew=fall_slew, latch=latch,
+                                   vdrop=vdrop, trigger_source=trigger_source, trigger_interval=trigger_interval)
+            phase = "cleanup"
         return {**result, "visa": runtime, **({"transport": "asrl"} if asrl is not None else {})}
+    except LoadError as exc:
+        if command in {*c.FIXED_RANGE_COMMANDS, "set-cw", "input-on", "input-off",
+                       "set-von", "von-status", *c.AVERAGE_COMMANDS, *c.SLOW_RISE_COMMANDS}:
+            exc.details.setdefault("phase", phase)
+            if result is not None and "input_state" in result:
+                # Preserve the last confirmed state, not a claim that cleanup succeeded.
+                exc.details.setdefault("input_state", result["input_state"])
+            if command == "input-on":
+                exc.details.setdefault("input_on_attempted", result is not None)
+                if exc.code == "already_on":
+                    exc.details.setdefault("input_state", "ON")
+            elif command == "input-off":
+                exc.details.setdefault("input_off_attempted", result is not None)
+            if command in {"input-on", "input-off"}:
+                exc.details.setdefault("input_state", "UNKNOWN")
+        raise
 
 
 def _dispatch(session, command, *, stop, current, voltage, resistance, power, range_name,

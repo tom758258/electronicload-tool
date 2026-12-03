@@ -362,3 +362,18 @@ def test_product_protection_status_and_set(instrument):
     assert result["applied"] == {"hardware_power_limit": "0.75"}
     assert "validation_only" not in result
     assert instrument.writes == ["SYST:REM", "POW:CONF 0.75"]
+
+def test_product_protection_cleanup_failure_retains_confirmed_setting(instrument, monkeypatch):
+    @contextmanager
+    def opener(_resource, *, query_delay_s):
+        yield instrument, {}
+        raise LoadError("cleanup_failed", "Synthetic close failure.", 3)
+
+    monkeypatch.setattr(protection, "open_session", opener)
+    with pytest.raises(LoadError) as exc:
+        protection.execute("protection-set", resource=RESOURCE,
+                           arguments={"hardware_power_limit": 0.75, "confirm": True})
+    assert exc.value.code == "cleanup_failed"
+    assert exc.value.details["phase"] == "cleanup"
+    assert exc.value.details["input_state"] == "OFF"
+    assert exc.value.details["confirmed"] == {"hardware_power_limit": "0.75"}

@@ -88,6 +88,13 @@ def test_all_resources_do_not_open_or_query(manager, probe):
     assert [row["resource"] for row in result["resources"]] == manager.resources
     assert manager.events == [("backend", "@ivi"), ("list", "?*"), "manager_close"]
     assert probe.calls == []
+    serial = next(row for row in result["resources"] if row["resource"] == ASRL)
+    assert serial["transport"] == "asrl" and serial["backend"] == "system"
+    assert serial["identity_status"] == "not_identified"
+    assert serial["product_supported"] is None and serial["model_id"] is None
+    assert "idn" not in serial and result["probe_errors"] == []
+    unsupported = next(row for row in result["resources"] if row["resource"] == TCP)
+    assert unsupported["product_supported"] is False
 
 
 def test_empty_discovery(manager, probe):
@@ -95,6 +102,7 @@ def test_empty_discovery(manager, probe):
     for live_only in (False, True):
         result = discover_resources(live_only=live_only)
         assert result["resources"] == [] and result["count"] == 0
+        assert result["probe_errors"] == []
     assert probe.calls == []
 
 
@@ -104,6 +112,13 @@ def test_live_only_selects_usb_and_any_valid_idn(manager, probe, monkeypatch):
     assert result["count"] == 2
     assert result["resources"][0]["model_id"] == "itech-it8812c"
     assert result["resources"][1]["model_id"] is None
+    assert result["resources"][0]["canonical_model"] == "IT8812C"
+    assert result["resources"][0]["manufacturer"] == "ITECH Ltd."
+    assert result["resources"][0]["model"] == "IT8812C"
+    assert result["resources"][0]["transport"] == "usb"
+    assert result["resources"][0]["product_supported"] is True
+    assert result["resources"][1]["product_supported"] is False
+    assert result["probe_errors"] == [{"resource": USB_BAD, "code": "invalid_identity"}]
     assert "PRIVATE-SERIAL" in result["resources"][1]["idn"]  # local-only output
     assert [call[1] for call in probe.calls if call[0] == "open"] == [
         USB_GOOD, USB_OTHER, USB_BAD,
@@ -165,6 +180,11 @@ def test_probe_failures_do_not_block_other_resources(manager, probe):
     result = discover_resources(live_only=True)
     assert [row["resource"] for row in result["resources"]] == [USB_OTHER]
     assert ("open", USB_BAD) in probe.calls
+    assert result["probe_errors"] == [
+        {"resource": USB_GOOD, "code": "visa_open_failed"},
+        {"resource": USB_BAD, "code": "probe_failed"},
+    ]
+    assert "private resource" not in str(result["probe_errors"])
 
 
 def test_closed_session_must_not_be_presented_as_live(manager, probe, monkeypatch):
@@ -174,7 +194,13 @@ def test_closed_session_must_not_be_presented_as_live(manager, probe, monkeypatc
         raise LoadError("cleanup_failed", "synthetic", 3)
 
     monkeypatch.setattr("electronicload_tool_core.discovery.open_session", unsafe_session)
-    assert discover_resources(live_only=True)["resources"] == []
+    result = discover_resources(live_only=True)
+    assert result["resources"] == [] and result["count"] == 0
+    assert result["probe_errors"] == [
+        {"resource": USB_GOOD, "code": "cleanup_failed"},
+        {"resource": USB_OTHER, "code": "cleanup_failed"},
+        {"resource": USB_BAD, "code": "cleanup_failed"},
+    ]
 
 
 @pytest.mark.parametrize("issue,code", [

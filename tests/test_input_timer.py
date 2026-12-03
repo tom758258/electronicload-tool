@@ -361,3 +361,28 @@ def test_product_input_timer_settings_and_fixed_cc_cycle(monkeypatch):
     assert product("input-off")["input_state"] == "OFF"
     assert not product("input-timer-disable")["enabled"]
     assert not fake.input
+
+def test_product_timer_rejects_unexpected_on_snapshot_even_if_final_off(monkeypatch):
+    fake = ValidationFake()
+    fake.current = 1
+    fake.values.update({"INP:TIM:DEL": "10", "INP:TIM": "0"})
+    original_query = fake.query
+    observed = False
+
+    def query(command):
+        nonlocal observed
+        value = original_query(command)
+        if command == "INP:STAT?" and "INP:TIM:DEL 5" in fake.calls and not observed:
+            observed = True
+            return "1"
+        return value
+
+    fake.query = query
+    session(fake, monkeypatch)
+    with pytest.raises(LoadError) as exc:
+        control.execute("set-input-timer", resource=RESOURCE, seconds=5)
+    assert observed and exc.value.code == "unsafe_input_state"
+    assert exc.value.details["observed_input_state"] == "ON"
+    assert exc.value.details["input_state"] == "OFF"
+    assert fake.calls.count("INP:TIM:DEL 5") == 1
+    assert fake.calls[-1] == "INP:STAT?" and not fake.input

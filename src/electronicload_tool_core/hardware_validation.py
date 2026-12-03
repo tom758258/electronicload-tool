@@ -34,7 +34,7 @@ def _input_timer_snapshot(session, *, timing=False):
     # IT8800 Programming Guide V2.1 printed pp.45–46, including IT8812C.
     # DELay's command-syntax line omits :DELay; its example and query include it.
     value = _number(session, "INP:TIM:DEL?")
-    if value != value.to_integral_value() or not 1 <= value <= 60000:
+    if value != value.to_integral_value() or not c.INPUT_TIMER_LIMITS[0] <= value <= c.INPUT_TIMER_LIMITS[1]:
         raise LoadError("invalid_response", "Invalid Input Timer seconds readback.", 3)
     enabled = c._flag(session, "INP:TIM?") == "ON"
     query_started = monotonic_ns() if timing else None
@@ -132,43 +132,54 @@ def execute_input_timer(command, *, mode, resource, seconds, current, range_name
                     raise LoadError("readback_mismatch", "Timer/CC differs from authorized settings.", 3)
         _stopping(stop)
 
-    with open_request_session(resource, asrl, c.open_session, model_id=model_id) as (session, runtime):
-        parse_identity(c._query(session, "*IDN?"))
-        if command == "input-off":
-            result = c._perform(session, command, current=None, voltage=None, resistance=None,
-                                power=None, range_name=None, confirmed=False, stop=stop,
-                                allow_cv=False, allow_cr=False, allow_cw=False)
-        elif command == "input-timer-status":
-            result = (_observe_input_timer(session, expected, stop) if expected is not None
-                      else _input_timer_snapshot(session, timing=True))
-        else:
-            guard(session)
-            c._write(session, "SYST:REM")
-            guard(session)
-            _stopping(stop)
-            if command == "input-on":
-                try:
-                    on_started = monotonic_ns()
-                    # Notify the validation runner before the VISA call can block.
-                    if on_write_started is not None:
-                        on_write_started(on_started)
-                    c._write(session, writes[command])
-                    if not c._confirm_input_state(session, "ON"):
-                        raise LoadError("input_on_not_confirmed", "Input ON was not confirmed.", 3)
-                except LoadError as exc:
-                    exc.details.update(input_state="UNKNOWN", input_on_attempted=True)
-                    raise
-                result = {"input_state": "ON", "timer_timing": {
-                    "on_write_started_ns": on_started, "on_confirmed_ns": monotonic_ns()}}
+    completed = False
+    try:
+        with open_request_session(resource, asrl, c.open_session, model_id=model_id) as (session, runtime):
+            parse_identity(c._query(session, "*IDN?"))
+            if command == "input-off":
+                result = c._perform(session, command, current=None, voltage=None, resistance=None,
+                                    power=None, range_name=None, confirmed=False, stop=stop,
+                                    allow_cv=False, allow_cr=False, allow_cw=False)
+            elif command == "input-timer-status":
+                result = (_observe_input_timer(session, expected, stop) if expected is not None
+                          else _input_timer_snapshot(session, timing=True))
             else:
-                c._write(session, writes[command])
-                result = _input_timer_snapshot(session)
-                if ((command == "set-input-timer" and result["seconds"] != seconds)
-                        or (command != "set-input-timer"
-                            and result["enabled"] != (command == "input-timer-enable"))):
-                    raise LoadError("readback_mismatch", "Timer readback did not match.", 3)
-                c._input_off(session)
-        return {**result, **marker, "visa": runtime}
+                guard(session)
+                c._write(session, "SYST:REM")
+                guard(session)
+                _stopping(stop)
+                if command == "input-on":
+                    try:
+                        on_started = monotonic_ns()
+                        # Notify the validation runner before the VISA call can block.
+                        if on_write_started is not None:
+                            on_write_started(on_started)
+                        c._write(session, writes[command])
+                        if not c._confirm_input_state(session, "ON"):
+                            raise LoadError("input_on_not_confirmed", "Input ON was not confirmed.", 3)
+                    except LoadError as exc:
+                        exc.details.update(input_state="UNKNOWN", input_on_attempted=True)
+                        raise
+                    result = {"input_state": "ON", "timer_timing": {
+                        "on_write_started_ns": on_started, "on_confirmed_ns": monotonic_ns()}}
+                else:
+                    c._write(session, writes[command])
+                    result = _input_timer_snapshot(session)
+                    if ((command == "set-input-timer" and result["seconds"] != seconds)
+                            or (command != "set-input-timer"
+                                and result["enabled"] != (command == "input-timer-enable"))):
+                        raise LoadError("readback_mismatch", "Timer readback did not match.", 3)
+                    c._input_off(session)
+                    if product and result["input_state"] != "OFF":
+                        raise LoadError("unsafe_input_state", "Timer readback observed unexpected Input ON.", 3,
+                                        input_state="OFF", observed_input_state=result["input_state"])
+            completed = True
+            return {**result, **marker, "visa": runtime}
+    except LoadError as exc:
+        if product and completed:
+            exc.details.setdefault("phase", "cleanup")
+            exc.details.setdefault("input_state", result["input_state"])
+        raise
 
 
 def _configuration(scope, settings):

@@ -85,6 +85,8 @@ CR_RANGE_LIMITS = {
 # Approved offline CW limits; not evidence of physical programming support.
 CW_MAX_POWER = Decimal("250")
 CW_RESOLUTION = Decimal("0.01")
+AVERAGE_LIMITS = (2, 16)
+INPUT_TIMER_LIMITS = (1, 60000)
 INPUT_STATE_CONFIRM_TIMEOUT_S = 2.0
 INPUT_STATE_POLL_INTERVAL_S = 0.1
 NUMBER = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[Ee][+-]?[0-9]+)?\Z")
@@ -132,13 +134,13 @@ def validate_fixed_cc_slew(range_name: str, rise_slew: object, fall_slew: object
 
 
 def validate_input_timer(seconds: object) -> int:
-    if type(seconds) is not int or not 1 <= seconds <= 60000:
+    if type(seconds) is not int or not INPUT_TIMER_LIMITS[0] <= seconds <= INPUT_TIMER_LIMITS[1]:
         raise LoadError("invalid_input_timer", "Timer seconds must be an integer from 1 through 60000.")
     return seconds
 
 
 def validate_average(count: object) -> int:
-    if type(count) is not int or not 2 <= count <= 16:
+    if type(count) is not int or not AVERAGE_LIMITS[0] <= count <= AVERAGE_LIMITS[1]:
         raise LoadError("invalid_average_count", "Average count must be an integer from 2 through 16.")
     return count
 
@@ -588,7 +590,9 @@ def _query(session, query: str) -> str:
     try:
         return str(session.query(query)).strip()
     except Exception as exc:
-        raise communication_error("query_failed", f"Query {query} failed.", exc) from exc
+        error = communication_error("query_failed", f"Query {query} failed.", exc)
+        error.details["query"] = query
+        raise error from exc
 
 
 def _write(session, command: str) -> None:
@@ -868,7 +872,7 @@ def _average_count(session):
         observed = Decimal(response) if NUMBER.fullmatch(response) else Decimal("NaN")
     except InvalidOperation:
         observed = Decimal("NaN")
-    if (not observed.is_finite() or not 2 <= observed <= 16
+    if (not observed.is_finite() or not AVERAGE_LIMITS[0] <= observed <= AVERAGE_LIMITS[1]
             or observed != observed.to_integral_value()):
         raise LoadError("invalid_response", "Average readback must be an integer from 2 through 16.",
                         3, query=query)
@@ -1147,16 +1151,18 @@ def _turn_input_on(session, check, *, on_attempt=None, on_remote_attempt=None):
 def _turn_input_off(session):
     # The explicit OFF operation must also enter remote mode to be effective,
     # and never assumes VISA close or remote/local release switches Input OFF.
+    attempted = False
     try:
         _write(session, "SYST:REM")
+        attempted = True
         _write(session, "INP OFF")
         confirmed_off = _confirm_input_state(session, "OFF")
     except LoadError as exc:
-        exc.details["input_state"] = "UNKNOWN"
+        exc.details.update(input_state="UNKNOWN", input_off_attempted=attempted)
         raise
     if not confirmed_off:
         raise LoadError("input_off_not_confirmed", "Input OFF was not confirmed.", 3,
-                        input_state="UNKNOWN")
+                        input_state="UNKNOWN", input_off_attempted=True)
     return {"input_state": "OFF"}
 
 

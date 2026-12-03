@@ -198,7 +198,12 @@ def test_refusals_are_one_json_object(capsys, args, code):
 
 def test_product_live_readonly_flow(fake_visa, capsys):
     assert main(["identify", "--resource", RESOURCE, "--json"]) == 0
-    assert "PRIVATE-SERIAL" not in capsys.readouterr().out
+    output = capsys.readouterr().out
+    assert "PRIVATE-SERIAL" not in output
+    identity = json.loads(output)["result"]
+    assert identity["resource"] == RESOURCE and identity["transport"] == "usb"
+    assert identity["backend"] == "system" and identity["model_id"] == "itech-it8812c"
+    assert identity["product_supported"] is True and identity["identity_status"] == "identified"
     assert main(["input-state", "--resource", RESOURCE, "--json"]) == 0
     assert json.loads(capsys.readouterr().out)["result"]["input_state"] == "ON"
     assert main(["measure", "--resource", RESOURCE, "--json"]) == 0

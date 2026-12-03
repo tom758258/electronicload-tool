@@ -362,18 +362,27 @@ def execute(command: str, *, mode: str = "live", resource=None, backend: str = "
         result = _simulate(command, settings, args.get("events", False),
                            simulator if simulator is not None else ControlSimulator(), stop)
         return {**result, "state_source": "simulate"}
-    with open_request_session(resource, asrl, open_session, model_id=model_id) as (session, runtime):
-        parse_identity(c._query(session, "*IDN?"))
-        if command == "protection-status":
-            # Finish the read-only trial checks before consuming an event.
-            cc = _trial_snapshot(session) if snapshot else None
-            result = _status(session, args.get("events", False))
-            if cc is not None:
-                result["fixed_cc"] = cc
-        elif command == "protection-set":
-            result = _set(session, settings, stop)
-        elif command == "protection-clear":
-            result = _clear(session, stop)
-        else:
-            result = _run_trial(session, trial, stop)
-        return {**result, **marker, "visa": runtime}
+    result = None
+    try:
+        with open_request_session(resource, asrl, open_session, model_id=model_id) as (session, runtime):
+            parse_identity(c._query(session, "*IDN?"))
+            if command == "protection-status":
+                # Finish the read-only trial checks before consuming an event.
+                cc = _trial_snapshot(session) if snapshot else None
+                result = _status(session, args.get("events", False))
+                if cc is not None:
+                    result["fixed_cc"] = cc
+            elif command == "protection-set":
+                result = _set(session, settings, stop)
+            elif command == "protection-clear":
+                result = _clear(session, stop)
+            else:
+                result = _run_trial(session, trial, stop)
+            return {**result, **marker, "visa": runtime}
+    except LoadError as exc:
+        if not hardware_validation and result is not None and command in COMMANDS:
+            exc.details.setdefault("phase", "cleanup")
+            exc.details.setdefault("input_state", result["input_state"])
+            if "applied" in result:
+                exc.details.setdefault("confirmed", result["applied"])
+        raise

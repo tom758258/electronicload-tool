@@ -18,6 +18,12 @@ permissions.
    Validate tool ID `electronicload`, Manifest schema 2, v3-only Worker
    protocol, `multi_job`/`per_command`, command inventory and required
    features. An advertised command is not a LIVE allowlist.
+   Read the independent offline `capabilities --json` (or explicitly select
+   `--model itech-it8812c`) for model planning limits. For LIVE resource selection,
+   use passive `list-resources --json` and USB-only `list-resources --live-only --json`;
+   verify one explicitly selected resource using `identify --resource RESOURCE --json`.
+   ASRL enumeration must not send SCPI to unidentified ports. Never use discovery
+   or a planning model as permission to control hardware.
 2. Choose an explicit mode. The hardware-free example is:
 
    ```text
@@ -98,6 +104,60 @@ for individual validation/state rules.
 These steps apply to every domain workflow below. A one-shot command instead
 uses its own JSON `ok` and actual exit code; it does not share simulator
 state with another one-shot process.
+
+## Foreground actions and setup
+
+The foreground consumer uses seven Workflow Action names. These are consumer
+labels, not new Worker commands. Use the existing normal command path, terminal
+and Core runtime checks; do not implement device validation again in the consumer.
+
+| Workflow Action | Worker command and arguments |
+| --- | --- |
+| Set Load | CC: `set-cc` with current, range, optional paired rise_slew/fall_slew; CV: `set-cv` with voltage and range; CR: `set-cr` with resistance and range; CW: `set-cw` with power; CR-LED: `set-cr-led` with resistance, range and vdrop |
+| Input ON | `input-on`, `{"confirm_input_on":true}`; LIVE startup gate also required |
+| Input OFF | `input-off`, `{}`; require confirmed OFF |
+| Measure | `measure`, `{}`; consume the combined V/I/P result |
+| Input State | `input-state`, `{}` |
+| Readback | `readback`, `{}`; active configuration rather than fixed-status |
+| Protection Status | `protection-status`, `{}`; non-consuming status by default |
+
+Setup uses `protection-set` with explicit confirmation, `protection-status`,
+`protection-clear` with explicit confirmation only, `set-average` /
+`average-status`, and `set-von` / `von-status`. Read & Drain Errors uses
+the standalone `error --all --json` with the appropriate explicit resource
+and mode; it is destructive and bounded by the existing 20-read limit.
+Coordinate with the Worker so no other device operation is active. No
+automatic clear/drain, new set-load/safe-off command, or fixed-status Action.
+
+Confirm the selected device and Input OFF before setup. Check existing
+Slow Rise and Timer state for compatibility, use Protection/Average and
+VON only under their documented guards, and then apply the selected Fixed
+setup. LIVE VON and paired CC Slew use Fixed CC, Input/Short/Transient/Timer
+OFF guards; if the current state is incompatible, refuse rather than
+silently switching modes or disabling a setting. Ordinary CR-to-CC remains
+blocked in LIVE; leaving CR-LED follows the existing LED-OFF guard. CR-LED
+setup availability does not authorize LIVE Input ON with LED enabled.
+
+Current Slow Rise is an optional persistent device setting, not a per-step
+Action. Enable requires Fixed CC and Input/Transient OFF; disable requires
+Input OFF, status is read-only. Enabled Slow Rise blocks non-Fixed-CC
+selection; Fixed CC setup, Input OFF and Stop do not disable it. Expose
+planning information but keep its controls outside the foreground action/setup
+surface described here.
+
+Input Timer is also persistent. LIVE Set/Enable requires Fixed CC and
+Input/Short/Transient OFF; Disable requires Input OFF, status is read-only.
+Simulation accepts its documented wider Fixed setup modes but does not count
+down or automatically turn Input OFF. Native LIVE Timer can turn Input OFF
+independently. Input OFF and Worker Stop do not disable Timer. Existing
+interlocks apply when changing modes. Keep Timer control outside this
+foreground surface rather than emulating a host timer or silently disabling it.
+
+Identify, Manifest, Capability, discovery and Worker Stop are lifecycle or
+resource/preflight operations, not Workflow Actions. Keep the existing
+advanced commands in their own documented surfaces; foreground integration
+does not adopt Common Streaming, background acquisition, TRACE cancel
+expansion, native LIST/Transient/Trigger, long workflows or Sequence.
 
 ## Read-only and Fixed load workflows
 
@@ -280,6 +340,31 @@ safety. The operator must provide appropriate source/DUT limits and an
 independent cutoff. No powered LIVE example is implied by the simulated
 sequence above. Never rely on remembered setpoints, a simulator pass,
 contributor CLI success or a Worker Manifest to authorize LIVE.
+
+## Foreground failure and recovery
+
+Use the matching terminal and retain the original code, details and all
+confirmed state evidence. A failed job is never a successful setting, even
+if some writes or the last observed OFF succeeded. Interpret the evidence
+conservatively; normal Worker status does not establish instrument trust.
+
+| Failure or observation | Interpretation and permitted next action |
+| --- | --- |
+| Invalid arguments, unsupported model/scope, missing authorization, rejected Busy/Stop | No new job or no authorized control operation; correct the cause. Do not assume the earlier physical Input state. |
+| Identity mismatch/invalid identity, manager/open/configure failure | Do not control a mismatched or unidentified device. No blind reconnect or alternate resource; preserve failure, independently verify physical safety if needed. |
+| Input precondition refused before ON | No ON write by this operation; an earlier ON is not owned by it. Never clear protection or alter state implicitly. |
+| Readback mismatch with reliable replies | Setting not verified; may be partly applied. Keep observed/previous_readback/completed_steps and protection evidence. No rollback or repeat. Explicit Input OFF is permitted only if the consumer owns deliberate loading, identity and communication remain trusted and admission allows it. |
+| Query/write failure, invalid response, lost or uncertain command/reply trust | Stop dependent work; no further instrument I/O, retry or reconnect based on Worker running. Missing attempt flags do not establish no write. Independently verify/cut off if needed. |
+| Input ON attempted and not confirmed | `input_on_attempted: true`, UNKNOWN when unconfirmed. Do not infer OFF. Only trusted communication and existing admission permit an explicit independent Input OFF; otherwise use physical cutoff/manual verification. |
+| Input OFF not confirmed | UNKNOWN; no repeat of uncertain OFF. Direct the operator to independent cutoff/manual verification. |
+| Confirmed last OFF followed by cleanup failure | Retain OFF observation and cleanup failure; the job is failed. Do not treat close or Stop as new OFF evidence. |
+| TRACE restricted recovery or untrusted session | Follow the existing TRACE-specific admission and recovery contract. No override or generalization. |
+
+If the evidence cannot establish continued communication trust, take the
+untrusted/unknown branch. In particular, a normal job's failure does not
+force Worker state failed, and a later independent job would open a session;
+the consumer must not use that fact to reconnect blindly. Stop remains
+available as a lifecycle operation, not a physical cutoff.
 
 ## Stop and cleanup
 

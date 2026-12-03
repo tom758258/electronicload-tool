@@ -46,6 +46,8 @@ physical evidence.
 
 ## Model Capabilities and Limits
 
+Use `electronicload-tool capabilities --json` (optionally `--model itech-it8812c`) for offline foreground planning metadata from Core. It does not detect a device or authorize LIVE execution. The existing Core safety checks and exact Product support scope still apply.
+
 The following are implemented model validation bounds, not a guarantee of
 physical acceptance, waveform accuracy or a safe source/DUT envelope.
 Normal LIVE support remains limited to the exact Product matrix above.

@@ -37,6 +37,7 @@ electronicload-tool --help
 electronicload-tool user-guide --lang zh-TW
 </code></pre>
 <p>各指令的完整參數使用 <code>electronicload-tool &lt;命令&gt; --help</code> 查詢。Simulate 執行離線模擬，Dry-run 預演而不執行 I/O、等待或建立檔案。未指定離線旗標的儀器指令預設 LIVE，必須具備明確授權資源、System VISA 與適用安全條件。請先以離線方式熟悉操作；不要移除範例的離線旗標來嘗試實機。獨立 CLI 模擬每次建立新狀態；需跨指令保存設定時，使用同一個模擬 Worker。完整支援界線見 <a href="supported-models.zh-TW.html">支援型號</a>，命令與整合技術參考見 <a href="https://github.com/tom758258/electronicload-tool/blob/main/docs/cli/README.zh-TW.md">CLI README</a>。實機額定與待測物安全限制須另外確認。</p>
+<p>使用 <code>capabilities --json</code> 查詢離線型號與參數資訊；這不構成 LIVE 執行授權。先被動列舉 VISA Resource；live-only 探索僅探測支援的 USB Resource 形式，不探測未知 COM 埠。明確選定 ASRL Resource 後才執行 Identify。</p>
 <h2 id="輸出與安全">輸出與安全</h2>
 <p>加上 <code>--json</code> 取得結構化結果。成功受理不代表負載已關閉；有載操作須明確確認，結束須查核 OFF 與清理結果。Stop 不是獨立硬體截止。量測記錄及條件量測的 LIVE 初始狀態須為 OFF。定時負載及放電測試會自動開啟 Input，限現有精確支援及獨立截止條件。不得將模擬結果視為實機證據。</p>
 <h2 id="系統資訊組態讀回與-scpi-錯誤佇列">系統資訊、組態讀回與 SCPI 錯誤佇列</h2>

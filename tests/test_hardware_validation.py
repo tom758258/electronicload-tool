@@ -756,7 +756,7 @@ def test_validation_scope_keeps_identity_transport_and_model_guards(monkeypatch)
     assert fake.calls == ['*IDN?']
 
 
-@pytest.mark.parametrize('scope,settings', TRIALS[:5])
+@pytest.mark.parametrize('scope,settings', [*TRIALS[:5], TRIALS[6]])
 def test_product_fixed_cycles_reuse_native_setup(monkeypatch, scope, settings):
     fake = ValidationFake()
     session(fake, monkeypatch)
@@ -1276,3 +1276,30 @@ def test_product_auxiliary_settings_keep_input_off(monkeypatch):
     assert product("set-average", count=8)["average_count"] == 8
     assert product("average-status")["average_count"] == 8
     assert "INP ON" not in fake.calls and not fake.input
+
+@pytest.mark.parametrize("command,arguments,query,reply,code", [
+    ("set-cv", {"voltage": "5", "range_name": "low"}, "VOLT?", "6", "readback_mismatch"),
+    ("set-cv", {"voltage": "5", "range_name": "low"}, "VOLT:RANG:AUTO?", "1", "readback_mismatch"),
+    ("set-cw", {"power": "1"}, "POW?", "1.01", "readback_mismatch"),
+    ("set-cw", {"power": "1"}, "POW?", "NaN", "invalid_response"),
+    ("set-cw", {"power": "1"}, "POW?", "", "invalid_response"),
+])
+def test_product_final_fixed_readback_cannot_override_verified_setup(
+    monkeypatch, command, arguments, query, reply, code,
+):
+    fake = ValidationFake()
+    original_query = fake.query
+
+    def query_final(command):
+        value = original_query(command)
+        return reply if command == query and fake.calls.count(query) == 2 else value
+
+    fake.query = query_final
+    session(fake, monkeypatch)
+    with pytest.raises(LoadError) as exc:
+        control.execute(command, resource=RESOURCE, **arguments)
+    assert exc.value.code == code
+    assert exc.value.details["phase"] == "readback"
+    assert exc.value.details["previous_readback"]["input_state"] == "OFF"
+    assert fake.calls.count(query) == 2
+    assert not fake.input and "INP ON" not in fake.calls and "INP OFF" not in fake.calls

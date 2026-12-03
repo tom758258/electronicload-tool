@@ -13,6 +13,8 @@ electronicload-tool user-guide --lang en
 
 Use `electronicload-tool <command> --help` for the complete arguments. Simulate runs offline; dry-run previews without I/O, waits or files. Instrument commands default to LIVE without an offline flag and require an explicitly authorized resource, System VISA and applicable safety conditions. Learn offline first; do not remove offline flags to try an instrument. Standalone CLI simulation starts fresh each invocation; use one simulated Worker to retain state across commands. See [Supported Models](../core/supported-models.md) for exact support and [CLI README](README.md) for command and integration reference. Model ratings are not DUT safety limits.
 
+Use `capabilities --json` for offline model and parameter information; it does not authorize LIVE execution. List VISA resources passively; live-only discovery probes supported USB resource forms, not unknown COM ports. Identify an ASRL resource only after explicitly selecting it.
+
 ## Output and safety
 
 Add `--json` for structured results. Acceptance is not proof of Input OFF. Powered operation requires explicit confirmation; inspect OFF and cleanup evidence at completion. Stop is not an independent hardware cutoff. LIVE Measure Log and Measure Until require initial OFF. Timed Load and Discharge Test enable Input and remain limited to exact supported settings and independent cutoff requirements. Simulation is not physical evidence.

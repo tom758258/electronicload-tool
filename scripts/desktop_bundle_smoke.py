@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import math
 import os
 from pathlib import Path
 from queue import Queue
@@ -162,19 +163,76 @@ def worker_smoke(exe):
         assert ready["schema_version"] == 3
         status = json.loads(call(ready["status_url"]))
         assert status["worker_state"] == "running"
-        accepted = json.loads(call(ready["command_url"], {
-            "schema_version": 3, "command": "measure", "arguments": {},
-            "context": {"mode": "simulate", "planning_model_id": "itech-it8812c"},
-        }, {"Content-Type": "application/json"}))
-        assert accepted["worker_job_id"]
-        for name in ("job_accepted", "job_started", "job_finished"):
-            update = event(events, name)
-            assert update["worker_job_id"] == accepted["worker_job_id"]
-        assert update["state"] == "succeeded"
+        assert status["run_id"] == ready["run_id"]
+        job_count = 0
+
+        def job(command, arguments=None, *, mode="simulate", error=None):
+            nonlocal job_count
+            job_count += 1
+            job_id = f"fg-{job_count}"
+            accepted = json.loads(call(ready["command_url"], {
+                "schema_version": 3, "command": command, "arguments": arguments or {},
+                "job_id": job_id, "context": {"mode": mode, "planning_model_id": "itech-it8812c"},
+            }, {"Content-Type": "application/json"}))
+            assert accepted["status"] == "accepted" and accepted["kind"] == "async_job"
+            assert accepted["run_id"] == ready["run_id"] and accepted["job_id"] == job_id
+            assert accepted["worker_job_id"]
+            for name in ("job_accepted", "job_started", "job_finished"):
+                update = event(events, name)
+                assert update["worker_job_id"] == accepted["worker_job_id"]
+                assert update["run_id"] == ready["run_id"] and update["job_id"] == job_id
+                assert update["command"] == command
+            snapshot = json.loads(call(ready["status_url"]))
+            assert snapshot["active_job"] is None
+            assert snapshot["last_job"]["worker_job_id"] == accepted["worker_job_id"]
+            if error is not None:
+                assert not update["ok"] and update["state"] == "failed"
+                assert update["result"] is None and update["error"]["code"] == error
+                return None
+            assert update["ok"] and update["state"] == "succeeded", update
+            return update["result"]
+
+        assert job("identify")["model_id"] == "itech-it8812c"
+        assert job("input-state")["input_state"] == "OFF"
+        protection = job("protection-set", {"confirm": True, "software_power_limit": 10})
+        assert protection["input_state"] == "OFF"
+        assert float(job("protection-status")["settings"]["software_power_limit"]) == 10
+        assert job("protection-clear", {"confirm": True})["input_state"] == "OFF"
+        assert job("set-average", {"count": 8})["average_count"] == 8
+        assert job("average-status")["average_count"] == 8
+        assert job("set-von", {"voltage": 0.5, "latch": "off"})["latch"] == "off"
+        assert float(job("von-status")["threshold_v"]) == 0.5
+        settings = job("set-cc", {"current": 0.1, "range": "auto",
+                                  "rise_slew": 0.1, "fall_slew": 0.2})
+        assert settings["input_state"] == "OFF" and settings["range"] == "low"
+        assert job("input-on", {"confirm_input_on": True})["input_state"] == "ON"
+        readings = job("measure")
+        assert set(readings) == {"voltage_v", "current_a", "power_w"}
+        assert all(math.isfinite(value) for value in readings.values())
+        assert job("input-state")["input_state"] == "ON"
+        assert job("set-cc", {"current": 0.2, "range": "auto"}, mode="dry_run")["hardware_access"] is False
+        job("set-cc", {"current": 0.2, "range": "auto"}, error="input_not_off")
+        observed = job("readback")
+        assert observed["input_state"] == "ON" and observed["function"] == "CC"
+        assert observed["configuration"]["current_a"] == 0.1
+        assert job("protection-status")["input_state"] == "ON"
+        assert job("input-off")["input_state"] == "OFF"
+        for command, arguments in (
+            ("set-cv", {"voltage": 5, "range": "auto"}),
+            ("set-cw", {"power": 1}),
+            ("set-cr", {"resistance": 10, "range": "auto"}),
+            ("set-cr-led", {"resistance": 10, "range": "auto", "vdrop": 0.5}),
+        ):
+            assert job(command, arguments)["input_state"] == "OFF"
+        final_readback = job("readback")
+        assert final_readback["input_state"] == "OFF" and final_readback["function"] == "CR"
+        assert final_readback["configuration"]["led_enabled"] is True
         call(ready["stop_url"], {"schema_version": 3}, {"Content-Type": "application/json"})
         summary = event(events, "summary")
+        assert summary["run_id"] == ready["run_id"]
         assert summary["ok"] and summary["exit_code"] == 0
         finish(process)
+        assert events.get(timeout=5) is None
     finally:
         cleanup(process)
 
@@ -237,12 +295,28 @@ def main():
         assert (root / "Electronic Load Tool.exe").is_file()
         assert (root / "resources/app.asar").is_file()
     for flags in (("--help",), ("--version",), ("manifest", "--json"),
-                  ("measure", "--simulate", "--json")):
+                  ("capabilities", "--json"), ("capabilities", "--model", "itech-it8812c", "--json"),
+                  ("measure", "--simulate", "--json"), ("error", "--all", "--simulate", "--json")):
         result = subprocess.run([str(cli), *flags], capture_output=True, text=True,
                                 encoding="utf-8", cwd=root, timeout=45)
         assert result.returncode == 0, result.stderr
         if "--json" in flags:
-            assert isinstance(json.loads(result.stdout), dict)
+            payload = json.loads(result.stdout)
+            assert isinstance(payload, dict) and not result.stderr
+            if flags[0] == "manifest":
+                assert payload["schema_version"] == 2 and payload["tool_id"] == "electronicload"
+                assert payload["worker_protocol"]["schema_versions"] == [3]
+                assert "capabilities" not in payload["commands"]
+            if flags[0] == "capabilities":
+                assert payload["event"] == "capabilities" and payload["schema_version"] == 2
+                assert payload["model"]["model_id"] == "itech-it8812c"
+                assert payload["runtime_identity"]["detection_performed"] is False
+            if flags[0] == "error":
+                assert payload["ok"] and payload["result"]["empty_confirmed"]
+    unknown = subprocess.run([str(cli), "capabilities", "--model", "unregistered-model", "--json"],
+                             capture_output=True, text=True, encoding="utf-8", cwd=root, timeout=45)
+    assert unknown.returncode == 2
+    assert json.loads(unknown.stdout)["error"]["code"] == "unsupported_model"
     invalid = subprocess.run([str(cli), "--not-a-real-option"], capture_output=True,
                              cwd=root, timeout=45)
     assert invalid.returncode == 2 and invalid.stderr

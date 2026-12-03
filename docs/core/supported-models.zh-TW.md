@@ -49,6 +49,8 @@ PlanOnly、模擬與 dry-run 不建立實體證據。
 
 ## 型號能力與限制
 
+使用 `electronicload-tool capabilities --json`（可指定 `--model itech-it8812c`）查詢由 Core 提供的離線 Foreground 規劃資訊。不偵測設備，也不授權 LIVE 執行；既有 Core 安全檢查及精確 Product 支援範圍仍然適用。
+
 下列是已實作型號驗證界線，不保證實體接受度、波形精度或安全的 Source/DUT 操作範圍。
 一般 LIVE 支援仍限於上方精確 Product 矩陣。
 

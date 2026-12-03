@@ -769,6 +769,30 @@ Out-of-bounds or nonnumeric replies are rejected. Even if the range reply is
 zero, a requested nonzero `CURR` must read back correctly, or the whole
 command fails; diagnostics include the finite numerical readbacks.
 Readback failures stop without rollback, Input OFF or automatic retries.
+For Fixed CV/CW, the final existing result readback must still match the
+verified requested setpoint (and CV resolved range/disabled hardware Auto
+Range). A mismatch or invalid reply fails the job; earlier verified evidence
+may be retained as `previous_readback`. No extra instrument queries are added.
+
+Ordinary Product LIVE failures can include `phase` (open, identity,
+execution, readback, cleanup), `query`, existing `completed_steps`,
+Protection `confirmed`/`unconfirmed`/`not_attempted`, and
+`input_on_attempted` or `input_off_attempted`. Attempt flags refer to the
+explicit Input write, not opening the session or entering remote mode. An
+unconfirmed write retains UNKNOWN. If a verified result is followed by a
+cleanup failure, the terminal remains failed and retains the last confirmed
+`input_state` when available, plus cleanup errors. An earlier observation is
+not a new measurement or proof that the device remains in that state.
+Absence of evidence must not be interpreted as no write or confirmed OFF.
+Input Timer setup cannot succeed if its existing snapshot observes unexpected
+ON, even if the final existing guard subsequently confirms OFF.
+
+A normal failed job does not introduce a general Worker fatal/admission
+state. Worker running is not evidence of communication trust. Consumers must
+retain failures, stop their dependent sequence, and apply the
+[foreground recovery matrix](electronicload-orchestrator-workflows.md#foreground-failure-and-recovery).
+Do not submit another device command on untrusted/unknown communication.
+The existing TRACE-specific restrictions and I/O-free Stop remain unchanged.
 
 LIVE `input-on` checks all physical safety prerequisites **before and after**
 `SYST:REM`, including the Worker stop gate, before `INP ON` is permitted.

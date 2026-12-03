@@ -1,7 +1,7 @@
 """List VISA resources and verify explicitly requested live discovery."""
 
 from .errors import LoadError, communication_error
-from .identity import MODEL_ID, Identity, parse_identity
+from .identity import Identity, parse_identity
 from .visa import (open_asrl_session, open_session, product_serial_options, query,
                    validate_connection)
 
@@ -45,11 +45,37 @@ def _generic_idn(raw: str) -> bool:
     return len(parts := [field.strip() for field in raw.split(",")]) == 4 and all(parts)
 
 
+def _transport(resource):
+    for transport in ("usb", "asrl"):
+        try:
+            validate_connection(resource, "system", required=True, asrl=transport == "asrl")
+        except LoadError:
+            continue
+        return transport
+    return None
+
+
+def _resource_metadata(resource, raw=None, identity=None):
+    transport = _transport(resource)
+    manufacturer, model = (None, None) if raw is None else raw.split(",")[:2]
+    return {
+        "resource": resource, "transport": transport, "backend": "system",
+        "manufacturer": manufacturer.strip() if manufacturer is not None else None,
+        "model": model.strip() if model is not None else None,
+        "model_id": identity.model_id if identity is not None else None,
+        "canonical_model": identity.canonical_model if identity is not None else None,
+        "identity_status": "identified" if raw is not None else "not_identified",
+        "product_supported": (identity is not None if raw is not None else
+                              False if transport is None else None),
+    }
+
+
 def discover_resources(*, live_only: bool = False, include_asrl: bool = False) -> dict:
     """List all resources, or verify USB and explicitly opted-in ASRL responders."""
     resources = _listed_resources()
+    probe_errors = []
     if not live_only:
-        rows = [{"resource": resource} for resource in resources]
+        rows = [_resource_metadata(resource) for resource in resources]
     else:
         rows = []
         for resource in resources:
@@ -64,22 +90,21 @@ def discover_resources(*, live_only: bool = False, include_asrl: bool = False) -
                 with connection as (session, _runtime):
                     raw = session.query("*IDN?").strip()
                     if not _generic_idn(raw):
-                        continue
+                        raise LoadError("invalid_identity", "Identification requires four nonempty fields.")
                     try:
-                        parse_identity(raw)
-                        model_id = MODEL_ID
+                        identity = parse_identity(raw)
                     except LoadError:
-                        model_id = None
-                    row = {"resource": resource, "idn": raw, "model_id": model_id}
+                        identity = None
+                    row = {**_resource_metadata(resource, raw, identity), "idn": raw}
                 # Append only after the VISA session and manager have closed successfully.
                 rows.append(row)
-            except LoadError:
-                # A failed probe is not a live result; keep probing other candidates.
-                continue
+            except LoadError as exc:
+                # A failed probe is not a live result; do not expose native exception text.
+                probe_errors.append({"resource": resource, "code": exc.code})
             except Exception:
-                # Native VISA exceptions can contain resource details; never expose them.
-                continue
-    return {"backend": "system", "live_only": live_only, "count": len(rows), "resources": rows}
+                probe_errors.append({"resource": resource, "code": "probe_failed"})
+    return {"backend": "system", "live_only": live_only, "count": len(rows),
+            "resources": rows, "probe_errors": probe_errors}
 
 
 def scan_live_resources() -> dict:
@@ -90,4 +115,5 @@ def scan_live_resources() -> dict:
         manufacturer, model, _, _ = (field.strip() for field in row["idn"].split(","))
         resources.append({"resource": row["resource"], "manufacturer": manufacturer,
                           "model": model, "model_id": row["model_id"]})
-    return {**result, "resources": resources}
+    return {"backend": result["backend"], "live_only": result["live_only"],
+            "count": len(resources), "resources": resources}
