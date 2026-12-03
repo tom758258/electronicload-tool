@@ -15,6 +15,9 @@ Use the established Scopes, Powers and Meters WebUI patterns where applicable.
   approval under AGENTS.md. Unavailable actions fail closed in the backend.
 - Do not select a VISA resource, scan, start monitoring, or operate hardware
   automatically because of page load, navigation, edits or presentation changes. An explicitly requested successful Scan Device selects the first returned LIVE resource and may request Identify under the existing context/admission checks; stale scans and IME composition never select or identify. A successful explicit resource selection/Identify, explicit Simulate context change, or completed ordinary foreground command may refresh Input State and V/A/W once using existing read-only jobs, only in the same permitted context with no active Monitor or unresolved safety/admission state. Never append reads to failed, cancelled or long-running jobs, or to presentation changes. These reads do not contribute Monitor samples. Explicit resource selection/Identify and Simulate context changes may additionally read the shared Average Count once under the same checks; ordinary jobs and Monitor do not poll Average. Skip redundant Input State reads when the completed ordinary command already returns confirmed Input evidence.
+- Scan Device requests LIVE-only USB/ASRL INSTR discovery, using only `*IDN?`.
+  Render responding resources with their detected manufacturer and model; keep
+  option values as raw resource addresses. Discovery is not Product LIVE authorization.
 - Preserve the difference between detected physical identity, expected identity
   and the selected offline planning model. Reject stale context requests and
   keep a job's context fixed after admission.

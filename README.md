@@ -69,8 +69,8 @@ The WebUI supports System Information, Configuration Readback, SCPI Error Queue,
 Fixed Mode, Input Control, VON, Short, CR-LED, Current Slow Rise, Input Timer,
 Measurement, Min/Max, Discharge Measurement, Average, Transient Setup, LIST Editor,
 Trigger Setup, TRACE Capture, Protection Setup, Sequence Editor, Measure Log, Measure Until, Timed Load, Discharge Test and Live Data monitoring
-using the shared Core LIVE policy and applicable offline modes. Discovery is
-explicit and passive. The Windows Desktop uses the same WebUI and Core.
+using the shared Core LIVE policy and applicable offline modes. WebUI discovery is
+explicit and verifies USB/ASRL INSTR responders via `*IDN?`. The Windows Desktop uses the same WebUI and Core.
 
 ### VISA Connections and LIVE Support
 

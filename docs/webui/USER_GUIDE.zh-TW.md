@@ -33,7 +33,7 @@ Header 的外觀（系統／淺色／深色）、語言與說明可在操作時�
 
 Dry-run 回傳命令計畫而非讀值；Simulate 於同一 Server 生命週期內使用共用模擬器，
 模擬 Input 初始為 OFF。初始模式為 Live，尚未選擇 Resource，Hardware Writes 維持鎖定。
-每次 LIVE 請求由 Core 核對精確身分及安全條件；提供 Resource 後的 Core Checked 狀態不代表任意寫入授權。Scan Device 採被動列舉；明確掃描成功後自動選第一筆並在允許時執行 Identify。也可選其他資源或手動輸入後於非組字狀態按 Enter 識別。按 Tab 或點擊別處不會提交手動位址。實際識別型號與預期或規劃型號分開顯示；Input ON 需要操作員確認。
+每次 LIVE 請求由 Core 核對精確身分及安全條件；提供 Resource 後的 Core Checked 狀態不代表任意寫入授權。Scan Device 明確使用 `*IDN?` 探測 USB／ASRL INSTR，只列出有效回應的資源，並顯示 VISA Resource、製造商及型號。其他有回應的型號也可能列出；掃描結果不代表 Product LIVE 授權。明確掃描成功後自動選第一筆並在允許時執行 Identify。也可選其他資源或手動輸入後於非組字狀態按 Enter 識別。按 Tab 或點擊別處不會提交手動位址。實際識別型號與預期或規劃型號分開顯示；Input ON 需要操作員確認。
 
 第一次操作建議先開啟裝置設定齒輪、選擇 Simulate 與已註冊的 Planning Model，再按「顯示更多指令」，於 Measurement 按 Read 查看模擬結果。Dry-run 僅預演，Live 須使用明確 Resource、System VISA 及適用的身分與安全檢查。
 
@@ -318,7 +318,7 @@ Clear History 只清除已結束的工作。重新啟動 Server 將清除工作�
 
 ## 疑難排解
 
-- 找不到 VISA Resource：確認 System VISA 已安裝、儀器連線及作業系統辨識，手動按 Scan Device；清單為被動列舉，不代表已辨識或授權。未列出時可手動輸入已確認的 Resource。
+- 找不到 VISA Resource：確認 System VISA 已安裝、儀器連線及作業系統辨識，手動按 Scan Device；只列出有效 `*IDN?` 回應；無回應的裝置可能不會列出。掃描結果不代表 Product LIVE 授權。未列出時可手動輸入已確認的 Resource。
 - 型號不符或拒絕：確認 Expected Model、實際儀器與連線，勿以其他 Backend 或模擬繞過 LIVE 拒絕。
 - 通訊或工作失敗：查看 Workspace Result 與 Result Detail；使用 Refresh 同步，不重送命令。若失信或 OFF 未確認，先以獨立方式確保 DUT 安全，不盲目重試。
 - 無法開啟頁面：確認 Launcher 顯示的實際本機 URL 與 Port，Server 仍須運作；Help 不需外網。

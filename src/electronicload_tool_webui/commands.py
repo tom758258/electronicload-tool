@@ -115,16 +115,7 @@ def validate_resource(resource):
 
 
 def available_resources():
-    # Passive enumeration only; never probe or select an ASRL device.
-    result = discovery.discover_resources(live_only=False)
-    resources = []
-    for row in result["resources"]:
-        try:
-            validate_resource(row["resource"])
-        except (ValueError, LoadError):
-            continue
-        resources.append(row)
-    return {**result, "count": len(resources), "resources": resources}
+    return discovery.scan_live_resources()
 
 
 def workspace_capabilities(workspace):

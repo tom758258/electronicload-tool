@@ -38,8 +38,7 @@ Use Appearance (System / Light / Dark), Language and Help in the header. Help op
 Dry-run returns a command plan, not a reading. Simulate uses a shared simulator
 for the lifetime of the server; its Input starts OFF. Live mode is the initial
 mode; no resource is selected and Hardware Writes remain locked until one is supplied.
-Each LIVE request checks exact identity and safety in Core; Core Checked after supplying a resource is not blanket permission to write. Scan Device lists
-resources passively. An explicitly requested successful scan selects the first result and requests Identify when permitted. Select another resource or type a resource and press Enter outside IME composition to request Identify. Tabbing or clicking elsewhere does not submit the typed address. The detected identity is shown separately from the expected or planning model; Input ON requires operator confirmation.
+Each LIVE request checks exact identity and safety in Core; Core Checked after supplying a resource is not blanket permission to write. Scan Device explicitly probes USB/ASRL INSTR resources with `*IDN?` and lists only valid responders, showing the VISA resource, manufacturer and model. Other responding models may appear; a scan result is not Product LIVE authorization. An explicitly requested successful scan selects the first result and requests Identify when permitted. Select another resource or type a resource and press Enter outside IME composition to request Identify. Tabbing or clicking elsewhere does not submit the typed address. The detected identity is shown separately from the expected or planning model; Input ON requires operator confirmation.
 
 For a first session, open the Device Options gear, select Simulate with the registered planning model, then choose Show more commands and select Measurement and Read to see simulated results. Dry-run only previews the plan. Live requires an explicit resource, System VISA, and applicable identity and safety checks.
 
@@ -365,7 +364,7 @@ ITECH IT8812C (`itech-it8812c`) is supported with an explicit USB INSTR or ASRL 
 
 ## Troubleshooting
 
-- Missing VISA resource: check System VISA installation, the instrument connection and OS recognition; select Scan Device explicitly. Enumeration is passive, not identification or permission. Enter a known resource manually if needed.
+- Missing VISA resource: check System VISA installation, the instrument connection and OS recognition; select Scan Device explicitly. Only valid `*IDN?` responders appear; an unresponsive device may be absent. Scan results do not grant Product LIVE permission. Enter a known resource manually if needed.
 - Model mismatch or refusal: verify Expected Model, the actual instrument and connection. Do not bypass LIVE refusal with another backend or simulation.
 - Communication or job failure: inspect Workspace Result and Result Detail; use Refresh to synchronize without resubmitting. If communication is untrusted or OFF is unconfirmed, independently make the DUT safe; do not blindly retry.
 - Page does not open: verify the actual local URL and port shown by the launcher. The server must remain running; Help needs no external network.

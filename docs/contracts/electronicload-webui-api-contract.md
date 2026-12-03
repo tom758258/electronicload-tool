@@ -9,7 +9,8 @@ Sequence Editor and the four basic Workflows in
 `simulate`, `dry-run` or `live` within the shared Core policy, and
 monitoring in `simulate` or `live`. LIVE uses the shared Core policy for
 implemented commands and an explicit USB/ASRL INSTR resource.
-Discovery is passive, operator-initiated enumeration only.
+Discovery is operator-initiated, LIVE-only verification of USB/ASRL INSTR
+resources using System VISA and `*IDN?` only.
 
 ## Local access
 
@@ -71,7 +72,16 @@ Submit an offline job as JSON:
 
 LIVE jobs instead use `expected_model_id` and `resource` in runtime, matching
 current context. `list-resources` is LIVE-only and permits a null resource;
-it lists supported resource forms without probing or choosing a device.
+it enumerates USB/ASRL INSTR candidates and retains only structurally valid
+`*IDN?` responders after successful session cleanup. ASRL uses existing default
+serial settings and bounded identity probing; USB keeps existing query pacing.
+The result contains `backend`, `live_only: true`, `count`, and `resources`.
+Each row contains `resource`, detected `manufacturer`, detected `model`, and
+registered `model_id` (null for unregistered models), without raw IDN or its
+serial/firmware fields. A failed candidate does not block subsequent candidates.
+Discovery does not choose a device at the backend, grant LIVE authorization,
+change settings or enable Input. Explicit successful scans may select the first
+returned resource in the UI under existing context/admission rules.
 The generation must equal the current server context. The catalog lists the
 primary command and the `commands` available in each workspace. Workspace
 `capabilities` projects applicable Core LIST limits, software-source eligibility
