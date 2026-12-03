@@ -2183,6 +2183,9 @@ def test_protection_restores_original_hardware_power_max_via_named_default(prote
     assert output["confirmed"] is True
 
 
+SELECTED_LOOP_SCENARIOS = ['success', 'mixed', 'baseline_mismatch', 'trial_failure', 'restore_mismatch']
+
+
 @pytest.fixture(scope="module")
 def selected_loop_batch(tmp_path_factory):
     # Execute the real selected-mode loop with controlled CLI responses.
@@ -2876,6 +2879,10 @@ def test_external_trigger_confirms_equipment_before_input_on(external_trigger_ba
     expected.append('trigger-external-release')
     assert evidence['calls'] == expected
     assert 'capture-ready message' in result.stdout
+
+
+TRIGGER_FAILURE_SOURCES = ['HOLD', 'BUS']
+TRIGGER_FAILURE_SCENARIOS = ['baseline', 'uncertain-write', 'waveform', 'identity', 'unknown']
 
 
 @pytest.fixture(scope="module")

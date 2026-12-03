@@ -58,6 +58,9 @@ both to succeed. Full USB/ASRL and fake-response safety/report harnesses are in
 the marked group. Related pure fake-response scenarios may share a PowerShell
 process using separate script scopes, checking every scenario's result;
 real subprocess/deadline, full plan and entry-point checks remain isolated.
+Code quality also collects the PowerShell test module with strict markers
+without executing PowerShell or accessing hardware. This checks import-time
+parametrization and marker registration before relying on Windows execution.
 All groups use the child-process VISA blocker. Default and Trigger preflight retain the
 Windows PowerShell 5.1 boundary; Trigger also retains the existing pwsh check.
 A missing required PowerShell executable fails CI.
