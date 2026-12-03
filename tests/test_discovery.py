@@ -7,7 +7,7 @@ import pytest
 import pyvisa
 
 from electronicload_tool_core import model_profiles
-from electronicload_tool_core.discovery import discover_resources
+from electronicload_tool_core.discovery import discover_resources, scan_live_resources
 from electronicload_tool_core.errors import LoadError
 from electronicload_tool_core.identity import MODEL_ID
 
@@ -110,6 +110,53 @@ def test_live_only_selects_usb_and_any_valid_idn(manager, probe, monkeypatch):
     ]
     assert len([call for call in probe.calls if call[0] == "close"]) == 3
     assert [call[1] for call in probe.calls if call[0] == "query"] == ["*IDN?"] * 3
+
+
+def test_live_scan_includes_usb_and_asrl_responders(manager, probe, monkeypatch):
+    stale, other, invalid, cleanup = ("ASRL999::INSTR", "ASRL998::INSTR",
+                                      "ASRL997::INSTR", "ASRL996::INSTR")
+    manager.resources[:] = [stale, ASRL, other, invalid, cleanup, USB_GOOD, TCP,
+                            USB_OTHER, USB_BAD, USB_RAW]
+    replies = {stale: TimeoutError(), ASRL: "ITECH Ltd.,IT8812C,PRIVATE-SERIAL,1.0",
+               other: "OTHER INC,MODEL2,PRIVATE-SERIAL,1.0", invalid: "invalid",
+               cleanup: "ITECH Ltd.,IT8812C,PRIVATE-SERIAL,1.0"}
+    opened, closed, queries = [], [], []
+
+    @contextmanager
+    def open_serial(resource, overrides):
+        assert overrides == {}
+        opened.append(resource)
+
+        def query_idn(command):
+            queries.append(command)
+            answer = replies[resource]
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+
+        try:
+            yield SimpleNamespace(query=query_idn), None
+        finally:
+            closed.append(resource)
+            if resource == cleanup:
+                raise LoadError("cleanup_failed", "synthetic", 3)
+
+    monkeypatch.setattr("electronicload_tool_core.discovery.open_asrl_session", open_serial)
+    result = scan_live_resources()
+    assert result["live_only"] is True and result["backend"] == "system"
+    assert result["count"] == 4
+    assert result["resources"] == [
+        {"resource": ASRL, "manufacturer": "ITECH Ltd.", "model": "IT8812C", "model_id": MODEL_ID},
+        {"resource": other, "manufacturer": "OTHER INC", "model": "MODEL2", "model_id": None},
+        {"resource": USB_GOOD, "manufacturer": "ITECH Ltd.", "model": "IT8812C", "model_id": MODEL_ID},
+        {"resource": USB_OTHER, "manufacturer": "OTHER INC", "model": "MODEL2", "model_id": None},
+    ]
+    assert opened == closed == [stale, ASRL, other, invalid, cleanup]
+    assert queries == ["*IDN?"] * 5
+    assert [call[1] for call in probe.calls if call[0] == "open"] == [USB_GOOD, USB_OTHER, USB_BAD]
+    assert "PRIVATE-SERIAL" not in str(result)
+    manager.resources.clear()
+    assert scan_live_resources()["resources"] == []
 
 
 def test_probe_failures_do_not_block_other_resources(manager, probe):

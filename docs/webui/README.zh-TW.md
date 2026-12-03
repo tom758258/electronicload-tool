@@ -7,7 +7,7 @@ WebUI 是 Electronic Load Tool 的本機瀏覽器介面，與 CLI 共用 Core，
 Fixed Mode、Input Control、VON、Short、CR-LED、Current Slow Rise、Input Timer、
 Measurement、Min/Max、Discharge Readback、Average、Transient Setup、LIST Editor、Trigger Setup、TRACE Capture 及 Protection Setup
 在共用 Core 政策範圍內支援 Live、Simulate 與 Dry-run；
-即時監控支援 Live 與 Simulate。Resource 探索須明確啟動且僅被動列舉。
+即時監控支援 Live 與 Simulate。WebUI Resource 探索須明確啟動，並以 `*IDN?` 驗證 USB／ASRL INSTR 回應。
 Sequence Editor、Measure Log、Measure Until、Timed Load 與 Discharge Test
 亦遵守共用 Core 政策。
 模擬資料不是實機量測結果。

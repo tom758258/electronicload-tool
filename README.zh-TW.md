@@ -71,7 +71,7 @@ WebUI 支援 System Information、Configuration Readback、SCPI Error Queue、Fi
 Input Control、VON、Short、CR-LED、Current Slow Rise、Input Timer、Measurement、
 Min/Max、Discharge Measurement、Average、Transient Setup、LIST Editor、Trigger Setup、TRACE Capture、Protection Setup、Sequence Editor、Measure Log、Measure Until、Timed Load、Discharge Test
 及即時監控，使用共用 Core LIVE 政策及適用離線模式。
-Resource 探索須明確啟動且僅被動列舉。Windows Desktop 共用相同 WebUI 及 Core。
+WebUI Resource 探索須明確啟動，並以 `*IDN?` 驗證 USB／ASRL INSTR 回應。Windows Desktop 共用相同 WebUI 及 Core。
 
 <a id="visa-connections-and-live-support"></a>
 

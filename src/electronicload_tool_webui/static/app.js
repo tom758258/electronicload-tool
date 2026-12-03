@@ -151,7 +151,7 @@ function renderContext(resetResource = true) {
   const context = state.context;
   el("mode").value = context.mode;
   if (resetResource) el("resource").value = context.resource ?? "";
-  el("resource-options").value = scannedResources.includes(context.resource) ? context.resource : "";
+  el("resource-options").value = scannedResources.some(item => item.resource === context.resource) ? context.resource : "";
   const label = context.mode === "live" ? "expected" : "planning";
   el("model-label").dataset.i18n = label;
   text("model-label", t(label));
@@ -516,7 +516,7 @@ function updateJob(job) {
   if (job.command === "list-resources" && job.context.context_generation === state.context?.context_generation) {
     if (active(job)) scanStatus = "scanning";
     else if (job.status === "completed") {
-      scannedResources = (job.result?.resources ?? []).map(item => item.resource);
+      scannedResources = job.result?.resources ?? [];
       scanStatus = scannedResources.length ? "chooseResource" : "noResources";
       notify("resourcesListed");
     } else scanStatus = "scanFailed";
@@ -838,10 +838,11 @@ async function changeContext(identifySelection = false) {
 }
 function renderResourceOptions() {
   const placeholder = make("option", t(scanStatus === "notScanned" ? "scanToLoad" : scanStatus)); placeholder.value = "";
-  el("resource-options").replaceChildren(placeholder, ...scannedResources.map(resource => {
-    const option = make("option", resource); option.value = resource; return option;
+  el("resource-options").replaceChildren(placeholder, ...scannedResources.map(item => {
+    const label = [item.resource, item.manufacturer, item.model].filter(Boolean).join(" - ");
+    const option = make("option", label); option.value = item.resource; return option;
   }));
-  el("resource-options").value = scannedResources.includes(state.context?.resource) ? state.context.resource : "";
+  el("resource-options").value = scannedResources.some(item => item.resource === state.context?.resource) ? state.context.resource : "";
 }
 function renderDeviceSummary() {
   const context = state.context;
@@ -989,7 +990,7 @@ el("resource").addEventListener("keydown", event => {
   return changeContext(true);
 });
 el("resource-options").addEventListener("change", () => {
-  if (el("resource-options").disabled || !scannedResources.includes(el("resource-options").value)) return;
+  if (el("resource-options").disabled || !scannedResources.some(item => item.resource === el("resource-options").value)) return;
   el("resource").value = el("resource-options").value;
   return changeContext(true);
 });
@@ -1007,7 +1008,7 @@ el("scan-device").addEventListener("click", async () => {
       scanGeneration === generation && state.context?.context_generation === generation &&
       state.context.mode === "live" && scannedResources.length && !historyUnconfirmed &&
       available("list-resources") && !state.context.load_safety?.state && !state.context.trace_safety) {
-    el("resource").value = scannedResources[0];
+    el("resource").value = scannedResources[0].resource;
     await changeContext(true);
   }
 });

@@ -6,7 +6,7 @@ Configuration Readback, SCPI Error Queue, Fixed Mode, Input Control, VON,
 Short, CR-LED, Current Slow Rise, Input Timer, Measurement, Min/Max, Discharge
 Measurement, Average, Transient Setup, LIST Editor, Trigger Setup, TRACE Capture and Protection Setup support
 Live, Simulate and Dry-run within the shared Core policy. Live Data monitoring
-supports Live and Simulate. Discovery is explicit passive enumeration.
+supports Live and Simulate. WebUI discovery explicitly verifies USB/ASRL INSTR responders via `*IDN?`.
 Sequence Editor, Measure Log, Measure Until, Timed Load and Discharge Test
 also use the shared Core policy. Simulator values are not physical measurements.
 

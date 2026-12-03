@@ -2175,7 +2175,7 @@ async function verify(tempDir) {
   globalThis.fetch = originalFetch;
   delete globalThis.confirm;
 
-  // Scan is a passive, context-scoped operation. A late terminal reply from
+  // Scan is an explicit, context-scoped live verification. A late terminal reply from
   // the previous context must not leave the new selector stuck in Scanning.
   boundedHistory = [];
   el("mode").value = "live"; await el("mode").events.change();
@@ -2187,7 +2187,10 @@ async function verify(tempDir) {
       scanRequests++;
       scanJob = { job_id: "scan-test", command: "list-resources", context: { ...context },
         status: "completed", created_at: "2026-01-04T00:00:00Z", finished_at: "2026-01-04T00:00:01Z",
-        result: { resources: [{ resource: "ASRL999::INSTR" }, { resource: "ASRL998::INSTR" }] }, error: null };
+        result: { live_only: true, count: 2, resources: [
+          { resource: "ASRL999::INSTR", manufacturer: "ITECH Ltd.", model: "IT8812C", model_id: model },
+          { resource: "ASRL998::INSTR", manufacturer: "OTHER INC", model: "MODEL2", model_id: null },
+        ] }, error: null };
       return response({ job_id: scanJob.job_id, status: "queued", status_url: "/api/jobs/scan-test" });
     }
     if (path === "/api/jobs/scan-test") {
@@ -2210,6 +2213,10 @@ async function verify(tempDir) {
   await el("scan-device").events.click();
   assert.equal(scanRequests, 2);
   assert.equal(el("resource-options").children.length, 3);
+  assert.equal(el("resource-options").children[1].textContent, "ASRL999::INSTR - ITECH Ltd. - IT8812C");
+  assert.equal(el("resource-options").children[2].textContent, "ASRL998::INSTR - OTHER INC - MODEL2");
+  assert.equal(el("resource-options").children[1].value, "ASRL999::INSTR");
+  assert.equal(el("resource-options").children[2].value, "ASRL998::INSTR");
   assert.equal(el("resource-options").value, el("resource-options").children[1].value);
   assert.equal(identifications, beforeScanIdentify + 1);
   el("resource-options").value = "ASRL998::INSTR";

@@ -660,22 +660,33 @@ def test_live_monitor_loss_evidence_survives_restart_and_context_isolation(clien
     assert client.get("/api/monitor").json()["last_trust_loss"] is None
 
 
-def test_live_passive_discovery_preserves_context(client, monkeypatch):
+def test_live_discovery_preserves_context_and_identity_metadata(client, monkeypatch):
     from electronicload_tool_webui import commands
 
-    resources = ["USB0::0xFFFF::0x0001::SYNTHETIC::INSTR", "ASRL999::INSTR",
-                 "TCPIP0::unsupported.invalid::INSTR"]
-    def discover(*, live_only):
-        assert live_only is False
-        return {"backend": "system", "live_only": False, "count": len(resources),
-                "resources": [{"resource": resource} for resource in resources]}
+    resources = [
+        {"resource": "USB0::0xFFFF::0x0001::SYNTHETIC::INSTR",
+         "idn": "ITECH Ltd.,IT8812C,PRIVATE-SERIAL,1.0", "model_id": "itech-it8812c"},
+        {"resource": "ASRL999::INSTR", "idn": "OTHER INC,MODEL2,PRIVATE-SERIAL,1.0", "model_id": None},
+    ]
+
+    def discover(*, live_only, include_asrl):
+        assert live_only is True and include_asrl is True
+        return {"backend": "system", "live_only": True, "count": len(resources),
+                "resources": resources}
 
     monkeypatch.setattr(commands.discovery, "discover_resources", discover)
     live = client.get("/api/context").json()
     result = terminal(client, "list-resources", live)["result"]
-    assert result["count"] == 2
-    assert [row["resource"] for row in result["resources"]] == resources[:2]
+    assert result["live_only"] is True and result["count"] == 2
+    assert result["resources"] == [
+        {"resource": resources[0]["resource"], "manufacturer": "ITECH Ltd.",
+         "model": "IT8812C", "model_id": "itech-it8812c"},
+        {"resource": resources[1]["resource"], "manufacturer": "OTHER INC",
+         "model": "MODEL2", "model_id": None},
+    ]
+    assert "PRIVATE-SERIAL" not in str(result)
     assert client.get("/api/context").json() == live
+
 
 
 def test_system_auxiliary_measurement_share_simulated_state(client):
