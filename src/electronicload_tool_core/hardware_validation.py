@@ -181,8 +181,8 @@ def execute_input_timer(command, *, mode, resource, seconds, current, range_name
                                         else {"enabled": command == "input-timer-enable"})
                     if any(result[key] != value for key, value in expected_setting.items()):
                         raise LoadError("readback_mismatch", "Timer readback did not match.", 3,
-                                        **({"expected": expected_setting, "observed": result,
-                                            "input_state": result["input_state"]} if product else {}))
+                                        expected=expected_setting, observed=result,
+                                        input_state=result["input_state"])
                     c._input_off(session)
                     if result["input_state"] != "OFF":
                         raise LoadError("unsafe_input_state", "Timer readback observed unexpected Input ON.", 3,
@@ -190,7 +190,7 @@ def execute_input_timer(command, *, mode, resource, seconds, current, range_name
             phase = "cleanup"
             return {**result, **marker, "visa": runtime}
     except LoadError as exc:
-        if product:
+        if command in c.INPUT_TIMER_COMMANDS and expected is None:
             exc.details.setdefault("phase", phase)
             if exc.code == "input_not_off":
                 exc.details.setdefault("input_state", "ON")

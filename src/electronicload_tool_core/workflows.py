@@ -300,7 +300,7 @@ def _measure(session, command, settings, quantities, stop, result, record_row, *
                 if quantity == "current":
                     current = Decimal(str(values["current_a"]))
                     if load_started is not None:
-                        current_matches = abs(current - CONTRIBUTOR_CURRENT) <= CURRENT_TOLERANCE
+                        current_matches = abs(current - settings["current"]) <= CURRENT_TOLERANCE
                         state = read_measurement(session, "input-state")["input_state"] if current_matches else None
                         if not current_matches or state != "ON":
                             # Rejected evidence does not count toward samples or capacity.
@@ -510,7 +510,7 @@ def _wait_load(stop, duration_s):
 
 
 def _timed_current_samples(session, stop, result, start_ns, settings, record_row):
-    deadline_ns = start_ns + CONTRIBUTOR_TIMED_SECONDS * 10**9
+    deadline_ns = start_ns + int(settings["duration_s"] * 10**9)
     samples = result["current_samples"]
     gap_ns = int(CURRENT_SAMPLE_GAP_S * 10**9)
     first_ns = int(CURRENT_FIRST_SAMPLE_S * 10**9)
@@ -533,7 +533,7 @@ def _timed_current_samples(session, stop, result, start_ns, settings, record_row
                             "sample_completed_ns": completed_ns, "elapsed_s": elapsed_ns / 1e9,
                             "current_a": current, "input_state": state})
             if (completed_ns >= deadline_ns or state != "ON"
-                    or abs(Decimal(str(current)) - CONTRIBUTOR_CURRENT) > CURRENT_TOLERANCE):
+                    or abs(Decimal(str(current)) - settings["current"]) > CURRENT_TOLERANCE):
                 raise LoadError("workflow_load_unconfirmed", "Timed Load lost current or Input ON.", 3)
             if (len(samples) == 1 and elapsed_ns > first_ns
                     or input_started_ns - sample_started_ns > gap_ns
@@ -622,7 +622,7 @@ def _run(session, command, settings, stop, result, quantities, record_row, *, re
             final_sample = result["current_samples"][-1]
             tail_ns = off_ns - final_sample["sample_started_ns"]
             result["load_evidence_tail_ns"] = tail_ns
-            if (off_ns < result["on_write_started_ns"] + CONTRIBUTOR_TIMED_SECONDS * 10**9
+            if (off_ns < result["on_write_started_ns"] + int(settings["duration_s"] * 10**9)
                     or off_ns < final_sample["sample_completed_ns"]
                     or tail_ns > int(CURRENT_SAMPLE_GAP_S * 10**9)):
                 raise LoadError("workflow_load_unconfirmed", "OFF schedule or final sample coverage is insufficient.", 3)
@@ -631,7 +631,8 @@ def _run(session, command, settings, stop, result, quantities, record_row, *, re
             result["load_duration_confirmed"] = True
             result["load_evidence_resolution_ns"] = int(CURRENT_SAMPLE_GAP_S * 10**9)
             result["measured_current_a"] = final_sample["current_a"]
-        if require_input_off and command == "cc-discharge" and result["stop_reason"] != "capacity_cutoff":
+        if (require_input_off and not product_live and command == "cc-discharge"
+                and result["stop_reason"] != "capacity_cutoff"):
             raise LoadError("capacity_cutoff_unconfirmed", "Contributor discharge did not reach the capacity cutoff.", 3)
     else:
         _check_stop(stop)

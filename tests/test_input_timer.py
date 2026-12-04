@@ -363,7 +363,8 @@ def test_product_input_timer_settings_and_fixed_cc_cycle(monkeypatch):
     assert not fake.input
 
 @pytest.mark.parametrize("mismatch", [False, True])
-def test_product_timer_rejects_unexpected_on_snapshot_even_if_final_off(monkeypatch, mismatch):
+@pytest.mark.parametrize("hardware_validation", [None, "input-timer"])
+def test_product_timer_rejects_unexpected_on_snapshot_even_if_final_off(monkeypatch, mismatch, hardware_validation):
     fake = ValidationFake()
     fake.current = 1
     fake.values.update({"INP:TIM:DEL": "10", "INP:TIM": "0"})
@@ -383,7 +384,7 @@ def test_product_timer_rejects_unexpected_on_snapshot_even_if_final_off(monkeypa
     fake.query = query
     session(fake, monkeypatch)
     with pytest.raises(LoadError) as exc:
-        control.execute("set-input-timer", resource=RESOURCE, seconds=5)
+        control.execute("set-input-timer", resource=RESOURCE, seconds=5, hardware_validation=hardware_validation)
     assert observed
     details = exc.value.details
     assert details["phase"] == "readback"
@@ -402,7 +403,8 @@ def test_product_timer_rejects_unexpected_on_snapshot_even_if_final_off(monkeypa
     assert fake.calls[-1] == "INP:STAT?" and not fake.input
 
 @pytest.mark.parametrize("failure", ["query", "write", "initial_on", "remote_on"])
-def test_product_timer_failure_preserves_write_progress(monkeypatch, failure):
+@pytest.mark.parametrize("hardware_validation", [None, "input-timer"])
+def test_product_timer_failure_preserves_write_progress(monkeypatch, failure, hardware_validation):
     fake = ValidationFake()
     fake.current = 1
     fake.values.update({"INP:TIM:DEL": "10", "INP:TIM": "0"})
@@ -416,7 +418,7 @@ def test_product_timer_failure_preserves_write_progress(monkeypatch, failure):
         fake.response_errors["INP:STAT?"] = TimeoutError("PRIVATE-RESOURCE")
     session(fake, monkeypatch)
     with pytest.raises(LoadError) as exc:
-        control.execute("set-input-timer", resource=RESOURCE, seconds=5)
+        control.execute("set-input-timer", resource=RESOURCE, seconds=5, hardware_validation=hardware_validation)
     details = exc.value.details
     expected = {"query": "query_failed", "write": "write_failed",
                 "initial_on": "input_not_off", "remote_on": "input_not_off"}

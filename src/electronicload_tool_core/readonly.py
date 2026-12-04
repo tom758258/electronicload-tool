@@ -260,7 +260,7 @@ def execute(
             phase = "cleanup"
         return result
     except LoadError as exc:
-        if mode == "live" and product_live and command in {"identify", "measure", "input-state", ERROR_QUEUE_COMMAND}:
+        if mode == "live" and command in {"identify", "measure", "input-state", ERROR_QUEUE_COMMAND}:
             exc.details.setdefault("phase", phase)
         if command == "input-state":
             exc.details["input_state"] = result["input_state"] if result is not None else "UNKNOWN"

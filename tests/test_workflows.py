@@ -591,7 +591,7 @@ def test_workflow_contributor_cli_uses_one_readonly_visa_session(fake_visa, caps
                                        "sample_gap", "capacity", "stop", "lost", "late_off", "late_off_reply",
                                        "late_on_reply", "late_off_budget_reply", "voltage",
                                        "discharge_drop", "discharge_input_off", "product_timed", "product_capacity",
-                                       "product_lost", "product_cr_origin",
+                                       "product_lost", "product_cr_origin", "product_voltage",
                                        "full_latency", "full_no_budget", "full_lost",
                                        "automatic_log", "automatic_until", "automatic_stop",
                                        "automatic_timeout", "automatic_lost", "automatic_late_off",
@@ -781,7 +781,8 @@ def test_contributor_cc_owns_bounded_on_and_cleanup(clock, monkeypatch, capsys, 
         assert details["capacity_ah"] == 0 and details["cleanup"]["off_confirmed"]
         assert details["off_confirmed_ns"] - details["on_write_started_ns"] <= 10**10
         return
-    if scenario in {"stop", "voltage", "early_drop", "sample_gap"} or (scenario == "late_drop" and status != 0):
+    if (scenario in {"stop", "early_drop", "sample_gap"} or (scenario == "voltage" and not product)
+            or (scenario == "late_drop" and status != 0)):
         assert status == 3
         error = outcome["error"]
         expected = {"stop": "stopping", "voltage": "capacity_cutoff_unconfirmed",
@@ -829,6 +830,9 @@ def test_contributor_cc_owns_bounded_on_and_cleanup(clock, monkeypatch, capsys, 
         assert result["current_samples"][-1]["sample_completed_ns"] <= result["off_write_started_ns"]
         assert all(sample["input_state"] == "ON" and sample["current_a"] == 0.1
                    for sample in result["current_samples"])
+    elif scenario == "voltage":
+        assert result["stop_reason"] == "voltage_cutoff"
+        assert result["last_measurement"]["voltage_v"] == 4.4
     else:
         assert result["stop_reason"] == "capacity_cutoff" and result["capacity_ah"] >= 0.00010
 

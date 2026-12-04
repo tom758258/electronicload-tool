@@ -365,7 +365,8 @@ def test_product_protection_status_and_set(instrument):
 
 @pytest.mark.parametrize("command", ["protection-set", "protection-clear"])
 @pytest.mark.parametrize("failure", ["initial_on", "remote_on", "query"])
-def test_product_protection_guard_preserves_actual_input_evidence(instrument, command, failure):
+@pytest.mark.parametrize("hardware_validation", [False, True])
+def test_product_protection_guard_preserves_actual_input_evidence(instrument, command, failure, hardware_validation):
     if failure == "initial_on":
         instrument.replies["INP:STAT?"] = "1"
     elif failure == "remote_on":
@@ -376,7 +377,7 @@ def test_product_protection_guard_preserves_actual_input_evidence(instrument, co
     if command == "protection-set":
         arguments["software_power_limit"] = "10"
     with pytest.raises(LoadError) as exc:
-        protection.execute(command, resource=RESOURCE, arguments=arguments)
+        protection.execute(command, resource=RESOURCE, arguments=arguments, hardware_validation=hardware_validation)
     assert exc.value.code == ("query_failed" if failure == "query" else "input_not_off")
     assert exc.value.details["phase"] == "execution"
     if failure == "query":
@@ -422,7 +423,9 @@ def test_product_protection_status_later_failure_retains_input_observation(instr
     ("protection-status", {"events": True}),
     ("protection-clear", {"confirm": True}),
 ])
-def test_product_protection_cleanup_failure_retains_readback(instrument, monkeypatch, command, arguments):
+@pytest.mark.parametrize("hardware_validation", [False, True])
+def test_product_protection_cleanup_failure_retains_readback(instrument, monkeypatch, command, arguments,
+                                                             hardware_validation):
     @contextmanager
     def opener(_resource, *, query_delay_s):
         yield instrument, {"library": "PRIVATE-RESOURCE"}
@@ -430,7 +433,7 @@ def test_product_protection_cleanup_failure_retains_readback(instrument, monkeyp
 
     monkeypatch.setattr(protection, "open_session", opener)
     with pytest.raises(LoadError) as exc:
-        protection.execute(command, resource=RESOURCE, arguments=arguments)
+        protection.execute(command, resource=RESOURCE, arguments=arguments, hardware_validation=hardware_validation)
     assert exc.value.code == "cleanup_failed"
     assert exc.value.details["phase"] == "cleanup"
     previous = exc.value.details["previous_readback"]
