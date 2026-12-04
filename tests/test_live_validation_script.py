@@ -81,7 +81,7 @@ def _script_runner(tmp_path):
                 "'Get-SettingsFailureEvidence',"
                 "'Get-TimerMonotonicNs','Get-TimerRemainingMs','Get-TimerObservationDeadlineNs',"
                 "'Confirm-TimerExpiry','Confirm-WorkflowLoad','Assert-Runtime','Save-Report',"
-                "'New-CliProcessInfo','New-LiveCliProcess','Invoke-SelectedPreflight',"
+                "'New-CliProcessInfo','New-LiveCliProcess','New-CleanupCase','Invoke-SelectedPreflight',"
                 "'Test-SourceConnectedTrials','Confirm-OperatorStart','Confirm-IsolatedBatch',"
                 "'Confirm-ProtectionOperator','Invoke-PoweredProtectionTrial','Restore-Protection',"
                 "'Get-ProtectionSetArgs','Invoke-TriggerTrial','Assert-TriggerOff',"
@@ -3223,6 +3223,46 @@ try {
     assert '--validation-settings-json' not in evidence['arguments']
 
 
+@pytest.mark.parametrize('connection,resource', [('usb', RESOURCE), ('asrl', ASRL)])
+def test_product_policy_windows_powershell_mixed_plan(run_script, connection, resource):
+    # R01/R03/R08: exercise the JSON policy envelope on the legacy engine,
+    # not just the default pwsh Timer alias.
+    result = run_script(['-Connection', connection, '-Modes', 'system-query,workflow', '-PlanOnly'],
+                        resource=resource, windows_powershell=True)
+    assert result.returncode == 0, result.stdout + result.stderr
+    path = Path(re.findall(r'Report: (.+?/shareable/report\.json)', result.stdout)[-1])
+    report = json.loads(path.read_text(encoding='utf-8-sig'))
+    cases = {case['name']: case for case in report['cases']}
+    assert report['hardware_touched'] is False
+    assert all(case['status'] == 'NOT RUN' and case['actual_path'] is None for case in cases.values())
+    for name in ('scpi-version', 'workflow-measure-log', 'workflow-measure-until'):
+        assert cases[name]['planned_path'] == 'product'
+        assert '--hardware-validation' not in cases[name]['arguments']
+    assert cases['workflow-measure-log-maintain-on']['planned_path'] == 'contributor'
+
+
+def test_blocked_cleanup_records_planned_path_without_dispatch(run_script):
+    # R10/R12: a safety gate can block cleanup before Invoke-LiveCommand.
+    result = run_script([], harness="""
+$script:productCommands = @('input-state','input-off','input-timer-disable','transient-disable')
+$script:serialArgs = @()
+$entries = @(
+    (New-CleanupCase 'cleanup-timer-state' 'input-state'),
+    (New-CleanupCase 'cleanup-timer-disable' 'input-timer-disable'),
+    (New-CleanupCase 'cleanup-transient-disable' 'transient-disable' @('--hardware-validation','transient-cc'))
+)
+ConvertTo-Json -InputObject $entries -Depth 5 -Compress
+""")
+    assert result.returncode == 0, result.stdout + result.stderr
+    entries = json.loads(result.stdout.splitlines()[-1])
+    assert [entry['planned_path'] for entry in entries] == ['product', 'product', 'contributor']
+    assert all(entry['status'] == 'NOT RUN' and entry['actual_path'] is None for entry in entries)
+    assert entries[1]['arguments'] == []
+    assert entries[2]['arguments'] == ['--hardware-validation', 'transient-cc']
+    assert entries[2]['contributor_scope'] == 'transient-cc'
+    assert entries[2]['contributor_reason']
+
+
 def test_system_query_focused_plan(run_script):
     result = run_script(['-Modes', 'system-query', '-PlanOnly'])
     assert result.returncode == 0, result.stdout + result.stderr
@@ -3371,8 +3411,25 @@ def assert_selected_modes_plan(result, mode, connection, resource, plan_only, sl
         if 'readback' in mode:
             assert names.index('average-status') < names.index('isolated-fixed-cc-handoff')
     if 'workflow' in selected:
-        assert cases['workflow-measure-log']['queries'][:2] == ['*IDN?', 'INP:STAT?']
-        assert cases['workflow-measure-until']['queries'] == ['*IDN?', 'INP:STAT?', 'MEAS:VOLT?']
+        # The normal Workflow dry-run does not publish a Contributor SCPI plan.
+        # Actual measurement/initial OFF safety remains owned by Core tests.
+        for name in ('workflow-measure-log', 'workflow-measure-until'):
+            ordinary = cases[name]
+            assert ordinary['planned_path'] == 'product'
+            assert ordinary['actual_path'] is None
+            assert '--hardware-validation' not in ordinary['arguments']
+            assert '--confirm' not in ordinary['arguments']
+            assert not ordinary.get('planned_writes')
+        assert cases['workflow-measure-log']['arguments'] == ['--interval-s', '0.1', '--count', '2']
+        assert cases['workflow-measure-until']['arguments'] == [
+            '--interval-s', '0.1', '--metric', 'voltage', '--operator', 'ge',
+            '--threshold', '1', '--timeout-s', '2',
+        ]
+        for name in ('workflow-measure-log-automatic', 'workflow-measure-until-automatic',
+                     'workflow-measure-log-maintain-on', 'workflow-measure-until-maintain-on',
+                     'workflow-cc-timed-load', 'workflow-cc-discharge'):
+            assert cases[name]['planned_path'] == 'contributor'
+            assert cases[name]['contributor_scope'] == 'workflow'
         for name in ('workflow-cc-timed-load', 'workflow-cc-discharge',
                      'workflow-measure-log-maintain-on', 'workflow-measure-until-maintain-on'):
             assert {'INP ON', 'INP OFF'} <= set(cases[name]['planned_writes'])
