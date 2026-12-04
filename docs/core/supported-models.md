@@ -35,6 +35,8 @@ ASRL Product requests use the explicit resource without Contributor options.
 Contributor serial overrides and validation-only observation/trial commands
 remain separate. Discovery is not an identity or LIVE authorization.
 
+Workflow LIVE uses the following bounded settings. Ordinary measurement starts OFF. Explicit Maintain with existing ON is read-only: Fixed CC Low 0.1 A, Transient/Short/Input Timer OFF, interval 0.5 s, no CSV; Measure Log count 2 or Measure Until current ge 0.09 A with timeout 2 s. The operator owns Input ON/OFF. Automatic requires initial OFF, existing Fixed CC Low 0.1 A, interval at least 0.5 s and observation window at most 5 s (count × interval, duration or timeout), without CSV. CC Timed Load uses 0.1 A Low for 5 s; explicit interval 1 s enables V/A/W and optional CSV, while omission retains current-only output without CSV. CC Discharge uses 0.1 A Low, cutoff 4.5 V, 0.00010 Ah, interval 0.5 s and timeout 6 s, with optional CSV. Confirm the dedicated 5 V / 0.8 A limited source and independent 10 s hardware cutoff for powered operation; explicit Input ON confirmation remains required for commands that enable Input.
+
 ## Contributor Validation
 
 The standalone CLI and existing validation script provide explicit, separately

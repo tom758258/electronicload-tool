@@ -337,7 +337,7 @@ For separately authorized LIVE operation the launch mode must be live,
 with an operator-selected resource and System backend. Input ON additionally
 requires the Worker startup `--allow-input-on` and per-request
 `confirm_input_on: true`, including Sequence containing Input ON and powered
-CC workflows. Do not automatically enable that startup gate. Core checks
+CC workflows and Automatic measurement. Do not automatically enable that startup gate. Core checks
 actual physical identity, selected mode, settings and applicable interlocks. Range limits alone do not ensure DUT
 safety. The operator must provide appropriate source/DUT limits and an
 independent cutoff. No powered LIVE example is implied by the simulated

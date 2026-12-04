@@ -262,8 +262,7 @@ Core still checks actual identity, interlocks and instrument state.
 
 Sampling workflows accept optional `csv_output` with exactly `pc_output_dir`
 and `filename`; arbitrary `csv` paths and TRACE format/time options are rejected.
-All four workflows support CSV in Simulate. Powered Product LIVE CSV and a custom LIVE
-Timed Load interval remain forbidden; automatic measurement control is Simulate-only. Admission
+All four workflows support CSV in Simulate. Product LIVE supports ordinary OFF measurement CSV and bounded CC CSV; Timed Load V/A/W requires interval 1 s. Automatic measurement and explicit Maintain ON use exact supported bounds without CSV. Admission
 fixes the path using the existing root and filename safeguards; Core owns
 exclusive creation and partial export. Artifact status is complete only for
 confirmed export, incomplete when Core reports it, otherwise not_confirmed.
@@ -312,8 +311,7 @@ governs the mask until recovery clears it.
 A Workflow CSV preparation failure with explicit
 `workflow_execution_started: false` occurred before execution; initial UNKNOWN
 is not a new Input observation, and this failure alone does not invalidate
-load evidence or stop an otherwise trusted Monitor. LIVE measurement workflow
-Input state is an initial observation, not a terminal confirmation. The shared
+load evidence or stop an otherwise trusted Monitor. Ordinary LIVE read-only measurement Input state is treated conservatively as an initial observation for the shared display; explicit Maintain ON returns before/after evidence, and Automatic reports powered cleanup. The shared
 current-state display invalidates older evidence at the job start boundary,
 preserving the last confirmation time and any newer observation.
 

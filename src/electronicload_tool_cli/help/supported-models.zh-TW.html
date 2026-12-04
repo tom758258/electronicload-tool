@@ -35,6 +35,7 @@
 <tr><td><code>itech-it8812c</code></td><td>ASRL INSTR（RS-232）、既有 VISA 序列設定 / System VISA (<code>@ivi</code>)</td><td>同上</td></tr>
 <tr><td>其他型號、傳輸、Backend</td><td>不支援</td><td>無</td></tr></tbody></table>
 <p>已核准功能包含 Fixed CC/CV/CR/CW、Transient CC/CV/CR/CW、TRACE、CR-LED、 Current Slow Rise、Trigger、Input Timer、Protection、System Query、Readback、 Sequence、Workflow、Measurement Extensions、Auxiliary Controls、LIST CC。 每次 LIVE 由 Core 核對實際身分與安全條件。Worker 的 <code>--allow-input-on</code> 與逐次 <code>confirm_input_on: true</code>（含可啟用 Input 的 Sequence、 Workflow）仍適用。CLI、WebUI 保留明確 Input ON 確認。不得回退模擬。 Contributor 驗證專用指令與序列參數覆寫不屬正式操作。</p>
+<p>Workflow LIVE 限以下有界設定。一般量測初始須 OFF。明確選擇 Maintain 且既有 Input ON 時僅唯讀：Fixed CC Low 0.1 A、Transient／Short／Input Timer OFF、間隔 0.5 秒、不使用 CSV；Measure Log 2 筆，或 Measure Until 電流 ge 0.09 A、逾時 2 秒。操作人員自行控制 Input ON/OFF。Automatic 須初始 OFF、既有 Fixed CC Low 0.1 A、間隔至少 0.5 秒，觀測窗口最多 5 秒（筆數 × 間隔、持續時間或逾時），不使用 CSV。CC Timed Load 限 0.1 A Low、5 秒；明確指定間隔 1 秒時量測 V/A/W 並可選用 CSV，省略間隔則保留僅電流輸出且無 CSV。CC Discharge 限 0.1 A Low、截止 4.5 V、0.00010 Ah、間隔 0.5 秒、逾時 6 秒，可選用 CSV。有載操作須確認專用 5 V／0.8 A 限流電源及獨立 10 秒硬體截止；會開啟 Input 的指令仍須明確確認。</p>
 <a id="contributor-validation"></a>
 <h2 id="contributor-驗證">Contributor 驗證</h2>
 <p>Standalone CLI 與既有驗證腳本提供明確、另行授權的 IT8812C USB/ASRL System VISA 驗證。 21 個驗證 Mode、必要 Resource、確認、限制、隔離與清理程序記載於 <a href="https://github.com/tom758258/electronicload-tool/blob/main/docs/cli/README.zh-TW.md#cli-validation-scripts">CLI 驗證腳本</a>。 Contributor 結果，包括成功實體案例，不自動開放 Product 或 Worker LIVE。 PlanOnly、模擬與 dry-run 不建立實體證據。</p>

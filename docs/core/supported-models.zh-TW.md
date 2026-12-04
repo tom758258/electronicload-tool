@@ -35,6 +35,8 @@ Sequence、Workflow、Measurement Extensions、Auxiliary Controls、LIST CC。
 Workflow）仍適用。CLI、WebUI 保留明確 Input ON 確認。不得回退模擬。
 Contributor 驗證專用指令與序列參數覆寫不屬正式操作。
 
+Workflow LIVE 限以下有界設定。一般量測初始須 OFF。明確選擇 Maintain 且既有 Input ON 時僅唯讀：Fixed CC Low 0.1 A、Transient／Short／Input Timer OFF、間隔 0.5 秒、不使用 CSV；Measure Log 2 筆，或 Measure Until 電流 ge 0.09 A、逾時 2 秒。操作人員自行控制 Input ON/OFF。Automatic 須初始 OFF、既有 Fixed CC Low 0.1 A、間隔至少 0.5 秒，觀測窗口最多 5 秒（筆數 × 間隔、持續時間或逾時），不使用 CSV。CC Timed Load 限 0.1 A Low、5 秒；明確指定間隔 1 秒時量測 V/A/W 並可選用 CSV，省略間隔則保留僅電流輸出且無 CSV。CC Discharge 限 0.1 A Low、截止 4.5 V、0.00010 Ah、間隔 0.5 秒、逾時 6 秒，可選用 CSV。有載操作須確認專用 5 V／0.8 A 限流電源及獨立 10 秒硬體截止；會開啟 Input 的指令仍須明確確認。
+
 <a id="contributor-validation"></a>
 
 ## Contributor 驗證
