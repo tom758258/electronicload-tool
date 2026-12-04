@@ -1814,7 +1814,7 @@ Standalone Contributor 範圍 `--hardware-validation trigger` 限 IT8812C USB/AS
 | `shareable/summary.md` | 案例狀態與總數 |
 | `private/` | 原始紀錄／Resource，僅搭配 `-DebugArtifacts`；分享前檢查 |
 
-報告分別記錄 `planned_path`、`dispatched_path` 與 `actual_path`。啟動 CLI 子程序只記錄派送；成功回應且通過路徑檢查才填寫 `actual_path`，仍須符合該案例的獨立驗收斷言。拒絕、逾時或未派送不當作已確認的實際路徑。`hardware_touched` 是保守的派送指標，不是儀器實際 I/O 證明。
+報告分別記錄 `planned_path`、`dispatched_path` 與 `actual_path`。啟動 CLI 子程序只記錄派送；成功回應須符合請求命令及 LIVE 模式並通過路徑檢查才填寫 `actual_path`，仍須符合該案例的獨立驗收斷言。拒絕、逾時或未派送不當作已確認的實際路徑。Identify 的路徑資訊另列於 `identify_case`，不包含原始身分資訊，也不增加案例計數。`hardware_touched` 是保守的派送指標，不是儀器實際 I/O 證明。
 
 報告保留於忽略的 `.tmp_tests/readonly-live-*/` 目錄。
 PlanOnly 實體案例維持 **NOT RUN**，絕非 PASS。
