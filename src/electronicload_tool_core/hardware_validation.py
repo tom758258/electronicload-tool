@@ -132,10 +132,15 @@ def execute_input_timer(command, *, mode, resource, seconds, current, range_name
                     raise LoadError("readback_mismatch", "Timer/CC differs from authorized settings.", 3)
         _stopping(stop)
 
-    completed = False
+    phase = "open"
+    completed = []
+    pending = None
+    result = None
     try:
         with open_request_session(resource, asrl, c.open_session, model_id=model_id) as (session, runtime):
+            phase = "identity"
             parse_identity(c._query(session, "*IDN?"))
+            phase = "execution"
             if command == "input-off":
                 result = c._perform(session, command, current=None, voltage=None, resistance=None,
                                     power=None, range_name=None, confirmed=False, stop=stop,
@@ -145,7 +150,10 @@ def execute_input_timer(command, *, mode, resource, seconds, current, range_name
                           else _input_timer_snapshot(session, timing=True))
             else:
                 guard(session)
-                c._write(session, "SYST:REM")
+                pending = "SYST:REM"
+                c._write(session, pending)
+                completed.append(pending)
+                pending = None
                 guard(session)
                 _stopping(stop)
                 if command == "input-on":
@@ -163,22 +171,38 @@ def execute_input_timer(command, *, mode, resource, seconds, current, range_name
                     result = {"input_state": "ON", "timer_timing": {
                         "on_write_started_ns": on_started, "on_confirmed_ns": monotonic_ns()}}
                 else:
-                    c._write(session, writes[command])
+                    pending = writes[command]
+                    c._write(session, pending)
+                    completed.append(pending)
+                    pending = None
+                    phase = "readback"
                     result = _input_timer_snapshot(session)
-                    if ((command == "set-input-timer" and result["seconds"] != seconds)
-                            or (command != "set-input-timer"
-                                and result["enabled"] != (command == "input-timer-enable"))):
-                        raise LoadError("readback_mismatch", "Timer readback did not match.", 3)
+                    expected_setting = ({"seconds": seconds} if command == "set-input-timer"
+                                        else {"enabled": command == "input-timer-enable"})
+                    if any(result[key] != value for key, value in expected_setting.items()):
+                        raise LoadError("readback_mismatch", "Timer readback did not match.", 3,
+                                        **({"expected": expected_setting, "observed": result,
+                                            "input_state": result["input_state"]} if product else {}))
                     c._input_off(session)
                     if product and result["input_state"] != "OFF":
                         raise LoadError("unsafe_input_state", "Timer readback observed unexpected Input ON.", 3,
                                         input_state="OFF", observed_input_state=result["input_state"])
-            completed = True
+            phase = "cleanup"
             return {**result, **marker, "visa": runtime}
     except LoadError as exc:
-        if product and completed:
-            exc.details.setdefault("phase", "cleanup")
-            exc.details.setdefault("input_state", result["input_state"])
+        if product:
+            exc.details.setdefault("phase", phase)
+            if command != "input-timer-status":
+                exc.details["completed_steps"] = completed
+                if pending is not None:
+                    exc.details["attempted_write"] = pending
+            if result is not None:
+                if phase == "cleanup":
+                    exc.details.setdefault("input_state", result["input_state"])
+                elif phase == "readback":
+                    exc.details["previous_readback"] = result
+                    if exc.code == "input_not_off":
+                        exc.details.setdefault("input_state", "ON")
         raise
 
 

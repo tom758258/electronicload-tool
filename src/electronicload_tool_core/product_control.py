@@ -19,9 +19,16 @@ def _fixed_setup(session, command, settings, stop):
                                native._sequence(scope, settings), stop, identified=True)
     try:
         final = readback._fixed(session, scope.upper(), expected=settings)
+        # Native setup already confirmed OFF after its snapshot. Do not hide
+        # an inconsistent earlier ON behind the final setpoint readback.
+        if snapshot["input_state"] != "OFF":
+            raise LoadError("unsafe_input_state", "Fixed setup readback observed unexpected Input ON.", 3)
     except LoadError as exc:
         exc.details.setdefault("phase", "readback")
         exc.details["previous_readback"] = snapshot
+        exc.details.setdefault("input_state", "OFF")
+        if snapshot["input_state"] != "OFF":
+            exc.details["observed_input_state"] = snapshot["input_state"]
         raise
     return {**snapshot, **final}
 
@@ -135,32 +142,69 @@ def _auxiliary(session, command, voltage, latch, stop):
     def guard():
         _guard(session)
         c._mutation_off(session, stop)
-    guard()
-    c._write(session, "SYST:REM")
-    for write in _von_writes(expected):
+    completed = []
+    pending = None
+    phase = "execution"
+    try:
         guard()
-        c._write(session, write)
-    if _von(session) != expected:
-        raise LoadError("readback_mismatch", "VON did not match the requested settings.", 3)
-    c._input_off(session)
+        pending = "SYST:REM"
+        c._write(session, pending)
+        completed.append(pending)
+        pending = None
+        for write in _von_writes(expected):
+            guard()
+            pending = write
+            c._write(session, write)
+            completed.append(write)
+            pending = None
+        phase = "readback"
+        observed = _von(session)
+        if observed != expected:
+            raise LoadError("readback_mismatch", "VON did not match the requested settings.", 3,
+                            expected={"threshold_v": str(expected[0]), "latch": latch},
+                            observed={"threshold_v": str(observed[0]), "latch": observed[1]})
+        c._input_off(session)
+    except LoadError as exc:
+        exc.details.update(phase=phase, completed_steps=completed)
+        if pending is not None:
+            exc.details["attempted_write"] = pending
+        raise
     return {"threshold_v": str(expected[0]), "latch": latch, "input_state": "OFF"}
 
 
 def _set_slew(session, range_name, rise_slew, fall_slew, stop):
     slew = c.validate_fixed_cc_slew(range_name, rise_slew, fall_slew)
     expected = tuple(Decimal(slew[key]) for key in ("rise_slew_a_per_us", "fall_slew_a_per_us"))
-    _guard(session)
-    c._mutation_off(session, stop)
-    c._write(session, "SYST:REM")
-    for write in _slew_writes(expected):
+    completed = []
+    pending = None
+    phase = "execution"
+    try:
         _guard(session)
-        if readback._range(session, "CC")[0] != range_name:
-            raise LoadError("unsafe_mode", "CC range changed before Slew write.")
         c._mutation_off(session, stop)
-        c._write(session, write)
-    if _slew(session, range_name) != expected:
-        raise LoadError("readback_mismatch", "Fixed CC Slew did not match readback.", 3)
-    c._input_off(session)
+        pending = "SYST:REM"
+        c._write(session, pending)
+        completed.append(pending)
+        pending = None
+        for write in _slew_writes(expected):
+            _guard(session)
+            if readback._range(session, "CC")[0] != range_name:
+                raise LoadError("unsafe_mode", "CC range changed before Slew write.")
+            c._mutation_off(session, stop)
+            pending = write
+            c._write(session, write)
+            completed.append(write)
+            pending = None
+        phase = "readback"
+        observed = _slew(session, range_name)
+        if observed != expected:
+            raise LoadError("readback_mismatch", "Fixed CC Slew did not match readback.", 3,
+                            expected=slew, observed=dict(zip(slew, map(str, observed))))
+        c._input_off(session)
+    except LoadError as exc:
+        exc.details.update(phase=phase, completed_steps=completed)
+        if pending is not None:
+            exc.details["attempted_write"] = pending
+        raise
     return slew
 
 
@@ -247,6 +291,9 @@ def execute(command, *, resource, model_id, asrl, stop, current, voltage, resist
     except LoadError as exc:
         if command in {*c.FIXED_RANGE_COMMANDS, "set-cw", "input-on", "input-off",
                        "set-von", "von-status", *c.AVERAGE_COMMANDS, *c.SLOW_RISE_COMMANDS}:
+            if command in c.AVERAGE_COMMANDS and (
+                    exc.code in {"invalid_identity", "identity_mismatch"} or exc.details.get("query") == "*IDN?"):
+                phase = "identity"
             exc.details.setdefault("phase", phase)
             if result is not None and "input_state" in result:
                 # Preserve the last confirmed state, not a claim that cleanup succeeded.
@@ -292,7 +339,11 @@ def _dispatch(session, command, *, stop, current, voltage, resistance, power, ra
             raise LoadError("stopping", "Configuration was blocked because Worker is stopping.")
         result = c._set_fixed_cc(session, current, range_name, stop, scope)
         if rise_slew is not None:
-            result.update(_set_slew(session, range_name, rise_slew, fall_slew, stop))
+            try:
+                result.update(_set_slew(session, range_name, rise_slew, fall_slew, stop))
+            except LoadError as exc:
+                exc.details["previous_readback"] = result
+                raise
         return result
     if command in {"set-cv", "set-cw"}:
         settings = ({"voltage": c.validate_voltage(voltage, range_name), "range": range_name}

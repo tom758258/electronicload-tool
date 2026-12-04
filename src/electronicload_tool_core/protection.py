@@ -363,9 +363,12 @@ def execute(command: str, *, mode: str = "live", resource=None, backend: str = "
                            simulator if simulator is not None else ControlSimulator(), stop)
         return {**result, "state_source": "simulate"}
     result = None
+    phase = "open"
     try:
         with open_request_session(resource, asrl, open_session, model_id=model_id) as (session, runtime):
+            phase = "identity"
             parse_identity(c._query(session, "*IDN?"))
+            phase = "execution"
             if command == "protection-status":
                 # Finish the read-only trial checks before consuming an event.
                 cc = _trial_snapshot(session) if snapshot else None
@@ -378,11 +381,13 @@ def execute(command: str, *, mode: str = "live", resource=None, backend: str = "
                 result = _clear(session, stop)
             else:
                 result = _run_trial(session, trial, stop)
+            phase = "cleanup"
             return {**result, **marker, "visa": runtime}
     except LoadError as exc:
-        if not hardware_validation and result is not None and command in COMMANDS:
-            exc.details.setdefault("phase", "cleanup")
-            exc.details.setdefault("input_state", result["input_state"])
-            if "applied" in result:
-                exc.details.setdefault("confirmed", result["applied"])
+        if not hardware_validation and command in COMMANDS:
+            exc.details.setdefault("phase", phase)
+            if result is not None:
+                exc.details.setdefault("input_state", result["input_state"])
+                if "applied" in result:
+                    exc.details.setdefault("confirmed", result["applied"])
         raise

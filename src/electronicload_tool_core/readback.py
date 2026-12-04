@@ -323,14 +323,19 @@ def execute(command, *, mode, resource, backend="system", model_id=MODEL_ID,
         require_trusted_session(simulator)
         return {**snapshot(simulator or ControlSimulator(), command), "state_source": "simulate"}
     result = None
+    phase = "open"
     try:
         with open_request_session(resource, asrl, c.open_session, model_id=model_id) as (session, runtime):
             require_trusted_session(session)
+            phase = "identity"
             parse_identity(c._query(session, "*IDN?"))
+            phase = "execution"
             result = snapshot(session, command)
+            phase = "cleanup"
     except LoadError as exc:
-        if command == "readback" and hardware_validation is None and result is not None:
-            exc.details.setdefault("phase", "cleanup")
-            exc.details.setdefault("input_state", result["input_state"])
+        if command == "readback" and hardware_validation is None:
+            exc.details.setdefault("phase", phase)
+            if result is not None:
+                exc.details.setdefault("input_state", result["input_state"])
         raise
     return {**result, "state_source": "instrument_readback", **marker, "visa": runtime}

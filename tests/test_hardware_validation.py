@@ -1303,3 +1303,90 @@ def test_product_final_fixed_readback_cannot_override_verified_setup(
     assert exc.value.details["previous_readback"]["input_state"] == "OFF"
     assert fake.calls.count(query) == 2
     assert not fake.input and "INP ON" not in fake.calls and "INP OFF" not in fake.calls
+
+@pytest.mark.parametrize("command,arguments,query", [
+    ("set-cv", {"voltage": "5", "range_name": "low"}, "VOLT?"),
+    ("set-cw", {"power": "1"}, "POW?"),
+])
+def test_product_fixed_snapshot_on_is_not_success(monkeypatch, command, arguments, query):
+    fake = ValidationFake()
+    original_query = fake.query
+    injected = False
+
+    def query_with_unexpected_on(name):
+        nonlocal injected
+        value = original_query(name)
+        if name == "INP:STAT?" and fake.calls.count(query) == 1 and not injected:
+            injected = True
+            return "1"
+        return value
+
+    fake.query = query_with_unexpected_on
+    session(fake, monkeypatch)
+    with pytest.raises(LoadError) as exc:
+        control.execute(command, resource=RESOURCE, **arguments)
+    assert injected and exc.value.code == "unsafe_input_state"
+    assert exc.value.details["phase"] == "readback"
+    assert exc.value.details["observed_input_state"] == "ON"
+    assert exc.value.details["previous_readback"]["input_state"] == "ON"
+    assert exc.value.details["input_state"] == "OFF"
+    assert fake.calls.count(query) == 2
+    assert not fake.input and "INP ON" not in fake.calls and "INP OFF" not in fake.calls
+
+
+@pytest.mark.parametrize("kind", ["von", "slew"])
+@pytest.mark.parametrize("failure", ["before", "partial", "write", "mismatch"])
+def test_product_auxiliary_failure_distinguishes_write_progress(monkeypatch, kind, failure):
+    fake = ValidationFake()
+    fake.values.update({"VOLT:ON": ".5", "VOLT:LATC": "1"})
+    if kind == "von":
+        command, arguments = "set-von", {"voltage": "1", "latch": "off"}
+        first, second = "VOLT:ON 1", "VOLT:LATC 0"
+        remote_count = 1
+        expected_observed = {"threshold_v": "1", "latch": "on"}
+    else:
+        command = "set-cc"
+        arguments = {"current": ".1", "range_name": "low", "rise_slew": ".1", "fall_slew": ".2"}
+        first, second = "CURR:SLEW:POS 0.1", "CURR:SLEW:NEG 0.2"
+        remote_count = 2
+        expected_observed = {"rise_slew_a_per_us": "0.1", "fall_slew_a_per_us": "0.1"}
+    original_query = fake.query
+
+    def query(name):
+        value = original_query(name)
+        if name == "INP:STAT?" and fake.calls.count("SYST:REM") == remote_count:
+            if ((failure == "before" and first not in fake.calls)
+                    or (failure == "partial" and first in fake.calls and second not in fake.calls)):
+                raise TimeoutError("PRIVATE-RESOURCE")
+        return value
+
+    fake.query = query
+    if failure == "write":
+        fake.write_fail = second
+    elif failure == "mismatch":
+        fake.ignore = second
+    session(fake, monkeypatch)
+    with pytest.raises(LoadError) as exc:
+        control.execute(command, resource=RESOURCE, **arguments)
+    expected_code = {"before": "query_failed", "partial": "query_failed",
+                     "write": "write_failed", "mismatch": "readback_mismatch"}[failure]
+    assert exc.value.code == expected_code
+    details = exc.value.details
+    completed = ["SYST:REM"] if failure == "before" else ["SYST:REM", first]
+    if failure == "mismatch":
+        completed.append(second)
+        # Decimal spelling is not part of the numeric contract.
+        assert details["observed"].keys() == expected_observed.keys()
+        for key, value in expected_observed.items():
+            actual = details["observed"][key]
+            assert actual == value if key == "latch" else Decimal(actual) == Decimal(value)
+    assert details["completed_steps"] == completed
+    assert details["phase"] == ("readback" if failure == "mismatch" else "execution")
+    assert details.get("attempted_write") == (second if failure == "write" else None)
+    if kind == "slew":
+        assert details["previous_readback"]["current_a"] == 0.1
+        assert details["previous_readback"]["input_state"] == "OFF"
+    assert fake.calls.count(first) == int(failure != "before")
+    assert fake.calls.count(second) == int(failure in {"write", "mismatch"})
+    assert "PRIVATE-RESOURCE" not in str(exc.value.as_dict())
+    assert not fake.input and "INP ON" not in fake.calls and "INP OFF" not in fake.calls

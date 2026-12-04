@@ -772,14 +772,22 @@ Readback failures stop without rollback, Input OFF or automatic retries.
 For Fixed CV/CW, the final existing result readback must still match the
 verified requested setpoint (and CV resolved range/disabled hardware Auto
 Range). A mismatch or invalid reply fails the job; earlier verified evidence
-may be retained as `previous_readback`. No extra instrument queries are added.
+may be retained as `previous_readback`. A snapshot observing unexpected ON
+also fails even if the existing final guard subsequently confirmed OFF; retain
+both observations. No extra instrument queries are added.
 
 Ordinary Product LIVE failures can include `phase` (open, identity,
 execution, readback, cleanup), `query`, existing `completed_steps`,
 Protection `confirmed`/`unconfirmed`/`not_attempted`, and
 `input_on_attempted` or `input_off_attempted`. Attempt flags refer to the
 explicit Input write, not opening the session or entering remote mode. An
-unconfirmed write retains UNKNOWN. If a verified result is followed by a
+unconfirmed write retains UNKNOWN. For VON, paired CC Slew and Timer
+settings, `completed_steps` records successfully returned writes (including
+remote entry), not verified application; `attempted_write` is the write whose
+completion is uncertain. For paired Slew, `previous_readback` can retain the
+already verified CC setup. A Timer mismatch retains its expected/observed
+setting and observed Input state; a subsequent guard failure does not turn a
+prior observation into a new confirmation. If a verified result is followed by a
 cleanup failure, the terminal remains failed and retains the last confirmed
 `input_state` when available, plus cleanup errors. An earlier observation is
 not a new measurement or proof that the device remains in that state.
