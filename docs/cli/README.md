@@ -1528,7 +1528,10 @@ an interactive Windows console with the **real** Resource and remove
 
 Use `-Connection asrl`, an explicit `ASRL<number>::INSTR` resource and System
 VISA (`@ivi`) with the same FULL or focused matrix as USB. Ordinary supported cases use the explicit Resource with the
-existing VISA serial settings, without Contributor options. Standalone contributor
+existing VISA serial settings, without Contributor options. The two existing CC
+and powered TRACE CR-origin handoff probes retain the original ASRL Contributor
+connection before dispatch to preserve their refusal evidence; they are not a
+retry after Product failure. Standalone contributor
 commands use `--validation-connection asrl` alongside any command-specific
 `--hardware-validation` scope. The original three read-only CLI commands also
 accept their existing `--hardware-validation asrl-readonly` option.
@@ -1647,7 +1650,9 @@ reads one Error Queue entry; choose `--all` only if bounded consumption is inten
 The script uses ordinary Product queries on default USB/ASRL connections;
 the explicit Contributor example above remains available for separately authorized trials.
 
-### Contributor-only TRACE hardware validation
+<a id="contributor-only-trace-hardware-validation"></a>
+
+### TRACE hardware validation and Contributor trials
 
 TRACE Product LIVE and Worker LIVE use the shared Core policy. The explicit
 Contributor scope remains available for a separately approved, interactive
@@ -2022,6 +2027,13 @@ configuration and a bounded observation deadline. It does not enable Input.
 | `shareable/report.json` | Resource-redacted PASS/FAIL/NOT RUN, selected settings, expected Auto ranges and safety findings |
 | `shareable/summary.md` | Case statuses and totals |
 | `private/` | Raw logs/Resource, only with `-DebugArtifacts`; inspect before sharing |
+
+Reports distinguish `planned_path`, `dispatched_path` and `actual_path`. A CLI
+process start records dispatch only; a successful response that passes the path
+check records `actual_path`, subject to the case's independent acceptance
+assertions. Refusal, timeout and undispatched cases do not establish a confirmed
+actual path. `hardware_touched` is a conservative dispatch indicator, not proof
+of physical instrument I/O.
 
 Reports remain in an ignored `.tmp_tests/readonly-live-*/` directory.
 PlanOnly physical cases remain **NOT RUN**, never PASS. Normal runs do not
