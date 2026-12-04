@@ -3696,8 +3696,12 @@ def test_asrl_script_rejects_unsafe_or_invalid_selection(run_script, extra, reso
         report = json.loads(path.read_text(encoding='utf-8-sig'))
         assert report['overall_status'] == 'BLOCKED' and report['hardware_touched'] is False
         assert report['prechecks']['plan'] == 'FAIL'
-        assert report['identify_case']['planned_path'] == 'blocked'
-        assert report['identify_case']['error_code'] == 'planning_failed'
+        # The first scoped request is validated in the resolver, before the
+        # ordinary Identify request reaches its dry-run preflight.
+        blocked = [case for case in report['cases'] if case.get('planned_path') == 'blocked']
+        assert len(blocked) == 1 and blocked[0]['command'] == 'scpi-version'
+        assert blocked[0]['error_code'] == 'planning_failed'
+        assert report['identify_case']['status'] == 'NOT RUN'
         assert all(case['status'] == 'NOT RUN' for case in report['cases'])
     else:
         assert 'Report:' not in result.stdout
