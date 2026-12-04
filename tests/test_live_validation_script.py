@@ -81,7 +81,8 @@ def _script_runner(tmp_path):
                 "'Get-SettingsFailureEvidence',"
                 "'Get-TimerMonotonicNs','Get-TimerRemainingMs','Get-TimerObservationDeadlineNs',"
                 "'Confirm-TimerExpiry','Confirm-WorkflowLoad','Assert-Runtime','Save-Report',"
-                "'New-CliProcessInfo','New-LiveCliProcess','New-CleanupCase','Resolve-ValidationPath','Invoke-SelectedPreflight',"
+                "'New-CliProcessInfo','New-LiveCliProcess','New-CleanupCase','Resolve-ValidationPath',"
+                "'Invoke-OfflineProcess','Invoke-OfflineCommand','Invoke-SelectedPreflight',"
                 "'Test-SourceConnectedTrials','Confirm-OperatorStart','Confirm-IsolatedBatch',"
                 "'Confirm-ProtectionOperator','Invoke-PoweredProtectionTrial','Restore-Protection',"
                 "'Get-ProtectionSetArgs','Invoke-TriggerTrial','Assert-TriggerOff',"
@@ -994,7 +995,8 @@ def test_timer_expiry_preserves_cleanup_when_communication_is_trusted(run_script
         '    if sys.argv[2] != "late-readback":\n'
         '        time.sleep(1.2)\n'
         '    result.update(seconds=5, enabled=True, input_state="ON")\n'
-        'print(json.dumps({"ok": True, "result": result}))\n', encoding='utf-8')
+        'print(json.dumps({"ok": True, "command": command, "mode": "live", "result": result}))\n',
+        encoding='utf-8')
     result = run_script(['-Scenario', scenario], extra_env={
         'FAKE_TIMER_PYTHON': sys.executable, 'FAKE_TIMER_CLI': str(fake_cli),
     }, harness="""
@@ -3197,6 +3199,10 @@ def test_asrl_mixed_mode_plan_and_noninteractive_refusal(run_script, plan_only, 
     assert all(case['status'] == 'NOT RUN' for case in cases.values())
     assert all(case['planned_path'] == 'contributor' for case in cases.values())
     assert all(case['actual_path'] is None for case in cases.values())
+    identify = report['identify_case']
+    assert identify['planned_path'] == 'contributor' and identify['contributor_reason']
+    assert identify['status'] == 'NOT RUN' and identify['actual_path'] is None
+    assert identify['dispatched_path'] is None and 'identify' not in cases
     assert report['summary_counts']['total'] == report['summary_counts']['not_run'] == len(cases)
     assert report['resource'] == '<redacted>'
     summary = path.with_name('summary.md').read_text(encoding='utf-8-sig')
@@ -3215,17 +3221,29 @@ def test_system_query_offline_preflight(run_script):
 @pytest.mark.parametrize('scenario,expected_error', [
     ('mismatch', 'readback_mismatch'), ('timeout', 'deadline_expired'),
     ('refusal', 'unsupported_live_scope'), ('success', None),
+    ('wrong-command', 'invalid_cli_json'), ('wrong-mode', 'invalid_cli_json'),
+    ('missing-envelope', 'invalid_cli_json'), ('contributor-marker', 'invalid_response'),
 ])
 def test_product_validation_dispatch_does_not_fall_back(run_script, tmp_path, scenario, expected_error):
     fake_cli = tmp_path / 'fake_product_cli.py'
     if scenario == 'timeout':
         source = 'import time\ntime.sleep(10)\n'
-    elif scenario == 'success':
-        source = 'import json\nprint(json.dumps({"ok": True, "result": {"input_state": "OFF"}}))\n'
+    elif scenario in ('mismatch', 'refusal'):
+        payload = {'ok': False, 'command': 'set-cv', 'mode': 'live',
+                   'error': {'code': expected_error, 'details': {}}}
+        source = f'import json\nprint(json.dumps({payload!r}))\n'
+        source += f'raise SystemExit({2 if scenario == "refusal" else 3})\n'
     else:
-        source = ('import json\n'
-                  f'print(json.dumps({{"ok": False, "error": {{"code": "{expected_error}", "details": {{}}}}}}))\n'
-                  f'raise SystemExit({2 if scenario == "refusal" else 3})\n')
+        payload = {'ok': True, 'command': 'set-cv', 'mode': 'live', 'result': {'input_state': 'OFF'}}
+        if scenario == 'wrong-command':
+            payload['command'] = 'set-cr'
+        elif scenario == 'wrong-mode':
+            payload['mode'] = 'simulate'
+        elif scenario == 'missing-envelope':
+            del payload['command'], payload['mode']
+        elif scenario == 'contributor-marker':
+            payload['result'].update(validation_only=True, validation_scope='cv')
+        source = f'import json\nprint(json.dumps({payload!r}))\n'
     fake_cli.write_text(source, encoding='utf-8')
     result = run_script([], harness="""
 $script:report = @{status='NOT RUN';results=@([ordered]@{
@@ -3284,6 +3302,15 @@ def test_product_policy_windows_powershell_mixed_plan(run_script, connection, re
     cases = {case['name']: case for case in report['cases']}
     assert report['hardware_touched'] is False
     assert all(case['status'] == 'NOT RUN' and case['actual_path'] is None for case in cases.values())
+    assert report['identify_case'] == {
+        'name': 'identify', 'command': 'identify', 'status': 'NOT RUN',
+        'planned_path': 'product', 'dispatched_path': None, 'actual_path': None,
+    }
+    assert 'identify' not in cases
+    assert report['summary_counts']['total'] == len(cases)
+    summary = path.with_name('summary.md').read_text(encoding='utf-8-sig')
+    assert 'identify: NOT RUN [planned: product; dispatched: none; actual: not dispatched]' in summary
+    assert resource not in summary and resource not in path.read_text(encoding='utf-8-sig')
     for name in ('scpi-version', 'workflow-measure-log', 'workflow-measure-until'):
         assert cases[name]['planned_path'] == 'product'
         assert '--hardware-validation' not in cases[name]['arguments']
@@ -3319,23 +3346,39 @@ ConvertTo-Json -InputObject $entries -Depth 5 -Compress
     assert entries[2]['contributor_reason']
 
 
-def test_validation_path_selection_refuses_unknown_and_keeps_special_cases(run_script):
-    # R03/R08/R09: a recognized Product command alone must not authorize
-    # an unknown scope, and an unknown cleanup must never start a process.
-    result = run_script([], harness="""
+@pytest.mark.parametrize('connection', ['usb', 'asrl', 'asrl-override'])
+def test_validation_path_selection_refuses_unknown_and_keeps_special_cases(run_script, connection):
+    # R03/R10: exercise the real Core dry-run before scope removal, including
+    # known command + known but incompatible scope, on both connections.
+    result = run_script([], extra_env={
+        'SCOPE_TEST_PYTHON': sys.executable, 'SCOPE_TEST_REPO': str(ROOT),
+        'SCOPE_TEST_CONNECTION': connection, 'SCOPE_TEST_RESOURCE': RESOURCE if connection == 'usb' else ASRL,
+    }, harness="""
+$python = $env:SCOPE_TEST_PYTHON
+$repo = $env:SCOPE_TEST_REPO
+$script:perCommandDeadlineMs = 30000
 $script:productCommands = @('set-cv','measure-log','input-off')
-$script:serialArgs = @()
-$script:asrlSelected = $false
+$script:serialArgs = @(if ($env:SCOPE_TEST_CONNECTION -ceq 'asrl-override') { '--serial-baud-rate'; '19200' })
+$script:asrlSelected = $env:SCOPE_TEST_CONNECTION -cne 'usb'
+$script:connectionArgs = @('--backend','system','--model','itech-it8812c','--resource',$env:SCOPE_TEST_RESOURCE)
+if ($script:asrlSelected) { $script:connectionArgs += @('--validation-connection','asrl') + $script:serialArgs }
+$script:offlinePlans = [Collections.Generic.Dictionary[string,object]]::new([StringComparer]::Ordinal)
 $ordinary = @{name='cv-low-setup';command='set-cv';args=@('--hardware-validation','cv','--voltage','3','--range','low')}
-$special = @{name='workflow-measure-log-maintain-on';command='measure-log';args=@('--hardware-validation','workflow','--confirm');maintain_on_trial=$true}
+$special = @{name='workflow-measure-log-maintain-on';command='measure-log';
+    args=@('--hardware-validation','workflow','--input-control','maintain','--confirm','--interval-s','0.5','--count','2');
+    maintain_on_trial=$true;workflow_load=$true}
 Resolve-ValidationPath $ordinary
 Resolve-ValidationPath $special
 $refused = 0
 foreach ($step in @(
-    @{name='unknown-command';command='unknown';args=@()},
-    @{name='unknown-scope';command='set-cv';args=@('--hardware-validation','unknown')}
+    @{name='unknown-scope';command='set-cv';args=@('--hardware-validation','unknown','--voltage','3','--range','low')},
+    @{name='incompatible-scope';command='set-cv';args=@('--hardware-validation','system-query','--voltage','3','--range','low')},
+    @{name='incompatible-fixed-scope';command='set-cv';args=@('--hardware-validation','cr','--voltage','3','--range','low')}
 )) {
     try { Resolve-ValidationPath $step } catch { $refused++ }
+}
+if (-not $script:serialArgs.Count) {
+    try { Resolve-ValidationPath @{name='unknown-command';command='unknown';args=@()} } catch { $refused++ }
 }
 $blocked = New-CleanupCase 'cleanup-unknown' 'unknown'
 $script:report = @{results=@($blocked)}
@@ -3351,11 +3394,16 @@ try { Invoke-LiveCommand -Command 'unknown' -CaseName 'cleanup-unknown' -Cleanup
 """)
     assert result.returncode == 0, result.stdout + result.stderr
     evidence = json.loads(result.stdout.splitlines()[-1])
-    assert evidence['ordinary']['planned_path'] == 'product'
-    assert '--hardware-validation' not in evidence['ordinary']['args']
+    if connection == 'asrl-override':
+        assert evidence['ordinary']['planned_path'] == 'contributor'
+        assert evidence['ordinary']['args'][:2] == ['--hardware-validation', 'cv']
+    else:
+        assert evidence['ordinary']['planned_path'] == 'product'
+        assert '--hardware-validation' not in evidence['ordinary']['args']
     assert evidence['special']['planned_path'] == 'contributor'
     assert evidence['special']['contributor_scope'] == 'workflow'
-    assert evidence['refused'] == 3 and evidence['launches'] == 0
+    assert evidence['refused'] == (4 if connection == 'asrl-override' else 5)
+    assert evidence['launches'] == 0
     assert evidence['blocked']['planned_path'] == 'blocked'
     assert evidence['blocked']['dispatched_path'] is None
 
