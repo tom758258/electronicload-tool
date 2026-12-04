@@ -605,9 +605,7 @@ function Resolve-ValidationPath([hashtable]$Step) {
     # settings, handoffs, callbacks and explicit serial overrides.
     $ordinary = (
         $scope -ceq 'system-query' -or
-        ($scope -ceq 'workflow' -and $Step.command -cin @('measure-log','measure-until') -and
-            -not $Step.workflow_load -and -not $Step.maintain_on_trial -and
-            'automatic' -cnotin $Step.args -and '--confirm' -cnotin $Step.args) -or
+        ($scope -ceq 'workflow' -and -not $Step.maintain_on_trial) -or
         ($scope -ceq 'sequence' -and $Step.command -ceq 'sequence' -and '--confirm' -cin $Step.args) -or
         ($scope -ceq 'trigger' -and $Step.command -ceq 'trigger-status' -and
             $Step.name.EndsWith('-source-status')) -or
@@ -655,7 +653,7 @@ function Resolve-ValidationPath([hashtable]$Step) {
             'trigger' { 'Managed trigger observation, private Fixed baseline or original source/interval restoration.' }
             'protection' { 'Isolated protection trip, snapshot, explicit Clear, named Defaults or original-value restoration.' }
             'sequence' { 'Existing bounded Sequence fixture with explicit Contributor connection.' }
-            'workflow' { 'Bounded powered Workflow, candidate acquisition combination or private observation/stop fixture.' }
+            'workflow' { 'Maintain-ON fixture owns the authorized ON/OFF and same-session observation.' }
             'measurement-extensions' { 'Explicit Average baseline, original-value restoration or confirmed leave-at-8 trial.' }
             'readback' { 'Average snapshot or comparison requires the existing instrument-readback evidence fields.' }
             'cr-led' { 'Explicit resistance-to-CC handoff or LED exit trial.' }
@@ -3269,7 +3267,7 @@ try {
             $offlinePlans[$key] = Invoke-OfflineCommand $step.command $extras -MaintainOnTrial:([bool]$step.maintain_on_trial) -Product:$product
         }
         $plan = $offlinePlans[$key]
-        if ($product -and $step.command -cin @('measure-log','measure-until')) {
+        if ($product -and $step.command -cin @('measure-log','measure-until','cc-timed-load','cc-discharge')) {
             # Validate the same normalized arguments against the Core LIVE
             # preflight, not merely the dry-run command's accepted syntax.
             $query = @'
@@ -3277,13 +3275,19 @@ import json, sys
 from decimal import Decimal
 from electronicload_tool_core.workflows import validate_product_arguments
 arguments = json.loads(sys.argv[2])
-for field in ("interval_s", "threshold", "duration_s", "timeout_s"):
+for field in ("current", "interval_s", "threshold", "duration_s", "timeout_s",
+              "cutoff_voltage", "cutoff_capacity_ah"):
     if field in arguments:
         arguments[field] = Decimal(str(arguments[field]))
+if sys.argv[3] == "True":
+    arguments["confirm_input_on"] = True
+if sys.argv[4] == "True":
+    arguments["csv"] = "validation.csv"
 validate_product_arguments(sys.argv[1], arguments, mode="live")
 '@
             $validated = Invoke-OfflineProcess @('-c', $query, $step.command,
-                (ConvertTo-Json -InputObject $plan.result.arguments -Compress))
+                (ConvertTo-Json -InputObject $plan.result.arguments -Compress),
+                [string]('--confirm' -cin $extras), [string]('--csv' -cin $extras))
             if ($validated.exit_code -ne 0) { throw "Core Product LIVE preflight failed for $($step.name)." }
         }
         if ($product -and $step.command -ceq 'sequence') {

@@ -128,14 +128,13 @@ def requires_input_on(command, settings):
     return command in CC_COMMANDS or settings.get("input_control") == "automatic"
 
 
-def _validate_contributor_cc(command, settings, mode, *, contributor=False):
+def _validate_bounded_cc(command, settings, mode):
     expected = product_cc_settings(command)
-    # New acquisition combinations remain validation-only until physical evidence is reviewed.
-    if ((not contributor and ("csv" in settings or
-                             (command == "cc-timed-load" and "interval_s" in settings)))
-            or (command == "cc-timed-load" and contributor and
-                (settings.get("interval_s", Decimal(1)) != Decimal(1)
-                 or ("csv" in settings and "interval_s" not in settings)))
+    # The full Timed Load acquisition uses the validated one-second interval.
+    # Omitting interval_s retains the existing current-only result.
+    if ((command == "cc-timed-load" and
+         (settings.get("interval_s", Decimal(1)) != Decimal(1)
+          or ("csv" in settings and "interval_s" not in settings)))
             or any(settings.get(key) != value for key, value in expected.items())):
         raise LoadError("unsupported_live_scope", "Use the physically validated bounded CC settings.")
     if mode == "live" and not settings.get("confirm_input_on"):
@@ -145,9 +144,11 @@ def _validate_contributor_cc(command, settings, mode, *, contributor=False):
                         f"{CONTRIBUTOR_MAX_ON_SECONDS} s cutoff.")
 
 
-def _validate_automatic_candidate(command, settings, mode):
-    # The contributor uses the existing 5 V / 0.8 A source and 10 s independent
-    # cutoff. The requested observation must fit within a five-second ON window.
+def _validate_automatic_candidate(command, settings, mode, *, contributor=False):
+    # The validated 5 V / 0.8 A source and 10 s independent cutoff remain
+    # mandatory. The observation must fit within a five-second ON window.
+    if not contributor and "csv" in settings:
+        raise LoadError("unsupported_live_scope", "Automatic LIVE measurement does not support CSV.")
     window = settings.get("duration_s", settings.get("timeout_s"))
     if window is None:
         window = settings["interval_s"] * settings["count"]
@@ -155,6 +156,15 @@ def _validate_automatic_candidate(command, settings, mode):
         raise LoadError("unsupported_live_scope", "Automatic validation requires a bounded five-second observation.")
     if mode == "live" and not settings.get("confirm_input_on"):
         raise LoadError("confirmation_required", "Confirm the limited source and independent hardware cutoff.")
+
+
+def _validate_maintain_on_settings(command, settings):
+    expected = ({"interval_s": Decimal("0.5"), "count": 2} if command == "measure-log"
+                else {"interval_s": Decimal("0.5"), "metric": "current", "operator": "ge",
+                      "threshold": Decimal("0.09"), "timeout_s": Decimal(2)})
+    if {key: value for key, value in settings.items()
+            if key not in {"input_control", "confirm_input_on"}} != expected:
+        raise LoadError("unsupported_live_scope", "Maintain-ON requires the exact bounded settings.")
 
 
 def _number(value, field):
@@ -229,13 +239,13 @@ def validate_arguments(command, arguments, *, mode):
 
 
 def validate_product_arguments(command, arguments, *, mode):
-    """Pure Product preflight, including the existing bounded LIVE CC policy."""
+    """Pure Product preflight for the bounded LIVE Workflow policy."""
     settings = validate_arguments(command, arguments, mode=mode)
     if mode == "live":
         if command in CC_COMMANDS:
-            _validate_contributor_cc(command, settings, mode)
+            _validate_bounded_cc(command, settings, mode)
         elif requires_input_on(command, settings):
-            raise LoadError("unsupported_live_scope", "Automatic measurement Input control requires validation.")
+            _validate_automatic_candidate(command, settings, mode)
     return settings
 
 
@@ -641,9 +651,26 @@ def _run(session, command, settings, stop, result, quantities, record_row, *, re
         parse_identity(control._query(session, "*IDN?"))
         if require_input_off:
             result.update(read_measurement(session, "input-state"))
-            if result["input_state"] != "OFF" and not allow_existing_on:
-                raise LoadError("input_not_off", "Input must be confirmed OFF before Workflow sampling.")
+            if result["input_state"] != "OFF":
+                if not allow_existing_on:
+                    raise LoadError("input_not_off", "Input must be confirmed OFF before Workflow sampling.")
+                if product_live:
+                    _validate_maintain_on_settings(command, settings)
+                    existing = control._settings(session)
+                    control._check_settings(session, existing)
+                    if (existing["range"] != "low"
+                            or Decimal(str(existing["current_a"])) != CONTRIBUTOR_CURRENT
+                            or any(control._flag(session, query) != "OFF"
+                                   for query in ("TRAN?", "INP:SHOR:STAT?", "INP:TIM?"))):
+                        raise LoadError("unsupported_live_scope", "Maintain-ON requires existing Fixed CC Low 0.1 A.")
+                    result["input_control"] = "maintain"
         result["stop_reason"] = _measure(session, command, settings, quantities, stop, result, record_row)
+        if product_live and result.get("input_control") == "maintain":
+            after = read_measurement(session, "input-state")["input_state"]
+            result["maintain_evidence"] = {"initial_input_state": "ON", "final_input_state": after}
+            result["input_state"] = after
+            if after != "ON":
+                raise LoadError("workflow_load_unconfirmed", "Maintain measurement did not retain Input ON.", 3)
 
 
 def execute(command, *, mode="live", arguments, model_id=MODEL_ID, backend="system",
@@ -667,19 +694,12 @@ def execute(command, *, mode="live", arguments, model_id=MODEL_ID, backend="syst
                 or settings.get("input_control") != "maintain" or "csv" in settings):
             raise LoadError("unsupported_live_scope", "Maintain-ON trial is contributor-only.")
         # Only the two fixed, short script cases may use the powered envelope.
-        expected = ({"interval_s": Decimal("0.5"), "count": 2} if command == "measure-log"
-                    else {"interval_s": Decimal("0.5"), "metric": "current", "operator": "ge",
-                          "threshold": Decimal("0.09"), "timeout_s": Decimal(2)})
-        if {key: value for key, value in settings.items()
-                if key not in {"input_control", "confirm_input_on"}} != expected:
-            raise LoadError("unsupported_live_scope", "Maintain-ON trial requires the exact bounded settings.")
-        _validate_automatic_candidate(command, settings, mode)
+        _validate_maintain_on_settings(command, settings)
+        _validate_automatic_candidate(command, settings, mode, contributor=True)
     if physical_cc:
-        _validate_contributor_cc(command, settings, mode, contributor=contributor)
+        _validate_bounded_cc(command, settings, mode)
     if automatic and (contributor or mode == "live"):
-        if not contributor:
-            raise LoadError("unsupported_live_scope", "Automatic measurement Input control requires validation.")
-        _validate_automatic_candidate(command, settings, mode)
+        _validate_automatic_candidate(command, settings, mode, contributor=contributor)
     contributor_cc = contributor and command in CC_COMMANDS
     quantities = tuple(BASIC_MEASUREMENTS)
     if command == "measure-until":
@@ -783,7 +803,7 @@ def execute(command, *, mode="live", arguments, model_id=MODEL_ID, backend="syst
                 _run(session, command, settings, stop, result, quantities, record_row, require_input_off=True,
                      on_write_started=on_write_started, product_live=not contributor,
                      execution_evidence=execution_evidence,
-                     allow_existing_on=contributor and settings.get("input_control") == "maintain")
+                     allow_existing_on=settings.get("input_control") == "maintain")
         result["visa"] = runtime
 
     started = monotonic()

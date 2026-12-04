@@ -3409,6 +3409,11 @@ def test_product_policy_windows_powershell_mixed_plan(run_script, connection, re
         assert cases[name]['planned_path'] == 'product'
         assert '--hardware-validation' not in cases[name]['arguments']
     assert cases['workflow-measure-log-maintain-on']['planned_path'] == 'contributor'
+    for name in ('workflow-cc-timed-load', 'workflow-cc-discharge',
+                 'workflow-measure-log-automatic', 'workflow-measure-until-automatic'):
+        assert cases[name]['planned_path'] == 'product'
+        assert '--hardware-validation' not in cases[name]['arguments']
+        assert '--confirm' in cases[name]['arguments']
 
 
 def test_blocked_cleanup_records_planned_path_without_dispatch(run_script):
@@ -3665,12 +3670,13 @@ def assert_selected_modes_plan(result, mode, connection, resource, plan_only, sl
             '--threshold', '1', '--timeout-s', '2',
         ]
         for name in ('workflow-measure-log-automatic', 'workflow-measure-until-automatic',
-                     'workflow-measure-log-maintain-on', 'workflow-measure-until-maintain-on',
                      'workflow-cc-timed-load', 'workflow-cc-discharge'):
+            assert cases[name]['planned_path'] == 'product'
+            assert '--hardware-validation' not in cases[name]['arguments']
+            assert '--confirm' in cases[name]['arguments']
+        for name in ('workflow-measure-log-maintain-on', 'workflow-measure-until-maintain-on'):
             assert cases[name]['planned_path'] == 'contributor'
             assert cases[name]['contributor_scope'] == 'workflow'
-        for name in ('workflow-cc-timed-load', 'workflow-cc-discharge',
-                     'workflow-measure-log-maintain-on', 'workflow-measure-until-maintain-on'):
             assert {'INP ON', 'INP OFF'} <= set(cases[name]['planned_writes'])
             assert {'*IDN?', 'INP:STAT?', 'FUNC:MODE?', 'FUNC?', 'CURR:RANG?', 'CURR?', 'TRAN?',
                     'INP:SHOR:STAT?', 'INP:TIM?'} <= set(cases[name]['queries'])

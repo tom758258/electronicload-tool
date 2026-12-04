@@ -595,14 +595,15 @@ def test_workflow_contributor_cli_uses_one_readonly_visa_session(fake_visa, caps
                                        "full_latency", "full_no_budget", "full_lost",
                                        "automatic_log", "automatic_until", "automatic_stop",
                                        "automatic_timeout", "automatic_lost", "automatic_late_off",
-                                       "maintain_log", "maintain_until"])
+                                       "maintain_log", "maintain_until", "product_full_latency",
+                                       "product_automatic_log", "product_automatic_until"])
 def test_contributor_cc_owns_bounded_on_and_cleanup(clock, monkeypatch, capsys, tmp_path, scenario):
     product = scenario.startswith("product_")
     scenario = scenario.removeprefix("product_")
     maintain = scenario.startswith("maintain_")
     automatic = scenario.startswith("automatic_") or maintain
     full = scenario.startswith("full_")
-    csv_requested = full or (not product and scenario == "capacity")
+    csv_requested = full or scenario == "capacity"
 
     class PhysicalLoad(ValidationFake):
         query_delay = 0.25 if scenario == "full_no_budget" else 0.15
@@ -715,12 +716,6 @@ def test_contributor_cc_owns_bounded_on_and_cleanup(clock, monkeypatch, capsys, 
     assert main(args, workflow_maintain_on_trial=maintain) == 2
     assert json.loads(capsys.readouterr().out)["error"]["code"] == "confirmation_required"
     assert not opened
-    if product and scenario == "capacity":
-        # The previously validated Product case must remain usable without CSV,
-        # while the new CSV combination is still contributor-only.
-        assert main([*args, "--csv", str(csv_path), "--confirm"]) == 2
-        assert json.loads(capsys.readouterr().out)["error"]["code"] == "unsupported_live_scope"
-        assert not opened and not csv_path.exists()
     status = main([*args, "--confirm"], contributor_stop=clock, workflow_on_write_started=reported_start.append,
                   workflow_maintain_on_trial=maintain)
     outcome = json.loads(capsys.readouterr().out)
@@ -792,6 +787,7 @@ def test_contributor_cc_owns_bounded_on_and_cleanup(clock, monkeypatch, capsys, 
         return
     assert status == 0
     result = outcome["result"]
+    assert result.get("validation_only", False) is not product
     assert result["input_state"] == "OFF" and result["cleanup"]["off_confirmed"]
     assert result["off_confirmed_ns"] - result["on_write_started_ns"] <= 10**10
     if automatic:
@@ -831,6 +827,33 @@ def test_contributor_cc_owns_bounded_on_and_cleanup(clock, monkeypatch, capsys, 
                    for sample in result["current_samples"])
     else:
         assert result["stop_reason"] == "capacity_cutoff" and result["capacity_ah"] >= 0.00010
+
+
+@pytest.mark.parametrize("command,settings", [
+    ("measure-log", {"count": 2}),
+    ("measure-until", {"metric": "current", "operator": "ge", "threshold": 0.09, "timeout_s": 2}),
+])
+def test_product_maintain_on_reads_only_in_validated_scope(clock, monkeypatch, command, settings):
+    fake = ValidationFake()
+    fake.range = 6
+    fake.current = 0.1
+    fake.input = True
+    fake.values.update({"MEAS:VOLT": "5", "MEAS:CURR": "0.1", "FETC:POW": "0.5"})
+
+    @contextmanager
+    def open_fake(resource, *, query_delay_s):
+        yield fake, {}
+
+    monkeypatch.setattr(workflows, "open_session", open_fake)
+    arguments = {"interval_s": 0.5, "input_control": "maintain", **settings}
+    result = workflows.execute(command, resource=RESOURCE, arguments=arguments, stop=clock)
+    assert result["maintain_evidence"] == {"initial_input_state": "ON", "final_input_state": "ON"}
+    assert result["input_state"] == "ON" and fake.input
+    assert "validation_only" not in result and all(call.endswith("?") for call in fake.calls)
+    with pytest.raises(LoadError) as failed:
+        workflows.execute(command, resource=RESOURCE, arguments={**arguments, "interval_s": 1}, stop=clock)
+    assert failed.value.code == "unsupported_live_scope" and fake.input
+    assert all(call.endswith("?") for call in fake.calls)
 
 
 @pytest.mark.parametrize("flags", [[], ["--count", "1", "--duration-s", "1"]])
