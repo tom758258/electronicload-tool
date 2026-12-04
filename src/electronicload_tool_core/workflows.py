@@ -613,10 +613,11 @@ def _run(session, command, settings, stop, result, quantities, record_row, *, re
                     result["sample_limit_reached"] = True
                     _wait_load(stop, max(0, end - monotonic()))
                 return "duration_elapsed"
-            if start is not None and settings.get("input_control") == "automatic":
+            if start is not None and (settings.get("input_control") == "automatic"
+                                      or (command == "cc-discharge" and not trial)):
                 limit = settings.get("duration_s", settings.get("timeout_s"))
                 if trial:
-                    limit = min(limit, CONTRIBUTOR_TIMED_SECONDS) if limit is not None else CONTRIBUTOR_TIMED_SECONDS
+                    limit = CONTRIBUTOR_TIMED_SECONDS
                 session.sample_deadline = start + float(limit) if limit is not None else None
                 try:
                     return _measure(session, command, settings, quantities, stop, result, record_row,

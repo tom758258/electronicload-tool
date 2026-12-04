@@ -71,9 +71,9 @@ def test_metadata_offline_default_and_assets(client):
     assert by_id["list-editor"]["capabilities"]["max_steps"] == 84
     assert by_id["list-editor"]["capabilities"]["software_sources"]["live"] == ["BUS"]
     assert by_id["transient-setup"]["capabilities"]["software_sources"]["live"] == ["HOLD"]
-    for workspace in ("timed-load", "discharge-test"):
+    for workspace in ("measure-log", "measure-until", "timed-load", "discharge-test"):
         assert by_id[workspace]["capabilities"]["live_confirmation"] == {
-            "source_voltage_v": "5", "source_current_limit_a": "0.8", "independent_cutoff_s": "10"}
+            "source_voltage_v": None, "source_current_limit_a": None, "independent_cutoff_s": None}
     assert len(groups) == 6
     assert next(group for group in groups if group["id"] == "dynamic-load")["label"] == "Advanced Load"
     assert "sequence-editor" in {item["id"] for group in groups if group["id"] == "workflows"

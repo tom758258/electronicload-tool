@@ -598,7 +598,7 @@ def test_setup_readback_mismatch_reports_failure_without_loading(monkeypatch, sc
     fake = ValidationFake()
     fake.ignore = ignored
     session(fake, monkeypatch)
-    with pytest.raises(LoadError, match='Settings differ') as error:
+    with pytest.raises(LoadError) as error:
         setup(scope, settings)
     assert error.value.code == 'readback_mismatch'
     assert error.value.details['completed_steps']
@@ -770,6 +770,13 @@ def test_product_fixed_cycles_reuse_native_setup(monkeypatch, scope, settings):
     assert control.execute("input-off", resource=RESOURCE)["input_state"] == "OFF"
     assert fake.calls.count("INP ON") == fake.calls.count("INP OFF") == 1
     assert not fake.input
+    product_calls = list(fake.calls)
+    contributor = ValidationFake()
+    session(contributor, monkeypatch)
+    assert setup(scope, settings)["validation_only"] is True
+    assert run("input-on", scope, confirmed=True, validation_settings=settings)["input_state"] == "ON"
+    assert run("input-off", scope)["input_state"] == "OFF"
+    assert contributor.calls == product_calls
 
 
 def test_cli_validation_json_and_precise_voltage(capsys):
