@@ -81,7 +81,7 @@ def _script_runner(tmp_path):
                 "'Get-SettingsFailureEvidence',"
                 "'Get-TimerMonotonicNs','Get-TimerRemainingMs','Get-TimerObservationDeadlineNs',"
                 "'Confirm-TimerExpiry','Confirm-WorkflowLoad','Assert-Runtime','Save-Report',"
-                "'New-CliProcessInfo','New-LiveCliProcess','New-CleanupCase','Invoke-SelectedPreflight',"
+                "'New-CliProcessInfo','New-LiveCliProcess','New-CleanupCase','Resolve-ValidationPath','Invoke-SelectedPreflight',"
                 "'Test-SourceConnectedTrials','Confirm-OperatorStart','Confirm-IsolatedBatch',"
                 "'Confirm-ProtectionOperator','Invoke-PoweredProtectionTrial','Restore-Protection',"
                 "'Get-ProtectionSetArgs','Invoke-TriggerTrial','Assert-TriggerOff',"
@@ -659,7 +659,19 @@ def test_default_usb_and_explicit_asrl_full_plan_share_the_matrix(run_script):
     expected = FULL_MODES
     assert reports[0]['modes'] == reports[1]['modes'] == expected
     cases = reports[0]['cases']
-    assert cases == reports[1]['cases']
+    # R04/R12: preserve the two original ASRL handoff probes before dispatch.
+    # The case matrix and arguments must otherwise remain identical.
+    asrl_cases = reports[1]['cases']
+    assert [case['name'] for case in cases] == [case['name'] for case in asrl_cases]
+    for usb_case, asrl_case in zip(cases, asrl_cases):
+        if usb_case['name'] in ('set-cc-high', 'trace-powered-setup-cc'):
+            assert usb_case['planned_path'] == 'product'
+            assert asrl_case['planned_path'] == 'contributor'
+            assert 'CR-origin refusal' in asrl_case['contributor_reason']
+            assert {k: v for k, v in usb_case.items() if k != 'planned_path'} == {
+                k: v for k, v in asrl_case.items() if k not in ('planned_path', 'contributor_reason')}
+        else:
+            assert usb_case == asrl_case
     names = [case['name'] for case in cases]
     assert len(names) == len(set(names))
     assert reports[0]['summary_counts'] == reports[1]['summary_counts'] == {
@@ -3181,14 +3193,21 @@ def test_system_query_offline_preflight(run_script):
     assert preflight.stdout.rstrip().endswith('PASS: System Query and ASRL offline preflight')
 
 
-@pytest.mark.parametrize('scenario,expected_error', [('mismatch', 'readback_mismatch'), ('timeout', 'deadline_expired')])
+@pytest.mark.parametrize('scenario,expected_error', [
+    ('mismatch', 'readback_mismatch'), ('timeout', 'deadline_expired'),
+    ('refusal', 'unsupported_live_scope'), ('success', None),
+])
 def test_product_validation_dispatch_does_not_fall_back(run_script, tmp_path, scenario, expected_error):
     fake_cli = tmp_path / 'fake_product_cli.py'
-    fake_cli.write_text(
-        'import time\ntime.sleep(10)\n' if scenario == 'timeout' else
-        'import json\n'
-        'print(json.dumps({"ok": False, "error": {"code": "readback_mismatch", "details": {}}}))\n'
-        'raise SystemExit(3)\n', encoding='utf-8')
+    if scenario == 'timeout':
+        source = 'import time\ntime.sleep(10)\n'
+    elif scenario == 'success':
+        source = 'import json\nprint(json.dumps({"ok": True, "result": {"input_state": "OFF"}}))\n'
+    else:
+        source = ('import json\n'
+                  f'print(json.dumps({{"ok": False, "error": {{"code": "{expected_error}", "details": {{}}}}}}))\n'
+                  f'raise SystemExit({2 if scenario == "refusal" else 3})\n')
+    fake_cli.write_text(source, encoding='utf-8')
     result = run_script([], harness="""
 $script:report = @{status='NOT RUN';results=@([ordered]@{
     name='cv-low-setup';command='set-cv';status='NOT RUN';planned_path='product';actual_path=$null
@@ -3211,20 +3230,22 @@ function New-CliProcessInfo([string[]]$Arguments) {
 try {
     $deadline = if ($env:FAKE_PRODUCT_SCENARIO -ceq 'timeout') { 1000 } else { 30000 }
     $null = Invoke-LiveCommand -Command 'set-cv' -CaseName 'cv-low-setup' -DeadlineMs $deadline -ExtraArgs @('--voltage','3','--range','low')
-    throw 'Expected Product failure.'
+    if ($env:FAKE_PRODUCT_SCENARIO -cne 'success') { throw 'Expected Product failure.' }
 } catch {
-    if ($script:report.results[0].status -cne 'FAIL') { throw }
+    if ($env:FAKE_PRODUCT_SCENARIO -ceq 'success' -or $script:report.results[0].status -cne 'FAIL') { throw }
 }
 @{launch_count=$script:launches.Count;arguments=$script:launches[0];status=$script:report.results[0].status;
-  actual_path=$script:report.results[0].actual_path;error_code=$script:report.results[0].error_code} |
+  actual_path=$script:report.results[0].actual_path;dispatched_path=$script:report.results[0].dispatched_path;
+  error_code=$script:report.results[0].error_code} |
     ConvertTo-Json -Depth 5 -Compress
 """, extra_env={'FAKE_PRODUCT_PYTHON': sys.executable, 'FAKE_PRODUCT_CLI': str(fake_cli),
                 'FAKE_PRODUCT_SCENARIO': scenario})
     assert result.returncode == 0, result.stdout + result.stderr
     evidence = json.loads(result.stdout.splitlines()[-1])
-    assert evidence['status'] == 'FAIL'
+    assert evidence['status'] == ('PASS' if scenario == 'success' else 'FAIL')
     assert evidence['error_code'] == expected_error
-    assert evidence['actual_path'] == 'product'
+    assert evidence['dispatched_path'] == 'product'
+    assert evidence['actual_path'] == ('product' if scenario == 'success' else None)
     assert evidence['launch_count'] == 1
     assert ASRL in evidence['arguments']
     assert '--validation-connection' not in evidence['arguments']
@@ -3258,14 +3279,21 @@ $script:serialArgs = @()
 $entries = @(
     (New-CleanupCase 'cleanup-timer-state' 'input-state'),
     (New-CleanupCase 'cleanup-timer-disable' 'input-timer-disable'),
-    (New-CleanupCase 'cleanup-transient-disable' 'transient-disable' @('--hardware-validation','transient-cc'))
+    (New-CleanupCase 'cleanup-transient-disable' 'transient-disable' @('--hardware-validation','transient-cc')),
+    (New-CleanupCase 'cleanup-unknown' 'unknown'),
+    (New-CleanupCase 'cleanup-transient-disable' 'transient-disable' @('--hardware-validation','unknown'))
 )
 ConvertTo-Json -InputObject $entries -Depth 5 -Compress
 """)
     assert result.returncode == 0, result.stdout + result.stderr
     entries = json.loads(result.stdout.splitlines()[-1])
-    assert [entry['planned_path'] for entry in entries] == ['product', 'product', 'contributor']
-    assert all(entry['status'] == 'NOT RUN' and entry['actual_path'] is None for entry in entries)
+    assert [entry['planned_path'] for entry in entries] == [
+        'product', 'product', 'contributor', 'blocked', 'blocked',
+    ]
+    assert all(entry['error_code'] == 'unsupported_live_scope' for entry in entries[3:])
+    assert all('contributor_reason' not in entry for entry in entries[3:])
+    assert all(entry['status'] == 'NOT RUN' and entry['actual_path'] is None
+               and entry['dispatched_path'] is None for entry in entries)
     assert entries[1]['arguments'] == []
     assert entries[2]['arguments'] == ['--hardware-validation', 'transient-cc']
     assert entries[2]['contributor_scope'] == 'transient-cc'
