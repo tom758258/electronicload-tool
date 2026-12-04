@@ -571,7 +571,7 @@ function Resolve-ValidationPath([hashtable]$Step) {
         $Step.planned_path = 'observation'
         return
     }
-    $scopeIndex = [Array]::IndexOf([string[]]@($Step.args), '--hardware-validation')
+    $scopeIndex = if ($Step.args.Count) { [Array]::IndexOf([string[]]$Step.args, '--hardware-validation') } else { -1 }
     $scope = if ($scopeIndex -ge 0) { $Step.args[$scopeIndex + 1] } else { $null }
     if ($Step.ContainsKey('reuse_from')) {
         $Step.planned_path = 'reuse'
@@ -776,8 +776,9 @@ function Get-WorkflowFailureEvidence($Details) {
 
 # Record conditional cleanup intent even when the safety gate prevents dispatch.
 function New-CleanupCase([string]$Name, [string]$Command, [string[]]$Arguments = @()) {
+    if ($null -eq $Arguments) { $Arguments = @() }
     $entry = [ordered]@{name=$Name;command=$Command;arguments=$Arguments;status='NOT RUN'}
-    $scopeIndex = [Array]::IndexOf([string[]]$Arguments, '--hardware-validation')
+    $scopeIndex = if ($Arguments.Count) { [Array]::IndexOf($Arguments, '--hardware-validation') } else { -1 }
     if ($script:productCommands.Count -or $script:serialArgs.Count) {
         $entry['actual_path'] = $null
         $entry['dispatched_path'] = $null
@@ -871,7 +872,9 @@ raise SystemExit(main(contributor_stop=stop, settings_on_baseline=handoff))
     }
     $entry = $script:report.results | Where-Object { $_.name -eq $CaseName } | Select-Object -First 1
     if ($null -eq $entry) { throw "Unknown validation case: $CaseName" }
-    $scopeIndex = [Array]::IndexOf([string[]]@($ExtraArgs), '--hardware-validation')
+    # A scope-free request can arrive as an empty array or null from a helper.
+    if ($null -eq $ExtraArgs) { $ExtraArgs = @() }
+    $scopeIndex = if ($ExtraArgs.Count) { [Array]::IndexOf($ExtraArgs, '--hardware-validation') } else { -1 }
     # Dynamic cleanup uses the same connection policy, never an authorization retry.
     if (-not $entry.Contains('planned_path') -and ($script:productCommands.Count -or $script:serialArgs.Count)) {
         $cleanupPlan = New-CleanupCase $CaseName $Command $ExtraArgs
@@ -1760,7 +1763,7 @@ function Invoke-TriggerStep([string]$Name, [int]$DeadlineMs = 30000, [int]$Termi
     $entry = $script:report.results | Where-Object { $_.name -ceq $Name }
     $exchangeConfirmed = $false
     try {
-        $extra = if ($PSBoundParameters.ContainsKey('ArgsOverride')) { $ArgsOverride } else { $step.args }
+        $extra = @(if ($PSBoundParameters.ContainsKey('ArgsOverride')) { $ArgsOverride } else { $step.args })
         if ($step.command -ceq 'trigger-observe') {
             $extra += @('--deadline-ns',[string]$ObservationDeadlineNs)
         }
