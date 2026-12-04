@@ -157,6 +157,14 @@ future components as already implemented.
 - If the full test suite is blocked by environment permissions, report the
   limitation and the focused checks that ran. Live validation is not a
   substitute and should run only when live behavior is in scope and approved.
+- When a feature or exact connection scope is promoted to Product LIVE, review
+  and align the applicable real-instrument validation scripts in the same
+  change. Prefer normal Product LIVE regression validation for officially
+  supported operations; retain Contributor Validation only for explicitly
+  authorized candidates or specialized experiments. Never fall back to
+  Contributor Validation after a Product LIVE failure or weaken safety,
+  authorization, or support-policy boundaries. Do not claim Contributor
+  evidence as coverage of Product-specific paths that were not exercised.
 - Report every failed, skipped, blocked, or unexecuted verification step.
 
 ## 6. Documentation Boundary
