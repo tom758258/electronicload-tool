@@ -36,7 +36,7 @@ WebUI 已實作工作區使用共用 LIVE 政策並支援離線操作；Desktop 
 | `trigger.py`, `trace.py` | Trigger 設定與取樣證據、TRACE 設定及擷取 |
 | `protection.py` | Protection 設定、Condition/Event 查詢及 Clear |
 | `sequence.py`, `workflows.py` | 經驗證的 Software Sequence 與量測／負載工作流程 |
-| `hardware_validation.py`, `contributor_settings.py` | 明確僅限 Contributor 的操作及設定試驗 |
+| `hardware_validation.py`, `contributor_settings.py` | 共用原生操作輔助函式及 Contributor 專屬設定試驗 |
 | `simulator.py` | 無硬體量測與控制狀態 |
 
 <a id="current-implementation"></a>

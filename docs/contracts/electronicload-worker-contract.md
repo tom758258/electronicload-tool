@@ -179,10 +179,9 @@ shows example arguments. `measure-log` requires `interval_s` and exactly one
 of `count` or `duration_s`. All four commands accept an
 optional local `csv` path, subject to the exact Product LIVE policy.
 Measurement commands accept `input_control` (`maintain`, default, or `automatic`) and
-`confirm_input_on`. Automatic control is available in Simulate; Product LIVE rejects it. Both CC commands accept optional `range`, with
+`confirm_input_on`. Automatic control uses existing Fixed settings in Simulate and existing Fixed CC in LIVE. LIVE automatic measurement does not support CSV. Both CC commands accept optional `range`, with
 `auto` as the default. Both CC commands accept `interval_s` (defaults to
-1 second in Simulate); discharge also accepts `cutoff_capacity_ah`. Existing Product LIVE
-Timed Load retains its validated current-observation cadence. The [CLI guide](../cli/README.md#basic-workflows)
+1 second for discharge and Simulate Timed Load); discharge also accepts `cutoff_capacity_ah`. LIVE Timed Load without an interval retains its validated current-observation cadence; an explicit interval enables V/A/W sampling and optional CSV. The [CLI guide](../cli/README.md#basic-workflows)
 defines the bounds, units, operators, and CSV columns.
 
 Worker arguments use finite JSON numbers, integer `count` (1 to 10,000),
@@ -190,8 +189,7 @@ and boolean `confirm_input_on`. `duration_s` and `timeout_s` must be positive
 and have no fixed maximum. `interval_s` accepts 0.001 to 3600 seconds.
 Malformed arguments, duplicate JSON fields, and unknown
 fields fail before admission with HTTP 400. The simulated CC commands and automatic measurement commands require
-`confirm_input_on: true`; omission or false returns HTTP 409. LIVE requests use the shared Core policy. Powered CC workflows additionally
-require both Input ON gates and the bounded Product settings described in the CLI guide. Valid `dry_run` requests
+`confirm_input_on: true`; omission or false returns HTTP 409. LIVE requests use the shared Core policy. Powered CC and automatic measurement workflows require both Input ON gates. Product uses the requested settings within the supported Core combinations; operators confirm suitable source, DUT and independent hardware cutoff. Valid `dry_run` requests
 return `hardware_access: false`, `input_on_requires_confirmation`,
 `csv_requested`, and the resolved `arguments` with decimal numbers as
 strings. Dry-run omits the confirmation flag and local CSV path from the plan
@@ -209,8 +207,7 @@ Input OFF cleanup before reporting the result. CC results include
 `current_a`, resolved `range`, `input_state`,
 and `cleanup` with `required`, `attempted`, and `off_confirmed`.
 Timed load includes `duration_s`, samples V/A/W in Simulate and, at the
-10,000 sample limit, continues waiting without collecting more rows. Existing Product LIVE
-Timed Load returns its validated current observations. Discharge samples `voltage_v`, `current_a`
+10,000 sample limit, continues waiting without collecting more rows. LIVE Timed Load returns its validated current observations and, with an explicit interval, V/A/W samples. Discharge samples `voltage_v`, `current_a`
 and `power_w` in sequence. It checks voltage before querying current and
 integrates `capacity_ah` using consecutive current-reading timestamps
 before querying power. Either cutoff ends sampling immediately. A partial
@@ -222,8 +219,7 @@ with `voltage_cutoff`, zero samples, zero Ah and confirmed Input OFF.
 `csv_written: true` confirms completion of the requested export.
 There are no per-sample events. Arrays are retained in terminal results and error details only.
 
-Measurement jobs preserve Input state by default. In Simulate, automatic measurement
-jobs verify existing Fixed settings and require initial OFF, explicitly confirmed ON and OFF cleanup.
+Measurement jobs preserve Input state by default. LIVE defaults to initial OFF; explicit Maintain permits existing ON without CSV. Automatic measurement jobs verify existing Fixed settings (Fixed CC in LIVE) and require initial OFF, explicitly confirmed ON and OFF cleanup.
 The CC jobs require Input OFF at
 entry, verify Fixed CC before Input ON, and attempt OFF once and confirm it
 when communication remains trusted and the workflow attempted ON. If the
