@@ -71,7 +71,7 @@ def test_metadata_offline_default_and_assets(client):
     assert by_id["list-editor"]["capabilities"]["max_steps"] == 84
     assert by_id["list-editor"]["capabilities"]["software_sources"]["live"] == ["BUS"]
     assert by_id["transient-setup"]["capabilities"]["software_sources"]["live"] == ["HOLD"]
-    for workspace in ("timed-load", "discharge-test"):
+    for workspace in ("measure-log", "measure-until", "timed-load", "discharge-test"):
         assert by_id[workspace]["capabilities"]["live_confirmation"] == {
             "source_voltage_v": "5", "source_current_limit_a": "0.8", "independent_cutoff_s": "10"}
     assert len(groups) == 6
@@ -1482,9 +1482,11 @@ def test_sequence_workflows_live_readonly_and_exact_policy(client, monkeypatch, 
         ("sequence", {"document": sequence_document(("set-cc", {"current": 0.1, "range": "low",
                                                                  "rise_slew": 0.1, "fall_slew": 0.1}))}),
         ("cc-timed-load", {"current": 0.2, "range": "low", "duration_s": 5, "confirm_input_on": True}),
-        ("measure-log", {"interval_s": 0.5, "count": 2, "input_control": "automatic", "confirm_input_on": True}),
+        ("measure-log", {"interval_s": 0.1, "count": 2, "input_control": "automatic", "confirm_input_on": True}),
+        ("cc-timed-load", {"current": 0.1, "range": "low", "duration_s": 5,
+                           "interval_s": 0.5, "confirm_input_on": True}),
         ("cc-discharge", {"current": 0.1, "range": "low", "cutoff_voltage": 4.5, "interval_s": 0.5,
-                          "timeout_s": 6, "cutoff_capacity_ah": 0.00010, "confirm_input_on": True,
+                          "timeout_s": 7, "cutoff_capacity_ah": 0.00010, "confirm_input_on": True,
                           "csv_output": {"pc_output_dir": "", "filename": "test.csv"}}),
     ]
     for command, parameters in denied:

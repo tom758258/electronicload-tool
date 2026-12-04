@@ -13,7 +13,7 @@ const fields = {
 };
 const automatic = draft => draft?.input_control === "automatic";
 const powered = (command, draft) => ["cc-timed-load", "cc-discharge"].includes(command) || automatic(draft);
-const csvSupported = (command, mode, draft) => !(mode === "live" && powered(command, draft));
+const csvSupported = (command, mode, draft) => !(mode === "live" && automatic(draft));
 const allFields = [...new Set(Object.values(fields).flat())];
 const defaults = () => ({ input_control: "maintain", interval_s: "1", end: "count", count: "", duration_s: "",
   metric: "voltage", operator: "le", threshold: "", timeout_s: "", current: "", range: "auto",
@@ -29,15 +29,12 @@ export function workflowRequest(command, draft, root, mode) {
   const labels = { interval_s: "traceInterval", count: "count", duration_s: "wfDuration", threshold: "wfThreshold", timeout_s: "wfTimeout", current: "current_a", cutoff_voltage: "wfCutoffV", cutoff_capacity_ah: "wfCutoffAh" };
   const numericFields = fields[command].filter(field => Object.hasOwn(labels, field) &&
     !(command === "measure-log" && ["count", "duration_s"].includes(field) && field !== draft.end) &&
-    !(command === "cc-timed-load" && mode === "live" && field === "interval_s") &&
     !(field === "cutoff_capacity_ah" && !draft[field].trim()));
   checkNumericFields(numericFields.map(field => [draft[field], labels[field], field === "count"]));
   for (const field of fields[command]) {
     if (field === "end" || (command === "measure-log" && ["count", "duration_s"].includes(field) && field !== draft.end)) continue;
     if (field === "cutoff_capacity_ah" && !draft[field].trim()) continue;
-    if (field === "input_control" && !automatic(draft)) continue;
-    // The existing LIVE Timed Load keeps its validated evidence cadence.
-    if (field === "interval_s" && command === "cc-timed-load" && mode === "live") continue;
+    if (field === "input_control" && !automatic(draft) && mode !== "live") continue;
     if (field === "count") parameters[field] = numberToken(draft[field], true);
     else if (["metric", "operator", "range", "input_control"].includes(field)) parameters[field] = draft[field];
     else { parameters[field] = numberToken(draft[field]); numeric.push(field); }
@@ -94,7 +91,6 @@ export function createWorkflowControls({ state, el, t, submit, available, notify
     const draft = drafts[command] ?? defaults(), mode = context()?.mode;
     for (const field of allFields) {
       const visible = fields[command].includes(field) &&
-        !(command === "cc-timed-load" && field === "interval_s" && mode === "live") &&
         !(command === "measure-log" && ["count", "duration_s"].includes(field) && draft.end !== field);
       el("wf-field-" + field).hidden = !visible;
       const input = el("wf-" + field);
@@ -106,7 +102,7 @@ export function createWorkflowControls({ state, el, t, submit, available, notify
     el("wf-csv-panel").hidden = false;
     el("wf-csv").checked = canCsv && draft.csv;
     el("wf-csv").disabled = locked() || !canCsv;
-    const csvHelp = !canCsv ? (command === "cc-discharge" ? "wfDischargeCsvLive" : "wfPoweredCsvPending") : "field.csv";
+    const csvHelp = !canCsv ? "wfPoweredCsvPending" : "field.csv";
     el("wf-csv-help").dataset.i18n = csvHelp;
     el("wf-csv-help").textContent = t(csvHelp);
     if (el("wf-filename").value !== draft.filename) el("wf-filename").value = draft.filename;
@@ -115,20 +111,19 @@ export function createWorkflowControls({ state, el, t, submit, available, notify
     el("wf-hint").textContent = t(automatic(draft) ? "wfAutomaticHint" : powered(command, draft) ? "wfPoweredHint" : "wfMeasureHint");
     el("wf-powered-warning").hidden = !powered(command, draft);
     el("wf-powered-warning").textContent = !powered(command, draft) ? "" :
-      t(automatic(draft) ? (mode === "live" ? "wfAutomaticLivePending" : "wfAutomaticHint") :
+      t(automatic(draft) ? (mode === "live" ? "wfAutomaticLive" : "wfAutomaticHint") :
         mode === "dry-run" ? "poweredPlanNote" : mode === "simulate" ? "poweredSimNote" :
         mode !== "live" ? "poweredUnknownNote" : command === "cc-timed-load" ? "timedInputWarning" : "dischargeInputWarning");
     const cap = capabilities(Object.keys(commands).find(key => commands[key] === command));
     const liveSettings = cap?.live_settings;
-    el("wf-live-hint").textContent = mode === "live" ? (powered(command) ?
-      t("wfBoundedHint") + (liveSettings ? " · " + Object.entries(liveSettings)
+    el("wf-live-hint").textContent = mode === "live" ? (powered(command, draft) ?
+      t(automatic(draft) ? "wfAutomaticLive" : "wfBoundedHint") + (liveSettings ? " · " + Object.entries(liveSettings)
         .map(([key, value]) => t(key) + ": " + value).join(" · ") : "") : t("wfLiveMeasureHint")) : "";
-    const physical = mode === "live" && powered(command) ? liveConfirmation() : null;
-    if (mode === "live" && powered(command)) {
+    const physical = mode === "live" && powered(command, draft) ? liveConfirmation() : null;
+    if (mode === "live" && powered(command, draft)) {
       el("wf-live-hint").textContent += " · " + (physical ?? t("validationUnavailable"));
     }
-    el("wf-start").disabled = !available(command) || (mode === "live" &&
-      (automatic(draft) || (powered(command) && !physical)));
+    el("wf-start").disabled = !available(command) || (mode === "live" && powered(command, draft) && !physical);
     const job = activeJob();
     el("wf-start").hidden = !!job;
     el("wf-stop").hidden = !job;
@@ -157,7 +152,7 @@ export function createWorkflowControls({ state, el, t, submit, available, notify
     });
   }
   el("wf-start").addEventListener("click", () => {
-    if (!command || !available(command) || (context().mode === "live" && automatic(drafts[command]))) return;
+    if (!command || !available(command)) return;
     let req;
     try {
       req = workflowRequest(command, drafts[command], el("pc-output-dir").value, context().mode);
