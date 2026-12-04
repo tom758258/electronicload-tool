@@ -825,12 +825,16 @@ def _slow_rise(session, command, stop):
     _write(session, "SYST:REM")
     guard()
     _mutation_off(session, stop)
+    observed = None
     try:
         _write(session, f"CURR:SLEW:STAT {int(enable)}")
         observed = _flag(session, SLOW_RISE_QUERY) == "ON"
         _input_off(session)
     except LoadError as exc:
         exc.details["enabled"] = None
+        if observed is not None:
+            # Earlier readback is not proof of the current setting or Input state.
+            exc.details["previous_readback"] = {"enabled": observed}
         raise
     if observed != enable:
         raise LoadError("readback_mismatch", "Current Slow Rise did not match the requested state.",

@@ -115,8 +115,16 @@ def _input_on(session, confirmed, stop):
         if c._flag(session, c.SLOW_RISE_QUERY) != "OFF":
             raise LoadError("current_slow_rise_enabled", "Disable Current Slow Rise first.")
         observed = native._snapshot(session, scope)
-        native._match(observed, settings)
-        c._mutation_off(session, stop)
+        try:
+            native._match(observed, settings)
+            c._mutation_off(session, stop)
+        except LoadError as exc:
+            exc.details["previous_readback"] = observed
+            exc.details["observed_input_state"] = observed["input_state"]
+            if exc.code == "readback_mismatch":
+                # The final guard was not reached; retain the snapshot observation.
+                exc.details.setdefault("input_state", observed["input_state"])
+            raise
         return observed
 
     return c._turn_input_on(session, check)

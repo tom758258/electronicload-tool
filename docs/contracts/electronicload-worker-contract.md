@@ -798,8 +798,17 @@ An Input ON rejected by that guard before the explicit ON write retains
 `input_on_attempted: false`. A failed or invalid state query is not a
 confirmed ON observation; no extra queries or writes are added. If the Fixed
 CC Input ON Timer guard observes ON before the write, the failure preserves
-that observation and `input_on_attempted: false`. For Average, VON, paired CC
-Slew and Timer settings, `completed_steps` records successfully returned writes (including
+that observation and `input_on_attempted: false`. For Fixed CV/CR/CW Input ON,
+a successful pre-write snapshot followed by a setting mismatch or guard
+failure retains `previous_readback` and `observed_input_state`. A mismatch
+before the final guard retains that snapshot's `input_state`; if the later
+guard fails to read Input state, it remains UNKNOWN, with the earlier
+observation kept separately. No explicit Input ON was attempted.
+For Current Slow Rise enable/disable, a valid Enable readback followed by a
+failed final Input OFF guard retains `previous_readback.enabled` (including
+false), while `enabled: null` continues to indicate an unconfirmed outcome.
+This also applies to the shared Contributor and simulator control path.
+For Average, VON, paired CC Slew and Timer settings, `completed_steps` records successfully returned writes (including
 remote entry), not verified application; `attempted_write` is the write whose
 completion is uncertain. For paired Slew, `previous_readback` can retain the
 already verified CC setup. A Timer mismatch retains its expected/observed
