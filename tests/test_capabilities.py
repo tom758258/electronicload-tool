@@ -47,8 +47,12 @@ def test_capability_profile_uses_core_limits_and_policy(fake_visa):
     assert fixed["CW"]["limits"]["resolution"] == float(control.CW_RESOLUTION)
     assert fixed["CR-LED"]["vdrop"]["maximum"] is None
     assert fixed["CR-LED"]["vdrop"]["maximum_source"] == "instrument"
+    units = {"software_current_limit": "A", "software_current_delay": "s",
+             "software_power_limit": "W", "software_power_delay": "s", "hardware_power_limit": "W"}
+    assert set(profile["protection"]["parameters"]) == set(units)
     for name, maximum in protection.LIMITS.items():
         assert profile["protection"]["parameters"][name]["maximum"] == float(maximum)
+        assert profile["protection"]["parameters"][name]["unit"] == units[name]
     assert profile["protection"]["hardware_power_readback_maximum"] == float(protection.HARDWARE_POWER_READBACK_MAX)
     assert profile["average"]["count"]["maximum"] == control.AVERAGE_LIMITS[1]
     assert profile["input_timer"]["seconds"]["maximum"] == control.INPUT_TIMER_LIMITS[1]

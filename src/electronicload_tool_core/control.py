@@ -838,27 +838,45 @@ def _slow_rise(session, command, stop):
     return {"enabled": observed, "input_state": "OFF"}
 
 
-def _average(session, command, count, stop):
+def _average(session, command, count, stop, *, preserve_setup_evidence=False):
     parse_identity(_query(session, "*IDN?"))
-    if command == "set-average":
-        if stop is not None and stop.is_set():
-            raise LoadError("stopping", "Worker is stopping.")
-        _input_off(session)
-        _write(session, "SYST:REM")
-        _input_off(session)
-        if stop is not None and stop.is_set():
-            raise LoadError("stopping", "Worker is stopping.")
-        action = f"SENS:AVER:COUN {count}"
-        try:
-            _write(session, action)
-        except LoadError as exc:
-            exc.details["command"] = action
-            raise
-    observed = _average_count(session)
-    if command == "set-average" and observed != count:
-        raise LoadError("readback_mismatch", "Average count did not match readback.", 3,
-                        requested_average_count=count, observed_average_count=observed)
-    return {"average_count": observed}
+    completed = []
+    pending = None
+    phase = "execution"
+    try:
+        if command == "set-average":
+            if stop is not None and stop.is_set():
+                raise LoadError("stopping", "Worker is stopping.")
+            _input_off(session)
+            pending = "SYST:REM"
+            _write(session, pending)
+            completed.append(pending)
+            pending = None
+            _input_off(session)
+            if stop is not None and stop.is_set():
+                raise LoadError("stopping", "Worker is stopping.")
+            action = f"SENS:AVER:COUN {count}"
+            pending = action
+            try:
+                _write(session, action)
+            except LoadError as exc:
+                exc.details["command"] = action
+                raise
+            completed.append(action)
+            pending = None
+        phase = "readback"
+        observed = _average_count(session)
+        if command == "set-average" and observed != count:
+            raise LoadError("readback_mismatch", "Average count did not match readback.", 3,
+                            requested_average_count=count, observed_average_count=observed)
+        return {"average_count": observed}
+    except LoadError as exc:
+        if preserve_setup_evidence and command == "set-average":
+            exc.details.setdefault("phase", phase)
+            exc.details["completed_steps"] = completed
+            if pending is not None:
+                exc.details["attempted_write"] = pending
+        raise
 
 
 def _average_count(session):

@@ -597,7 +597,9 @@ def main(argv: list[str] | None = None, *, timer_on_write_started: Callable[[int
         result = {**result, "transport": "asrl", "validation_only": True}
     elif scope is None and product_serial_options(getattr(args, "resource", None), mode) is not None:
         result = {**result, "transport": "asrl"}
-    if args.command == "identify" and result.get("product_supported") is True:
+    if (args.command == "identify" and result.get("product_supported") is True
+            and result.get("transport") == "asrl"):
+        # USB resource names can embed the serial number omitted by Identify.
         result["resource"] = args.resource
     if args.json:
         payload = {"ok": True, "command": args.command, "mode": mode, "result": result}

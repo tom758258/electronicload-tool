@@ -292,7 +292,11 @@ query data. Dry-run returns the query plan with no queue consumption.
 Malformed arguments receive HTTP 400. Valid LIVE requests on a live Worker
 receive HTTP 202 and use the same USB/ASRL System VISA Core query path as CLI.
 Contributor System Query scopes remain CLI-only. Error queue reads consume
-entries only when requested.
+entries only when requested. If the read completes but VISA cleanup fails,
+the command fails with the already parsed single-entry or bounded drain result
+in `error.details.previous_readback`, alongside cleanup diagnostics. Do not
+treat an earlier empty confirmation as current queue state or retry to recover
+consumed entries.
 [CLI queries and contributor procedure](../cli/README.md#system-queries)
 
 ## Offline Protection
@@ -792,9 +796,10 @@ Input ON preconditions) preserve `input_state: "ON"` when an existing
 Input OFF guard actually observed ON and rejected with `input_not_off`.
 An Input ON rejected by that guard before the explicit ON write retains
 `input_on_attempted: false`. A failed or invalid state query is not a
-confirmed ON observation; no extra queries or writes are added. For VON,
-paired CC Slew and Timer
-settings, `completed_steps` records successfully returned writes (including
+confirmed ON observation; no extra queries or writes are added. If the Fixed
+CC Input ON Timer guard observes ON before the write, the failure preserves
+that observation and `input_on_attempted: false`. For Average, VON, paired CC
+Slew and Timer settings, `completed_steps` records successfully returned writes (including
 remote entry), not verified application; `attempted_write` is the write whose
 completion is uncertain. For paired Slew, `previous_readback` can retain the
 already verified CC setup. A Timer mismatch retains its expected/observed
@@ -804,8 +809,14 @@ cleanup failure, the terminal remains failed and retains the last confirmed
 `input_state` when available, plus cleanup errors. An earlier observation is
 not a new measurement or proof that the device remains in that state.
 Absence of evidence must not be interpreted as no write or confirmed OFF.
-Input Timer setup cannot succeed if its existing snapshot observes unexpected
-ON, even if the final existing guard subsequently confirms OFF.
+For Fixed CV/CW and Average, failure of the first post-write readback retains
+`phase: "readback"` and completed writes even if a complete snapshot is not
+available. Readback and Protection Status retain `observed_input_state` if a
+valid Input observation precedes a later failed query; it is not a terminal
+state confirmation or evidence of continued communication trust.
+Input Timer setup (including the Contributor CLI path) cannot succeed if its
+existing snapshot observes unexpected ON, even if the final existing guard
+subsequently confirms OFF.
 
 A normal failed job does not introduce a general Worker fatal/admission
 state. Worker running is not evidence of communication trust. Consumers must

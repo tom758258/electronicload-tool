@@ -430,3 +430,58 @@ def test_product_timer_failure_preserves_write_progress(monkeypatch, failure):
     else:
         assert "input_state" not in details and not fake.input
     assert "INP ON" not in fake.calls and "INP OFF" not in fake.calls
+
+@pytest.mark.parametrize("command,arguments,write", [
+    ("set-input-timer", {"seconds": 5}, "INP:TIM:DEL 5"),
+    ("input-timer-enable", {}, "INP:TIM 1"),
+    ("input-timer-disable", {}, "INP:TIM 0"),
+])
+def test_contributor_timer_rejects_inconsistent_snapshot(monkeypatch, command, arguments, write):
+    fake = ValidationFake()
+    fake.current = 1
+    fake.values.update({"INP:TIM:DEL": "10", "INP:TIM": "1" if command == "input-timer-disable" else "0"})
+    original_query = fake.query
+    observations = []
+
+    def query(name):
+        value = original_query(name)
+        if name == "INP:STAT?" and write in fake.calls:
+            value = "1" if not observations else "0"
+            observations.append(value)
+        return value
+
+    fake.query = query
+    session(fake, monkeypatch)
+    with pytest.raises(LoadError) as exc:
+        timer_validation(command, **arguments)
+    assert exc.value.code == "unsafe_input_state"
+    assert exc.value.details["observed_input_state"] == "ON"
+    assert exc.value.details["input_state"] == "OFF"
+    assert observations == ["1", "0"] and fake.calls.count(write) == 1
+    assert "INP ON" not in fake.calls and "INP OFF" not in fake.calls
+
+
+@pytest.mark.parametrize("after_remote", [False, True])
+def test_product_fixed_cc_timer_on_guard_retains_observation(monkeypatch, after_remote):
+    fake = ValidationFake()
+    fake.current = 1
+    fake.values.update({"INP:TIM:DEL": "5", "INP:TIM": "1"})
+    original_query = fake.query
+
+    def query(name):
+        value = original_query(name)
+        if (name == "INP:STAT?" and fake.calls[-2] == "INP:TIM?"
+                and ("SYST:REM" in fake.calls) == after_remote):
+            return "1"
+        return value
+
+    fake.query = query
+    session(fake, monkeypatch)
+    with pytest.raises(LoadError) as exc:
+        control.execute("input-on", resource=RESOURCE, confirmed=True)
+    assert exc.value.code == "unsafe_input_state"
+    assert exc.value.details["input_on_attempted"] is False
+    assert exc.value.details["observed_input_state"] == "ON"
+    assert exc.value.details["input_state"] == "ON"
+    assert fake.calls.count("SYST:REM") == int(after_remote)
+    assert "INP ON" not in fake.calls and "INP OFF" not in fake.calls

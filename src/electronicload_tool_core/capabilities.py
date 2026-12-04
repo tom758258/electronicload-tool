@@ -58,7 +58,8 @@ def capabilities(model_id=None):
         "fixed_modes": fixed,
         "auto_range": "software_low_then_high",
         "protection": {
-            "parameters": {name: _bounds(0, maximum) for name, maximum in protection.LIMITS.items()},
+            "parameters": {name: {**_bounds(0, maximum), "unit": protection.UNITS[name]}
+                           for name, maximum in protection.LIMITS.items()},
             "software_current_enabled": {"type": "boolean"},
             "hardware_power_readback_maximum": float(protection.HARDWARE_POWER_READBACK_MAX),
             "restore_defaults": list(protection.DEFAULTS),

@@ -404,3 +404,15 @@ def test_product_protection_cleanup_failure_retains_confirmed_setting(instrument
     assert exc.value.details["phase"] == "cleanup"
     assert exc.value.details["input_state"] == "OFF"
     assert exc.value.details["confirmed"] == {"hardware_power_limit": "0.75"}
+
+@pytest.mark.parametrize("state", ["0", "1"])
+def test_product_protection_status_later_failure_retains_input_observation(instrument, state):
+    instrument.replies.update({"INP:STAT?": state, "STAT:QUES:COND?": TimeoutError("PRIVATE-RESOURCE")})
+    with pytest.raises(LoadError) as exc:
+        protection.execute("protection-status", resource=RESOURCE)
+    assert exc.value.code == "query_failed" and exc.value.details["query"] == "STAT:QUES:COND?"
+    assert exc.value.details["observed_input_state"] == ("ON" if state == "1" else "OFF")
+    assert "input_state" not in exc.value.details
+    assert instrument.calls == ["*IDN?", "INP:STAT?", "STAT:QUES:COND?"]
+    assert not instrument.writes
+    assert "PRIVATE-RESOURCE" not in str(exc.value.as_dict())

@@ -105,7 +105,9 @@ fields before accepting the identity. The two supported manufacturer tokens
 `ITECH Ltd` and `ITECH Ltd.` and model token `IT8812C` are matched without
 case sensitivity; other spellings and models are rejected. Detected text,
 canonical model token, and stable model ID remain distinct. CLI results omit
-raw IDN and serial numbers. The same identity check precedes all LIVE
+raw IDN and serial numbers, including the USB resource string that may contain
+a serial number. Correlate USB Identify with the explicit request; Product ASRL
+Identify returns the selected ASRL resource. The same identity check precedes all LIVE
 input-state and measurement queries.
 
 ## Command Family Index
@@ -275,7 +277,10 @@ error code is successful query data. Communication and invalid-response
 failures use the standard CLI error envelope and exit code 3. If a queue read
 fails during `--all`, `error.details.errors` and `error.details.read_count`
 contain the entries parsed before the failure and their count. Whether the
-failed read consumed another entry is unknown. The System Query commands send
+failed read consumed another entry is unknown. If a completed queue read is
+followed by cleanup failure, the error retains the parsed result under
+`error.details.previous_readback`; it remains a failed command. Do not retry
+to recover consumed entries. The System Query commands send
 no configuration writes or queue-clear commands.
 
 All three support `--simulate`, `--dry-run` and ordinary CLI/Worker LIVE

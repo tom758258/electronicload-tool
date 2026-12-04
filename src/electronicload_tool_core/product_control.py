@@ -100,7 +100,8 @@ def _input_on(session, confirmed, stop):
             if c._flag(session, "INP:TIM?") == "ON":
                 timer = native._input_timer_snapshot(session)
                 if not timer["enabled"] or timer["input_state"] != "OFF":
-                    raise LoadError("unsafe_input_state", "Timer Input OFF is not confirmed.")
+                    raise LoadError("unsafe_input_state", "Timer Input OFF is not confirmed.",
+                                    observed_input_state=timer["input_state"], input_state=timer["input_state"])
             if stop is not None and stop.is_set():
                 raise LoadError("stopping", "Input ON was blocked because Worker is stopping.")
             return settings
@@ -277,7 +278,7 @@ def execute(command, *, resource, model_id, asrl, stop, current, voltage, resist
             require_trusted_session(session)
             if command in c.AVERAGE_COMMANDS:
                 phase = "execution"
-                result = c._average(session, command, count, stop)
+                result = c._average(session, command, count, stop, preserve_setup_evidence=True)
             else:
                 phase = "identity"
                 parse_identity(c._query(session, "*IDN?"))

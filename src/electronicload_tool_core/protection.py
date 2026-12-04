@@ -38,6 +38,10 @@ LIMITS = {
     "software_power_delay": Decimal("60"),
     "hardware_power_limit": Decimal("250"),
 }
+UNITS = {
+    "software_current_limit": "A", "software_current_delay": "s",
+    "software_power_limit": "W", "software_power_delay": "s", "hardware_power_limit": "W",
+}
 # IT8812C accepts a 260 W hard-power protection MAX readback; rated power
 # and operator-supplied numeric programming remain conservatively capped at 250 W.
 HARDWARE_POWER_READBACK_MAX = Decimal("260")
@@ -152,12 +156,17 @@ def _read_setting(session, field: str, suffix: str = ""):
 
 
 def _status(session, events: bool) -> dict:
-    result = {"input_state": c._flag(session, "INP:STAT?"), "condition": _condition(session),
-              "settings": _serialize({field: _read_setting(session, field) for field in REGISTERS})}
-    if events:
-        query = "STAT:QUES:EVEN?"
-        result["events"] = _register(c._query(session, query), query)
-    return result
+    state = c._flag(session, "INP:STAT?")
+    try:
+        result = {"input_state": state, "condition": _condition(session),
+                  "settings": _serialize({field: _read_setting(session, field) for field in REGISTERS})}
+        if events:
+            query = "STAT:QUES:EVEN?"
+            result["events"] = _register(c._query(session, query), query)
+        return result
+    except LoadError as exc:
+        exc.details.setdefault("observed_input_state", state)
+        raise
 
 
 def _write_token(value) -> str:

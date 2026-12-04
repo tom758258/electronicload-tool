@@ -184,7 +184,7 @@ def execute_input_timer(command, *, mode, resource, seconds, current, range_name
                                         **({"expected": expected_setting, "observed": result,
                                             "input_state": result["input_state"]} if product else {}))
                     c._input_off(session)
-                    if product and result["input_state"] != "OFF":
+                    if result["input_state"] != "OFF":
                         raise LoadError("unsafe_input_state", "Timer readback observed unexpected Input ON.", 3,
                                         input_state="OFF", observed_input_state=result["input_state"])
             phase = "cleanup"
@@ -366,6 +366,7 @@ def _perform(session, command, scope, expected, sequence, stop, *, trigger=None,
         completed = []
         snapshot = None
         final_input_states = []
+        readback_started = False
         try:
             _setup_guard(session, stop)
             c._check_mode_change(session, force_led_off=scope == "cr")
@@ -382,14 +383,16 @@ def _perform(session, command, scope, expected, sequence, stop, *, trigger=None,
                 _stopping(stop)
                 c._write(session, write)
                 completed.append(write)
+            readback_started = True
             snapshot = _snapshot(session, scope, require_hold=not trigger_scope)
             _match(snapshot, expected)
             _setup_guard(session, stop, on_input_state=final_input_states.append if preserve_setup_evidence else None)
             return snapshot
         except LoadError as exc:
             exc.details["completed_steps"] = completed
-            if preserve_setup_evidence and snapshot is not None:
+            if preserve_setup_evidence and readback_started:
                 exc.details.setdefault("phase", "readback")
+            if preserve_setup_evidence and snapshot is not None:
                 exc.details["previous_readback"] = snapshot
                 exc.details["observed_input_state"] = snapshot["input_state"]
                 if final_input_states:

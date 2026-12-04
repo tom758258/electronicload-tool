@@ -318,3 +318,28 @@ def test_asrl_product_worker_and_webui_share_native_read_path(asrl_library):
     assert [event for event in asrl_library.events if event[0] == "close"] == [
         ("close", 11), ("close", 10), ("close", 11), ("close", 10),
     ]
+
+def test_product_asrl_error_queue_cleanup_retains_consumed_entries(asrl_library, monkeypatch):
+    replies = iter(['-222,"Data out of range"', '0,"No error"'])
+    read = asrl_library.read
+
+    def read_entry(session, count):
+        if asrl_library.last_query == "SYST:ERR?":
+            asrl_library.replies["SYST:ERR?"] = next(replies)
+        return read(session, count)
+
+    monkeypatch.setattr(asrl_library, "read", read_entry)
+    asrl_library.failures[("close", 11)] = OSError("PRIVATE-PORT")
+    with pytest.raises(LoadError) as exc:
+        execute("error", resource=ASRL_SCOPE["resource"], all_errors=True)
+    assert exc.value.code == "cleanup_failed" and exc.value.details["phase"] == "cleanup"
+    assert exc.value.details["previous_readback"] == {
+        "errors": [{"error_code": -222, "message": "Data out of range"}],
+        "read_count": 2, "max_reads": 20, "empty_confirmed": True, "limit_reached": False,
+    }
+    assert exc.value.details["cleanup_errors"][0]["code"] == "cleanup_failed"
+    assert [event[1] for event in asrl_library.events if event[0] == "query"] == [
+        "*IDN?", "SYST:ERR?", "SYST:ERR?",
+    ]
+    assert asrl_library.events[-2:] == [("close", 11), ("close", 10)]
+    assert "PRIVATE-PORT" not in str(exc.value.as_dict())

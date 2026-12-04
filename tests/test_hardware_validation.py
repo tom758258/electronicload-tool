@@ -1472,3 +1472,32 @@ def test_product_auxiliary_failure_distinguishes_write_progress(monkeypatch, kin
     assert fake.calls.count(second) == int(failure in {"write", "mismatch"})
     assert "PRIVATE-RESOURCE" not in str(exc.value.as_dict())
     assert not fake.input and "INP ON" not in fake.calls and "INP OFF" not in fake.calls
+
+@pytest.mark.parametrize("command,arguments,query,write", [
+    ("set-cv", {"voltage": "5", "range_name": "low"}, "VOLT?", "VOLT 5"),
+    ("set-cw", {"power": "1"}, "POW?", "POW 1"),
+    ("set-average", {"count": 8}, "SENS:AVER:COUN?", "SENS:AVER:COUN 8"),
+])
+def test_product_first_setting_readback_failure_keeps_write_evidence(
+    monkeypatch, command, arguments, query, write,
+):
+    fake = ValidationFake()
+    fake.values["SENS:AVER:COUN"] = "2"
+    original_query = fake.query
+
+    def query_failure(name):
+        value = original_query(name)
+        if name == query and write in fake.calls:
+            raise TimeoutError("PRIVATE-RESOURCE")
+        return value
+
+    fake.query = query_failure
+    session(fake, monkeypatch)
+    with pytest.raises(LoadError) as exc:
+        control.execute(command, resource=RESOURCE, **arguments)
+    assert exc.value.code == "query_failed"
+    assert exc.value.details["phase"] == "readback" and exc.value.details["query"] == query
+    assert exc.value.details["completed_steps"][-1] == write
+    assert fake.calls.count(write) == 1 and fake.calls.count(query) == 1
+    assert "INP ON" not in fake.calls and "INP OFF" not in fake.calls
+    assert "PRIVATE-RESOURCE" not in str(exc.value.as_dict())

@@ -534,3 +534,41 @@ def test_input_state_cleanup_failure_retains_last_confirmed_state(fake_visa):
     assert exc.value.details["cleanup_errors"]
     assert fake_visa.calls.count("INP:STAT?") == 1
     assert "PRIVATE-RESOURCE" not in str(exc.value.as_dict())
+
+@pytest.mark.parametrize("all_errors", [False, True])
+def test_error_queue_cleanup_failure_preserves_consumed_entries(fake_visa, monkeypatch, all_errors):
+    replies = iter(['-222,"Data out of range"', '0,"No error"'])
+    query = type(fake_visa.session).query
+
+    def next_entry(session, command):
+        if command == "SYST:ERR?":
+            fake_visa.responses[command] = next(replies)
+        return query(session, command)
+
+    monkeypatch.setattr(type(fake_visa.session), "query", next_entry)
+    fake_visa.failures["session_close"] = OSError("PRIVATE-RESOURCE")
+    with pytest.raises(LoadError) as exc:
+        execute("error", all_errors=all_errors, **STANDALONE_SCOPE)
+    entry = {"error_code": -222, "message": "Data out of range"}
+    expected = ({"errors": [entry], "read_count": 2, "max_reads": 20,
+                 "empty_confirmed": True, "limit_reached": False} if all_errors else entry)
+    assert exc.value.code == "cleanup_failed" and exc.value.details["phase"] == "cleanup"
+    assert exc.value.details["previous_readback"] == expected
+    assert exc.value.details["cleanup_errors"][0]["code"] == "cleanup_failed"
+    assert fake_visa.calls.count("SYST:ERR?") == (2 if all_errors else 1)
+    assert fake_visa.calls[-2:] == ["session_close", "manager_close"]
+    assert "PRIVATE-RESOURCE" not in str(exc.value.as_dict())
+
+
+@pytest.mark.parametrize("state", ["0", "1"])
+def test_readback_later_query_failure_retains_input_observation(fake_visa, state):
+    fake_visa.responses.update({"FUNC:MODE?": "FIX", "FUNC?": "CURR", "TRAN?": "0",
+                                "INP:STAT?": state, "CURR:RANG?": TimeoutError("PRIVATE-RESOURCE")})
+    with pytest.raises(LoadError) as exc:
+        execute("readback", resource=RESOURCE)
+    assert exc.value.code == "query_failed" and exc.value.details["query"] == "CURR:RANG?"
+    assert exc.value.details["observed_input_state"] == ("ON" if state == "1" else "OFF")
+    assert "input_state" not in exc.value.details
+    assert fake_visa.calls.count("INP:STAT?") == 1
+    assert fake_visa.calls[-3:] == ["CURR:RANG?", "session_close", "manager_close"]
+    assert "PRIVATE-RESOURCE" not in str(exc.value.as_dict())

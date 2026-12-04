@@ -264,4 +264,9 @@ def execute(
             exc.details.setdefault("phase", phase)
         if command == "input-state":
             exc.details["input_state"] = result["input_state"] if result is not None else "UNKNOWN"
+        elif command == ERROR_QUEUE_COMMAND and result is not None:
+            # Reading the queue consumes entries; close failure cannot undo that read.
+            fields = ("errors", "read_count", "max_reads", "empty_confirmed", "limit_reached") if all_errors else (
+                "error_code", "message")
+            exc.details["previous_readback"] = {key: result[key] for key in fields}
         raise

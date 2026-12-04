@@ -88,7 +88,13 @@ def discover_resources(*, live_only: bool = False, include_asrl: bool = False) -
                 connection = (open_asrl_session(resource, asrl.overrides()) if asrl is not None
                               else open_session(resource, query_delay_s=DISCOVERY_QUERY_DELAY_S))
                 with connection as (session, _runtime):
-                    raw = session.query("*IDN?").strip()
+                    try:
+                        raw = session.query("*IDN?").strip()
+                    except LoadError:
+                        raise
+                    except Exception as exc:
+                        # Keep the existing native-probe code if closing also fails.
+                        raise communication_error("probe_failed", "Live identity probe failed.", exc) from exc
                     if not _generic_idn(raw):
                         raise LoadError("invalid_identity", "Identification requires four nonempty fields.")
                     try:
@@ -100,7 +106,10 @@ def discover_resources(*, live_only: bool = False, include_asrl: bool = False) -
                 rows.append(row)
             except LoadError as exc:
                 # A failed probe is not a live result; do not expose native exception text.
-                probe_errors.append({"resource": resource, "code": exc.code})
+                failure = {"resource": resource, "code": exc.code}
+                if exc.details.get("cleanup_errors"):
+                    failure["cleanup_errors"] = [{"code": item["code"]} for item in exc.details["cleanup_errors"]]
+                probe_errors.append(failure)
             except Exception:
                 probe_errors.append({"resource": resource, "code": "probe_failed"})
     return {"backend": "system", "live_only": live_only, "count": len(rows),

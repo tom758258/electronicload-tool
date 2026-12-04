@@ -286,17 +286,22 @@ def snapshot(session, command, *, expected_list_count=None):
         return {**common, **fixed_slew_status(session)}
     if command == "fixed-status":
         return {**common, **_fixed(session, function)}
-    if active == "list":
-        settings = _list_status(session, selection, summary=True)
-    elif active == "transient":
-        settings = _transient(session, selection, summary=True)
-    else:
-        settings = _fixed(session, function)
-        if function == "CR":
-            settings["led_enabled"] = c._flag(session, c.LED_QUERY) == "ON"
-            if settings["led_enabled"]:
-                settings["vdrop_v"] = c._cr_vdrop(session)
-    return {**common, "short_state": c._flag(session, SHORT_QUERY), "configuration": settings}
+    try:
+        if active == "list":
+            settings = _list_status(session, selection, summary=True)
+        elif active == "transient":
+            settings = _transient(session, selection, summary=True)
+        else:
+            settings = _fixed(session, function)
+            if function == "CR":
+                settings["led_enabled"] = c._flag(session, c.LED_QUERY) == "ON"
+                if settings["led_enabled"]:
+                    settings["vdrop_v"] = c._cr_vdrop(session)
+        return {**common, "short_state": c._flag(session, SHORT_QUERY), "configuration": settings}
+    except LoadError as exc:
+        # Earlier observation, not confirmation after the failed query.
+        exc.details.setdefault("observed_input_state", common["input_state"])
+        raise
 
 
 def execute(command, *, mode, resource, backend="system", model_id=MODEL_ID,

@@ -222,3 +222,18 @@ def test_list_failure_retains_cleanup_failure(manager):
         discover_resources()
     assert exc.value.code == "visa_list_failed"
     assert exc.value.details["cleanup_errors"][0]["code"] == "cleanup_failed"
+
+@pytest.mark.parametrize("reply,code", [("invalid", "invalid_identity"),
+                                        (TimeoutError("PRIVATE-RESOURCE"), "probe_failed")])
+def test_probe_preserves_simultaneous_cleanup_failure(fake_visa, monkeypatch, reply, code):
+    monkeypatch.setattr("electronicload_tool_core.discovery._listed_resources", lambda: (USB_BAD,))
+    fake_visa.responses["*IDN?"] = reply
+    fake_visa.failures["session_close"] = OSError("PRIVATE-RESOURCE")
+    result = discover_resources(live_only=True)
+    assert result["resources"] == [] and result["count"] == 0
+    assert result["probe_errors"] == [
+        {"resource": USB_BAD, "code": code, "cleanup_errors": [{"code": "cleanup_failed"}]},
+    ]
+    assert fake_visa.calls.count("*IDN?") == 1
+    assert fake_visa.calls[-2:] == ["session_close", "manager_close"]
+    assert "PRIVATE-RESOURCE" not in str(result)

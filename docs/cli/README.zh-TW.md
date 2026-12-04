@@ -110,7 +110,7 @@ PowerShell 會在明確傳入 `--resource`（CLI）或 `-Resource`（驗證腳�
 身分識別只送出 `*IDN?`。接受身分前會核對完整的廠商及型號欄位。
 兩個支援的廠商 token `ITECH Ltd`、`ITECH Ltd.` 與型號 token `IT8812C`
 不區分大小寫；其他拼法及型號會遭拒絕。偵測文字、標準型號 token 與穩定 Model ID
-彼此獨立。CLI 結果不含原始 IDN 與序號。所有 LIVE Input 狀態與量測查詢前均執行相同身分檢查。
+彼此獨立。Identify CLI 結果不含原始 IDN、序號及可能包含序號的 USB Resource 字串；USB Identify 依明確請求的 Resource 關聯，Product ASRL Identify 則回傳已選定的 ASRL Resource。所有 LIVE Input 狀態與量測查詢前均執行相同身分檢查。
 
 <a id="command-family-index"></a>
 
@@ -277,6 +277,7 @@ Input 變更或 Remote/Local 指令。VISA 開啟狀態未就緒時拒絕，不�
 非零儀器錯誤代碼屬成功查詢資料。通訊與無效回覆失敗使用標準 CLI 錯誤封裝及結束碼 3。
 若 `--all` 期間 Queue 讀取失敗，`error.details.errors` 與 `error.details.read_count`
 包含失敗前已解析的項目及數量。無法得知失敗讀取是否另消耗一個項目。
+若 Queue 已完成讀取才發生 Cleanup Failure，錯誤的 `error.details.previous_readback` 保留已解析的結果，命令仍為失敗。不得為取回已消耗的項目而重試。
 System Query 指令不送出設定寫入或 Queue Clear 指令。
 
 三者均支援 `--simulate`、`--dry-run` 與精確 IT8812C USB／ASRL INSTR／System VISA 的一般 CLI、Worker LIVE。

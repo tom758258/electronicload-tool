@@ -22,7 +22,10 @@ permissions.
    `--model itech-it8812c`) for model planning limits. For LIVE resource selection,
    use passive `list-resources --json` and USB-only `list-resources --live-only --json`;
    verify one explicitly selected resource using `identify --resource RESOURCE --json`.
-   ASRL enumeration must not send SCPI to unidentified ports. Never use discovery
+   Correlate USB Identify with the selected request; its output omits the USB
+   resource string to avoid disclosing the embedded serial number. ASRL Identify
+   returns the explicitly selected resource. ASRL enumeration must not send
+   SCPI to unidentified ports. Never use discovery
    or a planning model as permission to control hardware.
 2. Choose an explicit mode. The hardware-free example is:
 
@@ -354,10 +357,11 @@ conservatively; normal Worker status does not establish instrument trust.
 | Identity mismatch/invalid identity, manager/open/configure failure | Do not control a mismatched or unidentified device. No blind reconnect or alternate resource; preserve failure, independently verify physical safety if needed. |
 | Input precondition refused before ON | No ON write by this operation; an earlier ON is not owned by it. Never clear protection or alter state implicitly. |
 | Readback mismatch with reliable replies | Setting not verified; may be partly applied. Keep observed/previous_readback/completed_steps, attempted_write (when present), and protection evidence. Completed writes do not prove applied settings. No rollback or repeat. Explicit Input OFF is permitted only if the consumer owns deliberate loading, identity and communication remain trusted and admission allows it. |
-| Query/write failure, invalid response, lost or uncertain command/reply trust | Stop dependent work; no further instrument I/O, retry or reconnect based on Worker running. Missing attempt flags do not establish no write. Independently verify/cut off if needed. |
+| Query/write failure, invalid response, lost or uncertain command/reply trust | Stop dependent work; no further instrument I/O, retry or reconnect based on Worker running. Retain any earlier observed_input_state without treating it as terminal confirmation. Missing attempt flags do not establish no write. Independently verify/cut off if needed. |
 | Input ON attempted and not confirmed | `input_on_attempted: true`, UNKNOWN when unconfirmed. Do not infer OFF. Only trusted communication and existing admission permit an explicit independent Input OFF; otherwise use physical cutoff/manual verification. |
 | Input OFF not confirmed | UNKNOWN; no repeat of uncertain OFF. Direct the operator to independent cutoff/manual verification. |
 | Confirmed last OFF followed by cleanup failure | Retain OFF observation and cleanup failure; the job is failed. Do not treat close or Stop as new OFF evidence. |
+| Error Queue read completed, then cleanup failed | Failed command; retain the consumed entries and any bounded drain observation in previous_readback. Do not drain again to recover consumed entries or assume the queue is still empty. |
 | TRACE restricted recovery or untrusted session | Follow the existing TRACE-specific admission and recovery contract. No override or generalization. |
 
 If the evidence cannot establish continued communication trust, take the

@@ -83,7 +83,9 @@ command permission or a safety check.
 `probe_errors` lists failed eligible live probes as objects with `resource`
 and sanitized `code`; malformed IDN is `invalid_identity`, unexpected native
 probe failure is `probe_failed`, and existing Core open/query/cleanup codes
-are retained when available. A failed probe is never a live responder;
+are retained when available. When cleanup also fails, the probe retains the
+primary code and an optional `cleanup_errors` array of sanitized `{code}`
+objects; native exception text is not included. A failed probe is never a live responder;
 `count` still counts only returned resources. Empty resources with no probe
 errors means no matching responders/candidates; an enumeration failure
 retains the ordinary error envelope. No automatic retry or other-device
@@ -108,7 +110,7 @@ separate introspection API, not a Worker command or Manifest change.
 | `connection` | Exact eligible transports, backend, VISA backend and explicit-resource requirement |
 | `fixed_modes` | CC, CV, CR, CW, CR-LED; existing command/argument names, units, ranges, numeric bounds and resolution |
 | `auto_range` | `software_low_then_high`; no powered or hardware auto-range change |
-| `protection`, `average`, `von` | Existing parameter limits, confirmation, status/settings scope |
+| `protection`, `average`, `von` | Existing parameter limits, confirmation, status/settings scope; numeric Protection parameters include `unit` (`A`, `W`, or `s`) |
 | `current_slow_rise`, `input_timer` | Existing setup limitations, persistence and simulation/LIVE differences |
 | `error_queue` | Existing error command, destructive drain and bounded read limit |
 | `support` | Map of foreground-related command names to simulate, dry_run and product_live booleans within the exact model/connection scope |
@@ -224,7 +226,7 @@ all values to binary floats.
 
 | Commands | Main result fields and detailed contract |
 | --- | --- |
-| `identify` | `manufacturer`, detected `model`, `canonical_model`, canonical `model_id`, `firmware`; ordinary Product LIVE also returns `transport`, `backend`, `identity_status`, `product_supported`, and standalone CLI returns its explicit `resource`. Simulation is not physical detection. [Ordinary results](../cli/README.md#results-and-exits). |
+| `identify` | `manufacturer`, detected `model`, `canonical_model`, canonical `model_id`, `firmware`; ordinary Product LIVE also returns `transport`, `backend`, `identity_status`, `product_supported`, and standalone CLI returns its explicit `resource` only for ASRL. USB Identify omits the resource string because it can contain a serial number; correlate with the selected request or discovery row. Simulation is not physical detection. [Ordinary results](../cli/README.md#results-and-exits). |
 | `input-state`, `input-on`, `input-off` | `input_state` is `ON` or `OFF` on confirmed success; unconfirmed errors may report `UNKNOWN`. [Safety](electronicload-worker-contract.md#safety). |
 | `measure` | Finite numeric `voltage_v`, `current_a`, `power_w`; latest power may not be fresh or synchronized with V/I. |
 | `readback`, `fixed-status`, `fixed-slew-status` | [Configuration readback results](#configuration-readback-results). |
