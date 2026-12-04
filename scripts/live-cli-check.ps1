@@ -242,8 +242,18 @@ function Save-Report {
     $shareable = Join-Path $script:reportDirectory 'shareable'
     [void][IO.Directory]::CreateDirectory($shareable)
     $cases = @()
+    $identifyCase = $null
     foreach ($entry in $script:report.results) {
-        if ($entry.name -eq 'identify') { continue }
+        if ($entry.name -eq 'identify') {
+            # Identify is a precheck, not part of the existing case totals.
+            # Publish only path/status metadata, never the raw identity response.
+            $identifyCase = [ordered]@{name=$entry.name;command=$entry.command;status=$entry.status}
+            foreach ($field in @('planned_path','dispatched_path','actual_path','actual_execution',
+                                 'contributor_scope','contributor_reason','error_code')) {
+                if ($entry.Contains($field)) { $identifyCase[$field] = $entry[$field] }
+            }
+            continue
+        }
         $case = [ordered]@{
             name = $entry.name
             command = $entry.command
@@ -396,6 +406,7 @@ function Save-Report {
         cases = $cases
         summary_counts = $counts
     }
+    if ($null -ne $identifyCase) { $public['identify_case'] = $identifyCase }
     if ($script:asrlSelected -and $script:serialOverrides.Count) {
         $public['serial_overrides'] = $script:serialOverrides
     }
@@ -454,7 +465,7 @@ function Save-Report {
             $lines += "Protection ${trial}: $($public.protection_trials[$trial])"
         }
     }
-    foreach ($case in $cases) {
+    foreach ($case in @($identifyCase | Where-Object { $null -ne $_ }) + $cases) {
         $reason = if ($case.status -ceq 'NOT RUN' -and $case.error_code) { " ($($case.error_code))" } else { '' }
         $path = if ($case.planned_path) {
             $actual = if ($case.actual_path) { $case.actual_path } else { 'not dispatched' }
@@ -565,6 +576,19 @@ function Resolve-ValidationPath([hashtable]$Step) {
         $Step.planned_path = 'reuse'
         return
     }
+    # Validate the original scoped request before any authority is stripped.
+    # Reuse the same offline cache for retained scoped cases in normal planning.
+    if ($scopeIndex -ge 0) {
+        if (@($Step.args | Where-Object { $_ -ceq '--hardware-validation' }).Count -ne 1 -or
+            [string]::IsNullOrWhiteSpace([string]$scope)) {
+            throw "Invalid Contributor scope for $($Step.name)."
+        }
+        $key = ConvertTo-Json -InputObject (@($Step.command) + @($Step.args) +
+            @([bool]$Step.maintain_on_trial,$false)) -Compress
+        if (-not $script:offlinePlans.ContainsKey($key)) {
+            $script:offlinePlans[$key] = Invoke-OfflineCommand $Step.command $Step.args -MaintainOnTrial:([bool]$Step.maintain_on_trial)
+        }
+    }
     # These two preplanned handoff probes need the original ASRL refusal
     # envelope (before_remote/function/completed_steps). Product set-cc does
     # not provide it for ordinary CR. Retain the original connection before
@@ -650,7 +674,8 @@ function Invoke-OfflineCommand([string]$Command, [string[]]$ExtraArgs = @(), [sw
         $Command, '--dry-run', '--json') + $ExtraArgs + $connection
     $execution = Invoke-OfflineProcess $arguments
     $plan = $execution.stdout | ConvertFrom-Json -ErrorAction Stop
-    if ($execution.exit_code -ne 0 -or $plan.ok -ne $true) {
+    if ($execution.exit_code -ne 0 -or $plan.ok -ne $true -or
+        $plan.command -cne $Command -or $plan.mode -cne 'dry-run') {
         throw "Offline command failed for $Command ($($plan.error.code))."
     }
     return $plan
@@ -1007,6 +1032,10 @@ raise SystemExit(main(contributor_stop=stop, settings_on_baseline=handoff))
             $result = $output | ConvertFrom-Json -ErrorAction Stop
             if ($null -eq $result -or $result.ok -isnot [bool]) {
                 throw 'Incomplete CLI response.'
+            }
+            if ($entry.planned_path -cin @('product','contributor') -and
+                ($result.command -cne $Command -or $result.mode -cne 'live')) {
+                throw 'CLI response command or execution mode did not match the dispatched request.'
             }
         } catch {
             if ($traceCase) { $script:traceCommunicationUntrusted = $true }
@@ -3159,6 +3188,7 @@ try {
         $protectionPlans + @($planned | Select-Object -Skip $protectionIndex | Where-Object { -not $_.isolated -and -not $_.average_end }) +
         $slowRiseCleanup + @($triggerPlans | Select-Object -Skip 1) + $averageEndSteps + $isolated
     if (-not $serialArgs.Count) { $productCommands = @(Get-ProductValidationCommands) }
+    $offlinePlans = [Collections.Generic.Dictionary[string,object]]::new([StringComparer]::Ordinal)
     foreach ($step in $allSteps) { Resolve-ValidationPath $step }
     $report.results = @($allSteps | ForEach-Object {
         $entry = [ordered]@{name=$_.name;command=$_.command;arguments=$_.args;status='NOT RUN';
@@ -3176,7 +3206,6 @@ try {
         $entry
     })
     $plannedRanges = @{}
-    $offlinePlans = [Collections.Generic.Dictionary[string,object]]::new([StringComparer]::Ordinal)
     foreach ($step in $allSteps) {
         if ($step.command -in @('operator-observation','automatic-observation')) { continue }
         $extras = @($step.args)
