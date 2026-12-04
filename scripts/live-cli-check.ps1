@@ -526,7 +526,7 @@ function Invoke-OfflineProcess([string[]]$Arguments) {
 function Get-ProductValidationCommands {
     $query = @'
 import json, sys
-from electronicload_tool_core import control, protection, readback, readonly, trace, workflows
+from electronicload_tool_core import control, protection, readback, readonly, trace, workflows, sequence
 from electronicload_tool_core.capabilities import capabilities
 from electronicload_tool_core.visa import validate_connection
 
@@ -537,7 +537,7 @@ if backend != policy["connection"]["backend"] or transport not in policy["connec
 validate_connection(resource, backend, required=True, asrl=transport == "asrl")
 print(json.dumps({"commands": sorted(control.PRODUCT_LIVE_COMMANDS | readonly.PRODUCT_LIVE_COMMANDS
                         | set(readback.COMMANDS) | set(protection.COMMANDS)
-                        | set(trace.TRACE_COMMANDS) | set(workflows.MEASUREMENT_COMMANDS))}))
+                        | set(trace.TRACE_COMMANDS) | set(workflows.MEASUREMENT_COMMANDS) | {sequence.COMMAND})}))
 '@
     $policy = Invoke-OfflineProcess @('-c', $query, $Target, $Resource, $Backend, $Connection)
     if ($policy.exit_code -ne 0) { throw 'Core Product LIVE policy lookup failed.' }
@@ -569,6 +569,9 @@ function Resolve-ValidationPath([hashtable]$Step) {
         ($scope -ceq 'workflow' -and $Step.command -cin @('measure-log','measure-until') -and
             -not $Step.workflow_load -and -not $Step.maintain_on_trial -and
             'automatic' -cnotin $Step.args -and '--confirm' -cnotin $Step.args) -or
+        ($scope -ceq 'sequence' -and $Step.command -ceq 'sequence' -and '--confirm' -cin $Step.args) -or
+        ($scope -ceq 'trigger' -and $Step.command -ceq 'trigger-status' -and
+            $Step.name.EndsWith('-source-status')) -or
         ($scope -ceq 'readback' -and $Step.command -cne 'average-status') -or
         ($scope -cin @('cv','cr','cw') -and $Step.command -cin @('set-cv','set-cr','set-cw') -and
             -not $Step.ContainsKey('expected_error')) -or
@@ -612,8 +615,8 @@ function Resolve-ValidationPath([hashtable]$Step) {
             'input-timer' { 'Bounded Timer ON timestamp and single-session expiry observation.' }
             'trigger' { 'Managed trigger observation, private Fixed baseline or original source/interval restoration.' }
             'protection' { 'Isolated protection trip, snapshot, explicit Clear, named Defaults or original-value restoration.' }
-            'sequence' { 'Existing bounded Sequence fixture; exact Product step-policy alignment remains to be verified.' }
-            'workflow' { 'Existing bounded Workflow evidence or candidate fixture; exact Product argument-policy alignment remains to be verified.' }
+            'sequence' { 'Existing bounded Sequence fixture with explicit Contributor connection.' }
+            'workflow' { 'Bounded powered Workflow, candidate acquisition combination or private observation/stop fixture.' }
             'measurement-extensions' { 'Explicit Average baseline, original-value restoration or confirmed leave-at-8 trial.' }
             'readback' { 'Average snapshot or comparison requires the existing instrument-readback evidence fields.' }
             'cr-led' { 'Explicit resistance-to-CC handoff or LED exit trial.' }
@@ -3162,6 +3165,27 @@ validate_product_arguments(sys.argv[1], arguments, mode="live")
 '@
             $validated = Invoke-OfflineProcess @('-c', $query, $step.command,
                 (ConvertTo-Json -InputObject $plan.result.arguments -Compress))
+            if ($validated.exit_code -ne 0) { throw "Core Product LIVE preflight failed for $($step.name)." }
+        }
+        if ($product -and $step.command -ceq 'sequence') {
+            # Preserve the original exact bounded trial admission as well as
+            # the normal Product categorical restrictions. No new load steps.
+            $query = @'
+import json, sys
+from decimal import Decimal
+from pathlib import Path
+from electronicload_tool_core.sequence import validate_document, validate_product_steps
+from electronicload_tool_core.hardware_validation import validate_sequence_trial
+document = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"), parse_float=Decimal)
+loops, steps, contains_on = validate_document(document)
+validate_sequence_trial(loops, steps)
+validate_product_steps(steps)
+if not contains_on:
+    raise SystemExit(2)
+'@
+            $fileIndex = [Array]::IndexOf([string[]]$extras, '--file')
+            if ($fileIndex -lt 0) { throw "Missing bounded Sequence file for $($step.name)." }
+            $validated = Invoke-OfflineProcess @('-c', $query, $extras[$fileIndex + 1])
             if ($validated.exit_code -ne 0) { throw "Core Product LIVE preflight failed for $($step.name)." }
         }
         if ($step.execution -ceq 'live') {
