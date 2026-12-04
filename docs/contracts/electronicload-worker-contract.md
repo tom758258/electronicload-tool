@@ -771,10 +771,15 @@ command fails; diagnostics include the finite numerical readbacks.
 Readback failures stop without rollback, Input OFF or automatic retries.
 For Fixed CV/CW, the final existing result readback must still match the
 verified requested setpoint (and CV resolved range/disabled hardware Auto
-Range). A mismatch or invalid reply fails the job; earlier verified evidence
-may be retained as `previous_readback`. A snapshot observing unexpected ON
-also fails even if the existing final guard subsequently confirmed OFF; retain
-both observations. No extra instrument queries are added.
+Range). A mismatch or invalid reply fails the job. Preserve an available
+earlier snapshot as `previous_readback`, including one whose settings did not
+match. For an initial snapshot mismatch, `observed_input_state` and
+`input_state` describe the snapshot; the final guard was not reached.
+If the subsequent guard fails, retain the snapshot and its
+`observed_input_state`; report a new `input_state` only if the guard actually
+observed it. A snapshot observing unexpected ON also fails even if the
+existing final guard subsequently confirmed OFF; retain both observations.
+No extra instrument queries are added.
 
 Ordinary Product LIVE failures can include `phase` (open, identity,
 execution, readback, cleanup), `query`, existing `completed_steps`,

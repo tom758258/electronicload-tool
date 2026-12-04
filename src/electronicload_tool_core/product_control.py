@@ -16,7 +16,8 @@ def _fixed_setup(session, command, settings, stop):
     c._fixed_setup_guard(session, stop)
     scope = command.removeprefix("set-")
     snapshot = native._perform(session, command, scope, settings,
-                               native._sequence(scope, settings), stop, identified=True)
+                               native._sequence(scope, settings), stop, identified=True,
+                               preserve_setup_evidence=True)
     try:
         final = readback._fixed(session, scope.upper(), expected=settings)
         # Native setup already confirmed OFF after its snapshot. Do not hide

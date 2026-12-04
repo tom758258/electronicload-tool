@@ -351,7 +351,7 @@ def _sequence(scope, settings, *, set_hold=True):
 
 
 def _perform(session, command, scope, expected, sequence, stop, *, trigger=None, trigger_scope=False,
-             fixed_baseline=None, identified=False):
+             fixed_baseline=None, identified=False, preserve_setup_evidence=False):
     if not identified:
         parse_identity(c._query(session, "*IDN?"))
     if command == "input-off":
@@ -364,6 +364,8 @@ def _perform(session, command, scope, expected, sequence, stop, *, trigger=None,
     _stopping(stop)
     if sequence:
         completed = []
+        snapshot = None
+        final_input_states = []
         try:
             _setup_guard(session, stop)
             c._check_mode_change(session, force_led_off=scope == "cr")
@@ -382,10 +384,19 @@ def _perform(session, command, scope, expected, sequence, stop, *, trigger=None,
                 completed.append(write)
             snapshot = _snapshot(session, scope, require_hold=not trigger_scope)
             _match(snapshot, expected)
-            _setup_guard(session, stop)
+            _setup_guard(session, stop, on_input_state=final_input_states.append if preserve_setup_evidence else None)
             return snapshot
         except LoadError as exc:
             exc.details["completed_steps"] = completed
+            if preserve_setup_evidence and snapshot is not None:
+                exc.details.setdefault("phase", "readback")
+                exc.details["previous_readback"] = snapshot
+                exc.details["observed_input_state"] = snapshot["input_state"]
+                if final_input_states:
+                    exc.details.setdefault("input_state", final_input_states[-1])
+                elif exc.code == "readback_mismatch":
+                    # The final guard was not reached; this is the snapshot observation.
+                    exc.details.setdefault("input_state", snapshot["input_state"])
             raise
 
     def check():

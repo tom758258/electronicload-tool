@@ -1304,33 +1304,71 @@ def test_product_final_fixed_readback_cannot_override_verified_setup(
     assert fake.calls.count(query) == 2
     assert not fake.input and "INP ON" not in fake.calls and "INP OFF" not in fake.calls
 
-@pytest.mark.parametrize("command,arguments,query", [
-    ("set-cv", {"voltage": "5", "range_name": "low"}, "VOLT?"),
-    ("set-cw", {"power": "1"}, "POW?"),
+@pytest.mark.parametrize("command,arguments,query,field,wrong_value", [
+    ("set-cv", {"voltage": "5", "range_name": "low"}, "VOLT?", "voltage", "6"),
+    ("set-cw", {"power": "1"}, "POW?", "power", "2"),
 ])
-def test_product_fixed_snapshot_on_is_not_success(monkeypatch, command, arguments, query):
+@pytest.mark.parametrize("failure,snapshot_state,code,last_state", [
+    ("snapshot_on", "ON", "unsafe_input_state", "OFF"),
+    ("snapshot_mismatch", "ON", "readback_mismatch", "ON"),
+    ("snapshot_mismatch", "OFF", "readback_mismatch", "OFF"),
+    ("guard_on", "OFF", "input_not_off", "ON"),
+    ("guard_query", "ON", "query_failed", None),
+    ("guard_query", "OFF", "query_failed", None),
+    ("guard_short", "ON", "unsafe_mode", "OFF"),
+])
+def test_product_fixed_snapshot_and_guard_failures_preserve_evidence(
+    monkeypatch, command, arguments, query, field, wrong_value, failure, snapshot_state, code, last_state,
+):
     fake = ValidationFake()
     original_query = fake.query
-    injected = False
+    state_reads = 0
 
-    def query_with_unexpected_on(name):
-        nonlocal injected
+    def query_with_failure(name):
+        nonlocal state_reads
         value = original_query(name)
-        if name == "INP:STAT?" and fake.calls.count(query) == 1 and not injected:
-            injected = True
+        if fake.calls.count(query) != 1:
+            return value
+        if name == query and failure == "snapshot_mismatch":
+            return wrong_value
+        if name == "INP:STAT?":
+            state_reads += 1
+            if state_reads == 1:
+                return "1" if snapshot_state == "ON" else "0"
+            if state_reads == 2:
+                if failure == "guard_on":
+                    return "1"
+                if failure == "guard_query":
+                    raise TimeoutError("PRIVATE-RESOURCE")
+        if name == "INP:SHOR:STAT?" and state_reads == 2 and failure == "guard_short":
             return "1"
         return value
 
-    fake.query = query_with_unexpected_on
+    fake.query = query_with_failure
     session(fake, monkeypatch)
     with pytest.raises(LoadError) as exc:
         control.execute(command, resource=RESOURCE, **arguments)
-    assert injected and exc.value.code == "unsafe_input_state"
-    assert exc.value.details["phase"] == "readback"
-    assert exc.value.details["observed_input_state"] == "ON"
-    assert exc.value.details["previous_readback"]["input_state"] == "ON"
-    assert exc.value.details["input_state"] == "OFF"
-    assert fake.calls.count(query) == 2
+    details = exc.value.details
+    assert exc.value.code == code
+    assert details["phase"] == "readback"
+    assert details["observed_input_state"] == snapshot_state
+    assert details["previous_readback"]["input_state"] == snapshot_state
+    if last_state is None:
+        assert "input_state" not in details
+        assert details["query"] == "INP:STAT?"
+        assert "PRIVATE-RESOURCE" not in str(exc.value.as_dict())
+    else:
+        assert details["input_state"] == last_state
+    observed = details["previous_readback"]["configuration"]
+    assert Decimal(observed[field]) == Decimal(wrong_value if failure == "snapshot_mismatch" else arguments[field])
+    if failure == "snapshot_mismatch":
+        assert Decimal(details["expected"][field]) == Decimal(arguments[field])
+        assert details["observed"] == observed
+        assert fake.calls[-1] == "INP:STAT?"
+    assert state_reads == (1 if failure == "snapshot_mismatch" else 2)
+    assert fake.calls.count(query) == (2 if failure == "snapshot_on" else 1)
+    if failure != "snapshot_on":
+        assert details["completed_steps"][-1] == f"{query[:-1]} {arguments[field]}"
     assert not fake.input and "INP ON" not in fake.calls and "INP OFF" not in fake.calls
 
 
