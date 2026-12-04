@@ -235,7 +235,7 @@ def test_asrl_scope_refuses_before_visa(command, extra):
 
 @pytest.mark.parametrize("command,arguments,replies,traffic", [
     ("input-off", [], {}, ["SYST:REM", "INP OFF", "INP:STAT?"]),
-    ("input-off", ["--hardware-validation", "cv"], {}, ["*IDN?", "SYST:REM", "INP OFF", "INP:STAT?"]),
+    ("input-off", ["--hardware-validation", "cv"], {}, ["SYST:REM", "INP OFF", "INP:STAT?"]),
     ("error", ["--hardware-validation", "system-query"],
      {"SYST:ERR?": '-120,"entry"'}, ["SYST:ERR?"]),
     ("short-status", ["--hardware-validation", "readback"],
@@ -256,12 +256,20 @@ def test_asrl_contributor_reuses_command_after_timed_identity(
     assert asrl_library.events[-2:] == [("close", 11), ("close", 10)]
 
 
-def test_asrl_contributor_refuses_late_identity_before_control_writes(asrl_library, capsys):
-    asrl_library.latency_ms.update(query=570, read=570)
+@pytest.mark.parametrize("arguments", [[], ["--hardware-validation", "cv"]])
+@pytest.mark.parametrize("late", [False, True])
+def test_asrl_contributor_refuses_unverified_identity_before_control_writes(
+    asrl_library, capsys, arguments, late,
+):
+    if late:
+        asrl_library.latency_ms.update(query=570, read=570)
+    else:
+        asrl_library.replies["*IDN?"] = "ITECH Ltd,IT8812B,PRIVATE-SERIAL,1.2"
     assert main(["input-off", "--resource", ASRL_SCOPE["resource"], "--validation-connection", "asrl",
-                 "--json"]) == 3
+                 "--json", *arguments]) == (3 if late else 2)
     error = json.loads(capsys.readouterr().out)["error"]
-    assert error["code"] == "query_failed"
+    assert error["code"] == ("query_failed" if late else "identity_mismatch")
+    assert "PRIVATE" not in str(error)
     assert [event[1] for event in asrl_library.events if event[0] == "query"] == ["*IDN?"]
     assert asrl_library.events[-2:] == [("close", 11), ("close", 10)]
 
