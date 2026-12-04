@@ -3243,13 +3243,18 @@ def test_system_query_offline_preflight(run_script):
     ('scoped-wrong-scope', 'invalid_response'),
     ('asrl-connection-success', None),
     ('asrl-readonly-success', None),
+    ('trigger-status-success', None), ('trigger-list-readback-success', None),
 ])
 def test_product_validation_dispatch_does_not_fall_back(run_script, tmp_path, scenario, expected_error):
     fake_cli = tmp_path / 'fake_product_cli.py'
     contributor = scenario.startswith(('scoped-', 'asrl-'))
     path = 'contributor' if contributor else 'product'
-    command = ('identify' if scenario.startswith('asrl-readonly-') else
-               'set-cc' if scenario.startswith('asrl-connection-') else 'set-cv')
+    trigger_case = scenario.startswith('trigger-')
+    command = {'asrl-readonly-success': 'identify', 'asrl-connection-success': 'set-cc',
+               'trigger-status-success': 'trigger-status',
+               'trigger-list-readback-success': 'list-status'}.get(scenario, 'set-cv')
+    case_name = {'trigger-status-success': 'trigger-hold-source-status',
+                 'trigger-list-readback-success': 'trigger-bus-readback'}.get(scenario, 'cv-low-setup')
     if scenario == 'timeout':
         source = 'import time\ntime.sleep(10)\n'
     elif scenario in ('mismatch', 'refusal'):
@@ -3259,6 +3264,10 @@ def test_product_validation_dispatch_does_not_fall_back(run_script, tmp_path, sc
         source += f'raise SystemExit({2 if scenario == "refusal" else 3})\n'
     else:
         payload = {'ok': True, 'command': command, 'mode': 'live', 'result': {'input_state': 'OFF'}}
+        if trigger_case:
+            payload['result']['visa'] = {'library': 'fake', 'manufacturer': 'fake'}
+            if command == 'trigger-status':
+                payload['result'].update(source='HOLD', interval_s='0.1')
         if contributor and scenario != 'scoped-missing-marker':
             payload['result']['validation_only'] = True
         if scenario.startswith('scoped-') and scenario != 'scoped-missing-marker':
@@ -3277,7 +3286,7 @@ def test_product_validation_dispatch_does_not_fall_back(run_script, tmp_path, sc
     fake_cli.write_text(source, encoding='utf-8')
     result = run_script([], harness="""
 $script:report = @{status='NOT RUN';results=@([ordered]@{
-    name='cv-low-setup';command=$env:FAKE_COMMAND;status='NOT RUN';planned_path=$env:FAKE_PATH;actual_path=$null
+    name=$env:FAKE_CASE_NAME;command=$env:FAKE_COMMAND;status='NOT RUN';planned_path=$env:FAKE_PATH;actual_path=$null
 })}
 $script:perCommandDeadlineMs = 30000
 $script:totalDeadlineMs = 900000
@@ -3300,7 +3309,19 @@ try {
         @('--voltage','3','--range','low')
     } elseif ($env:FAKE_COMMAND -ceq 'set-cc') { @('--current','0.1','--range','high') } else { @() }
     if ($env:FAKE_PRODUCT_SCENARIO.StartsWith('scoped-')) { $extra = @($extra) + @('--hardware-validation','cv') }
-    $null = Invoke-LiveCommand -Command $env:FAKE_COMMAND -CaseName 'cv-low-setup' -DeadlineMs $deadline -ExtraArgs $extra
+    if ($env:FAKE_PRODUCT_SCENARIO.StartsWith('trigger-')) {
+        # Exercise the actual helper after planning has removed Contributor flags.
+        $script:triggerPlans = @(@{name=$env:FAKE_CASE_NAME;command=$env:FAKE_COMMAND;args=@()})
+        $script:triggerManaged = $true
+        $script:triggerTrusted = $true
+        $script:expectedLibrary = 'fake'
+        $script:expectedManufacturer = 'fake'
+        $response = Invoke-TriggerStep $env:FAKE_CASE_NAME
+        Assert-TriggerOff $response $env:FAKE_CASE_NAME
+        if (-not $script:triggerTrusted) { throw 'Trigger exchange lost trust.' }
+    } else {
+        $null = Invoke-LiveCommand -Command $env:FAKE_COMMAND -CaseName $env:FAKE_CASE_NAME -DeadlineMs $deadline -ExtraArgs $extra
+    }
     if (-not $env:FAKE_PRODUCT_SCENARIO.EndsWith('success')) { throw 'Expected dispatch failure.' }
 } catch {
     if ($env:FAKE_PRODUCT_SCENARIO.EndsWith('success') -or $script:report.results[0].status -cne 'FAIL') { throw }
@@ -3310,7 +3331,8 @@ try {
   error_code=$script:report.results[0].error_code} |
     ConvertTo-Json -Depth 5 -Compress
 """, extra_env={'FAKE_PRODUCT_PYTHON': sys.executable, 'FAKE_PRODUCT_CLI': str(fake_cli),
-                'FAKE_PRODUCT_SCENARIO': scenario, 'FAKE_COMMAND': command, 'FAKE_PATH': path})
+                'FAKE_PRODUCT_SCENARIO': scenario, 'FAKE_COMMAND': command, 'FAKE_PATH': path,
+                'FAKE_CASE_NAME': case_name}, windows_powershell=scenario == 'trigger-status-success')
     assert result.returncode == 0, result.stdout + result.stderr
     evidence = json.loads(result.stdout.splitlines()[-1])
     assert evidence['status'] == ('PASS' if expected_error is None else 'FAIL')
@@ -3322,6 +3344,9 @@ try {
     assert ('--validation-connection' in evidence['arguments']) == contributor
     assert ('--hardware-validation' in evidence['arguments']) == scenario.startswith('scoped-')
     assert '--validation-settings-json' not in evidence['arguments']
+    if trigger_case:
+        assert evidence['arguments'][2:] == [command, '--json', '--backend', 'system',
+                                             '--model', 'itech-it8812c', '--resource', ASRL]
 
 
 @pytest.mark.parametrize('runtime_present', [True, False])
@@ -3393,7 +3418,7 @@ $script:productCommands = @('input-state','input-off','input-timer-disable','tra
 $script:serialArgs = @()
 $entries = @(
     (New-CleanupCase 'cleanup-timer-state' 'input-state'),
-    (New-CleanupCase 'cleanup-timer-disable' 'input-timer-disable'),
+    (New-CleanupCase 'cleanup-timer-disable' 'input-timer-disable' $null),
     (New-CleanupCase 'cleanup-transient-disable' 'transient-disable' @('--hardware-validation','transient-cc')),
     (New-CleanupCase 'cleanup-unknown' 'unknown'),
     (New-CleanupCase 'cleanup-transient-disable' 'transient-disable' @('--hardware-validation','unknown'))
