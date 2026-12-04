@@ -1210,7 +1210,7 @@ TRACE 核對 HOLD；舊有 Transient 與 Trigger 保留其既有必要 Source。
 | `list-cc` | LIST CC 設定、Save、Recall 及 Exit |
 
 System Query 案例讀取一個 Error Queue 項目並記錄數字代碼，空 Queue 包含零。
-每個選定 Mode 使用其硬體驗證程序。`-PlanOnly` 不使用 VISA 驗證 CLI 請求，
+腳本逐 Case 對符合條件的一般操作選擇 Product LIVE；只有精確 fixture、預期設定、觀測或還原需要時，保留明確授權的 Contributor 試驗。`-PlanOnly` 不使用 VISA 驗證 CLI 請求，
 硬體案例維持 `NOT RUN`；不執行模擬或 pytest 取代實機驗證。
 離線驗證使用獨立離線 CLI 或 preflight／test 指令。
 
