@@ -302,6 +302,30 @@ def test_asrl_product_cli_uses_exact_session(asrl_library, capsys, command, opti
     assert asrl_library.events[-2:] == [("close", 11), ("close", 10)]
 
 
+@pytest.mark.parametrize("contributor", [False, True])
+def test_asrl_cc_cr_origin_refusal_preserves_preplanned_handoff_evidence(asrl_library, capsys, contributor):
+    # The validation Script's original ASRL handoff probe requires these
+    # exact legacy refusal details, not a generic Product rejection.
+    asrl_library.replies.update({
+        "FUNC:MODE?": "FIX", "FUNC?": "RES", "TRAN?": "0",
+        "INP:SHOR:STAT?": "0", "RES:LED:STAT?": "0",
+    })
+    options = ["--validation-connection", "asrl"] if contributor else []
+    assert main(["set-cc", "--resource", ASRL_SCOPE["resource"], "--current", "0.1",
+                 "--range", "low", "--json", *options]) == 2
+    error = json.loads(capsys.readouterr().out)["error"]
+    assert error["code"] == "unsupported_live_scope"
+    details = error["details"]
+    if contributor:
+        assert details["before_remote"] is True
+        assert details["function"] == "RES"
+        assert details["completed_steps"] == []
+    else:
+        assert details.get("before_remote") is not True
+    assert all(event[1].endswith("?") for event in asrl_library.events if event[0] == "query")
+    assert asrl_library.events[-2:] == [("close", 11), ("close", 10)]
+
+
 def test_asrl_product_worker_and_webui_share_native_read_path(asrl_library):
     from electronicload_tool_cli.worker import Runtime
     from electronicload_tool_webui import commands

@@ -89,6 +89,27 @@ PowerShell checks; packaging changes retain the wheel/sdist installation smoke.
 Skipping a CI job does not imply real-instrument validation. Run focused tests from the repository root.
 No CI job is authorized to access physical VISA.
 
+## Real-instrument validation path selection
+
+Derive per-case validation paths from the Core-owned Product LIVE policy for
+the exact model, command, arguments, transport and backend. Do not duplicate
+the support matrix in scripts. Automatically prefer Product LIVE for ordinary
+supported operations; retain explicitly authorized Contributor candidates and
+specialized hardware experiments only when their semantics require it.
+Unknown, unsupported or unapproved scopes must not become authorized through
+path selection.
+
+Preserve existing entry points, public parameters, safety prerequisites,
+operator confirmation, bounded trials, independent readback and cleanup.
+Do not retry a failed Product operation using Contributor Validation. Record
+intended and dispatched paths, distinguish offline plans and simulation from
+physical evidence, and explain retained Contributor procedures and unexercised
+Product-specific behavior. Verify selection using focused hardware-independent
+tests for mixed batches, supported/pending/unsupported cases and Product failure
+without fallback. Align applicable validation cases in the same change that
+promotes a feature or exact connection scope to Product LIVE; validation success
+alone does not authorize broader support.
+
 ## Local checks
 
 Sync the development environment as described in the [README](../README.md).

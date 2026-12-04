@@ -1311,14 +1311,16 @@ that do not need this shared lifecycle do not add these writes.
 | `system-query` | SCPI version, display mode and one Error Queue entry |
 | `readback` | Automatic Fixed CC/CV/CR/CW, CC Slew, Transient, LIST, VON, Short and Average settings/readback/restoration |
 | `sequence` | Four bounded Fixed CC/CV/CR/CW trials |
-| `workflow` | Contributor live measurement and bounded CC Timed Load/Discharge trials |
+| `workflow` | Ordinary Input-OFF measurement and separately scoped bounded CC Timed Load/Discharge and measurement trials |
 | `measurement-extensions` | Native Min/Max, Discharge and Average setting |
 | `auxiliary-controls` | VON setting, Short ON/OFF interlocks and Fixed CC Slew |
 | `list-cc` | LIST CC setup, Save, Recall and Exit |
 
 The System Query case reads one Error Queue entry and records the numeric
-code, including zero for an empty queue. Every selected mode uses its hardware
-validation procedure. `-PlanOnly` validates the CLI requests without VISA
+code, including zero for an empty queue. The script selects the ordinary Product
+LIVE path per eligible case, retaining explicitly authorized Contributor trials
+where the exact fixture, expected settings, observation or restoration requires it.
+`-PlanOnly` validates the CLI requests without VISA
 and leaves hardware cases `NOT RUN`; it does not execute simulation or pytest
 as a substitute for physical validation. Use the separate offline CLI or
 preflight/test commands for offline verification.
@@ -1525,7 +1527,11 @@ an interactive Windows console with the **real** Resource and remove
 ## ASRL contributor validation
 
 Use `-Connection asrl`, an explicit `ASRL<number>::INSTR` resource and System
-VISA (`@ivi`) with the same FULL or focused matrix as USB. Standalone contributor
+VISA (`@ivi`) with the same FULL or focused matrix as USB. Ordinary supported cases use the explicit Resource with the
+existing VISA serial settings, without Contributor options. The two existing CC
+and powered TRACE CR-origin handoff probes retain the original ASRL Contributor
+connection before dispatch to preserve their refusal evidence; they are not a
+retry after Product failure. Standalone contributor
 commands use `--validation-connection asrl` alongside any command-specific
 `--hardware-validation` scope. The original three read-only CLI commands also
 accept their existing `--hardware-validation asrl-readonly` option.
@@ -1624,16 +1630,16 @@ their selected cases. VISA Close alone does not imply OFF.
 | Cleanup commands | Separate 30 s allowance |
 
 FULL uses a 900-second total deadline. Slow hardware or operator observations may consume that budget. Select a smaller `-Modes` set if necessary. V/I/P are separate queries, with no guarantee
-of power freshness, synchronization, waveform timing or accuracy. This
-contributor-only CLI validation **does not** enable Worker LIVE or expand
-Product LIVE support.
+of power freshness, synchronization, waveform timing or accuracy. The script
+validates eligible ordinary Product CLI operations and separately scoped trials;
+it does not expand Product LIVE support or establish Worker LIVE evidence.
 
 ### System Query validation
 
 For a separately approved physical validation, select `-Modes system-query`
-or run each query manually with `--hardware-validation system-query`, an
-operator-supplied USB or ASRL INSTR resource and System VISA. Confirm physical
-Input OFF before querying. Use the explicit ASRL connection option for RS-232.
+or run ordinary Product queries manually with an operator-supplied USB or ASRL
+INSTR resource and System VISA. Confirm physical Input OFF for the script trial.
+Explicit Contributor system-query and ASRL serial options remain separate.
 The CLI verifies IT8812C identity before sending any System Query. The script
 reads one Error Queue entry; choose `--all` only if bounded consumption is intended.
 
@@ -1641,12 +1647,16 @@ reads one Error Queue entry; choose `--all` only if bounded consumption is inten
 .\.venv\Scripts\electronicload-tool.exe scpi-version --resource "$env:ELECTRONICLOAD_TOOL_RESOURCE" --backend system --hardware-validation system-query --json
 ```
 
-The validation mode is retained independently of ordinary USB CLI permission.
+The script uses ordinary Product queries on default USB/ASRL connections;
+the explicit Contributor example above remains available for separately authorized trials.
 
-### Contributor-only TRACE hardware validation
+<a id="contributor-only-trace-hardware-validation"></a>
 
-Normal TRACE Product LIVE and Worker LIVE remain **disabled**. For a separately
-approved, interactive instrument trial, the existing CLI has a narrow
+### TRACE hardware validation and Contributor trials
+
+TRACE Product LIVE and Worker LIVE use the shared Core policy. The explicit
+Contributor scope remains available for a separately approved, interactive
+instrument trial; the existing CLI has a narrow
 `--hardware-validation trace` scope on `trace-configure` and `trace-start`.
 This explicit scope uses the exact operator-supplied USB or ASRL INSTR Resource with
 System VISA, validates the exact IT8812C identity, and follows the same
@@ -1657,8 +1667,9 @@ VISA runtime evidence. The legacy LIVE override does not enable TRACE.
 or creating CSV, and never counts as physical success. Do not use these CLI
 commands as unattended or ordinary load-operation APIs.
 
-The single controlled script `scripts/live-cli-check.ps1 -Modes trace` saves the
-original Trigger Source and Timer Interval with Input OFF, sets and verifies
+The single controlled script `scripts/live-cli-check.ps1 -Modes trace` uses
+ordinary TRACE configure/status/start on default supported USB/ASRL connections
+and retains the scoped Trigger fixture. It saves the original Trigger Source and Timer Interval with Input OFF, sets and verifies
 HOLD without changing the stored interval, and performs five short trials: VOLT 10 points / 1 s OFF, CURR 10 / 1 s OFF, TWO 40 / 1 s
 OFF, VOLT 10 / 1 ms OFF, and TWO 10 / 1 s with explicitly confirmed bounded
 Fixed CC Input ON. The last trial writes a new Full CSV with estimated elapsed
@@ -2016,6 +2027,15 @@ configuration and a bounded observation deadline. It does not enable Input.
 | `shareable/report.json` | Resource-redacted PASS/FAIL/NOT RUN, selected settings, expected Auto ranges and safety findings |
 | `shareable/summary.md` | Case statuses and totals |
 | `private/` | Raw logs/Resource, only with `-DebugArtifacts`; inspect before sharing |
+
+Reports distinguish `planned_path`, `dispatched_path` and `actual_path`. A CLI
+process start records dispatch only; a successful response must match the
+requested command and LIVE mode and pass the path check before recording
+`actual_path`, subject to the case's independent acceptance assertions. Refusal,
+timeout and undispatched cases do not establish a confirmed actual path.
+Identify path metadata is reported separately in `identify_case`, without raw
+identity or an extra case count. `hardware_touched` is a conservative dispatch
+indicator, not proof of physical instrument I/O.
 
 Reports remain in an ignored `.tmp_tests/readonly-live-*/` directory.
 PlanOnly physical cases remain **NOT RUN**, never PASS. Normal runs do not

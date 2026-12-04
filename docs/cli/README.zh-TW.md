@@ -1204,13 +1204,13 @@ TRACE 核對 HOLD；舊有 Transient 與 Trigger 保留其既有必要 Source。
 | `system-query` | SCPI 版本、顯示模式及一個 Error Queue 項目 |
 | `readback` | 自動 Fixed CC/CV/CR/CW、CC Slew、Transient、LIST、VON、Short 及 Average 設定／讀回／還原 |
 | `sequence` | 四個有界 Fixed CC/CV/CR/CW 試驗 |
-| `workflow` | Contributor 實機量測及有界 CC Timed Load／Discharge 試驗 |
+| `workflow` | 一般 Input OFF 量測與另行授權的有界 CC Timed Load／Discharge 及特殊量測試驗 |
 | `measurement-extensions` | 原生 Min/Max、Discharge 與 Average 設定 |
 | `auxiliary-controls` | VON 設定、Short ON/OFF 互鎖及 Fixed CC Slew |
 | `list-cc` | LIST CC 設定、Save、Recall 及 Exit |
 
 System Query 案例讀取一個 Error Queue 項目並記錄數字代碼，空 Queue 包含零。
-每個選定 Mode 使用其硬體驗證程序。`-PlanOnly` 不使用 VISA 驗證 CLI 請求，
+腳本逐 Case 對符合條件的一般操作選擇 Product LIVE；只有精確 fixture、預期設定、觀測或還原需要時，保留明確授權的 Contributor 試驗。`-PlanOnly` 不使用 VISA 驗證 CLI 請求，
 硬體案例維持 `NOT RUN`；不執行模擬或 pytest 取代實機驗證。
 離線驗證使用獨立離線 CLI 或 preflight／test 指令。
 
@@ -1391,7 +1391,7 @@ $env:ELECTRONICLOAD_TOOL_RESOURCE = "USB0::...::INSTR"
 ## ASRL Contributor 驗證
 
 使用 `-Connection asrl`、明確 `ASRL<number>::INSTR` Resource 與 System VISA（`@ivi`），
-使用與 USB 相同的 FULL 或聚焦矩陣。Standalone Contributor 指令使用
+使用與 USB 相同的 FULL 或聚焦矩陣。一般已支援案例直接指定 Resource，沿用既有 VISA 序列設定，不附 Contributor 選項。既有 CC 與 powered TRACE 的 CR-origin handoff 前置案例預先保留 ASRL Contributor 連線，以取得原有拒絕證據；不是 Product 失敗後重新嘗試。Standalone Contributor 指令使用
 `--validation-connection asrl` 搭配任何指令專屬 `--hardware-validation` 範圍。
 原有三個唯讀 CLI 指令也接受既有 `--hardware-validation asrl-readonly` 選項。
 下列序列覆寫為選用。省略值來自 VISA 及 PyVISA。
@@ -1481,30 +1481,29 @@ VISA Close 本身不代表 OFF。
 
 FULL 使用 900 秒總期限。緩慢硬體或操作人員觀察可能耗用該預算。
 必要時選擇較小 `-Modes` 集合。V/I/P 為獨立查詢，不保證功率新鮮度、同步、波形時間或準確度。
-此僅 Contributor CLI 驗證**不**啟用 Worker LIVE 或擴大 Product LIVE 支援。
+腳本驗證符合條件的一般 Product CLI 操作與獨立授權的特殊試驗，不擴大 Product LIVE 支援，也不構成 Worker LIVE 證據。
 
 <a id="system-query-validation"></a>
 
 ### System Query 驗證
 
-另行核准實機驗證時，選取 `-Modes system-query`，或以
-`--hardware-validation system-query`、操作人員提供的 USB 或 ASRL INSTR Resource
-及 System VISA 手動執行各查詢。查詢前確認實體 Input OFF。
-RS-232 使用明確 ASRL 連線選項。CLI 在送出任何 System Query 前核對 IT8812C 身分。
+另行核准實機驗證時，選取 `-Modes system-query`，或以操作人員提供的 USB 或 ASRL INSTR Resource
+及 System VISA 手動執行一般 Product 查詢。腳本試驗前確認實體 Input OFF。
+明確 Contributor system-query 與 ASRL 序列覆寫選項仍屬獨立授權。CLI 在送出任何 System Query 前核對 IT8812C 身分。
 腳本讀取一個 Error Queue 項目；僅在有意有界消耗時選擇 `--all`。
 
 ```powershell
 .\.venv\Scripts\electronicload-tool.exe scpi-version --resource "$env:ELECTRONICLOAD_TOOL_RESOURCE" --backend system --hardware-validation system-query --json
 ```
 
-驗證 Mode 獨立於一般 USB CLI 權限而保留。
+預設 USB／ASRL 連線的腳本使用一般 Product 查詢；上方明確 Contributor 範例仍適用於另行核准的試驗。
 
 <a id="contributor-only-trace-hardware-validation"></a>
 
-### 僅 Contributor TRACE 硬體驗證
+### TRACE 硬體驗證與 Contributor 試驗
 
-一般 TRACE Product LIVE 與 Worker LIVE 仍**停用**。
-另行核准的互動式儀器試驗中，既有 CLI 在 `trace-configure` 及 `trace-start`
+TRACE Product LIVE 與 Worker LIVE 使用共用 Core 政策。
+明確 Contributor 範圍仍適用於另行核准的互動式儀器試驗，既有 CLI 在 `trace-configure` 及 `trace-start`
 具有狹窄 `--hardware-validation trace` 範圍。
 此明確範圍使用精確操作人員提供的 USB 或 ASRL INSTR Resource 與 System VISA，
 驗證精確 IT8812C 身分，遵循與 Offline TRACE 相同的 Configure/Start 前置檢查、
@@ -1514,7 +1513,7 @@ RS-232 使用明確 ASRL 連線選項。CLI 在送出任何 System Query 前核�
 不開啟 VISA 或建立 CSV，絕不計為實機成功。
 不要將這些 CLI 指令用作無人值守或一般負載操作 API。
 
-單一受控腳本 `scripts/live-cli-check.ps1 -Modes trace` 在 Input OFF 時儲存原始
+單一受控腳本 `scripts/live-cli-check.ps1 -Modes trace` 在預設已支援的 USB／ASRL 連線使用一般 TRACE configure/status/start，保留專屬 Trigger 試驗。在 Input OFF 時儲存原始
 Trigger Source 與 Timer Interval，設定並核對 HOLD，不變更儲存 Interval，
 執行五次短試驗：VOLT 10 點／1 s OFF、CURR 10／1 s OFF、TWO 40／1 s OFF、
 VOLT 10／1 ms OFF，以及 TWO 10／1 s 搭配明確確認有界 Fixed CC Input ON。
@@ -1814,6 +1813,8 @@ Standalone Contributor 範圍 `--hardware-validation trigger` 限 IT8812C USB/AS
 | `shareable/report.json` | Resource 已遮蔽的 PASS/FAIL/NOT RUN、選定設定、預期 Auto Range 與安全發現 |
 | `shareable/summary.md` | 案例狀態與總數 |
 | `private/` | 原始紀錄／Resource，僅搭配 `-DebugArtifacts`；分享前檢查 |
+
+報告分別記錄 `planned_path`、`dispatched_path` 與 `actual_path`。啟動 CLI 子程序只記錄派送；成功回應須符合請求命令及 LIVE 模式並通過路徑檢查才填寫 `actual_path`，仍須符合該案例的獨立驗收斷言。拒絕、逾時或未派送不當作已確認的實際路徑。Identify 的路徑資訊另列於 `identify_case`，不包含原始身分資訊，也不增加案例計數。`hardware_touched` 是保守的派送指標，不是儀器實際 I/O 證明。
 
 報告保留於忽略的 `.tmp_tests/readonly-live-*/` 目錄。
 PlanOnly 實體案例維持 **NOT RUN**，絕非 PASS。
