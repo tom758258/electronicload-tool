@@ -119,7 +119,11 @@ def _read_system_query(session, command: str, all_errors: bool) -> dict:
 
 def _read(session, command: str, metric: str | None = None, all_errors: bool = False) -> dict:
     validate_metric(command, metric)
-    identity = parse_identity(_query(session, "*IDN?"))
+    try:
+        identity = parse_identity(_query(session, "*IDN?"))
+    except LoadError as exc:
+        exc.details.setdefault("phase", "identity")
+        raise
     if command == "identify":
         return identity.public_result()
     if command in SYSTEM_QUERIES:
@@ -239,16 +243,30 @@ def execute(
         }
     if mode == "live" and not product_live and hardware_validation is None:
         raise LoadError("unsupported_live_scope", "Product LIVE is not open for this command.")
+    result = None
+    phase = "open"
     try:
         if mode == "simulate":
             require_trusted_session(simulator)
             return _read(simulator or Simulator(), command, metric, all_errors)
         with open_request_session(resource, asrl, open_session, model_id=model_id) as (session, runtime):
             require_trusted_session(session)
+            phase = "execution"
             result = {**_read(session, command, metric, all_errors), "visa": runtime, **validation_result,
                       **({"transport": "asrl"} if product_live and asrl is not None else {})}
+            if command == "identify" and product_live:
+                result.update(backend=backend, transport="asrl" if asrl else "usb",
+                              identity_status="identified", product_supported=True)
+            phase = "cleanup"
         return result
     except LoadError as exc:
+        if mode == "live" and product_live and command in {"identify", "measure", "input-state", ERROR_QUEUE_COMMAND}:
+            exc.details.setdefault("phase", phase)
         if command == "input-state":
-            exc.details["input_state"] = "UNKNOWN"
+            exc.details["input_state"] = result["input_state"] if result is not None else "UNKNOWN"
+        elif command == ERROR_QUEUE_COMMAND and result is not None:
+            # Reading the queue consumes entries; close failure cannot undo that read.
+            fields = ("errors", "read_count", "max_reads", "empty_confirmed", "limit_reached") if all_errors else (
+                "error_code", "message")
+            exc.details["previous_readback"] = {key: result[key] for key in fields}
         raise

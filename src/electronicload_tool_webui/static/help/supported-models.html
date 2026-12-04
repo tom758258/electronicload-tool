@@ -36,6 +36,7 @@
 <h2 id="contributor-validation">Contributor Validation</h2>
 <p>The standalone CLI and existing validation script provide explicit, separately authorized IT8812C USB/ASRL System VISA validation. The 21 validation modes, required resources, confirmations, limits, isolation and cleanup procedures are documented in <a href="https://github.com/tom758258/electronicload-tool/blob/main/docs/cli/README.md#cli-validation-scripts">CLI validation scripts</a>. Contributor results do not automatically promote new scopes; the approved shared Core policy above governs Product LIVE. PlanOnly, simulation and dry-run do not establish physical evidence.</p>
 <h2 id="model-capabilities-and-limits">Model Capabilities and Limits</h2>
+<p>Use <code>electronicload-tool capabilities --json</code> (optionally <code>--model itech-it8812c</code>) for offline foreground planning metadata from Core. It does not detect a device or authorize LIVE execution. The existing Core safety checks and exact Product support scope still apply.</p>
 <p>The following are implemented model validation bounds, not a guarantee of physical acceptance, waveform accuracy or a safe source/DUT envelope. Normal LIVE support remains limited to the exact Product matrix above.</p>
 <table><thead><tr><th>Function</th><th>Low</th><th>High or single range</th></tr></thead><tbody><tr><td>Fixed CC</td><td>0–6 A, 0.0001 A step</td><td>0–60 A, 0.001 A step</td></tr>
 <tr><td>Fixed CV</td><td>0.1–18 V, 0.001 V step</td><td>0.1–120 V, 0.01 V step</td></tr>

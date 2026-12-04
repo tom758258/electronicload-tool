@@ -6,6 +6,7 @@ from .errors import LoadError
 
 MODEL_ID = "itech-it8812c"
 MODEL_TOKEN = "IT8812C"
+MANUFACTURER = "ITECH"
 # Only the manual spelling and verified IT8812C spelling are registered.
 MANUFACTURER_TOKENS = frozenset({"itech ltd", "itech ltd."})
 
@@ -25,6 +26,7 @@ class Identity:
             "manufacturer": self.manufacturer,
             "model": self.model,
             "canonical_model": self.canonical_model,
+            "model_id": self.model_id,
             "firmware": self.firmware,
         }
 

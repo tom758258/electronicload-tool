@@ -85,6 +85,8 @@ CR_RANGE_LIMITS = {
 # Approved offline CW limits; not evidence of physical programming support.
 CW_MAX_POWER = Decimal("250")
 CW_RESOLUTION = Decimal("0.01")
+AVERAGE_LIMITS = (2, 16)
+INPUT_TIMER_LIMITS = (1, 60000)
 INPUT_STATE_CONFIRM_TIMEOUT_S = 2.0
 INPUT_STATE_POLL_INTERVAL_S = 0.1
 NUMBER = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[Ee][+-]?[0-9]+)?\Z")
@@ -132,13 +134,13 @@ def validate_fixed_cc_slew(range_name: str, rise_slew: object, fall_slew: object
 
 
 def validate_input_timer(seconds: object) -> int:
-    if type(seconds) is not int or not 1 <= seconds <= 60000:
+    if type(seconds) is not int or not INPUT_TIMER_LIMITS[0] <= seconds <= INPUT_TIMER_LIMITS[1]:
         raise LoadError("invalid_input_timer", "Timer seconds must be an integer from 1 through 60000.")
     return seconds
 
 
 def validate_average(count: object) -> int:
-    if type(count) is not int or not 2 <= count <= 16:
+    if type(count) is not int or not AVERAGE_LIMITS[0] <= count <= AVERAGE_LIMITS[1]:
         raise LoadError("invalid_average_count", "Average count must be an integer from 2 through 16.")
     return count
 
@@ -588,7 +590,9 @@ def _query(session, query: str) -> str:
     try:
         return str(session.query(query)).strip()
     except Exception as exc:
-        raise communication_error("query_failed", f"Query {query} failed.", exc) from exc
+        error = communication_error("query_failed", f"Query {query} failed.", exc)
+        error.details["query"] = query
+        raise error from exc
 
 
 def _write(session, command: str) -> None:
@@ -693,23 +697,31 @@ def _check_cc_origin_without_led_access(session, *, before_remote):
         raise LoadError("unsafe_mode", "Cannot determine the current load function.")
 
 
-def _set_led(session, enabled, stop):
+def _set_led(session, enabled, stop, *, preserve_setup_evidence=False):
     _mutation_off(session, stop)
+    action = f"RES:LED:STAT {int(enabled)}"
+    written = False
     try:
-        _write(session, f"RES:LED:STAT {int(enabled)}")
+        _write(session, action)
+        written = True
         observed = _flag(session, LED_QUERY) == "ON"
+        if observed != enabled:
+            raise LoadError("readback_mismatch", "LED state did not match the requested setting.", 3,
+                            led_enabled=observed)
     except LoadError as exc:
-        exc.details.update(led_enabled=None)
+        exc.details.setdefault("led_enabled", None)
+        if preserve_setup_evidence:
+            if written:
+                exc.details.update(phase="readback", completed_steps=[action])
+            else:
+                exc.details["attempted_write"] = action
         raise
-    if observed != enabled:
-        raise LoadError("readback_mismatch", "LED state did not match the requested setting.", 3,
-                        led_enabled=observed)
 
 
-def _leave_cr_led(session, required, stop):
+def _leave_cr_led(session, required, stop, *, preserve_setup_evidence=False):
     if required:
         try:
-            _set_led(session, False, stop)
+            _set_led(session, False, stop, preserve_setup_evidence=preserve_setup_evidence)
         except LoadError as exc:
             exc.details.setdefault("completed_steps", [])
             raise
@@ -742,10 +754,13 @@ def _cr_sequence(resistance, range_name):
             f"RES {resistance:f}")
 
 
-def _cr_setup(session, resistance, range_name, vdrop, stop):
+def _cr_setup(session, resistance, range_name, vdrop, stop, *, preserve_setup_evidence=False):
     """Configure Fixed CR, optionally enabling LED after the setpoints apply."""
     physical = not isinstance(session, ControlSimulator)
     completed = []
+    pending = None
+    phase = "execution"
+    verified = None
 
     def guard():
         _fixed_setup_guard(session, stop)
@@ -763,47 +778,66 @@ def _cr_setup(session, resistance, range_name, vdrop, stop):
                 raise LoadError("vdrop_out_of_range", "Vdrop exceeds the instrument maximum.",
                                 vdrop_max_v=str(maximum))
         _mutation_off(session, stop)
-        _write(session, "SYST:REM")
+        pending = "SYST:REM"
+        _write(session, pending)
         completed.append("remote")
+        pending = None
         guard()
         if vdrop is None:
-            _set_led(session, False, stop)
+            _set_led(session, False, stop, preserve_setup_evidence=preserve_setup_evidence)
             completed.append("led_off")
         if physical:
             for write in _cr_sequence(resistance, range_name):
                 _mutation_off(session, stop)
+                pending = write
                 _write(session, write)
                 completed.append(write)
+                pending = None
         else:
             session.configure_cr(resistance, range_name)
             completed.append("cr_settings")
         if vdrop is not None:
+            phase = "readback"
             if not _fixed_cr_mode(session)["fixed_cr"]:
                 raise LoadError("readback_mismatch", "Fixed CR mode was not confirmed.", 3)
             _cr_settings(session, expected=expected)
+            phase = "execution"
             _mutation_off(session, stop)
-            _write(session, f"RES:VDR {vdrop}")
+            pending = f"RES:VDR {vdrop}"
+            _write(session, pending)
             completed.append("vdrop")
+            pending = None
+            phase = "readback"
             if _decimal_readback(session, VDROP_QUERY) != vdrop:
                 raise LoadError("readback_mismatch", "Vdrop did not match the requested setting.", 3)
-            _set_led(session, True, stop)
+            phase = "execution"
+            _set_led(session, True, stop, preserve_setup_evidence=preserve_setup_evidence)
             completed.append("led_on")
+        phase = "readback"
         settings = _cr_status(session, expected=expected)
         if (not settings["fixed_cr"]
                 or settings["led_enabled"] != (vdrop is not None)
                 or (vdrop is not None and Decimal(settings["vdrop_v"]) != vdrop)):
             raise LoadError("readback_mismatch", "CR setting did not match readback.", 3,
                             observed=settings)
+        verified = settings
         _input_off(session)
         if maximum is not None:
             settings["vdrop_max_v"] = str(maximum)
         return {"input_state": "OFF", **settings}
     except LoadError as exc:
+        if preserve_setup_evidence:
+            completed.extend(exc.details.get("completed_steps", []))
+            exc.details.setdefault("phase", phase)
+            if pending is not None:
+                exc.details.setdefault("attempted_write", pending)
+            if verified is not None:
+                exc.details["previous_readback"] = verified
         exc.details["completed_steps"] = completed
         raise
 
 
-def _slow_rise(session, command, stop):
+def _slow_rise(session, command, stop, *, preserve_setup_evidence=False):
     if command == "current-slow-rise-status":
         return {"enabled": _flag(session, SLOW_RISE_QUERY) == "ON"}
     enable = command == "current-slow-rise-enable"
@@ -816,45 +850,85 @@ def _slow_rise(session, command, stop):
                     or _flag(session, "TRAN?") != "OFF"):
                 raise LoadError("unsafe_mode", "Enabling Current Slow Rise requires Fixed CC.")
 
-    guard()
-    _mutation_off(session, stop)
-    _write(session, "SYST:REM")
-    guard()
-    _mutation_off(session, stop)
+    completed = []
+    pending = None
+    phase = "execution"
+    observed = None
     try:
-        _write(session, f"CURR:SLEW:STAT {int(enable)}")
-        observed = _flag(session, SLOW_RISE_QUERY) == "ON"
-        _input_off(session)
+        guard()
+        _mutation_off(session, stop)
+        pending = "SYST:REM"
+        _write(session, pending)
+        completed.append(pending)
+        pending = None
+        guard()
+        _mutation_off(session, stop)
+        try:
+            pending = f"CURR:SLEW:STAT {int(enable)}"
+            _write(session, pending)
+            completed.append(pending)
+            pending = None
+            phase = "readback"
+            observed = _flag(session, SLOW_RISE_QUERY) == "ON"
+            _input_off(session)
+        except LoadError as exc:
+            exc.details["enabled"] = None
+            if observed is not None:
+                # Earlier readback is not proof of the current setting or Input state.
+                exc.details["previous_readback"] = {"enabled": observed}
+            raise
+        if observed != enable:
+            raise LoadError("readback_mismatch", "Current Slow Rise did not match the requested state.",
+                            3, enabled=observed)
     except LoadError as exc:
-        exc.details["enabled"] = None
+        if preserve_setup_evidence:
+            exc.details.setdefault("phase", phase)
+            exc.details["completed_steps"] = completed
+            if pending is not None:
+                exc.details["attempted_write"] = pending
         raise
-    if observed != enable:
-        raise LoadError("readback_mismatch", "Current Slow Rise did not match the requested state.",
-                        3, enabled=observed)
     return {"enabled": observed, "input_state": "OFF"}
 
 
-def _average(session, command, count, stop):
+def _average(session, command, count, stop, *, preserve_setup_evidence=False):
     parse_identity(_query(session, "*IDN?"))
-    if command == "set-average":
-        if stop is not None and stop.is_set():
-            raise LoadError("stopping", "Worker is stopping.")
-        _input_off(session)
-        _write(session, "SYST:REM")
-        _input_off(session)
-        if stop is not None and stop.is_set():
-            raise LoadError("stopping", "Worker is stopping.")
-        action = f"SENS:AVER:COUN {count}"
-        try:
-            _write(session, action)
-        except LoadError as exc:
-            exc.details["command"] = action
-            raise
-    observed = _average_count(session)
-    if command == "set-average" and observed != count:
-        raise LoadError("readback_mismatch", "Average count did not match readback.", 3,
-                        requested_average_count=count, observed_average_count=observed)
-    return {"average_count": observed}
+    completed = []
+    pending = None
+    phase = "execution"
+    try:
+        if command == "set-average":
+            if stop is not None and stop.is_set():
+                raise LoadError("stopping", "Worker is stopping.")
+            _input_off(session)
+            pending = "SYST:REM"
+            _write(session, pending)
+            completed.append(pending)
+            pending = None
+            _input_off(session)
+            if stop is not None and stop.is_set():
+                raise LoadError("stopping", "Worker is stopping.")
+            action = f"SENS:AVER:COUN {count}"
+            pending = action
+            try:
+                _write(session, action)
+            except LoadError as exc:
+                exc.details["command"] = action
+                raise
+            completed.append(action)
+            pending = None
+        phase = "readback"
+        observed = _average_count(session)
+        if command == "set-average" and observed != count:
+            raise LoadError("readback_mismatch", "Average count did not match readback.", 3,
+                            requested_average_count=count, observed_average_count=observed)
+        return {"average_count": observed}
+    except LoadError as exc:
+        if preserve_setup_evidence and command == "set-average":
+            exc.details.setdefault("phase", phase)
+            exc.details["completed_steps"] = completed
+            if pending is not None:
+                exc.details["attempted_write"] = pending
+        raise
 
 
 def _average_count(session):
@@ -868,7 +942,7 @@ def _average_count(session):
         observed = Decimal(response) if NUMBER.fullmatch(response) else Decimal("NaN")
     except InvalidOperation:
         observed = Decimal("NaN")
-    if (not observed.is_finite() or not 2 <= observed <= 16
+    if (not observed.is_finite() or not AVERAGE_LIMITS[0] <= observed <= AVERAGE_LIMITS[1]
             or observed != observed.to_integral_value()):
         raise LoadError("invalid_response", "Average readback must be an integer from 2 through 16.",
                         3, query=query)
@@ -1044,7 +1118,7 @@ def _check_input_on_conditions(session, stop: Event | None, *, allow_cv: bool,
 
 
 def _set_fixed_cc(session, current, range_name, stop, cc_mode_scope=None, *,
-                  on_remote_attempt=None, on_input_state=None):
+                  on_remote_attempt=None, on_input_state=None, preserve_setup_evidence=False):
     requested = validate_current(current, range_name)
     simulated = isinstance(session, ControlSimulator)
     guard_mode = cc_mode_scope is not None or simulated
@@ -1052,6 +1126,9 @@ def _set_fixed_cc(session, current, range_name, stop, cc_mode_scope=None, *,
     sequence_scope = cc_mode_scope in {"sequence", "product-sequence"}
     setup_stop = stop if guard_mode else None
     completed = []
+    pending = None
+    phase = "execution"
+    verified = None
 
     def check_origin(*, before_remote):
         if guard_mode:
@@ -1085,18 +1162,23 @@ def _set_fixed_cc(session, current, range_name, stop, cc_mode_scope=None, *,
         _mutation_off(session, setup_stop, on_input_state=on_input_state)
         if on_remote_attempt is not None:
             on_remote_attempt()
-        _write(session, "SYST:REM")
+        pending = "SYST:REM"
+        _write(session, pending)
+        pending = None
         if guard_mode:
             completed.append("remote")
         if check_origin(before_remote=False):
-            _set_led(session, False, stop)
+            _set_led(session, False, stop, preserve_setup_evidence=preserve_setup_evidence)
             completed.append("led_off")
         for action, name in sequence:
             if sequence_scope:
                 _fixed_setup_guard(session, stop, fixed_only=True, on_input_state=on_input_state)
             _mutation_off(session, setup_stop, on_input_state=on_input_state)
+            pending = action
             _write(session, action)
+            pending = None
             completed.append(name)
+        phase = "readback"
         settings = _settings(session)
         if (settings["function_mode"] not in {"FIX", "FIXED"}
             or settings["function"] not in {"CURR", "CURRENT"}
@@ -1107,8 +1189,16 @@ def _set_fixed_cc(session, current, range_name, stop, cc_mode_scope=None, *,
                             requested_range=range_name,
                             observed=settings)
         # A successful readback of settings does not itself prove Input OFF.
+        verified = settings
         _input_off(session, on_input_state=on_input_state)
     except LoadError as exc:
+        if preserve_setup_evidence:
+            completed.extend(exc.details.get("completed_steps", []))
+            exc.details.setdefault("phase", phase)
+            if pending is not None:
+                exc.details.setdefault("attempted_write", pending)
+            if verified is not None:
+                exc.details["previous_readback"] = verified
         exc.details["completed_steps"] = completed
         raise
     return {"input_state": "OFF", **settings}
@@ -1147,16 +1237,18 @@ def _turn_input_on(session, check, *, on_attempt=None, on_remote_attempt=None):
 def _turn_input_off(session):
     # The explicit OFF operation must also enter remote mode to be effective,
     # and never assumes VISA close or remote/local release switches Input OFF.
+    attempted = False
     try:
         _write(session, "SYST:REM")
+        attempted = True
         _write(session, "INP OFF")
         confirmed_off = _confirm_input_state(session, "OFF")
     except LoadError as exc:
-        exc.details["input_state"] = "UNKNOWN"
+        exc.details.update(input_state="UNKNOWN", input_off_attempted=attempted)
         raise
     if not confirmed_off:
         raise LoadError("input_off_not_confirmed", "Input OFF was not confirmed.", 3,
-                        input_state="UNKNOWN")
+                        input_state="UNKNOWN", input_off_attempted=True)
     return {"input_state": "OFF"}
 
 

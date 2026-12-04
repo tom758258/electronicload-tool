@@ -110,7 +110,7 @@ PowerShell 會在明確傳入 `--resource`（CLI）或 `-Resource`（驗證腳�
 身分識別只送出 `*IDN?`。接受身分前會核對完整的廠商及型號欄位。
 兩個支援的廠商 token `ITECH Ltd`、`ITECH Ltd.` 與型號 token `IT8812C`
 不區分大小寫；其他拼法及型號會遭拒絕。偵測文字、標準型號 token 與穩定 Model ID
-彼此獨立。CLI 結果不含原始 IDN 與序號。所有 LIVE Input 狀態與量測查詢前均執行相同身分檢查。
+彼此獨立。Identify CLI 結果不含原始 IDN、序號及可能包含序號的 USB Resource 字串；USB Identify 依明確請求的 Resource 關聯，Product ASRL Identify 則回傳已選定的 ASRL Resource。所有 LIVE Input 狀態與量測查詢前均執行相同身分檢查。
 
 <a id="command-family-index"></a>
 
@@ -122,7 +122,7 @@ PowerShell 會在明確傳入 `--resource`（CLI）或 `-Resource`（驗證腳�
 
 | 指令族 | 指令 | 參考 |
 | --- | --- | --- |
-| 設定與診斷 | `--help`, `--version`, `manifest`, `list-resources`, `identify`, `scpi-version`, `display-mode`, `error` | [連線](#resource-discovery-and-live-connection)、[系統查詢](#system-queries) |
+| 設定與診斷 | `--help`, `--version`, `manifest`, `capabilities`, `list-resources`, `identify`, `scpi-version`, `display-mode`, `error` | [連線](#resource-discovery-and-live-connection)、[系統查詢](#system-queries) |
 | 量測與 Average | `measure`, `measure-min-max`, `measure-discharge`, `set-average`, `average-status` | [儀器行為](#instrument-behavior)、[量測擴充](#measurement-extensions) |
 | Input 與 Fixed | `input-state`, `input-on`, `input-off`, `set-cc`, `set-cv`, `set-cr`, `set-cw` | [Fixed 模式與 Input 控制](#fixed-modes-and-input-control)、[Auto Range](#fixed-software-auto-range) |
 | Readback | `readback`, `fixed-status`, `fixed-slew-status` | [設定讀回](#configuration-readback) |
@@ -141,6 +141,12 @@ PowerShell 會在明確傳入 `--resource`（CLI）或 `-Resource`（驗證腳�
 
 ## Resource 探索與實機連線
 
+<a id="offline-capabilities"></a>
+
+### 離線能力資訊
+
+`capabilities --json` 與 `capabilities --model itech-it8812c --json` 回傳由 Core 管理的規劃資訊，不開啟 VISA、不偵測儀器、不回退至其他型號。請參閱 [CLI 合約](../contracts/electronicload-cli-jsonl-contract.md) 及[支援型號](../core/supported-models.zh-TW.md)。Foreground 動作沿用既有 Worker 命令。VON 與成對 CC slew 需要相容的 Fixed CC，且 Input/Short/Transient/Timer 為 OFF。持續生效的 Slow Rise 限制非 CC 模式選擇；實機 Timer 可關閉 Input（模擬不倒數）。兩者皆不隱含停用。依 [Foreground 復原矩陣](../contracts/electronicload-orchestrator-workflows.md) 保留失敗階段、嘗試旗標與最後確認的狀態；Worker Stop 不等於 Input OFF。設定已讀回驗證後若 Guard 或 Cleanup 失敗，`error.details.previous_readback` 可保留先前設定，但不代表目前狀態或成功結果。
+
 <a id="visa-resource-discovery"></a>
 
 ### VISA Resource 探索
@@ -157,8 +163,7 @@ PowerShell 會在明確傳入 `--resource`（CLI）或 `-Resource`（驗證腳�
 `Resources:` 或 `Live resources:`，並為實機回應者顯示 `IDN:`。
 探索的文字與 JSON 可能含有**真實 Resource 名稱及 IDN 序號**：
 僅供本機診斷使用，不應發布未遮蔽的輸出。
-若要核對一個操作人員選定的 ASRL INSTR Resource，使用 `identify` 搭配
-[ASRL Contributor 驗證範圍](#asrl-contributor-validation)。
+若要核對一個操作人員明確選定的 Product ASRL INSTR Resource，使用 `identify --resource RESOURCE --json`。Contributor 的序列埠參數覆寫仍有獨立範圍。探索結果包含 Resource 資訊及各探測失敗的 `probe_errors`；失敗探測不列為已發現設備。失敗診斷會遮蔽 USB 序號欄位；遮蔽後的位址不可用於選取設備。既有成功及被動列舉的位址維持不變。不得自動探測未知 COM 埠。
 
 <a id="visa-connection-behavior"></a>
 
@@ -272,6 +277,7 @@ Input 變更或 Remote/Local 指令。VISA 開啟狀態未就緒時拒絕，不�
 非零儀器錯誤代碼屬成功查詢資料。通訊與無效回覆失敗使用標準 CLI 錯誤封裝及結束碼 3。
 若 `--all` 期間 Queue 讀取失敗，`error.details.errors` 與 `error.details.read_count`
 包含失敗前已解析的項目及數量。無法得知失敗讀取是否另消耗一個項目。
+若 Queue 已完成讀取才發生 Cleanup Failure，錯誤的 `error.details.previous_readback` 保留已解析的結果，命令仍為失敗。不得為取回已消耗的項目而重試。
 System Query 指令不送出設定寫入或 Queue Clear 指令。
 
 三者均支援 `--simulate`、`--dry-run` 與精確 IT8812C USB／ASRL INSTR／System VISA 的一般 CLI、Worker LIVE。

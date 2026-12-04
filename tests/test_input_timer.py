@@ -361,3 +361,127 @@ def test_product_input_timer_settings_and_fixed_cc_cycle(monkeypatch):
     assert product("input-off")["input_state"] == "OFF"
     assert not product("input-timer-disable")["enabled"]
     assert not fake.input
+
+@pytest.mark.parametrize("mismatch", [False, True])
+def test_product_timer_rejects_unexpected_on_snapshot_even_if_final_off(monkeypatch, mismatch):
+    fake = ValidationFake()
+    fake.current = 1
+    fake.values.update({"INP:TIM:DEL": "10", "INP:TIM": "0"})
+    if mismatch:
+        fake.ignore = "INP:TIM:DEL 5"
+    original_query = fake.query
+    observed = False
+
+    def query(command):
+        nonlocal observed
+        value = original_query(command)
+        if command == "INP:STAT?" and "INP:TIM:DEL 5" in fake.calls and not observed:
+            observed = True
+            return "1"
+        return value
+
+    fake.query = query
+    session(fake, monkeypatch)
+    with pytest.raises(LoadError) as exc:
+        control.execute("set-input-timer", resource=RESOURCE, seconds=5)
+    assert observed
+    details = exc.value.details
+    assert details["phase"] == "readback"
+    assert details["completed_steps"] == ["SYST:REM", "INP:TIM:DEL 5"]
+    assert details["previous_readback"]["input_state"] == "ON"
+    if mismatch:
+        assert exc.value.code == "readback_mismatch"
+        assert details["expected"] == {"seconds": 5}
+        assert details["observed"]["seconds"] == 10
+        assert details["input_state"] == "ON"
+    else:
+        assert exc.value.code == "unsafe_input_state"
+        assert details["observed_input_state"] == "ON"
+        assert details["input_state"] == "OFF"
+    assert fake.calls.count("INP:TIM:DEL 5") == 1
+    assert fake.calls[-1] == "INP:STAT?" and not fake.input
+
+@pytest.mark.parametrize("failure", ["query", "write", "initial_on", "remote_on"])
+def test_product_timer_failure_preserves_write_progress(monkeypatch, failure):
+    fake = ValidationFake()
+    fake.current = 1
+    fake.values.update({"INP:TIM:DEL": "10", "INP:TIM": "0"})
+    if failure == "write":
+        fake.write_fail = "INP:TIM:DEL 5"
+    elif failure == "initial_on":
+        fake.input = True
+    elif failure == "remote_on":
+        fake.after_remote = lambda device: setattr(device, "input", True)
+    else:
+        fake.response_errors["INP:STAT?"] = TimeoutError("PRIVATE-RESOURCE")
+    session(fake, monkeypatch)
+    with pytest.raises(LoadError) as exc:
+        control.execute("set-input-timer", resource=RESOURCE, seconds=5)
+    details = exc.value.details
+    expected = {"query": "query_failed", "write": "write_failed",
+                "initial_on": "input_not_off", "remote_on": "input_not_off"}
+    assert exc.value.code == expected[failure]
+    assert details["phase"] == "execution"
+    assert details["completed_steps"] == (["SYST:REM"] if failure in {"write", "remote_on"} else [])
+    assert details.get("attempted_write") == ("INP:TIM:DEL 5" if failure == "write" else None)
+    assert fake.calls.count("INP:TIM:DEL 5") == int(failure == "write")
+    if failure in {"initial_on", "remote_on"}:
+        assert details["input_state"] == "ON" and fake.input
+    else:
+        assert "input_state" not in details and not fake.input
+    assert "INP ON" not in fake.calls and "INP OFF" not in fake.calls
+
+@pytest.mark.parametrize("command,arguments,write", [
+    ("set-input-timer", {"seconds": 5}, "INP:TIM:DEL 5"),
+    ("input-timer-enable", {}, "INP:TIM 1"),
+    ("input-timer-disable", {}, "INP:TIM 0"),
+])
+def test_contributor_timer_rejects_inconsistent_snapshot(monkeypatch, command, arguments, write):
+    fake = ValidationFake()
+    fake.current = 1
+    fake.values.update({"INP:TIM:DEL": "10", "INP:TIM": "1" if command == "input-timer-disable" else "0"})
+    original_query = fake.query
+    observations = []
+
+    def query(name):
+        value = original_query(name)
+        if name == "INP:STAT?" and write in fake.calls:
+            value = "1" if not observations else "0"
+            observations.append(value)
+        return value
+
+    fake.query = query
+    session(fake, monkeypatch)
+    with pytest.raises(LoadError) as exc:
+        timer_validation(command, **arguments)
+    assert exc.value.code == "unsafe_input_state"
+    assert exc.value.details["observed_input_state"] == "ON"
+    assert exc.value.details["input_state"] == "OFF"
+    assert observations == ["1", "0"] and fake.calls.count(write) == 1
+    assert "INP ON" not in fake.calls and "INP OFF" not in fake.calls
+
+
+@pytest.mark.parametrize("after_remote", [False, True])
+def test_product_fixed_cc_timer_on_guard_retains_observation(monkeypatch, after_remote):
+    fake = ValidationFake()
+    fake.current = 1
+    fake.values.update({"INP:TIM:DEL": "5", "INP:TIM": "1"})
+    original_query = fake.query
+
+    def query(name):
+        value = original_query(name)
+        if (name == "INP:STAT?" and fake.calls[-2] == "INP:TIM?"
+                and ("SYST:REM" in fake.calls) == after_remote):
+            return "1"
+        return value
+
+    fake.query = query
+    session(fake, monkeypatch)
+    with pytest.raises(LoadError) as exc:
+        control.execute("input-on", resource=RESOURCE, confirmed=True)
+    assert exc.value.code == "unsafe_input_state"
+    assert exc.value.details["input_on_attempted"] is False
+    assert exc.value.details["observed_input_state"] == "ON"
+    assert exc.value.details["input_state"] == "ON"
+    assert fake.calls.count("SYST:REM") == int(after_remote)
+    assert "INP ON" not in fake.calls and "INP OFF" not in fake.calls

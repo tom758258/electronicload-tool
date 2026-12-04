@@ -11,6 +11,7 @@ from pathlib import Path
 
 from electronicload_tool_core.contributor_settings import (COMMAND as SETTINGS_COMMAND, TRIALS as SETTINGS_TRIALS,
                                                           execute as settings_execute)
+from electronicload_tool_core.capabilities import capabilities
 from electronicload_tool_core.discovery import discover_resources
 from electronicload_tool_core.errors import LoadError
 from electronicload_tool_core.identity import MODEL_ID
@@ -146,9 +147,11 @@ def main(argv: list[str] | None = None, *, timer_on_write_started: Callable[[int
     mode = "dry-run" if "--dry-run" in argv else "simulate" if "--simulate" in argv else "live"
     command_names = (*COMMANDS, *CONTROL_COMMANDS, *TRACE_COMMANDS, *PROTECTION_COMMANDS, SEQUENCE_COMMAND,
                      *WORKFLOW_COMMANDS, SETTINGS_COMMAND, TRIGGER_OBSERVATION_COMMAND,
-                     "list-resources", "manifest", "worker",
+                     "list-resources", "capabilities", "manifest", "worker",
                      "send-command", "status", "stop", "wait-ready", "user-guide")
     command = argv[0] if argv and argv[0] in command_names else None
+    if command == "capabilities":
+        mode = "dry-run"  # Offline introspection, not a LIVE request.
     parser = _Parser(
         prog="electronicload-tool",
         description=("Electronic Load Tool with fixed CC, offline CV/CR/CW/Transient/LIST CC, "
@@ -175,6 +178,10 @@ def main(argv: list[str] | None = None, *, timer_on_write_started: Callable[[int
             continue
         if name == "user-guide":
             sub.add_argument("--lang", choices=("en", "zh-TW"), default="en")
+            continue
+        if name == "capabilities":
+            sub.add_argument("--model")
+            sub.add_argument("--json", action="store_true")
             continue
         if name == "manifest":
             sub.add_argument("--json", action="store_true")
@@ -387,6 +394,11 @@ def main(argv: list[str] | None = None, *, timer_on_write_started: Callable[[int
             except (OSError, webbrowser.Error):
                 pass
             raise LoadError("guide_unavailable", f"Could not open CLI Help; open manually: {guide}", 3)
+        if args.command == "capabilities":
+            profile = capabilities(args.model)
+            payload = {"event": "capabilities", "schema_version": 2, **profile}
+            print(json.dumps(payload, allow_nan=False, indent=None if args.json else 2))
+            return 0
         if args.command == "manifest":
             print(json.dumps(manifest(version("electronicload-tool")), allow_nan=False))
             return 0
@@ -585,6 +597,10 @@ def main(argv: list[str] | None = None, *, timer_on_write_started: Callable[[int
         result = {**result, "transport": "asrl", "validation_only": True}
     elif scope is None and product_serial_options(getattr(args, "resource", None), mode) is not None:
         result = {**result, "transport": "asrl"}
+    if (args.command == "identify" and result.get("product_supported") is True
+            and result.get("transport") == "asrl"):
+        # USB resource names can embed the serial number omitted by Identify.
+        result["resource"] = args.resource
     if args.json:
         payload = {"ok": True, "command": args.command, "mode": mode, "result": result}
         if args.command != "list-resources":

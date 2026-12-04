@@ -362,3 +362,99 @@ def test_product_protection_status_and_set(instrument):
     assert result["applied"] == {"hardware_power_limit": "0.75"}
     assert "validation_only" not in result
     assert instrument.writes == ["SYST:REM", "POW:CONF 0.75"]
+
+@pytest.mark.parametrize("command", ["protection-set", "protection-clear"])
+@pytest.mark.parametrize("failure", ["initial_on", "remote_on", "query"])
+def test_product_protection_guard_preserves_actual_input_evidence(instrument, command, failure):
+    if failure == "initial_on":
+        instrument.replies["INP:STAT?"] = "1"
+    elif failure == "remote_on":
+        instrument.on_write = lambda _: instrument.replies.update({"INP:STAT?": "1"})
+    else:
+        instrument.replies["INP:STAT?"] = TimeoutError("PRIVATE-RESOURCE")
+    arguments = {"confirm": True}
+    if command == "protection-set":
+        arguments["software_power_limit"] = "10"
+    with pytest.raises(LoadError) as exc:
+        protection.execute(command, resource=RESOURCE, arguments=arguments)
+    assert exc.value.code == ("query_failed" if failure == "query" else "input_not_off")
+    assert exc.value.details["phase"] == "execution"
+    if failure == "query":
+        assert "input_state" not in exc.value.details
+    else:
+        assert exc.value.details["input_state"] == "ON"
+    if command == "protection-set":
+        assert exc.value.details["confirmed"] == {}
+        assert exc.value.details["not_attempted"] == ["software_power_limit"]
+    assert instrument.writes == (["SYST:REM"] if failure == "remote_on" else [])
+    assert "PRIVATE-RESOURCE" not in str(exc.value.as_dict())
+
+
+def test_product_protection_cleanup_failure_retains_confirmed_setting(instrument, monkeypatch):
+    @contextmanager
+    def opener(_resource, *, query_delay_s):
+        yield instrument, {}
+        raise LoadError("cleanup_failed", "Synthetic close failure.", 3)
+
+    monkeypatch.setattr(protection, "open_session", opener)
+    with pytest.raises(LoadError) as exc:
+        protection.execute("protection-set", resource=RESOURCE,
+                           arguments={"hardware_power_limit": 0.75, "confirm": True})
+    assert exc.value.code == "cleanup_failed"
+    assert exc.value.details["phase"] == "cleanup"
+    assert exc.value.details["input_state"] == "OFF"
+    assert exc.value.details["confirmed"] == {"hardware_power_limit": "0.75"}
+
+@pytest.mark.parametrize("state", ["0", "1"])
+def test_product_protection_status_later_failure_retains_input_observation(instrument, state):
+    instrument.replies.update({"INP:STAT?": state, "STAT:QUES:COND?": TimeoutError("PRIVATE-RESOURCE")})
+    with pytest.raises(LoadError) as exc:
+        protection.execute("protection-status", resource=RESOURCE)
+    assert exc.value.code == "query_failed" and exc.value.details["query"] == "STAT:QUES:COND?"
+    assert exc.value.details["observed_input_state"] == ("ON" if state == "1" else "OFF")
+    assert "input_state" not in exc.value.details
+    assert instrument.calls == ["*IDN?", "INP:STAT?", "STAT:QUES:COND?"]
+    assert not instrument.writes
+    assert "PRIVATE-RESOURCE" not in str(exc.value.as_dict())
+
+
+@pytest.mark.parametrize("command,arguments", [
+    ("protection-status", {"events": True}),
+    ("protection-clear", {"confirm": True}),
+])
+def test_product_protection_cleanup_failure_retains_readback(instrument, monkeypatch, command, arguments):
+    @contextmanager
+    def opener(_resource, *, query_delay_s):
+        yield instrument, {"library": "PRIVATE-RESOURCE"}
+        raise LoadError("cleanup_failed", "Synthetic close failure.", 3)
+
+    monkeypatch.setattr(protection, "open_session", opener)
+    with pytest.raises(LoadError) as exc:
+        protection.execute(command, resource=RESOURCE, arguments=arguments)
+    assert exc.value.code == "cleanup_failed"
+    assert exc.value.details["phase"] == "cleanup"
+    previous = exc.value.details["previous_readback"]
+    assert previous["input_state"] == "OFF"
+    assert previous["condition"]["raw"] == (8194 if command == "protection-status" else 0)
+    if command == "protection-status":
+        assert previous["events"]["raw"] == 8194
+        assert previous["settings"]["software_current_enabled"] is False
+        assert instrument.calls.count("STAT:QUES:EVEN?") == 1
+        assert not instrument.writes
+    else:
+        assert instrument.writes == ["SYST:REM", "PROT:CLE"]
+    assert "PRIVATE-RESOURCE" not in str(exc.value.as_dict())
+
+
+def test_product_protection_event_failure_retains_completed_status(instrument):
+    instrument.replies["STAT:QUES:EVEN?"] = TimeoutError("PRIVATE-RESOURCE")
+    with pytest.raises(LoadError) as exc:
+        protection.execute("protection-status", resource=RESOURCE, arguments={"events": True})
+    assert exc.value.code == "query_failed"
+    details = exc.value.details
+    assert details["observed_input_state"] == "OFF" and "input_state" not in details
+    previous = details["previous_readback"]
+    assert previous["condition"]["raw"] == 8194 and previous["settings"]["software_current_enabled"] is False
+    assert "events" not in previous and instrument.calls.count("STAT:QUES:EVEN?") == 1
+    assert not instrument.writes
+    assert "PRIVATE-RESOURCE" not in str(exc.value.as_dict())

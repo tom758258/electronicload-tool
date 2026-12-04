@@ -105,7 +105,9 @@ fields before accepting the identity. The two supported manufacturer tokens
 `ITECH Ltd` and `ITECH Ltd.` and model token `IT8812C` are matched without
 case sensitivity; other spellings and models are rejected. Detected text,
 canonical model token, and stable model ID remain distinct. CLI results omit
-raw IDN and serial numbers. The same identity check precedes all LIVE
+raw IDN and serial numbers, including the USB resource string that may contain
+a serial number. Correlate USB Identify with the explicit request; Product ASRL
+Identify returns the selected ASRL resource. The same identity check precedes all LIVE
 input-state and measurement queries.
 
 ## Command Family Index
@@ -117,7 +119,7 @@ lists the implemented CLI surface, not a LIVE allowlist. See
 
 | Family | Commands | Reference |
 | --- | --- | --- |
-| Setup and diagnostics | `--help`, `--version`, `manifest`, `list-resources`, `identify`, `scpi-version`, `display-mode`, `error` | [Connection](#resource-discovery-and-live-connection), [System Queries](#system-queries) |
+| Setup and diagnostics | `--help`, `--version`, `manifest`, `capabilities`, `list-resources`, `identify`, `scpi-version`, `display-mode`, `error` | [Connection](#resource-discovery-and-live-connection), [System Queries](#system-queries) |
 | Measurement and Average | `measure`, `measure-min-max`, `measure-discharge`, `set-average`, `average-status` | [Instrument behavior](#instrument-behavior), [Measurement Extensions](#measurement-extensions) |
 | Input and Fixed | `input-state`, `input-on`, `input-off`, `set-cc`, `set-cv`, `set-cr`, `set-cw` | [Fixed Modes and Input Control](#fixed-modes-and-input-control), [Auto Range](#fixed-software-auto-range) |
 | Readback | `readback`, `fixed-status`, `fixed-slew-status` | [Configuration readback](#configuration-readback) |
@@ -134,6 +136,10 @@ lists the implemented CLI surface, not a LIVE allowlist. See
 
 ## Resource Discovery and Live Connection
 
+### Offline capabilities
+
+`capabilities --json` and `capabilities --model itech-it8812c --json` return Core-owned planning metadata without opening VISA, detecting an instrument, or using a fallback model. See the [CLI contract](../contracts/electronicload-cli-jsonl-contract.md) and [supported models](../core/supported-models.md). Foreground actions use existing Worker commands. VON and paired CC slew require compatible Fixed CC and Input/Short/Transient/Timer OFF. Persistent Slow Rise restricts non-CC selection; the native timer can turn Input OFF (simulation does not count down). Neither setting is disabled implicitly. Preserve failure phase, attempt flags and last confirmed state according to the [foreground recovery matrix](../contracts/electronicload-orchestrator-workflows.md); Worker Stop is not Input OFF. A verified setting followed by a failed guard or cleanup can retain the earlier setting in `error.details.previous_readback`; it is not current-state or successful-job evidence.
+
 ### VISA resource discovery
 
 `list-resources` lists all resource types returned by System VISA (`@ivi`), including ASRL INSTR,
@@ -149,8 +155,7 @@ Both commands support `--json` (one success/error object). Text output uses
 `Resources:` or `Live resources:` and displays `IDN:` for live responders.
 Discovery text and JSON may contain **real resource names and IDN serials**:
 use them only as local diagnostics; do not publish unredacted output.
-To verify one operator-selected ASRL INSTR resource, use `identify` with the
-[ASRL contributor validation scope](#asrl-contributor-validation).
+To verify one explicitly operator-selected ASRL INSTR resource for Product use, run `identify --resource RESOURCE --json`. Contributor serial overrides remain separately scoped. Discovery returns resource metadata and per-probe `probe_errors`; failed probes do not become discovered devices. USB serial segments are masked in failure diagnostics; masked addresses are not selectable resources. Existing successful and passive addresses are unchanged. Do not automatically probe unknown COM ports.
 
 ### VISA connection behavior
 
@@ -272,7 +277,10 @@ error code is successful query data. Communication and invalid-response
 failures use the standard CLI error envelope and exit code 3. If a queue read
 fails during `--all`, `error.details.errors` and `error.details.read_count`
 contain the entries parsed before the failure and their count. Whether the
-failed read consumed another entry is unknown. The System Query commands send
+failed read consumed another entry is unknown. If a completed queue read is
+followed by cleanup failure, the error retains the parsed result under
+`error.details.previous_readback`; it remains a failed command. Do not retry
+to recover consumed entries. The System Query commands send
 no configuration writes or queue-clear commands.
 
 All three support `--simulate`, `--dry-run` and ordinary CLI/Worker LIVE

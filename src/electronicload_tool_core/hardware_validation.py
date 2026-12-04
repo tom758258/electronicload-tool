@@ -34,7 +34,7 @@ def _input_timer_snapshot(session, *, timing=False):
     # IT8800 Programming Guide V2.1 printed pp.45–46, including IT8812C.
     # DELay's command-syntax line omits :DELay; its example and query include it.
     value = _number(session, "INP:TIM:DEL?")
-    if value != value.to_integral_value() or not 1 <= value <= 60000:
+    if value != value.to_integral_value() or not c.INPUT_TIMER_LIMITS[0] <= value <= c.INPUT_TIMER_LIMITS[1]:
         raise LoadError("invalid_response", "Invalid Input Timer seconds readback.", 3)
     enabled = c._flag(session, "INP:TIM?") == "ON"
     query_started = monotonic_ns() if timing else None
@@ -132,43 +132,78 @@ def execute_input_timer(command, *, mode, resource, seconds, current, range_name
                     raise LoadError("readback_mismatch", "Timer/CC differs from authorized settings.", 3)
         _stopping(stop)
 
-    with open_request_session(resource, asrl, c.open_session, model_id=model_id) as (session, runtime):
-        parse_identity(c._query(session, "*IDN?"))
-        if command == "input-off":
-            result = c._perform(session, command, current=None, voltage=None, resistance=None,
-                                power=None, range_name=None, confirmed=False, stop=stop,
-                                allow_cv=False, allow_cr=False, allow_cw=False)
-        elif command == "input-timer-status":
-            result = (_observe_input_timer(session, expected, stop) if expected is not None
-                      else _input_timer_snapshot(session, timing=True))
-        else:
-            guard(session)
-            c._write(session, "SYST:REM")
-            guard(session)
-            _stopping(stop)
-            if command == "input-on":
-                try:
-                    on_started = monotonic_ns()
-                    # Notify the validation runner before the VISA call can block.
-                    if on_write_started is not None:
-                        on_write_started(on_started)
-                    c._write(session, writes[command])
-                    if not c._confirm_input_state(session, "ON"):
-                        raise LoadError("input_on_not_confirmed", "Input ON was not confirmed.", 3)
-                except LoadError as exc:
-                    exc.details.update(input_state="UNKNOWN", input_on_attempted=True)
-                    raise
-                result = {"input_state": "ON", "timer_timing": {
-                    "on_write_started_ns": on_started, "on_confirmed_ns": monotonic_ns()}}
+    phase = "open"
+    completed = []
+    pending = None
+    result = None
+    try:
+        with open_request_session(resource, asrl, c.open_session, model_id=model_id) as (session, runtime):
+            phase = "identity"
+            parse_identity(c._query(session, "*IDN?"))
+            phase = "execution"
+            if command == "input-off":
+                result = c._perform(session, command, current=None, voltage=None, resistance=None,
+                                    power=None, range_name=None, confirmed=False, stop=stop,
+                                    allow_cv=False, allow_cr=False, allow_cw=False)
+            elif command == "input-timer-status":
+                result = (_observe_input_timer(session, expected, stop) if expected is not None
+                          else _input_timer_snapshot(session, timing=True))
             else:
-                c._write(session, writes[command])
-                result = _input_timer_snapshot(session)
-                if ((command == "set-input-timer" and result["seconds"] != seconds)
-                        or (command != "set-input-timer"
-                            and result["enabled"] != (command == "input-timer-enable"))):
-                    raise LoadError("readback_mismatch", "Timer readback did not match.", 3)
-                c._input_off(session)
-        return {**result, **marker, "visa": runtime}
+                guard(session)
+                pending = "SYST:REM"
+                c._write(session, pending)
+                completed.append(pending)
+                pending = None
+                guard(session)
+                _stopping(stop)
+                if command == "input-on":
+                    try:
+                        on_started = monotonic_ns()
+                        # Notify the validation runner before the VISA call can block.
+                        if on_write_started is not None:
+                            on_write_started(on_started)
+                        c._write(session, writes[command])
+                        if not c._confirm_input_state(session, "ON"):
+                            raise LoadError("input_on_not_confirmed", "Input ON was not confirmed.", 3)
+                    except LoadError as exc:
+                        exc.details.update(input_state="UNKNOWN", input_on_attempted=True)
+                        raise
+                    result = {"input_state": "ON", "timer_timing": {
+                        "on_write_started_ns": on_started, "on_confirmed_ns": monotonic_ns()}}
+                else:
+                    pending = writes[command]
+                    c._write(session, pending)
+                    completed.append(pending)
+                    pending = None
+                    phase = "readback"
+                    result = _input_timer_snapshot(session)
+                    expected_setting = ({"seconds": seconds} if command == "set-input-timer"
+                                        else {"enabled": command == "input-timer-enable"})
+                    if any(result[key] != value for key, value in expected_setting.items()):
+                        raise LoadError("readback_mismatch", "Timer readback did not match.", 3,
+                                        **({"expected": expected_setting, "observed": result,
+                                            "input_state": result["input_state"]} if product else {}))
+                    c._input_off(session)
+                    if result["input_state"] != "OFF":
+                        raise LoadError("unsafe_input_state", "Timer readback observed unexpected Input ON.", 3,
+                                        input_state="OFF", observed_input_state=result["input_state"])
+            phase = "cleanup"
+            return {**result, **marker, "visa": runtime}
+    except LoadError as exc:
+        if product:
+            exc.details.setdefault("phase", phase)
+            if exc.code == "input_not_off":
+                exc.details.setdefault("input_state", "ON")
+            if command != "input-timer-status":
+                exc.details["completed_steps"] = completed
+                if pending is not None:
+                    exc.details["attempted_write"] = pending
+            if result is not None:
+                if phase == "cleanup":
+                    exc.details.setdefault("input_state", result["input_state"])
+                if phase in {"cleanup", "readback"}:
+                    exc.details["previous_readback"] = result
+        raise
 
 
 def _configuration(scope, settings):
@@ -316,7 +351,7 @@ def _sequence(scope, settings, *, set_hold=True):
 
 
 def _perform(session, command, scope, expected, sequence, stop, *, trigger=None, trigger_scope=False,
-             fixed_baseline=None, identified=False):
+             fixed_baseline=None, identified=False, preserve_setup_evidence=False, setup_completed_steps=None):
     if not identified:
         parse_identity(c._query(session, "*IDN?"))
     if command == "input-off":
@@ -328,29 +363,52 @@ def _perform(session, command, scope, expected, sequence, stop, *, trigger=None,
         return _snapshot(session, scope, require_hold=not trigger_scope)
     _stopping(stop)
     if sequence:
-        completed = []
+        completed = [] if setup_completed_steps is None else setup_completed_steps
+        pending = None
+        snapshot = None
+        final_input_states = []
+        readback_started = False
         try:
             _setup_guard(session, stop)
             c._check_mode_change(session, force_led_off=scope == "cr")
             c._mutation_off(session, stop)
-            c._write(session, "SYST:REM")
-            completed.append("SYST:REM")
+            pending = "SYST:REM"
+            c._write(session, pending)
+            completed.append(pending)
+            pending = None
             _setup_guard(session, stop)
             led_off = c._check_mode_change(session, force_led_off=scope == "cr")
-            c._leave_cr_led(session, led_off, stop)
+            c._leave_cr_led(session, led_off, stop, preserve_setup_evidence=preserve_setup_evidence)
             if led_off:
                 completed.append("led_off")
             for write in sequence:
                 _setup_guard(session, stop)
                 _stopping(stop)
+                pending = write
                 c._write(session, write)
                 completed.append(write)
+                pending = None
+            readback_started = True
             snapshot = _snapshot(session, scope, require_hold=not trigger_scope)
             _match(snapshot, expected)
-            _setup_guard(session, stop)
+            _setup_guard(session, stop, on_input_state=final_input_states.append if preserve_setup_evidence else None)
             return snapshot
         except LoadError as exc:
+            if preserve_setup_evidence:
+                completed.extend(exc.details.get("completed_steps", []))
+                if pending is not None:
+                    exc.details.setdefault("attempted_write", pending)
             exc.details["completed_steps"] = completed
+            if preserve_setup_evidence and readback_started:
+                exc.details.setdefault("phase", "readback")
+            if preserve_setup_evidence and snapshot is not None:
+                exc.details["previous_readback"] = snapshot
+                exc.details["observed_input_state"] = snapshot["input_state"]
+                if final_input_states:
+                    exc.details.setdefault("input_state", final_input_states[-1])
+                elif exc.code == "readback_mismatch":
+                    # The final guard was not reached; this is the snapshot observation.
+                    exc.details.setdefault("input_state", snapshot["input_state"])
             raise
 
     def check():

@@ -756,7 +756,7 @@ def test_validation_scope_keeps_identity_transport_and_model_guards(monkeypatch)
     assert fake.calls == ['*IDN?']
 
 
-@pytest.mark.parametrize('scope,settings', TRIALS[:5])
+@pytest.mark.parametrize('scope,settings', [*TRIALS[:5], TRIALS[6]])
 def test_product_fixed_cycles_reuse_native_setup(monkeypatch, scope, settings):
     fake = ValidationFake()
     session(fake, monkeypatch)
@@ -1276,3 +1276,535 @@ def test_product_auxiliary_settings_keep_input_off(monkeypatch):
     assert product("set-average", count=8)["average_count"] == 8
     assert product("average-status")["average_count"] == 8
     assert "INP ON" not in fake.calls and not fake.input
+
+@pytest.mark.parametrize("command,arguments,query,reply,code", [
+    ("set-cv", {"voltage": "5", "range_name": "low"}, "VOLT?", "6", "readback_mismatch"),
+    ("set-cv", {"voltage": "5", "range_name": "low"}, "VOLT:RANG:AUTO?", "1", "readback_mismatch"),
+    ("set-cw", {"power": "1"}, "POW?", "1.01", "readback_mismatch"),
+    ("set-cw", {"power": "1"}, "POW?", "NaN", "invalid_response"),
+    ("set-cw", {"power": "1"}, "POW?", "", "invalid_response"),
+    ("set-cv", {"voltage": "5", "range_name": "low"}, "VOLT?", TimeoutError("PRIVATE-RESOURCE"), "query_failed"),
+    ("set-cw", {"power": "1"}, "POW?", TimeoutError("PRIVATE-RESOURCE"), "query_failed"),
+])
+def test_product_final_fixed_readback_cannot_override_verified_setup(
+    monkeypatch, command, arguments, query, reply, code,
+):
+    fake = ValidationFake()
+    original_query = fake.query
+
+    def query_final(command):
+        value = original_query(command)
+        if command == query and fake.calls.count(query) == 2:
+            if isinstance(reply, Exception):
+                raise reply
+            return reply
+        return value
+
+    fake.query = query_final
+    session(fake, monkeypatch)
+    with pytest.raises(LoadError) as exc:
+        control.execute(command, resource=RESOURCE, **arguments)
+    assert exc.value.code == code
+    assert exc.value.details["phase"] == "readback"
+    assert exc.value.details["previous_readback"]["input_state"] == "OFF"
+    assert exc.value.details["completed_steps"] == [call for call in fake.calls if "?" not in call]
+    assert "PRIVATE-RESOURCE" not in str(exc.value.as_dict())
+    assert fake.calls.count(query) == 2
+    assert not fake.input and "INP ON" not in fake.calls and "INP OFF" not in fake.calls
+
+@pytest.mark.parametrize("command,arguments,query,field,wrong_value", [
+    ("set-cv", {"voltage": "5", "range_name": "low"}, "VOLT?", "voltage", "6"),
+    ("set-cw", {"power": "1"}, "POW?", "power", "2"),
+])
+@pytest.mark.parametrize("failure,snapshot_state,code,last_state", [
+    ("snapshot_on", "ON", "unsafe_input_state", "OFF"),
+    ("snapshot_mismatch", "ON", "readback_mismatch", "ON"),
+    ("snapshot_mismatch", "OFF", "readback_mismatch", "OFF"),
+    ("guard_on", "OFF", "input_not_off", "ON"),
+    ("guard_query", "ON", "query_failed", None),
+    ("guard_query", "OFF", "query_failed", None),
+    ("guard_short", "ON", "unsafe_mode", "OFF"),
+])
+def test_product_fixed_snapshot_and_guard_failures_preserve_evidence(
+    monkeypatch, command, arguments, query, field, wrong_value, failure, snapshot_state, code, last_state,
+):
+    fake = ValidationFake()
+    original_query = fake.query
+    state_reads = 0
+
+    def query_with_failure(name):
+        nonlocal state_reads
+        value = original_query(name)
+        if fake.calls.count(query) != 1:
+            return value
+        if name == query and failure == "snapshot_mismatch":
+            return wrong_value
+        if name == "INP:STAT?":
+            state_reads += 1
+            if state_reads == 1:
+                return "1" if snapshot_state == "ON" else "0"
+            if state_reads == 2:
+                if failure == "guard_on":
+                    return "1"
+                if failure == "guard_query":
+                    raise TimeoutError("PRIVATE-RESOURCE")
+        if name == "INP:SHOR:STAT?" and state_reads == 2 and failure == "guard_short":
+            return "1"
+        return value
+
+    fake.query = query_with_failure
+    session(fake, monkeypatch)
+    with pytest.raises(LoadError) as exc:
+        control.execute(command, resource=RESOURCE, **arguments)
+    details = exc.value.details
+    assert exc.value.code == code
+    assert details["phase"] == "readback"
+    assert details["observed_input_state"] == snapshot_state
+    assert details["previous_readback"]["input_state"] == snapshot_state
+    if last_state is None:
+        assert "input_state" not in details
+        assert details["query"] == "INP:STAT?"
+        assert "PRIVATE-RESOURCE" not in str(exc.value.as_dict())
+    else:
+        assert details["input_state"] == last_state
+    observed = details["previous_readback"]["configuration"]
+    assert Decimal(observed[field]) == Decimal(wrong_value if failure == "snapshot_mismatch" else arguments[field])
+    if failure == "snapshot_mismatch":
+        assert Decimal(details["expected"][field]) == Decimal(arguments[field])
+        assert details["observed"] == observed
+        assert fake.calls[-1] == "INP:STAT?"
+    assert state_reads == (1 if failure == "snapshot_mismatch" else 2)
+    assert fake.calls.count(query) == (2 if failure == "snapshot_on" else 1)
+    assert details["completed_steps"][-1] == f"{query[:-1]} {arguments[field]}"
+    assert not fake.input and "INP ON" not in fake.calls and "INP OFF" not in fake.calls
+
+
+@pytest.mark.parametrize("command,arguments", [
+    ("set-cv", {"voltage": "5", "range_name": "low"}),
+    ("set-cw", {"power": "1"}),
+    ("set-cr", {"resistance": "10", "range_name": "low"}),
+    ("set-cr-led", {"resistance": "10", "range_name": "low", "vdrop": "0.5"}),
+    ("set-von", {"voltage": "1", "latch": "off"}),
+    ("set-average", {"count": 8}),
+    ("current-slow-rise-enable", {}),
+])
+def test_product_setup_refusal_retains_observed_on(monkeypatch, command, arguments):
+    fake = ValidationFake()
+    fake.input = True
+    session(fake, monkeypatch)
+    with pytest.raises(LoadError) as exc:
+        control.execute(command, resource=RESOURCE, **arguments)
+    assert exc.value.code == "input_not_off"
+    assert exc.value.details["input_state"] == "ON"
+    assert exc.value.details["phase"] == "execution"
+    assert fake.calls == ["*IDN?", "INP:STAT?"] and fake.input
+
+
+@pytest.mark.parametrize("function,field,changed", [
+    ("VOLT", "voltage", "6"), ("RES", "resistance", "9"), ("POW", "power", "2"),
+])
+@pytest.mark.parametrize("failure", [
+    "guard_on", "guard_query", "mismatch_on", "mismatch_off",
+    "remote_mismatch_on", "remote_mismatch_off",
+])
+def test_product_non_cc_input_on_guard_preserves_on_without_attempt(
+    monkeypatch, function, field, changed, failure,
+):
+    fake = ValidationFake()
+    fake.function = function
+    baseline = fake.values[function]
+    if failure in {"guard_on", "guard_query"}:
+        fake.after_remote = lambda device: setattr(device, "input", True)
+    elif failure.startswith("remote_mismatch"):
+        def after_remote(device):
+            device.values[function] = changed
+            device.input = failure.endswith("_on")
+
+        fake.after_remote = after_remote
+    original_query = fake.query
+    remote_state_reads = 0
+
+    def query(name):
+        nonlocal remote_state_reads
+        if name == f"{function}?" and fake.calls.count(name) == 1 and failure.startswith("mismatch"):
+            fake.values[function] = changed
+            fake.input = failure.endswith("_on")
+        value = original_query(name)
+        if name == "INP:STAT?" and fake.remote:
+            remote_state_reads += 1
+            if failure == "guard_query" and remote_state_reads == 2:
+                raise TimeoutError("PRIVATE-RESOURCE")
+        return value
+
+    fake.query = query
+    session(fake, monkeypatch)
+    with pytest.raises(LoadError) as exc:
+        control.execute("input-on", resource=RESOURCE, confirmed=True)
+    details = exc.value.details
+    mismatch = "mismatch" in failure
+    assert exc.value.code == ("readback_mismatch" if mismatch else
+                              "query_failed" if failure == "guard_query" else "input_not_off")
+    observed_state = "OFF" if failure.endswith("_off") else "ON"
+    assert details["observed_input_state"] == observed_state
+    assert details["previous_readback"]["input_state"] == observed_state
+    assert Decimal(details["previous_readback"]["configuration"][field]) == Decimal(
+        changed if mismatch else baseline)
+    assert details["input_state"] == ("UNKNOWN" if failure == "guard_query" else observed_state)
+    if mismatch:
+        assert Decimal(details["expected"][field]) == Decimal(baseline)
+        assert Decimal(details["observed"][field]) == Decimal(changed)
+    assert details["input_on_attempted"] is False
+    assert details["phase"] == "execution"
+    assert [call for call in fake.calls if "?" not in call] == (
+        [] if failure.startswith("mismatch") else ["SYST:REM"])
+    assert fake.calls[-1] == "INP:STAT?"
+    assert fake.input == (observed_state == "ON")
+    assert "PRIVATE-RESOURCE" not in str(exc.value.as_dict())
+
+
+@pytest.mark.parametrize("function", ["VOLT", "RES", "POW"])
+@pytest.mark.parametrize("state_read,stop_after_off,expected_state,expected_reads,remote", [
+    (2, False, "ON", 2, False),   # Initial snapshot before either pre-write check.
+    (3, False, "OFF", 4, False),  # Pre-remote snapshot ON, followed by OFF.
+    (5, False, "OFF", 6, True),   # Post-remote snapshot ON, followed by OFF.
+    (4, True, "OFF", 4, False),   # Stop arrives after pre-remote guard reads OFF.
+    (6, True, "OFF", 6, True),    # Stop arrives after post-remote guard reads OFF.
+])
+def test_product_non_cc_input_on_rejects_inconsistent_state_or_stop(
+    monkeypatch, function, state_read, stop_after_off, expected_state, expected_reads, remote,
+):
+    fake = ValidationFake()
+    fake.function = function
+    stop = Event()
+    original_query = fake.query
+    state_reads = 0
+
+    def query(name):
+        nonlocal state_reads
+        value = original_query(name)
+        if name == "INP:STAT?":
+            state_reads += 1
+            if state_reads == state_read:
+                if stop_after_off:
+                    assert value == "0"
+                    stop.set()
+                else:
+                    return "1"
+        return value
+
+    fake.query = query
+    session(fake, monkeypatch)
+    with pytest.raises(LoadError) as exc:
+        control.execute("input-on", resource=RESOURCE, confirmed=True, stop=stop)
+    details = exc.value.details
+    assert exc.value.code == ("stopping" if stop_after_off else "unsafe_input_state")
+    observed = "OFF" if stop_after_off else "ON"
+    assert details["observed_input_state"] == observed
+    assert details["previous_readback"]["input_state"] == observed
+    assert details["input_state"] == expected_state
+    assert details["input_on_attempted"] is False and details["phase"] == "execution"
+    assert state_reads == expected_reads
+    assert [call for call in fake.calls if "?" not in call] == (["SYST:REM"] if remote else [])
+    assert not fake.input
+
+
+@pytest.mark.parametrize("enable", [True, False])
+@pytest.mark.parametrize("scope", [None, "current-slow-rise"])
+@pytest.mark.parametrize("failure", ["enable_query", "final_query", "final_on"])
+def test_slow_rise_final_guard_preserves_observed_setting(monkeypatch, enable, scope, failure):
+    fake = ValidationFake()
+    fake.values["CURR:SLEW:STAT"] = str(int(not enable))
+    command = "current-slow-rise-enable" if enable else "current-slow-rise-disable"
+    write = f"CURR:SLEW:STAT {int(enable)}"
+    original_query = fake.query
+
+    def query(name):
+        if write in fake.calls and name == "INP:STAT?" and failure == "final_on":
+            fake.input = True
+        value = original_query(name)
+        if write in fake.calls and (
+                (name == "CURR:SLEW:STAT?" and failure == "enable_query")
+                or (name == "INP:STAT?" and failure == "final_query")):
+            raise TimeoutError("PRIVATE-RESOURCE")
+        return value
+
+    fake.query = query
+    session(fake, monkeypatch)
+    with pytest.raises(LoadError) as exc:
+        control.execute(command, resource=RESOURCE, hardware_validation=scope)
+    details = exc.value.details
+    assert exc.value.code == ("input_not_off" if failure == "final_on" else "query_failed")
+    assert details["enabled"] is None
+    if failure == "enable_query":
+        assert "previous_readback" not in details
+        assert fake.calls[-1] == "CURR:SLEW:STAT?"
+    else:
+        assert details["previous_readback"] == {"enabled": enable}
+        assert fake.calls[-1] == "INP:STAT?"
+    if scope is None:
+        assert details["phase"] == "readback"
+        assert details["completed_steps"] == ["SYST:REM", write]
+        if failure == "final_on":
+            assert details["input_state"] == "ON"
+    assert [call for call in fake.calls if "?" not in call] == ["SYST:REM", write]
+    assert "PRIVATE-RESOURCE" not in str(exc.value.as_dict())
+
+
+@pytest.mark.parametrize("kind", ["von", "slew"])
+@pytest.mark.parametrize("failure", ["before", "partial", "guard_on", "write", "mismatch"])
+def test_product_auxiliary_failure_distinguishes_write_progress(monkeypatch, kind, failure):
+    fake = ValidationFake()
+    fake.values.update({"VOLT:ON": ".5", "VOLT:LATC": "1"})
+    if kind == "von":
+        command, arguments = "set-von", {"voltage": "1", "latch": "off"}
+        first, second = "VOLT:ON 1", "VOLT:LATC 0"
+        remote_count = 1
+        expected_observed = {"threshold_v": "1", "latch": "on"}
+    else:
+        command = "set-cc"
+        arguments = {"current": ".1", "range_name": "low", "rise_slew": ".1", "fall_slew": ".2"}
+        first, second = "CURR:SLEW:POS 0.1", "CURR:SLEW:NEG 0.2"
+        remote_count = 2
+        expected_observed = {"rise_slew_a_per_us": "0.1", "fall_slew_a_per_us": "0.1"}
+    original_query = fake.query
+
+    def query(name):
+        value = original_query(name)
+        if name == "INP:STAT?" and fake.calls.count("SYST:REM") == remote_count:
+            if failure == "guard_on" and first in fake.calls and second not in fake.calls:
+                return "1"
+            if ((failure == "before" and first not in fake.calls)
+                    or (failure == "partial" and first in fake.calls and second not in fake.calls)):
+                raise TimeoutError("PRIVATE-RESOURCE")
+        return value
+
+    fake.query = query
+    if failure == "write":
+        fake.write_fail = second
+    elif failure == "mismatch":
+        fake.ignore = second
+    session(fake, monkeypatch)
+    with pytest.raises(LoadError) as exc:
+        control.execute(command, resource=RESOURCE, **arguments)
+    expected_code = {"before": "query_failed", "partial": "query_failed",
+                     "guard_on": "input_not_off", "write": "write_failed",
+                     "mismatch": "readback_mismatch"}[failure]
+    assert exc.value.code == expected_code
+    details = exc.value.details
+    if failure == "guard_on":
+        assert details["input_state"] == "ON"
+    elif failure in {"before", "partial"}:
+        assert "input_state" not in details
+    completed = ["SYST:REM"] if failure == "before" else ["SYST:REM", first]
+    if failure == "mismatch":
+        completed.append(second)
+        # Decimal spelling is not part of the numeric contract.
+        assert details["observed"].keys() == expected_observed.keys()
+        for key, value in expected_observed.items():
+            actual = details["observed"][key]
+            assert actual == value if key == "latch" else Decimal(actual) == Decimal(value)
+    assert details["completed_steps"] == completed
+    assert details["phase"] == ("readback" if failure == "mismatch" else "execution")
+    assert details.get("attempted_write") == (second if failure == "write" else None)
+    if kind == "slew":
+        assert details["previous_readback"]["current_a"] == 0.1
+        assert details["previous_readback"]["input_state"] == "OFF"
+    assert fake.calls.count(first) == int(failure != "before")
+    assert fake.calls.count(second) == int(failure in {"write", "mismatch"})
+    assert "PRIVATE-RESOURCE" not in str(exc.value.as_dict())
+    assert not fake.input and "INP ON" not in fake.calls and "INP OFF" not in fake.calls
+
+@pytest.mark.parametrize("command,arguments,query,write", [
+    ("set-cv", {"voltage": "5", "range_name": "low"}, "VOLT?", "VOLT 5"),
+    ("set-cw", {"power": "1"}, "POW?", "POW 1"),
+    ("set-average", {"count": 8}, "SENS:AVER:COUN?", "SENS:AVER:COUN 8"),
+])
+def test_product_first_setting_readback_failure_keeps_write_evidence(
+    monkeypatch, command, arguments, query, write,
+):
+    fake = ValidationFake()
+    fake.values["SENS:AVER:COUN"] = "2"
+    original_query = fake.query
+
+    def query_failure(name):
+        value = original_query(name)
+        if name == query and write in fake.calls:
+            raise TimeoutError("PRIVATE-RESOURCE")
+        return value
+
+    fake.query = query_failure
+    session(fake, monkeypatch)
+    with pytest.raises(LoadError) as exc:
+        control.execute(command, resource=RESOURCE, **arguments)
+    assert exc.value.code == "query_failed"
+    assert exc.value.details["phase"] == "readback" and exc.value.details["query"] == query
+    assert exc.value.details["completed_steps"][-1] == write
+    assert fake.calls.count(write) == 1 and fake.calls.count(query) == 1
+    assert "INP ON" not in fake.calls and "INP OFF" not in fake.calls
+    assert "PRIVATE-RESOURCE" not in str(exc.value.as_dict())
+
+
+# Foreground evidence is checked at the Core boundary using the recording fake.
+FOREGROUND_SETTINGS = [
+    ("set-cc", {"current": ".1", "range_name": "low"}),
+    ("set-cv", {"voltage": "5", "range_name": "low"}),
+    ("set-cr", {"resistance": "10", "range_name": "low"}),
+    ("set-cr-led", {"resistance": "10", "range_name": "low", "vdrop": ".5"}),
+    ("set-cw", {"power": "1"}),
+    ("set-von", {"voltage": "1", "latch": "off"}),
+    ("set-cc", {"current": ".1", "range_name": "low", "rise_slew": ".1", "fall_slew": ".2"}),
+    ("set-average", {"count": 8}),
+    ("current-slow-rise-enable", {}),
+    ("current-slow-rise-disable", {}),
+    ("set-input-timer", {"seconds": 5}),
+    ("input-timer-enable", {}),
+    ("input-timer-disable", {}),
+]
+
+
+def foreground_fake():
+    fake = ValidationFake()
+    fake.values.update({"VOLT:ON": ".5", "VOLT:LATC": "1",
+                        "SENS:AVER:COUN": "2", "INP:TIM:DEL": "10"})
+    return fake
+
+
+@pytest.mark.parametrize("command,arguments", [FOREGROUND_SETTINGS[i] for i in (0, 2, 3, 5, 6)])
+@pytest.mark.parametrize("reply,code", [(TimeoutError("PRIVATE-RESOURCE"), "query_failed"),
+                                         ("invalid", "invalid_response"), ("1", "input_not_off")])
+def test_product_final_guard_retains_verified_settings(monkeypatch, command, arguments, reply, code):
+    baseline = foreground_fake()
+    session(baseline, monkeypatch)
+    expected = control.execute(command, resource=RESOURCE, **arguments)
+    assert baseline.calls[-1] == "INP:STAT?"
+    fake = foreground_fake()
+    original = fake.query
+
+    def query(name):
+        value = original(name)
+        if len(fake.calls) == len(baseline.calls):
+            assert name == "INP:STAT?"
+            if isinstance(reply, Exception):
+                raise reply
+            return reply
+        return value
+
+    fake.query = query
+    session(fake, monkeypatch)
+    with pytest.raises(LoadError) as exc:
+        control.execute(command, resource=RESOURCE, **arguments)
+    assert exc.value.code == code
+    details = exc.value.details
+    assert details["phase"] == "readback"
+    previous = details["previous_readback"]
+    # No newly confirmed OFF is invented from the previous setup.
+    assert details.get("input_state") == ("ON" if code == "input_not_off" else None)
+    fields = set(expected) - {"input_state", "visa", "vdrop_max_v", "transport"}
+    assert {field: previous[field] for field in fields} == {field: expected[field] for field in fields}
+    assert fake.calls == baseline.calls
+    assert "PRIVATE-RESOURCE" not in str(exc.value.as_dict())
+
+
+@pytest.mark.parametrize("command,arguments", FOREGROUND_SETTINGS)
+def test_product_close_failure_retains_verified_settings(monkeypatch, command, arguments):
+    from contextlib import contextmanager
+
+    baseline = foreground_fake()
+    session(baseline, monkeypatch)
+    expected = control.execute(command, resource=RESOURCE, **arguments)
+    fake = foreground_fake()
+
+    @contextmanager
+    def opener(_resource, *, query_delay_s):
+        yield fake, {"library": "PRIVATE-RESOURCE"}
+        raise LoadError("cleanup_failed", "Synthetic close failure.", 3,
+                        cleanup_errors=[{"code": "cleanup_failed"}])
+
+    monkeypatch.setattr(control, "open_session", opener)
+    with pytest.raises(LoadError) as exc:
+        control.execute(command, resource=RESOURCE, **arguments)
+    assert exc.value.code == "cleanup_failed"
+    details = exc.value.details
+    assert details["phase"] == "cleanup"
+    assert details["previous_readback"] == {key: value for key, value in expected.items() if key != "visa"}
+    assert details.get("input_state") == expected.get("input_state")
+    assert details["cleanup_errors"] == [{"code": "cleanup_failed"}]
+    assert fake.calls == baseline.calls
+    assert "PRIVATE-RESOURCE" not in str(exc.value.as_dict())
+
+
+@pytest.mark.parametrize("command,arguments,write,query", [
+    (*FOREGROUND_SETTINGS[0], "CURR 0.1", "CURR?"),
+    (*FOREGROUND_SETTINGS[1], "VOLT 5", "VOLT?"),
+    (*FOREGROUND_SETTINGS[2], "RES 10", "RES?"),
+    (*FOREGROUND_SETTINGS[3], "RES:VDR 0.5", "RES:VDR?"),
+    (*FOREGROUND_SETTINGS[4], "POW 1", "POW?"),
+    (*FOREGROUND_SETTINGS[8], "CURR:SLEW:STAT 1", "CURR:SLEW:STAT?"),
+    (*FOREGROUND_SETTINGS[9], "CURR:SLEW:STAT 0", "CURR:SLEW:STAT?"),
+])
+@pytest.mark.parametrize("failure", ["write", "query", "invalid"])
+def test_product_setting_failure_marks_write_or_readback(monkeypatch, command, arguments, write, query, failure):
+    fake = foreground_fake()
+    original = fake.query
+    if failure == "write":
+        fake.write_fail = write
+
+    def faulty_query(name):
+        value = original(name)
+        if name == query and write in fake.calls and failure != "write":
+            if failure == "query":
+                raise TimeoutError("PRIVATE-RESOURCE")
+            return "invalid"
+        return value
+
+    fake.query = faulty_query
+    session(fake, monkeypatch)
+    with pytest.raises(LoadError) as exc:
+        control.execute(command, resource=RESOURCE, **arguments)
+    invalid_code = "invalid_resistance" if command == "set-cr" else "invalid_response"
+    assert exc.value.code == {"write": "write_failed", "query": "query_failed",
+                              "invalid": invalid_code}[failure]
+    details = exc.value.details
+    assert details["phase"] == ("execution" if failure == "write" else "readback")
+    assert details.get("attempted_write") == (write if failure == "write" else None)
+    assert details["completed_steps"]
+    assert fake.calls.count(write) == 1
+    assert fake.calls[-1] == (write if failure == "write" else query)
+    assert "INP ON" not in fake.calls and "INP OFF" not in fake.calls
+    assert "PRIVATE-RESOURCE" not in str(exc.value.as_dict())
+
+
+@pytest.mark.parametrize("command,arguments,led_write", [
+    ("set-cr", {"resistance": "10", "range_name": "low"}, "RES:LED:STAT 0"),
+    ("set-cr-led", {"resistance": "10", "range_name": "low", "vdrop": ".5"}, "RES:LED:STAT 1"),
+    ("set-cv", {"voltage": "5", "range_name": "low"}, "RES:LED:STAT 0"),
+    ("set-cc", {"current": ".1", "range_name": "low"}, "RES:LED:STAT 0"),
+])
+@pytest.mark.parametrize("failure", ["write", "query"])
+def test_product_led_handoff_failure_retains_write_evidence(monkeypatch, command, arguments, led_write, failure):
+    fake = foreground_fake()
+    if command in {"set-cc", "set-cv"}:
+        fake.function = "RES"
+        fake.values["RES:LED:STAT"] = "1"
+    original = fake.query
+    if failure == "write":
+        fake.write_fail = led_write
+
+    def query(name):
+        value = original(name)
+        if name == control.LED_QUERY and led_write in fake.calls and failure == "query":
+            raise TimeoutError("PRIVATE-RESOURCE")
+        return value
+
+    fake.query = query
+    session(fake, monkeypatch)
+    with pytest.raises(LoadError) as exc:
+        control.execute(command, resource=RESOURCE, **arguments)
+    assert exc.value.code == ("write_failed" if failure == "write" else "query_failed")
+    details = exc.value.details
+    assert details["phase"] == ("execution" if failure == "write" else "readback")
+    assert details["led_enabled"] is None
+    assert details.get("attempted_write") == (led_write if failure == "write" else None)
+    assert (led_write in details["completed_steps"]) == (failure == "query")
+    assert fake.calls.count(led_write) == 1
+    assert "INP ON" not in fake.calls and "INP OFF" not in fake.calls

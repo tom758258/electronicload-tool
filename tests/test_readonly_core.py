@@ -204,6 +204,7 @@ def test_identity_keeps_detected_and_canonical_fields_separate():
     assert identity.canonical_model == "IT8812C"
     assert identity.model_id == MODEL_ID
     assert identity.serial == "PRIVATE-SERIAL"
+    assert identity.public_result()["model_id"] == MODEL_ID
     assert "PRIVATE-SERIAL" not in str(identity.public_result())
     assert "PRIVATE-SERIAL" not in repr(identity)
 
@@ -521,3 +522,79 @@ def test_it8812c_slew_readback_uses_scpi_max_without_widening_writes(fake_visa, 
     with pytest.raises(LoadError) as failure:
         validate_fixed_cc_slew("low" if selector == "6" else "high", rate, rate)
     assert failure.value.code == "slew_out_of_range"
+
+def test_input_state_cleanup_failure_retains_last_confirmed_state(fake_visa):
+    fake_visa.responses["INP:STAT?"] = "0"
+    fake_visa.failures["session_close"] = OSError("PRIVATE-RESOURCE")
+    with pytest.raises(LoadError) as exc:
+        execute("input-state", resource=RESOURCE)
+    assert exc.value.code == "cleanup_failed"
+    assert exc.value.details["phase"] == "cleanup"
+    assert exc.value.details["input_state"] == "OFF"
+    assert exc.value.details["cleanup_errors"]
+    assert fake_visa.calls.count("INP:STAT?") == 1
+    assert "PRIVATE-RESOURCE" not in str(exc.value.as_dict())
+
+@pytest.mark.parametrize("all_errors", [False, True])
+def test_error_queue_cleanup_failure_preserves_consumed_entries(fake_visa, monkeypatch, all_errors):
+    replies = iter(['-222,"Data out of range"', '0,"No error"'])
+    query = type(fake_visa.session).query
+
+    def next_entry(session, command):
+        if command == "SYST:ERR?":
+            fake_visa.responses[command] = next(replies)
+        return query(session, command)
+
+    monkeypatch.setattr(type(fake_visa.session), "query", next_entry)
+    fake_visa.failures["session_close"] = OSError("PRIVATE-RESOURCE")
+    with pytest.raises(LoadError) as exc:
+        execute("error", all_errors=all_errors, **STANDALONE_SCOPE)
+    entry = {"error_code": -222, "message": "Data out of range"}
+    expected = ({"errors": [entry], "read_count": 2, "max_reads": 20,
+                 "empty_confirmed": True, "limit_reached": False} if all_errors else entry)
+    assert exc.value.code == "cleanup_failed" and exc.value.details["phase"] == "cleanup"
+    assert exc.value.details["previous_readback"] == expected
+    assert exc.value.details["cleanup_errors"][0]["code"] == "cleanup_failed"
+    assert fake_visa.calls.count("SYST:ERR?") == (2 if all_errors else 1)
+    assert fake_visa.calls[-2:] == ["session_close", "manager_close"]
+    assert "PRIVATE-RESOURCE" not in str(exc.value.as_dict())
+
+
+@pytest.mark.parametrize("state", ["0", "1"])
+def test_readback_later_query_failure_retains_input_observation(fake_visa, state):
+    fake_visa.responses.update({"FUNC:MODE?": "FIX", "FUNC?": "CURR", "TRAN?": "0",
+                                "INP:STAT?": state, "CURR:RANG?": TimeoutError("PRIVATE-RESOURCE")})
+    with pytest.raises(LoadError) as exc:
+        execute("readback", resource=RESOURCE)
+    assert exc.value.code == "query_failed" and exc.value.details["query"] == "CURR:RANG?"
+    assert exc.value.details["observed_input_state"] == ("ON" if state == "1" else "OFF")
+    assert "input_state" not in exc.value.details
+    assert fake_visa.calls.count("INP:STAT?") == 1
+    assert fake_visa.calls[-3:] == ["CURR:RANG?", "session_close", "manager_close"]
+    assert "PRIVATE-RESOURCE" not in str(exc.value.as_dict())
+
+
+@pytest.mark.parametrize("failure", ["short_query", "close"])
+def test_readback_retains_completed_configuration(fake_visa, failure):
+    fake_visa.responses.update({"FUNC:MODE?": "FIX", "FUNC?": "CURR", "TRAN?": "0",
+                                "INP:STAT?": "0", "CURR:RANG?": "6", "CURR?": ".1",
+                                "INP:SHOR:STAT?": "0"})
+    if failure == "close":
+        fake_visa.failures["session_close"] = OSError("PRIVATE-RESOURCE")
+    else:
+        fake_visa.responses["INP:SHOR:STAT?"] = TimeoutError("PRIVATE-RESOURCE")
+    with pytest.raises(LoadError) as exc:
+        execute("readback", resource=RESOURCE)
+    assert exc.value.code == ("cleanup_failed" if failure == "close" else "query_failed")
+    details = exc.value.details
+    previous = details["previous_readback"]
+    assert previous["configuration"]["current_a"] == .1 and previous["configuration"]["range"] == "low"
+    assert previous["input_state"] == "OFF"
+    if failure == "close":
+        assert details["input_state"] == "OFF" and previous["short_state"] == "OFF"
+    else:
+        assert details["observed_input_state"] == "OFF" and "input_state" not in details
+        assert "short_state" not in previous
+    assert fake_visa.calls.count("INP:SHOR:STAT?") == 1
+    assert fake_visa.calls[-2:] == ["session_close", "manager_close"]
+    assert "PRIVATE-RESOURCE" not in str(exc.value.as_dict())

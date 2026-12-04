@@ -82,7 +82,7 @@ def _bounds(limits, range_name):
     return min(lower for lower, _ in limits.values()), max(upper for _, upper in limits.values())
 
 
-def _fixed(session, function):
+def _fixed(session, function, *, expected=None):
     settings = {"range": None}
     if function != "CW":
         unit = FIXED_FIELDS[function].split("_", 1)[1]
@@ -96,6 +96,13 @@ def _fixed(session, function):
     minimum, maximum = _bounds(SETPOINT_LIMITS[function], settings["range"])
     if not minimum <= value <= maximum:
         raise LoadError("invalid_response", "Fixed setpoint is outside model limits.", 3, query=query)
+    if expected is not None:
+        parameter = {"CV": "voltage", "CW": "power"}[function]
+        if (value != expected[parameter]
+                or (function == "CV" and (settings["range"] != expected["range"] or settings["range_auto"]))):
+            raise LoadError("readback_mismatch", "Final Fixed readback differs from requested settings.", 3,
+                            expected={key: str(item) for key, item in expected.items()},
+                            observed={**settings, field: str(value)})
     return {**settings, field: float(value)}
 
 
@@ -279,17 +286,26 @@ def snapshot(session, command, *, expected_list_count=None):
         return {**common, **fixed_slew_status(session)}
     if command == "fixed-status":
         return {**common, **_fixed(session, function)}
-    if active == "list":
-        settings = _list_status(session, selection, summary=True)
-    elif active == "transient":
-        settings = _transient(session, selection, summary=True)
-    else:
-        settings = _fixed(session, function)
-        if function == "CR":
-            settings["led_enabled"] = c._flag(session, c.LED_QUERY) == "ON"
-            if settings["led_enabled"]:
-                settings["vdrop_v"] = c._cr_vdrop(session)
-    return {**common, "short_state": c._flag(session, SHORT_QUERY), "configuration": settings}
+    observed = None
+    try:
+        if active == "list":
+            settings = _list_status(session, selection, summary=True)
+        elif active == "transient":
+            settings = _transient(session, selection, summary=True)
+        else:
+            settings = _fixed(session, function)
+            if function == "CR":
+                settings["led_enabled"] = c._flag(session, c.LED_QUERY) == "ON"
+                if settings["led_enabled"]:
+                    settings["vdrop_v"] = c._cr_vdrop(session)
+        observed = {**common, "configuration": settings}
+        return {**common, "short_state": c._flag(session, SHORT_QUERY), "configuration": settings}
+    except LoadError as exc:
+        # Earlier observation, not confirmation after the failed query.
+        exc.details.setdefault("observed_input_state", common["input_state"])
+        if observed is not None:
+            exc.details["previous_readback"] = observed
+        raise
 
 
 def execute(command, *, mode, resource, backend="system", model_id=MODEL_ID,
@@ -315,8 +331,21 @@ def execute(command, *, mode, resource, backend="system", model_id=MODEL_ID,
     if mode == "simulate":
         require_trusted_session(simulator)
         return {**snapshot(simulator or ControlSimulator(), command), "state_source": "simulate"}
-    with open_request_session(resource, asrl, c.open_session, model_id=model_id) as (session, runtime):
-        require_trusted_session(session)
-        parse_identity(c._query(session, "*IDN?"))
-        result = snapshot(session, command)
+    result = None
+    phase = "open"
+    try:
+        with open_request_session(resource, asrl, c.open_session, model_id=model_id) as (session, runtime):
+            require_trusted_session(session)
+            phase = "identity"
+            parse_identity(c._query(session, "*IDN?"))
+            phase = "execution"
+            result = snapshot(session, command)
+            phase = "cleanup"
+    except LoadError as exc:
+        if command == "readback" and hardware_validation is None:
+            exc.details.setdefault("phase", phase)
+            if result is not None:
+                exc.details.setdefault("input_state", result["input_state"])
+                exc.details.setdefault("previous_readback", result)
+        raise
     return {**result, "state_source": "instrument_readback", **marker, "visa": runtime}

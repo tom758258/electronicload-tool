@@ -2136,3 +2136,25 @@ def test_worker_live_dispatch_uses_shared_core_without_validation_scope(monkeypa
     assert command == "set-cv"
     assert kwargs["resource"] == resource and kwargs["mode"] == "live"
     assert "hardware_validation" not in kwargs and "validation" not in kwargs
+
+def test_worker_preserves_product_failure_evidence(monkeypatch, capsys):
+    from electronicload_tool_cli import worker as worker_module
+    from electronicload_tool_core.errors import LoadError
+
+    evidence = {"phase": "cleanup", "input_off_attempted": True, "input_state": "OFF",
+                "cleanup_errors": [{"code": "cleanup_failed", "message": "Synthetic close failure."}]}
+
+    def execute(command, **kwargs):
+        raise LoadError("cleanup_failed", "Synthetic close failure.", 3, **evidence)
+
+    monkeypatch.setattr(worker_module, "control_execute", execute)
+    runtime = worker_module.Runtime(mode="live", resource="ASRL999::INSTR")
+    runtime.run_job({"worker_job_id": "off", "job_id": "cleanup", "command": "input-off"},
+                    {}, {"mode": "live"})
+    terminal = json.loads(capsys.readouterr().out.splitlines()[-1])
+    assert terminal["event"] == "job_finished" and terminal["state"] == "failed"
+    assert terminal["result"] is None and terminal["error"]["code"] == "cleanup_failed"
+    assert terminal["error"]["details"] == evidence
+    assert runtime.snapshot()["last_job"]["error"]["details"] == evidence
+    # No general fatal/admission policy change: the consumer owns recovery.
+    assert runtime.snapshot()["worker_state"] == "running"

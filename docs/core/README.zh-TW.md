@@ -29,6 +29,7 @@ WebUI 已實作工作區使用共用 LIVE 政策並支援離線操作；Desktop 
 | 模組 | 權責 |
 | --- | --- |
 | `identity.py`, `discovery.py` | 實體身分解析及明確 Resource 探索 |
+| `capabilities.py` | 由 Core 驗證及型號政策衍生的離線 Foreground 規劃資訊 |
 | `visa.py`, `errors.py` | 連線驗證、USB/ASRL Session 生命週期、通訊及錯誤處理 |
 | `readonly.py`, `readback.py` | 身分、量測與系統查詢、設定讀回 |
 | `control.py` | Fixed、Transient 與 LIST 設定、Range 與參數驗證、Input 與輔助控制 |

@@ -319,6 +319,7 @@ def test_live_cc_rechecks_input_after_origin_query_before_remote(monkeypatch):
     with pytest.raises(LoadError) as error:
         live('set-cc', current='0.1', range_name='low')
     assert error.value.code == 'input_not_off'
+    assert error.value.details['input_state'] == 'ON'
     assert all(call.endswith('?') for call in fake.calls)
 
 
@@ -380,8 +381,10 @@ def test_cc_requires_off(monkeypatch, selection):
     fake=Fake()
     fake.input=True
     session(fake,monkeypatch)
-    with pytest.raises(LoadError,match='Input'):
+    with pytest.raises(LoadError,match='Input') as error:
         live('set-cc',current=1.5,range_name=selection)
+    assert error.value.code == 'input_not_off'
+    assert error.value.details['input_state'] == 'ON'
     assert not any(x.startswith('FUNC ') for x in fake.calls)
     assert 'SYST:REM' not in fake.calls
 
@@ -471,6 +474,8 @@ def test_input_on_requires_fresh_safe_state_and_explicit_confirmation(monkeypatc
     with pytest.raises(LoadError) as err:
         live('input-on',confirmed=True)
     assert err.value.code=='already_on'
+    assert err.value.details['input_state'] == 'ON'
+    assert err.value.details['input_on_attempted'] is False
     assert fake.calls.count('INP ON')==1
 
 
@@ -598,6 +603,7 @@ def test_input_off_query_failure_does_not_assume_off(monkeypatch):
         live('input-off')
     assert err.value.code == 'query_failed'
     assert err.value.details['input_state'] == 'UNKNOWN'
+    assert err.value.details['input_off_attempted'] is True
     assert fake.calls.count('INP OFF') == 1
 
 
@@ -665,7 +671,10 @@ def test_unknown_range_fails_closed_with_safe_numeric_diagnostics(monkeypatch):
     with pytest.raises(LoadError) as error:
         live('input-on', confirmed=True)
     assert error.value.code == 'invalid_range_readback'
-    assert error.value.details == {'range_readback_a': 61.0, 'current_readback_a': 0.1}
+    assert error.value.details['range_readback_a'] == 61.0
+    assert error.value.details['current_readback_a'] == 0.1
+    assert error.value.details['input_on_attempted'] is False
+    assert error.value.details['phase'] == 'execution'
     assert 'SYST:REM' not in fake.calls
     assert 'INP ON' not in fake.calls
 
@@ -1302,3 +1311,50 @@ def test_fixed_slew_von_short_live_refused_before_visa(monkeypatch, override, co
     with pytest.raises(LoadError) as error:
         control.execute(command, resource='TCPIP0::unsupported.invalid::INSTR', **arguments, **override)
     assert error.value.code == 'invalid_resource'
+
+@pytest.mark.parametrize("query,phase", [("*IDN?", "identity"), ("INP:STAT?", "execution")])
+def test_product_input_on_prewrite_failure_preserves_attempt_evidence(monkeypatch, query, phase):
+    fake = Fake()
+    fake.response_errors[query] = TimeoutError("PRIVATE-RESOURCE")
+    session(fake, monkeypatch)
+    with pytest.raises(LoadError) as exc:
+        control.execute("input-on", resource=RESOURCE, confirmed=True)
+    assert exc.value.code == "query_failed"
+    assert exc.value.details["phase"] == phase and exc.value.details["query"] == query
+    assert exc.value.details["input_on_attempted"] is False
+    assert exc.value.details["input_state"] == "UNKNOWN"
+    assert "INP ON" not in fake.calls and "INP OFF" not in fake.calls
+
+
+def test_product_input_off_preserves_confirmed_state_on_cleanup_failure(monkeypatch):
+    fake = Fake()
+    fake.input = True
+
+    @contextmanager
+    def opener(_resource, *, query_delay_s):
+        yield fake, {}
+        raise LoadError("cleanup_failed", "Synthetic close failure.", 3,
+                        cleanup_errors=[{"code": "cleanup_failed", "message": "Close failed."}])
+
+    monkeypatch.setattr(control, "open_session", opener)
+    with pytest.raises(LoadError) as exc:
+        control.execute("input-off", resource=RESOURCE)
+    assert exc.value.code == "cleanup_failed"
+    assert exc.value.details["phase"] == "cleanup"
+    assert exc.value.details["input_state"] == "OFF"
+    assert exc.value.details["input_off_attempted"] is True
+    assert exc.value.details["cleanup_errors"]
+    assert fake.calls == ["*IDN?", "SYST:REM", "INP OFF", "INP:STAT?"]
+
+
+def test_product_input_off_remote_failure_never_claims_off_attempt(monkeypatch):
+    fake = Fake()
+    fake.input = True
+    fake.write_fail = "SYST:REM"
+    session(fake, monkeypatch)
+    with pytest.raises(LoadError) as exc:
+        control.execute("input-off", resource=RESOURCE)
+    assert exc.value.code == "write_failed"
+    assert exc.value.details["input_state"] == "UNKNOWN"
+    assert exc.value.details["input_off_attempted"] is False
+    assert fake.input and "INP OFF" not in fake.calls

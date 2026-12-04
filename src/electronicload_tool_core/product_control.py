@@ -15,9 +15,25 @@ from .visa import open_request_session, require_trusted_session
 def _fixed_setup(session, command, settings, stop):
     c._fixed_setup_guard(session, stop)
     scope = command.removeprefix("set-")
+    completed_steps = []
     snapshot = native._perform(session, command, scope, settings,
-                               native._sequence(scope, settings), stop, identified=True)
-    return {**snapshot, **readback._fixed(session, scope.upper())}
+                               native._sequence(scope, settings), stop, identified=True,
+                               preserve_setup_evidence=True, setup_completed_steps=completed_steps)
+    try:
+        final = readback._fixed(session, scope.upper(), expected=settings)
+        # Native setup already confirmed OFF after its snapshot. Do not hide
+        # an inconsistent earlier ON behind the final setpoint readback.
+        if snapshot["input_state"] != "OFF":
+            raise LoadError("unsafe_input_state", "Fixed setup readback observed unexpected Input ON.", 3)
+    except LoadError as exc:
+        exc.details.setdefault("phase", "readback")
+        exc.details["completed_steps"] = completed_steps
+        exc.details["previous_readback"] = snapshot
+        exc.details.setdefault("input_state", "OFF")
+        if snapshot["input_state"] != "OFF":
+            exc.details["observed_input_state"] = snapshot["input_state"]
+        raise
+    return {**snapshot, **final}
 
 
 def _timer_off(session):
@@ -86,13 +102,18 @@ def _input_on(session, confirmed, stop):
             if c._flag(session, "INP:TIM?") == "ON":
                 timer = native._input_timer_snapshot(session)
                 if not timer["enabled"] or timer["input_state"] != "OFF":
-                    raise LoadError("unsafe_input_state", "Timer Input OFF is not confirmed.")
+                    raise LoadError("unsafe_input_state", "Timer Input OFF is not confirmed.",
+                                    observed_input_state=timer["input_state"], input_state=timer["input_state"])
             if stop is not None and stop.is_set():
                 raise LoadError("stopping", "Input ON was blocked because Worker is stopping.")
             return settings
         return c._turn_input_on(session, check_cc)
     scope = function.lower()
     snapshot = native._snapshot(session, scope)
+    if snapshot["input_state"] != "OFF":
+        raise LoadError("unsafe_input_state", "Input ON preflight observed unexpected Input ON.", 3,
+                        previous_readback=snapshot, observed_input_state=snapshot["input_state"],
+                        input_state=snapshot["input_state"])
     settings = native._configuration(scope, snapshot["configuration"])
 
     def check():
@@ -100,8 +121,21 @@ def _input_on(session, confirmed, stop):
         if c._flag(session, c.SLOW_RISE_QUERY) != "OFF":
             raise LoadError("current_slow_rise_enabled", "Disable Current Slow Rise first.")
         observed = native._snapshot(session, scope)
-        native._match(observed, settings)
-        c._mutation_off(session, stop)
+        guard_states = []
+        try:
+            native._match(observed, settings)
+            c._mutation_off(session, stop, on_input_state=guard_states.append)
+            if observed["input_state"] != "OFF":
+                raise LoadError("unsafe_input_state", "Input ON preflight observed unexpected Input ON.", 3)
+        except LoadError as exc:
+            exc.details["previous_readback"] = observed
+            exc.details["observed_input_state"] = observed["input_state"]
+            if guard_states:
+                exc.details.setdefault("input_state", guard_states[-1])
+            elif exc.code == "readback_mismatch":
+                # The final guard was not reached; retain the snapshot observation.
+                exc.details.setdefault("input_state", observed["input_state"])
+            raise
         return observed
 
     return c._turn_input_on(session, check)
@@ -129,32 +163,77 @@ def _auxiliary(session, command, voltage, latch, stop):
     def guard():
         _guard(session)
         c._mutation_off(session, stop)
-    guard()
-    c._write(session, "SYST:REM")
-    for write in _von_writes(expected):
+    completed = []
+    pending = None
+    phase = "execution"
+    verified = None
+    try:
         guard()
-        c._write(session, write)
-    if _von(session) != expected:
-        raise LoadError("readback_mismatch", "VON did not match the requested settings.", 3)
-    c._input_off(session)
+        pending = "SYST:REM"
+        c._write(session, pending)
+        completed.append(pending)
+        pending = None
+        for write in _von_writes(expected):
+            guard()
+            pending = write
+            c._write(session, write)
+            completed.append(write)
+            pending = None
+        phase = "readback"
+        observed = _von(session)
+        if observed != expected:
+            raise LoadError("readback_mismatch", "VON did not match the requested settings.", 3,
+                            expected={"threshold_v": str(expected[0]), "latch": latch},
+                            observed={"threshold_v": str(observed[0]), "latch": observed[1]})
+        verified = {"threshold_v": str(observed[0]), "latch": observed[1]}
+        c._input_off(session)
+    except LoadError as exc:
+        exc.details.update(phase=phase, completed_steps=completed)
+        if pending is not None:
+            exc.details["attempted_write"] = pending
+        if verified is not None:
+            exc.details["previous_readback"] = verified
+        raise
     return {"threshold_v": str(expected[0]), "latch": latch, "input_state": "OFF"}
 
 
 def _set_slew(session, range_name, rise_slew, fall_slew, stop):
     slew = c.validate_fixed_cc_slew(range_name, rise_slew, fall_slew)
     expected = tuple(Decimal(slew[key]) for key in ("rise_slew_a_per_us", "fall_slew_a_per_us"))
-    _guard(session)
-    c._mutation_off(session, stop)
-    c._write(session, "SYST:REM")
-    for write in _slew_writes(expected):
+    completed = []
+    pending = None
+    phase = "execution"
+    verified = None
+    try:
         _guard(session)
-        if readback._range(session, "CC")[0] != range_name:
-            raise LoadError("unsafe_mode", "CC range changed before Slew write.")
         c._mutation_off(session, stop)
-        c._write(session, write)
-    if _slew(session, range_name) != expected:
-        raise LoadError("readback_mismatch", "Fixed CC Slew did not match readback.", 3)
-    c._input_off(session)
+        pending = "SYST:REM"
+        c._write(session, pending)
+        completed.append(pending)
+        pending = None
+        for write in _slew_writes(expected):
+            _guard(session)
+            if readback._range(session, "CC")[0] != range_name:
+                raise LoadError("unsafe_mode", "CC range changed before Slew write.")
+            c._mutation_off(session, stop)
+            pending = write
+            c._write(session, write)
+            completed.append(write)
+            pending = None
+        phase = "readback"
+        observed = _slew(session, range_name)
+        if observed != expected:
+            raise LoadError("readback_mismatch", "Fixed CC Slew did not match readback.", 3,
+                            expected=slew, observed=dict(zip(slew, map(str, observed))))
+        verified = dict(zip(slew, map(str, observed)))
+        c._input_off(session)
+    except LoadError as exc:
+        exc.details.update(phase=phase, completed_steps=completed)
+        if pending is not None:
+            exc.details["attempted_write"] = pending
+        if verified is not None:
+            exc.details["previous_readback"] = verified
+        raise
     return slew
 
 
@@ -219,18 +298,49 @@ def execute(command, *, resource, model_id, asrl, stop, current, voltage, resist
         value = {"set-cc": current, "set-cv": voltage, "set-cr": resistance,
                  "set-cr-led": resistance}[command]
         range_name = c.resolve_fixed_range(command, value, range_name)
-    with open_request_session(resource, asrl, c.open_session, model_id=model_id) as (session, runtime):
-        require_trusted_session(session)
-        if command in c.AVERAGE_COMMANDS:
-            result = c._average(session, command, count, stop)
-        else:
-            parse_identity(c._query(session, "*IDN?"))
-            result = _dispatch(session, command, stop=stop, current=current, voltage=voltage,
-                               resistance=resistance, power=power, range_name=range_name,
-                               confirmed=confirmed, transient=transient, list_configuration=list_configuration,
-                               slot=slot, rise_slew=rise_slew, fall_slew=fall_slew, latch=latch,
-                               vdrop=vdrop, trigger_source=trigger_source, trigger_interval=trigger_interval)
+    result = None
+    phase = "open"
+    try:
+        with open_request_session(resource, asrl, c.open_session, model_id=model_id) as (session, runtime):
+            require_trusted_session(session)
+            if command in c.AVERAGE_COMMANDS:
+                phase = "execution"
+                result = c._average(session, command, count, stop, preserve_setup_evidence=True)
+            else:
+                phase = "identity"
+                parse_identity(c._query(session, "*IDN?"))
+                phase = "execution"
+                result = _dispatch(session, command, stop=stop, current=current, voltage=voltage,
+                                   resistance=resistance, power=power, range_name=range_name,
+                                   confirmed=confirmed, transient=transient, list_configuration=list_configuration,
+                                   slot=slot, rise_slew=rise_slew, fall_slew=fall_slew, latch=latch,
+                                   vdrop=vdrop, trigger_source=trigger_source, trigger_interval=trigger_interval)
+            phase = "cleanup"
         return {**result, "visa": runtime, **({"transport": "asrl"} if asrl is not None else {})}
+    except LoadError as exc:
+        if command in {*c.FIXED_RANGE_COMMANDS, "set-cw", "input-on", "input-off",
+                       "set-von", "von-status", *c.AVERAGE_COMMANDS, *c.SLOW_RISE_COMMANDS}:
+            if command in c.AVERAGE_COMMANDS and (
+                    exc.code in {"invalid_identity", "identity_mismatch"} or exc.details.get("query") == "*IDN?"):
+                phase = "identity"
+            exc.details.setdefault("phase", phase)
+            # input_not_off is raised only after the guard observes a valid ON reply.
+            if exc.code == "input_not_off":
+                exc.details.setdefault("input_state", "ON")
+            if result is not None and "input_state" in result:
+                # Preserve the last confirmed state, not a claim that cleanup succeeded.
+                exc.details.setdefault("input_state", result["input_state"])
+            if result is not None and command not in {"input-on", "input-off"}:
+                exc.details.setdefault("previous_readback", result)
+            if command == "input-on":
+                exc.details.setdefault("input_on_attempted", result is not None)
+                if exc.code == "already_on":
+                    exc.details.setdefault("input_state", "ON")
+            elif command == "input-off":
+                exc.details.setdefault("input_off_attempted", result is not None)
+            if command in {"input-on", "input-off"}:
+                exc.details.setdefault("input_state", "UNKNOWN")
+        raise
 
 
 def _dispatch(session, command, *, stop, current, voltage, resistance, power, range_name,
@@ -243,12 +353,13 @@ def _dispatch(session, command, *, stop, current, voltage, resistance, power, ra
     if command == "input-on":
         return _input_on(session, confirmed, stop)
     if command in c.SLOW_RISE_COMMANDS:
-        return c._slow_rise(session, command, stop)
+        return c._slow_rise(session, command, stop, preserve_setup_evidence=True)
     if command == "cr-led-status":
         return c._cr_status(session)
     if command in c.CR_COMMANDS:
         return c._cr_setup(session, c.validate_resistance(resistance, range_name), range_name,
-                           c.validate_vdrop(vdrop) if command == "set-cr-led" else None, stop)
+                           c.validate_vdrop(vdrop) if command == "set-cr-led" else None, stop,
+                           preserve_setup_evidence=True)
     if command == "set-cc":
         scope = "product"
         c._fixed_setup_guard(session, stop)
@@ -261,9 +372,14 @@ def _dispatch(session, command, *, stop, current, voltage, resistance, power, ra
             scope = "cr-led"
         if stop is not None and stop.is_set():
             raise LoadError("stopping", "Configuration was blocked because Worker is stopping.")
-        result = c._set_fixed_cc(session, current, range_name, stop, scope)
+        result = c._set_fixed_cc(session, current, range_name, stop, scope,
+                                 preserve_setup_evidence=True)
         if rise_slew is not None:
-            result.update(_set_slew(session, range_name, rise_slew, fall_slew, stop))
+            try:
+                result.update(_set_slew(session, range_name, rise_slew, fall_slew, stop))
+            except LoadError as exc:
+                exc.details["previous_readback"] = {**result, **exc.details.get("previous_readback", {})}
+                raise
         return result
     if command in {"set-cv", "set-cw"}:
         settings = ({"voltage": c.validate_voltage(voltage, range_name), "range": range_name}

@@ -58,15 +58,80 @@ The following are additional CLI surfaces, not Worker domain commands:
 | Surface | Output |
 | --- | --- |
 | `manifest --json` | Static Manifest object (below). |
-| `list-resources --json` | Ordinary success/error envelope; result includes `backend`, `live_only`, `count`, `resources`. Each row has `resource`; eligible live-only IDN results add `idn` and `model_id` (possibly null). |
+| `capabilities --json` | Offline schema-2 capability object (below). |
+| `list-resources --json` | Ordinary success/error envelope; result includes `backend`, `live_only`, `count`, `resources` and `probe_errors`. Existing resource and IDN fields are retained. |
 | `worker` | Common v3 JSONL runtime, not a one-shot result. |
 | `send-command`, `status`, `stop`, `wait-ready` | One HTTP response or CLI-owned error object; see Worker client JSON. |
 | `contributor-settings`, `trigger-observe` | Standalone contributor-only interfaces; see the [controlled validation procedure](../cli/README.md#controlled-instrument-validation). Not integration commands. |
 
 Discovery is an explicit separate operation, not a fallback from a failed LIVE
-request. Live-only discovery queries eligible USB resources. Resource strings,
-raw IDN and VISA library paths can contain private information; do not publish
-them. Help/version are human-readable and are not JSON APIs.
+request. Passive discovery never opens resources. Live-only discovery queries
+eligible USB INSTR resources only. ASRL INSTR resources are listed passively;
+use explicit operator-selected `identify --resource RESOURCE --json` to verify
+one device. Neither operation selects a resource for later jobs.
+
+Each `resources[]` row retains `resource` and, for a live responder, `idn`.
+Additive fields are `backend` (system), `transport` (usb/asrl or null outside
+the eligible address forms), detected `manufacturer` and `model`,
+`canonical_model` and `model_id` (null when unknown), `identity_status`
+(`identified` for a valid IDN, otherwise `not_identified` for passive listing),
+and `product_supported`. The latter is true only for a registered identity
+on an eligible connection, false for an identified unknown model or
+ineligible address, null for an eligible but unverified address. It is not
+command permission or a safety check.
+
+`probe_errors` lists failed eligible live probes as objects with a diagnostic
+`resource` and sanitized `code`. USB serial segments are replaced by
+`<redacted>` (including addresses with an interface segment); these masked
+addresses are not selectable VISA resources and may not be unique. ASRL
+addresses have no embedded USB serial. Existing successful and passive
+`resources[]` addresses and IDN fields remain unchanged. Malformed IDN is
+`invalid_identity`, unexpected native
+probe failure is `probe_failed`, and existing Core open/query/cleanup codes
+are retained when available. When cleanup also fails, the probe retains the
+primary code and an optional `cleanup_errors` array of sanitized `{code}`
+objects; native exception text is not included. A failed probe is never a live responder;
+`count` still counts only returned resources. Empty resources with no probe
+errors means no matching responders/candidates; an enumeration failure
+retains the ordinary error envelope. No automatic retry or other-device
+selection occurs. Resource strings, raw IDN and VISA library paths can contain
+private information; do not publish them. Help/version are human-readable
+and are not JSON APIs.
+
+## Offline capabilities
+
+`electronicload-tool capabilities --json` and
+`electronicload-tool capabilities --model itech-it8812c --json` emit one
+offline object and exit 0. They do not open VISA, enumerate resources, start a
+Worker/server, or create files. The selection is not persisted. This is a
+separate introspection API, not a Worker command or Manifest change.
+
+| Field | Meaning |
+| --- | --- |
+| `event`, `schema_version` | `capabilities`, integer 2 |
+| `selection` | `requested_model` (null when omitted), `source` = `requested_model` or `default_policy` |
+| `runtime_identity` | `detection_performed: false`, `model_id: null`; no detected device |
+| `model` | Core `manufacturer`, `canonical_model`, `model_id` |
+| `connection` | Exact eligible transports, backend, VISA backend and explicit-resource requirement |
+| `fixed_modes` | CC, CV, CR, CW, CR-LED; existing command/argument names, units, ranges, numeric bounds and resolution |
+| `auto_range` | `software_low_then_high`; no powered or hardware auto-range change |
+| `protection`, `average`, `von` | Existing parameter limits, confirmation, status/settings scope; numeric Protection parameters include `unit` (`A`, `W`, or `s`) |
+| `current_slow_rise`, `input_timer` | Existing setup limitations, persistence and simulation/LIVE differences |
+| `error_queue` | Existing error command, destructive drain and bounded read limit |
+| `support` | Map of foreground-related command names to simulate, dry_run and product_live booleans within the exact model/connection scope |
+| `preconditions` | Existing state and confirmation restrictions; not a substitute for runtime validation |
+
+Numeric bounds use `minimum`, `maximum`, `resolution`; null means no fixed
+offline value, not zero or unlimited LIVE permission. CR has no fixed decimal
+step; CR-LED Vdrop maximum is instrument-derived. Paired CC slew has distinct
+programming and readback ranges. Hardware Power protection readback/default
+scope does not widen ordinary programming. CW has no Range. Only the
+foreground-related scope is described; absent advanced commands are not new
+support decisions. The existing Core and Manifest remain authoritative.
+
+Unknown or unregistered model selection fails closed with exit 2 and the
+ordinary CLI error envelope (`command: "capabilities"`, `mode: "dry-run"`,
+`error.code: "unsupported_model"`). No fallback to the default model occurs.
 
 ## Tool Manifest
 
@@ -166,7 +231,7 @@ all values to binary floats.
 
 | Commands | Main result fields and detailed contract |
 | --- | --- |
-| `identify` | `manufacturer`, detected `model`, `canonical_model`, `firmware`; [ordinary results](../cli/README.md#results-and-exits). |
+| `identify` | `manufacturer`, detected `model`, `canonical_model`, canonical `model_id`, `firmware`; ordinary Product LIVE also returns `transport`, `backend`, `identity_status`, `product_supported`, and standalone CLI returns its explicit `resource` only for ASRL. USB Identify omits the resource string because it can contain a serial number; correlate with the selected request or discovery row. Simulation is not physical detection. [Ordinary results](../cli/README.md#results-and-exits). |
 | `input-state`, `input-on`, `input-off` | `input_state` is `ON` or `OFF` on confirmed success; unconfirmed errors may report `UNKNOWN`. [Safety](electronicload-worker-contract.md#safety). |
 | `measure` | Finite numeric `voltage_v`, `current_a`, `power_w`; latest power may not be fresh or synchronized with V/I. |
 | `readback`, `fixed-status`, `fixed-slew-status` | [Configuration readback results](#configuration-readback-results). |
@@ -306,7 +371,8 @@ a rejected request does not create a job. Preserve structured error details
 and original errors; do not treat a previous result as a successful retry.
 The domain contracts specify conditional details, including:
 
-- Unconfirmed Input state and exact physical readback evidence:
+- Unconfirmed Input state, operation phase, ON/OFF attempt and last confirmed
+  state after cleanup failure, exact physical readback evidence:
   [Safety](electronicload-worker-contract.md#safety).
 - Auto Range candidate errors: [Auto Range](electronicload-worker-contract.md#fixed-software-auto-range).
 - Sequence progress, `failed_step`, `original_error` and cleanup:

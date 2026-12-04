@@ -38,6 +38,10 @@ LIMITS = {
     "software_power_delay": Decimal("60"),
     "hardware_power_limit": Decimal("250"),
 }
+UNITS = {
+    "software_current_limit": "A", "software_current_delay": "s",
+    "software_power_limit": "W", "software_power_delay": "s", "hardware_power_limit": "W",
+}
 # IT8812C accepts a 260 W hard-power protection MAX readback; rated power
 # and operator-supplied numeric programming remain conservatively capped at 250 W.
 HARDWARE_POWER_READBACK_MAX = Decimal("260")
@@ -152,12 +156,20 @@ def _read_setting(session, field: str, suffix: str = ""):
 
 
 def _status(session, events: bool) -> dict:
-    result = {"input_state": c._flag(session, "INP:STAT?"), "condition": _condition(session),
-              "settings": _serialize({field: _read_setting(session, field) for field in REGISTERS})}
-    if events:
-        query = "STAT:QUES:EVEN?"
-        result["events"] = _register(c._query(session, query), query)
-    return result
+    state = c._flag(session, "INP:STAT?")
+    result = {"input_state": state}
+    try:
+        result["condition"] = _condition(session)
+        result["settings"] = _serialize({field: _read_setting(session, field) for field in REGISTERS})
+        if events:
+            query = "STAT:QUES:EVEN?"
+            result["events"] = _register(c._query(session, query), query)
+        return result
+    except LoadError as exc:
+        exc.details.setdefault("observed_input_state", state)
+        if "condition" in result:
+            exc.details["previous_readback"] = result
+        raise
 
 
 def _write_token(value) -> str:
@@ -362,18 +374,36 @@ def execute(command: str, *, mode: str = "live", resource=None, backend: str = "
         result = _simulate(command, settings, args.get("events", False),
                            simulator if simulator is not None else ControlSimulator(), stop)
         return {**result, "state_source": "simulate"}
-    with open_request_session(resource, asrl, open_session, model_id=model_id) as (session, runtime):
-        parse_identity(c._query(session, "*IDN?"))
-        if command == "protection-status":
-            # Finish the read-only trial checks before consuming an event.
-            cc = _trial_snapshot(session) if snapshot else None
-            result = _status(session, args.get("events", False))
-            if cc is not None:
-                result["fixed_cc"] = cc
-        elif command == "protection-set":
-            result = _set(session, settings, stop)
-        elif command == "protection-clear":
-            result = _clear(session, stop)
-        else:
-            result = _run_trial(session, trial, stop)
-        return {**result, **marker, "visa": runtime}
+    result = None
+    phase = "open"
+    try:
+        with open_request_session(resource, asrl, open_session, model_id=model_id) as (session, runtime):
+            phase = "identity"
+            parse_identity(c._query(session, "*IDN?"))
+            phase = "execution"
+            if command == "protection-status":
+                # Finish the read-only trial checks before consuming an event.
+                cc = _trial_snapshot(session) if snapshot else None
+                result = _status(session, args.get("events", False))
+                if cc is not None:
+                    result["fixed_cc"] = cc
+            elif command == "protection-set":
+                result = _set(session, settings, stop)
+            elif command == "protection-clear":
+                result = _clear(session, stop)
+            else:
+                result = _run_trial(session, trial, stop)
+            phase = "cleanup"
+            return {**result, **marker, "visa": runtime}
+    except LoadError as exc:
+        if not hardware_validation and command in COMMANDS:
+            exc.details.setdefault("phase", phase)
+            if exc.code == "input_not_off":
+                exc.details.setdefault("input_state", "ON")
+            if result is not None:
+                exc.details.setdefault("input_state", result["input_state"])
+                if "applied" in result:
+                    exc.details.setdefault("confirmed", result["applied"])
+                else:
+                    exc.details.setdefault("previous_readback", result)
+        raise
