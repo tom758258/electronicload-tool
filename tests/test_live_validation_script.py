@@ -284,7 +284,8 @@ def assert_report(result, expected, modes):
                 for step in ('trigger-1', 'trigger-2'):
                     assert cases[f'{prefix}-{step}']['command'] == 'transient-trigger'
                 assert cases[f'{prefix}-disable']['command'] == 'transient-disable'
-                assert cases[f'{prefix}-status-off']['arguments'] == ['--hardware-validation', 'readback']
+                assert cases[f'{prefix}-status-off']['arguments'] == []
+                assert cases[f'{prefix}-status-off']['planned_path'] == 'product'
             else:
                 assert cases[f'{prefix}-readback']['command'] == 'fixed-status'
     if 'cr-led' in modes:
@@ -300,7 +301,8 @@ def assert_report(result, expected, modes):
                            'slow-rise-final-input-state', 'cleanup-slow-rise-input-state',
                            'cleanup-slow-rise-disable', 'cleanup-slow-rise-status']
         assert cases['slow-rise-explicit-input-off']['command'] == 'input-off'
-        assert cases['slow-rise-disable']['arguments'] == ['--hardware-validation', 'current-slow-rise']
+        assert cases['slow-rise-disable']['arguments'] == []
+        assert cases['slow-rise-disable']['planned_path'] == 'product'
         assert cases['cleanup-slow-rise-disable']['arguments'] == cases['slow-rise-disable']['arguments']
         assert all(cases[name]['condition'] for name in expected_names[-3:])
         refusal = cases['slow-rise-block-cv']
@@ -383,7 +385,8 @@ def test_protection_explicit_mode_report_without_visa(run_script):
         'protection-prepare-cc-readback', 'protection-software-current-original',
     ]
     assert cases['protection-prepare-cc']['arguments'] == ['--current', '0.20', '--range', 'low']
-    assert cases['protection-prepare-cc-readback']['arguments'] == ['--hardware-validation', 'readback']
+    assert cases['protection-prepare-cc-readback']['arguments'] == []
+    assert cases['protection-prepare-cc-readback']['planned_path'] == 'product'
     assert all(name.startswith('protection-') for name in list(cases)[4:-1])
     assert all(case['status'] == 'NOT RUN' for case in cases.values())
     assert report['summary_counts']['total'] == report['summary_counts']['not_run'] == len(cases)
@@ -662,7 +665,20 @@ def test_default_usb_and_explicit_asrl_full_plan_share_the_matrix(run_script):
     assert reports[0]['summary_counts'] == reports[1]['summary_counts'] == {
         'total': len(names), 'passed': 0, 'failed': 0, 'skipped': 0, 'not_run': len(names),
     }
-    assert all(case['status'] == 'NOT RUN' for case in cases)
+    assert all(case['status'] == 'NOT RUN' and case['actual_path'] is None for case in cases)
+    for case in cases:
+        if case['planned_path'] == 'product':
+            assert '--hardware-validation' not in case['arguments']
+            assert '--validation-settings-json' not in case['arguments']
+        elif case['planned_path'] == 'contributor':
+            assert case['contributor_reason']
+    by_name = {case['name']: case for case in cases}
+    for prefix in ('cv-low', 'cv-high', 'cr-low', 'cr-high', 'cw'):
+        assert by_name[f'{prefix}-setup']['planned_path'] == 'product'
+        assert by_name[f'{prefix}-readback']['planned_path'] == 'product'
+        # Preserve the authorized setpoint check inside the existing ON session.
+        assert by_name[f'{prefix}-on']['planned_path'] == 'contributor'
+        assert '--validation-settings-json' in by_name[f'{prefix}-on']['arguments']
     assert not any(name.startswith('trigger-manual-') for name in names)
     for name in ('timer-on', 'trace-powered-on', 'cr-led-set', 'slow-rise-enable',
                  'trigger-hold-on', 'trigger-external-on', 'trigger-restore'):
@@ -807,6 +823,15 @@ def test_input_timer_script_plan_and_live_refusal(run_script, mode_args, planned
     assert args[args.index('--seconds') + 1] == '5'
     assert '10 s cutoff' in cases['timer-on']['condition']
     assert 'SCPI ON write start' in cases['timer-expiry']['condition']
+    for name in ('timer-initial-disable', 'timer-setup', 'timer-enable',
+                 'timer-status-off', 'timer-disable', 'timer-status-disabled'):
+        assert cases[name]['planned_path'] == 'product'
+        assert '--hardware-validation' not in cases[name]['arguments']
+        assert cases[name]['actual_path'] is None
+    for name in ('timer-on', 'timer-expiry'):
+        assert cases[name]['planned_path'] == 'contributor'
+        assert cases[name]['contributor_scope'] == 'input-timer'
+        assert cases[name]['contributor_reason']
 
 
 @pytest.mark.parametrize('extra', [['-Modes', 'cc'], ['-TimerSeconds', '0'],
@@ -2417,6 +2442,11 @@ def test_trace_validation_script_plan_only_and_noninteractive_refusal(run_script
     assert sum(case['command'] == 'trace-configure' for case in cases.values()) == 5
     assert sum(case['command'] == 'trace-start' for case in cases.values()) == 5
     assert sum(case['command'] == 'trace-status' for case in cases.values()) == 5
+    for case in cases.values():
+        if case['command'] in ('trace-configure', 'trace-start', 'trace-status'):
+            assert case['planned_path'] == 'product'
+            assert '--hardware-validation' not in case['arguments']
+            assert case['actual_path'] is None
     ordered = list(cases)
     assert ordered.index('trace-powered-configure') < ordered.index('trace-powered-status') < ordered.index('trace-powered-on')
     assert 'trace-powered-on' in cases and 'trace-powered-off' in cases
@@ -3039,8 +3069,10 @@ def test_configuration_readback_script_plan_and_noninteractive_refusal(run_scrip
         assert [case['command'] for case in report['cases'][:1]] == ['input-state']
         assert [case['name'] for case in report['cases']] == expected
         assert [case['command'] for case in report['cases'][3:7]] == ['fixed-status'] * 4
-        assert all(case['arguments'] == ['--hardware-validation', 'readback']
-                   for case in report['cases'][2:])
+        assert all(case['arguments'] == [] and case['planned_path'] == 'product'
+                   for case in report['cases'][2:-1])
+        assert report['cases'][-1]['arguments'] == ['--hardware-validation', 'readback']
+        assert report['cases'][-1]['contributor_reason']
         assert all(case['status'] == 'NOT RUN' for case in report['cases'])
         for case in report['cases'][-4:]:
             assert case['readback_comparison'] == 'NOT RUN'
@@ -3128,6 +3160,8 @@ def test_asrl_mixed_mode_plan_and_noninteractive_refusal(run_script, plan_only, 
     cases = {case['name']: case for case in report['cases']}
     assert {'set-cc-high', 'fixed-status-cv', 'sequence-cv', 'error'} <= cases.keys()
     assert all(case['status'] == 'NOT RUN' for case in cases.values())
+    assert all(case['planned_path'] == 'contributor' for case in cases.values())
+    assert all(case['actual_path'] is None for case in cases.values())
     assert report['summary_counts']['total'] == report['summary_counts']['not_run'] == len(cases)
     assert report['resource'] == '<redacted>'
     summary = path.with_name('summary.md').read_text(encoding='utf-8-sig')
@@ -3151,7 +3185,8 @@ def test_system_query_focused_plan(run_script):
     assert_validation_average_plan({case['name']: case for case in report['cases']}, False)
     cases = report['cases'][2:]
     assert [case['command'] for case in cases] == ['scpi-version', 'display-mode', 'error']
-    assert all(case['arguments'] == ['--hardware-validation', 'system-query'] for case in cases)
+    assert all(case['arguments'] == [] and case['planned_path'] == 'product' for case in cases)
+    assert all(case['actual_path'] is None for case in cases)
 
 
 @pytest.mark.parametrize('mode,connection,resource,plan_only', [
