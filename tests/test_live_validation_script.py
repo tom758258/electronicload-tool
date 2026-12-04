@@ -3177,6 +3177,52 @@ def test_system_query_offline_preflight(run_script):
     assert preflight.stdout.rstrip().endswith('PASS: System Query and ASRL offline preflight')
 
 
+def test_product_validation_dispatch_does_not_fall_back(run_script, tmp_path):
+    fake_cli = tmp_path / 'fake_product_cli.py'
+    fake_cli.write_text(
+        'import json\n'
+        'print(json.dumps({"ok": False, "error": {"code": "readback_mismatch", "details": {}}}))\n'
+        'raise SystemExit(3)\n', encoding='utf-8')
+    result = run_script([], harness="""
+$script:report = @{status='NOT RUN';results=@([ordered]@{
+    name='cv-low-setup';command='set-cv';status='NOT RUN';planned_path='product';actual_path=$null
+})}
+$script:perCommandDeadlineMs = 30000
+$script:totalDeadlineMs = 900000
+$script:watch = [Diagnostics.Stopwatch]::StartNew()
+$script:productConnectionArgs = @('--backend','system','--model','itech-it8812c','--resource','ASRL999::INSTR')
+$script:connectionArgs = $script:productConnectionArgs + @('--validation-connection','asrl')
+$script:launches = @()
+function New-CliProcessInfo([string[]]$Arguments) {
+    $script:launches += ,@($Arguments)
+    $start = [Diagnostics.ProcessStartInfo]::new($env:FAKE_PRODUCT_PYTHON)
+    $start.Arguments = '"{0}"' -f $env:FAKE_PRODUCT_CLI
+    $start.UseShellExecute = $false
+    $start.RedirectStandardOutput = $true
+    $start.RedirectStandardError = $true
+    return $start
+}
+try {
+    $null = Invoke-LiveCommand -Command 'set-cv' -CaseName 'cv-low-setup' -ExtraArgs @('--voltage','3','--range','low')
+    throw 'Expected Product failure.'
+} catch {
+    if ($script:report.results[0].status -cne 'FAIL') { throw }
+}
+@{launch_count=$script:launches.Count;arguments=$script:launches[0];status=$script:report.results[0].status;
+  actual_path=$script:report.results[0].actual_path;error_code=$script:report.results[0].error_code} |
+    ConvertTo-Json -Depth 5 -Compress
+""", extra_env={'FAKE_PRODUCT_PYTHON': sys.executable, 'FAKE_PRODUCT_CLI': str(fake_cli)})
+    assert result.returncode == 0, result.stdout + result.stderr
+    evidence = json.loads(result.stdout.splitlines()[-1])
+    assert evidence['status'] == 'FAIL'
+    assert evidence['actual_path'] == 'product'
+    assert evidence['launch_count'] == 1
+    assert ASRL in evidence['arguments']
+    assert '--validation-connection' not in evidence['arguments']
+    assert '--hardware-validation' not in evidence['arguments']
+    assert '--validation-settings-json' not in evidence['arguments']
+
+
 def test_system_query_focused_plan(run_script):
     result = run_script(['-Modes', 'system-query', '-PlanOnly'])
     assert result.returncode == 0, result.stdout + result.stderr
