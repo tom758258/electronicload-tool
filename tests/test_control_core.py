@@ -319,6 +319,7 @@ def test_live_cc_rechecks_input_after_origin_query_before_remote(monkeypatch):
     with pytest.raises(LoadError) as error:
         live('set-cc', current='0.1', range_name='low')
     assert error.value.code == 'input_not_off'
+    assert error.value.details['input_state'] == 'ON'
     assert all(call.endswith('?') for call in fake.calls)
 
 
@@ -380,8 +381,10 @@ def test_cc_requires_off(monkeypatch, selection):
     fake=Fake()
     fake.input=True
     session(fake,monkeypatch)
-    with pytest.raises(LoadError,match='Input'):
+    with pytest.raises(LoadError,match='Input') as error:
         live('set-cc',current=1.5,range_name=selection)
+    assert error.value.code == 'input_not_off'
+    assert error.value.details['input_state'] == 'ON'
     assert not any(x.startswith('FUNC ') for x in fake.calls)
     assert 'SYST:REM' not in fake.calls
 
@@ -471,6 +474,8 @@ def test_input_on_requires_fresh_safe_state_and_explicit_confirmation(monkeypatc
     with pytest.raises(LoadError) as err:
         live('input-on',confirmed=True)
     assert err.value.code=='already_on'
+    assert err.value.details['input_state'] == 'ON'
+    assert err.value.details['input_on_attempted'] is False
     assert fake.calls.count('INP ON')==1
 
 

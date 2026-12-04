@@ -786,7 +786,14 @@ execution, readback, cleanup), `query`, existing `completed_steps`,
 Protection `confirmed`/`unconfirmed`/`not_attempted`, and
 `input_on_attempted` or `input_off_attempted`. Attempt flags refer to the
 explicit Input write, not opening the session or entering remote mode. An
-unconfirmed write retains UNKNOWN. For VON, paired CC Slew and Timer
+unconfirmed write retains UNKNOWN. Ordinary Product LIVE Fixed setup,
+Average, VON, Current Slow Rise, Input Timer and Protection mutations (and
+Input ON preconditions) preserve `input_state: "ON"` when an existing
+Input OFF guard actually observed ON and rejected with `input_not_off`.
+An Input ON rejected by that guard before the explicit ON write retains
+`input_on_attempted: false`. A failed or invalid state query is not a
+confirmed ON observation; no extra queries or writes are added. For VON,
+paired CC Slew and Timer
 settings, `completed_steps` records successfully returned writes (including
 remote entry), not verified application; `attempted_write` is the write whose
 completion is uncertain. For paired Slew, `previous_readback` can retain the

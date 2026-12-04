@@ -401,22 +401,32 @@ def test_product_timer_rejects_unexpected_on_snapshot_even_if_final_off(monkeypa
     assert fake.calls.count("INP:TIM:DEL 5") == 1
     assert fake.calls[-1] == "INP:STAT?" and not fake.input
 
-@pytest.mark.parametrize("write_failure", [False, True])
-def test_product_timer_failure_preserves_write_progress(monkeypatch, write_failure):
+@pytest.mark.parametrize("failure", ["query", "write", "initial_on", "remote_on"])
+def test_product_timer_failure_preserves_write_progress(monkeypatch, failure):
     fake = ValidationFake()
     fake.current = 1
     fake.values.update({"INP:TIM:DEL": "10", "INP:TIM": "0"})
-    if write_failure:
+    if failure == "write":
         fake.write_fail = "INP:TIM:DEL 5"
+    elif failure == "initial_on":
+        fake.input = True
+    elif failure == "remote_on":
+        fake.after_remote = lambda device: setattr(device, "input", True)
     else:
         fake.response_errors["INP:STAT?"] = TimeoutError("PRIVATE-RESOURCE")
     session(fake, monkeypatch)
     with pytest.raises(LoadError) as exc:
         control.execute("set-input-timer", resource=RESOURCE, seconds=5)
     details = exc.value.details
-    assert exc.value.code == ("write_failed" if write_failure else "query_failed")
+    expected = {"query": "query_failed", "write": "write_failed",
+                "initial_on": "input_not_off", "remote_on": "input_not_off"}
+    assert exc.value.code == expected[failure]
     assert details["phase"] == "execution"
-    assert details["completed_steps"] == (["SYST:REM"] if write_failure else [])
-    assert details.get("attempted_write") == ("INP:TIM:DEL 5" if write_failure else None)
-    assert fake.calls.count("INP:TIM:DEL 5") == int(write_failure)
-    assert not fake.input and "INP ON" not in fake.calls and "INP OFF" not in fake.calls
+    assert details["completed_steps"] == (["SYST:REM"] if failure in {"write", "remote_on"} else [])
+    assert details.get("attempted_write") == ("INP:TIM:DEL 5" if failure == "write" else None)
+    assert fake.calls.count("INP:TIM:DEL 5") == int(failure == "write")
+    if failure in {"initial_on", "remote_on"}:
+        assert details["input_state"] == "ON" and fake.input
+    else:
+        assert "input_state" not in details and not fake.input
+    assert "INP ON" not in fake.calls and "INP OFF" not in fake.calls

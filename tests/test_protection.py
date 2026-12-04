@@ -363,6 +363,33 @@ def test_product_protection_status_and_set(instrument):
     assert "validation_only" not in result
     assert instrument.writes == ["SYST:REM", "POW:CONF 0.75"]
 
+@pytest.mark.parametrize("command", ["protection-set", "protection-clear"])
+@pytest.mark.parametrize("failure", ["initial_on", "remote_on", "query"])
+def test_product_protection_guard_preserves_actual_input_evidence(instrument, command, failure):
+    if failure == "initial_on":
+        instrument.replies["INP:STAT?"] = "1"
+    elif failure == "remote_on":
+        instrument.on_write = lambda _: instrument.replies.update({"INP:STAT?": "1"})
+    else:
+        instrument.replies["INP:STAT?"] = TimeoutError("PRIVATE-RESOURCE")
+    arguments = {"confirm": True}
+    if command == "protection-set":
+        arguments["software_power_limit"] = "10"
+    with pytest.raises(LoadError) as exc:
+        protection.execute(command, resource=RESOURCE, arguments=arguments)
+    assert exc.value.code == ("query_failed" if failure == "query" else "input_not_off")
+    assert exc.value.details["phase"] == "execution"
+    if failure == "query":
+        assert "input_state" not in exc.value.details
+    else:
+        assert exc.value.details["input_state"] == "ON"
+    if command == "protection-set":
+        assert exc.value.details["confirmed"] == {}
+        assert exc.value.details["not_attempted"] == ["software_power_limit"]
+    assert instrument.writes == (["SYST:REM"] if failure == "remote_on" else [])
+    assert "PRIVATE-RESOURCE" not in str(exc.value.as_dict())
+
+
 def test_product_protection_cleanup_failure_retains_confirmed_setting(instrument, monkeypatch):
     @contextmanager
     def opener(_resource, *, query_delay_s):

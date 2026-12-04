@@ -1372,8 +1372,45 @@ def test_product_fixed_snapshot_and_guard_failures_preserve_evidence(
     assert not fake.input and "INP ON" not in fake.calls and "INP OFF" not in fake.calls
 
 
+@pytest.mark.parametrize("command,arguments", [
+    ("set-cv", {"voltage": "5", "range_name": "low"}),
+    ("set-cw", {"power": "1"}),
+    ("set-cr", {"resistance": "10", "range_name": "low"}),
+    ("set-cr-led", {"resistance": "10", "range_name": "low", "vdrop": "0.5"}),
+    ("set-von", {"voltage": "1", "latch": "off"}),
+    ("set-average", {"count": 8}),
+    ("current-slow-rise-enable", {}),
+])
+def test_product_setup_refusal_retains_observed_on(monkeypatch, command, arguments):
+    fake = ValidationFake()
+    fake.input = True
+    session(fake, monkeypatch)
+    with pytest.raises(LoadError) as exc:
+        control.execute(command, resource=RESOURCE, **arguments)
+    assert exc.value.code == "input_not_off"
+    assert exc.value.details["input_state"] == "ON"
+    assert exc.value.details["phase"] == "execution"
+    assert fake.calls == ["*IDN?", "INP:STAT?"] and fake.input
+
+
+@pytest.mark.parametrize("function", ["VOLT", "RES", "POW"])
+def test_product_non_cc_input_on_guard_preserves_on_without_attempt(monkeypatch, function):
+    fake = ValidationFake()
+    fake.function = function
+    fake.after_remote = lambda device: setattr(device, "input", True)
+    session(fake, monkeypatch)
+    with pytest.raises(LoadError) as exc:
+        control.execute("input-on", resource=RESOURCE, confirmed=True)
+    assert exc.value.code == "input_not_off"
+    assert exc.value.details["input_state"] == "ON"
+    assert exc.value.details["input_on_attempted"] is False
+    assert exc.value.details["phase"] == "execution"
+    assert [call for call in fake.calls if "?" not in call] == ["SYST:REM"]
+    assert fake.calls[-1] == "INP:STAT?" and fake.input
+
+
 @pytest.mark.parametrize("kind", ["von", "slew"])
-@pytest.mark.parametrize("failure", ["before", "partial", "write", "mismatch"])
+@pytest.mark.parametrize("failure", ["before", "partial", "guard_on", "write", "mismatch"])
 def test_product_auxiliary_failure_distinguishes_write_progress(monkeypatch, kind, failure):
     fake = ValidationFake()
     fake.values.update({"VOLT:ON": ".5", "VOLT:LATC": "1"})
@@ -1393,6 +1430,8 @@ def test_product_auxiliary_failure_distinguishes_write_progress(monkeypatch, kin
     def query(name):
         value = original_query(name)
         if name == "INP:STAT?" and fake.calls.count("SYST:REM") == remote_count:
+            if failure == "guard_on" and first in fake.calls and second not in fake.calls:
+                return "1"
             if ((failure == "before" and first not in fake.calls)
                     or (failure == "partial" and first in fake.calls and second not in fake.calls)):
                 raise TimeoutError("PRIVATE-RESOURCE")
@@ -1407,9 +1446,14 @@ def test_product_auxiliary_failure_distinguishes_write_progress(monkeypatch, kin
     with pytest.raises(LoadError) as exc:
         control.execute(command, resource=RESOURCE, **arguments)
     expected_code = {"before": "query_failed", "partial": "query_failed",
-                     "write": "write_failed", "mismatch": "readback_mismatch"}[failure]
+                     "guard_on": "input_not_off", "write": "write_failed",
+                     "mismatch": "readback_mismatch"}[failure]
     assert exc.value.code == expected_code
     details = exc.value.details
+    if failure == "guard_on":
+        assert details["input_state"] == "ON"
+    elif failure in {"before", "partial"}:
+        assert "input_state" not in details
     completed = ["SYST:REM"] if failure == "before" else ["SYST:REM", first]
     if failure == "mismatch":
         completed.append(second)

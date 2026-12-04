@@ -192,6 +192,8 @@ def execute_input_timer(command, *, mode, resource, seconds, current, range_name
     except LoadError as exc:
         if product:
             exc.details.setdefault("phase", phase)
+            if exc.code == "input_not_off":
+                exc.details.setdefault("input_state", "ON")
             if command != "input-timer-status":
                 exc.details["completed_steps"] = completed
                 if pending is not None:
@@ -201,8 +203,6 @@ def execute_input_timer(command, *, mode, resource, seconds, current, range_name
                     exc.details.setdefault("input_state", result["input_state"])
                 elif phase == "readback":
                     exc.details["previous_readback"] = result
-                    if exc.code == "input_not_off":
-                        exc.details.setdefault("input_state", "ON")
         raise
 
 

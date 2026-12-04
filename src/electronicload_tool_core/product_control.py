@@ -296,6 +296,9 @@ def execute(command, *, resource, model_id, asrl, stop, current, voltage, resist
                     exc.code in {"invalid_identity", "identity_mismatch"} or exc.details.get("query") == "*IDN?"):
                 phase = "identity"
             exc.details.setdefault("phase", phase)
+            # input_not_off is raised only after the guard observes a valid ON reply.
+            if exc.code == "input_not_off":
+                exc.details.setdefault("input_state", "ON")
             if result is not None and "input_state" in result:
                 # Preserve the last confirmed state, not a claim that cleanup succeeded.
                 exc.details.setdefault("input_state", result["input_state"])
