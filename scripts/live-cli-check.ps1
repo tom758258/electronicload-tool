@@ -112,7 +112,9 @@ $serialArgs = @(foreach ($parameter in $serialFlags.Keys) {
 })
 $connectionArgs = @('--backend', $Backend, '--model', $Target)
 if ($Resource) { $connectionArgs += @('--resource', $Resource) }
+$productConnectionArgs = @($connectionArgs)
 if ($asrlSelected) { $connectionArgs += @('--validation-connection', 'asrl') + $serialArgs }
+$productCommands = @()
 $featureSelected = @($selectedModes | Where-Object { $_ -in $featureModes }).Count -gt 0
 $traceCommunicationUntrusted = $false
 $traceFeedStopUnconfirmed = $false
@@ -123,6 +125,15 @@ $traceCsvPath = Join-Path $PSScriptRoot "../.tmp_tests/$traceRunName/trace-power
 $workflowTimedCsvPath = Join-Path $PSScriptRoot "../.tmp_tests/$traceRunName/workflow-timed.csv"
 $workflowDischargeCsvPath = Join-Path $PSScriptRoot "../.tmp_tests/$traceRunName/workflow-discharge.csv"
 $repo = Split-Path -Parent $PSScriptRoot
+$checkoutSha = $null
+try {
+    if (Get-Command git -ErrorAction SilentlyContinue) {
+        $headSha = & git -C $repo rev-parse HEAD 2>$null
+        if ($LASTEXITCODE -eq 0 -and [string]$headSha -cmatch '^[0-9a-f]{40}$') {
+            $checkoutSha = [string]$headSha
+        }
+    }
+} catch { }
 $python = Join-Path $repo '.venv/Scripts/python.exe'
 $cli = Join-Path $repo '.venv/Scripts/electronicload-tool.exe'
 if (-not (Test-Path -LiteralPath $python)) {
@@ -195,7 +206,8 @@ $report = [ordered]@{
     }
     artifact_mode = $(if ($DebugArtifacts) { 'debug' } else { 'minimal' })
     validation_mode = $(if ($PlanOnly) { 'plan-only' } else { 'live' })
-    product_live = 'IT8812C USB/System VISA read-only and fixed CC/Input LIVE open'
+    product_live = 'Core-owned exact Product LIVE policy; path selected per case'
+    checkout_sha = $checkoutSha
     per_command_deadline_ms = $perCommandDeadlineMs
     total_deadline_ms = $totalDeadlineMs
     script_current_ceiling_a = $null
@@ -238,6 +250,9 @@ function Save-Report {
             status = $entry.status
         }
         if ($entry.Contains('execution')) { $case.execution = $entry.execution }
+        foreach ($field in @('planned_path','actual_path','actual_execution','contributor_scope','contributor_reason')) {
+            if ($entry.Contains($field)) { $case[$field] = $entry[$field] }
+        }
         if ($entry.Contains('arguments')) {
             $safeArguments = @($entry.arguments)
             $csvIndex = [Array]::IndexOf($safeArguments, '--csv')
@@ -372,6 +387,7 @@ function Save-Report {
         per_command_deadline_ms = $script:perCommandDeadlineMs
         total_deadline_ms = $script:totalDeadlineMs
         product_live = $script:report.product_live
+        checkout_sha = $script:report.checkout_sha
         includes_validation_modes = $script:report.includes_validation_modes
         declared_source_limits = $script:report.declared_source_limits
         script_current_ceiling_a = $script:report.script_current_ceiling_a
@@ -439,7 +455,13 @@ function Save-Report {
     }
     foreach ($case in $cases) {
         $reason = if ($case.status -ceq 'NOT RUN' -and $case.error_code) { " ($($case.error_code))" } else { '' }
-        $lines += "$($case.name): $($case.status)$reason"
+        $path = if ($case.planned_path) {
+            $actual = if ($case.actual_path) { $case.actual_path } else { 'not dispatched' }
+            " [planned: $($case.planned_path); actual: $actual]"
+        } else { '' }
+        $scope = if ($case.contributor_scope) { " [$($case.contributor_scope)]" } else { '' }
+        $retained = if ($case.contributor_reason) { " - $($case.contributor_reason)" } else { '' }
+        $lines += "$($case.name): $($case.status)$reason$path$scope$retained"
     }
     $lines += "Cases: $($counts.passed) PASS, $($counts.failed) FAIL, $($counts.skipped) SKIP, $($counts.not_run) NOT RUN"
     $lines += 'Resource: <redacted>'
@@ -498,12 +520,107 @@ function Invoke-OfflineProcess([string[]]$Arguments) {
     }
 }
 
-function Invoke-OfflineCommand([string]$Command, [string[]]$ExtraArgs = @(), [switch]$MaintainOnTrial) {
+# Query the existing dispatch owners offline, rather than copying a support matrix.
+# The exact request is also validated by the normal CLI dry-run below.
+function Get-ProductValidationCommands {
+    $query = @'
+import json, sys
+from electronicload_tool_core import control, protection, readback, readonly, trace
+from electronicload_tool_core.capabilities import capabilities
+from electronicload_tool_core.visa import validate_connection
+
+model, resource, backend, transport = sys.argv[1:]
+policy = capabilities(model)
+if backend != policy["connection"]["backend"] or transport not in policy["connection"]["transports"]:
+    raise SystemExit(2)
+validate_connection(resource, backend, required=True, asrl=transport == "asrl")
+print(json.dumps(sorted(control.PRODUCT_LIVE_COMMANDS | readonly.PRODUCT_LIVE_COMMANDS
+                        | set(readback.COMMANDS) | set(protection.COMMANDS)
+                        | set(trace.TRACE_COMMANDS))))
+'@
+    $policy = Invoke-OfflineProcess @('-c', $query, $Target, $Resource, $Backend, $Connection)
+    if ($policy.exit_code -ne 0) { throw 'Core Product LIVE policy lookup failed.' }
+    return @($policy.stdout | ConvertFrom-Json -ErrorAction Stop)
+}
+
+function Resolve-ValidationPath([hashtable]$Step) {
+    $Step.actual_path = $null
+    if ($Step.command -cin @('operator-observation','automatic-observation')) {
+        $Step.planned_path = 'observation'
+        return
+    }
+    $scopeIndex = [Array]::IndexOf([string[]]@($Step.args), '--hardware-validation')
+    $scope = if ($scopeIndex -ge 0) { $Step.args[$scopeIndex + 1] } else { $null }
+    if ($Step.ContainsKey('reuse_from')) {
+        $Step.planned_path = 'reuse'
+        return
+    }
+    # Ordinary test intent, not a Product support table. Preserve private expected
+    # settings, handoffs, callbacks and explicit serial overrides.
+    $ordinary = (
+        $scope -ceq 'system-query' -or
+        ($scope -ceq 'readback' -and $Step.command -cne 'average-status') -or
+        ($scope -cin @('cv','cr','cw') -and $Step.command -cin @('set-cv','set-cr','set-cw') -and
+            -not $Step.ContainsKey('expected_error')) -or
+        ($scope -ceq 'input-timer' -and '--validation-settings-json' -cnotin $Step.args) -or
+        ($scope -ceq 'measurement-extensions' -and $Step.command -cin @('measure-min-max','measure-discharge')) -or
+        ($scope -ceq 'cr-led' -and $Step.command -cin @('set-cr-led','set-cr','cr-led-status')) -or
+        ($scope -ceq 'current-slow-rise' -and $Step.command -cin @('current-slow-rise-enable',
+            'current-slow-rise-disable','current-slow-rise-status')) -or
+        $scope -ceq 'trace'
+    )
+    if (-not $script:serialArgs.Count -and ($ordinary -or
+            ($null -eq $scope -and $Step.command -cne 'contributor-settings'))) {
+        if ($Step.command -cnotin $script:productCommands) {
+            throw "No Core Product LIVE scope for ordinary case $($Step.name)."
+        }
+        if ($scopeIndex -ge 0) {
+            $Step.args = @(for ($index = 0; $index -lt $Step.args.Count; $index++) {
+                if ($index -ne $scopeIndex -and $index -ne ($scopeIndex + 1)) { $Step.args[$index] }
+            })
+        }
+        if ('--validation-settings-json' -cin $Step.args) {
+            throw "Product case $($Step.name) retains Contributor settings."
+        }
+        $Step.planned_path = 'product'
+        return
+    }
+    $Step.planned_path = 'contributor'
+    $Step.contributor_scope = if ($Step.command -ceq 'contributor-settings') {
+        'contributor-settings'
+    } else { $scope }
+    $Step.contributor_reason = if ($script:serialArgs.Count) {
+        'Explicit ASRL serial options retain the original contributor connection and trial.'
+    } elseif ($Step.command -ceq 'contributor-settings') {
+        'Physically isolated settings trial, private recovery baseline or scratch-slot restoration.'
+    } else {
+        switch -Wildcard ($scope) {
+            'cv' { 'Exact authorized settings before Input ON, or explicit Slow Rise refusal trial.' }
+            'cr' { 'Exact authorized settings before Input ON.' }
+            'cw' { 'Exact authorized settings before Input ON.' }
+            'transient-*' { 'Existing HOLD trial with exact expected settings before enable, ON and trigger; retain coupled setup and cleanup.' }
+            'input-timer' { 'Bounded Timer ON timestamp and single-session expiry observation.' }
+            'trigger' { 'Managed trigger observation, private Fixed baseline or original source/interval restoration.' }
+            'protection' { 'Isolated protection trip, snapshot, explicit Clear, named Defaults or original-value restoration.' }
+            'sequence' { 'Existing bounded Sequence fixture; exact Product step-policy alignment remains to be verified.' }
+            'workflow' { 'Existing bounded Workflow evidence or candidate fixture; exact Product argument-policy alignment remains to be verified.' }
+            'measurement-extensions' { 'Explicit Average baseline, original-value restoration or confirmed leave-at-8 trial.' }
+            'readback' { 'Average snapshot or comparison requires the existing instrument-readback evidence fields.' }
+            'cr-led' { 'Explicit resistance-to-CC handoff or LED exit trial.' }
+            'current-slow-rise' { 'Coupled Fixed CC preparation for the persistent Slow Rise interlock trial.' }
+            default { throw "Unclassified contributor case $($Step.name)." }
+        }
+    }
+}
+
+function Invoke-OfflineCommand([string]$Command, [string[]]$ExtraArgs = @(), [switch]$MaintainOnTrial,
+                               [switch]$Product) {
     $launcher = if ($MaintainOnTrial) {
         'from electronicload_tool_cli.cli import main; raise SystemExit(main(workflow_maintain_on_trial=True))'
     } else { 'from electronicload_tool_cli.cli import main; raise SystemExit(main())' }
+    $connection = if ($Product) { $script:productConnectionArgs } else { $script:connectionArgs }
     $arguments = @('-c', $launcher,
-        $Command, '--dry-run', '--json') + $ExtraArgs + $script:connectionArgs
+        $Command, '--dry-run', '--json') + $ExtraArgs + $connection
     $execution = Invoke-OfflineProcess $arguments
     $plan = $execution.stdout | ConvertFrom-Json -ErrorAction Stop
     if ($execution.exit_code -ne 0 -or $plan.ok -ne $true) {
@@ -664,13 +781,31 @@ raise SystemExit(main(contributor_stop=stop, settings_on_baseline=handoff))
         $listSettingsDeadlineNs = (Get-TimerMonotonicNs) + [long]$remaining * 1000000L
         $ExtraArgs += @('--deadline-ns', [string]$listSettingsDeadlineNs)
     }
+    $entry = $script:report.results | Where-Object { $_.name -eq $CaseName } | Select-Object -First 1
+    if ($null -eq $entry) { throw "Unknown validation case: $CaseName" }
+    $scopeIndex = [Array]::IndexOf([string[]]@($ExtraArgs), '--hardware-validation')
+    # Dynamic cleanup uses the same connection policy, never an authorization retry.
+    if (-not $entry.Contains('planned_path') -and ($script:productCommands.Count -or $script:serialArgs.Count)) {
+        if (-not $script:serialArgs.Count -and $scopeIndex -lt 0 -and
+                $Command -cin $script:productCommands) {
+            $entry['planned_path'] = 'product'
+        } else {
+            $entry['planned_path'] = 'contributor'
+            $entry['contributor_scope'] = if ($scopeIndex -ge 0) { $ExtraArgs[$scopeIndex + 1] } else { $null }
+            $entry['contributor_reason'] = 'Existing scoped cleanup or explicit ASRL serial options.'
+        }
+        $entry['actual_path'] = $null
+    }
+    $product = $entry.planned_path -ceq 'product'
+    if ($product -and ($scopeIndex -ge 0 -or '--validation-settings-json' -cin $ExtraArgs)) {
+        throw "Product case $CaseName cannot dispatch Contributor arguments."
+    }
+    $connection = if ($product) { $script:productConnectionArgs } else { $script:connectionArgs }
     $arguments = @('-c', $launcher,
-        $Command, '--json') + $script:connectionArgs + $ExtraArgs
+        $Command, '--json') + $connection + $ExtraArgs
     $process = New-LiveCliProcess $arguments
     $script:commandIndex++
     $sequence = $script:commandIndex
-    $entry = $script:report.results | Where-Object { $_.name -eq $CaseName } | Select-Object -First 1
-    if ($null -eq $entry) { throw "Unknown validation case: $CaseName" }
     # Mixed-mode selections must not treat a preceding non-TRACE trial as a TRACE fault.
     $traceCase = $script:traceSelected -and
         ($Command -in @('trace-configure', 'trace-start') -or $CaseName.StartsWith('trace-'))
@@ -691,6 +826,10 @@ raise SystemExit(main(contributor_stop=stop, settings_on_baseline=handoff))
         if ($observeOn) { $dispatchNs = Get-TimerMonotonicNs }
         [void]$process.Start()
         $started = $true
+        if ($entry.Contains('planned_path')) {
+            $entry['actual_path'] = $entry.planned_path
+            $entry['actual_execution'] = 'live'
+        }
         $script:report.hardware_touched = $true
         $entry.status = 'FAIL'
         $stdout = $process.StandardOutput.ReadToEndAsync()
@@ -1040,6 +1179,9 @@ raise SystemExit(main(contributor_stop=stop, settings_on_baseline=handoff))
         }
         if ($externalCapture -and -not $captureReady) {
             Fail-Case $CaseName 'trigger_observation_unconfirmed' 'External capture readiness was not confirmed.'
+        }
+        if ($product -and ($result.result.validation_only -eq $true -or $result.result.validation_scope)) {
+            Fail-Case $CaseName 'invalid_response' 'Product case returned Contributor evidence.'
         }
         $entry.status = if ($workflowLoad -or $entry.Contains('readback_comparison') -or $CaseName -ceq 'timer-expiry' -or
             ($Command -ceq 'trigger-observe' -and $CaseName.EndsWith('-observed'))) {
@@ -2331,7 +2473,10 @@ function Assert-TraceResult([object]$Result, [hashtable]$Step) {
     $count = [int]($expected.points / $(if ($expected.source -ceq 'TWO') { 2 } else { 1 }))
     $readInterval = [decimal]::Parse([string]$actual.interval_s,
         [Globalization.NumberStyles]::Float, [Globalization.CultureInfo]::InvariantCulture)
-    if ($actual.validation_only -ne $true -or $actual.validation_scope -cne 'trace' -or
+    $wrongPath = if ($Step.planned_path -ceq 'product') {
+        $actual.validation_only -eq $true -or $actual.validation_scope
+    } else { $actual.validation_only -ne $true -or $actual.validation_scope -cne 'trace' }
+    if ($wrongPath -or
         $actual.source -cne $expected.source -or $actual.points -ne $expected.points -or
         $actual.sample_count -ne $count -or $readInterval -ne [decimal]$expected.interval) {
         Fail-Case $name 'trace_readback_mismatch' 'TRACE result differs from the configured batch.'
@@ -2944,8 +3089,14 @@ try {
         @($planned | Select-Object -Skip 3 -First ([Math]::Max(0, $protectionIndex - 3))) +
         $protectionPlans + @($planned | Select-Object -Skip $protectionIndex | Where-Object { -not $_.isolated -and -not $_.average_end }) +
         $slowRiseCleanup + @($triggerPlans | Select-Object -Skip 1) + $averageEndSteps + $isolated
+    if (-not $serialArgs.Count) { $productCommands = @(Get-ProductValidationCommands) }
+    foreach ($step in $allSteps) { Resolve-ValidationPath $step }
     $report.results = @($allSteps | ForEach-Object {
-        $entry = [ordered]@{name=$_.name;command=$_.command;arguments=$_.args;status='NOT RUN'}
+        $entry = [ordered]@{name=$_.name;command=$_.command;arguments=$_.args;status='NOT RUN';
+            planned_path=$_.planned_path;actual_path=$null}
+        foreach ($field in @('contributor_scope','contributor_reason')) {
+            if ($_.ContainsKey($field)) { $entry[$field] = $_[$field] }
+        }
         if ($_.ContainsKey('execution')) { $entry['execution'] = $_.execution }
         if ($_.ContainsKey('reuse_from')) { $entry['reuse_from'] = $_.reuse_from }
         if ($_.ContainsKey('expected_error')) { $entry['expected_error'] = $_.expected_error }
@@ -2960,9 +3111,10 @@ try {
     foreach ($step in $allSteps) {
         if ($step.command -in @('operator-observation','automatic-observation')) { continue }
         $extras = @($step.args)
-        $key = ConvertTo-Json -InputObject (@($step.command) + $extras + @([bool]$step.maintain_on_trial)) -Compress
+        $product = $step.planned_path -ceq 'product'
+        $key = ConvertTo-Json -InputObject (@($step.command) + $extras + @([bool]$step.maintain_on_trial,$product)) -Compress
         if (-not $offlinePlans.ContainsKey($key)) {
-            $offlinePlans[$key] = Invoke-OfflineCommand $step.command $extras -MaintainOnTrial:([bool]$step.maintain_on_trial)
+            $offlinePlans[$key] = Invoke-OfflineCommand $step.command $extras -MaintainOnTrial:([bool]$step.maintain_on_trial) -Product:$product
         }
         $plan = $offlinePlans[$key]
         if ($step.execution -ceq 'live') {
@@ -2987,7 +3139,8 @@ try {
         if ($step.command -in @('set-cc', 'set-cv', 'set-cr', 'set-cr-led',
                                 'set-transient-cc', 'set-transient-cv', 'set-transient-cr') -and 'auto' -in $step.args) {
             # The Core plan owns selection; the script only compares later physical readback.
-            $resolved = $(if ($step.command -eq 'set-cc') { $plan.result.range } else {
+            $resolved = $(if ($step.command -eq 'set-cc' -or
+                    ($product -and $step.command -in @('set-cv','set-cr','set-cr-led'))) { $plan.result.range } else {
                 $plan.result.expected_configuration.range
             })
             if ($resolved -cnotin @('low', 'high')) { throw 'Auto plan did not resolve a Range.' }
@@ -3249,10 +3402,12 @@ try {
         }
         Assert-Runtime $result $step.name
         if ($step.execution -ceq 'live') {
-            $scopeIndex = [Array]::IndexOf($step.args, '--hardware-validation')
-            $validationScope = if ($step.isolated) { 'contributor-settings' } else { $step.args[$scopeIndex + 1] }
-            Assert-ReadbackFields $result.result @{validation_only=$true;
-                validation_scope=$validationScope} $step.name
+            if ($step.planned_path -cne 'product') {
+                $scopeIndex = [Array]::IndexOf($step.args, '--hardware-validation')
+                $validationScope = if ($step.isolated) { 'contributor-settings' } else { $step.args[$scopeIndex + 1] }
+                Assert-ReadbackFields $result.result @{validation_only=$true;
+                    validation_scope=$validationScope} $step.name
+            }
             if ($step.ContainsKey('expected')) {
                 Assert-ReadbackFields $result.result $step.expected $step.name
             }
@@ -3457,8 +3612,12 @@ try {
             $state = Invoke-LiveCommand -Command 'input-state' -CaseName 'cleanup-timer-state' -Cleanup
             Assert-Runtime $state 'cleanup-timer-state'
             Assert-InputOff $state 'cleanup-timer-state'
+            $timerDisablePlan = $report.results | Where-Object { $_.name -ceq 'timer-disable' }
+            $timerDisableArgs = @(if ($timerDisablePlan.planned_path -cne 'product') {
+                '--hardware-validation'; 'input-timer'
+            })
             $disabled = Invoke-LiveCommand -Command 'input-timer-disable' -CaseName 'cleanup-timer-disable' `
-                -ExtraArgs @('--hardware-validation','input-timer') -Cleanup
+                -ExtraArgs $timerDisableArgs -Cleanup
             Assert-Runtime $disabled 'cleanup-timer-disable'
             Assert-InputOff $disabled 'cleanup-timer-disable'
         } catch {
