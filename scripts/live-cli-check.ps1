@@ -3584,16 +3584,10 @@ if not contains_on:
             continue
         }
         Assert-Runtime $result $step.name
-        if ($step.execution -ceq 'live') {
-            if ($step.planned_path -cne 'product') {
-                $scopeIndex = [Array]::IndexOf($step.args, '--hardware-validation')
-                $validationScope = if ($step.isolated) { 'contributor-settings' } else { $step.args[$scopeIndex + 1] }
-                Assert-ReadbackFields $result.result @{validation_only=$true;
-                    validation_scope=$validationScope} $step.name
-            }
-            if ($step.ContainsKey('expected')) {
-                Assert-ReadbackFields $result.result $step.expected $step.name
-            }
+        # Invoke-LiveCommand checks the dispatched path and scope. Keep the
+        # independent trial-specific readback assertions here.
+        if ($step.execution -ceq 'live' -and $step.ContainsKey('expected')) {
+            Assert-ReadbackFields $result.result $step.expected $step.name
         }
         if ($step.average_snapshot) {
             $count = $result.result.average_count
