@@ -999,7 +999,15 @@ def test_timer_expiry_preserves_cleanup_when_communication_is_trusted(run_script
         'FAKE_TIMER_PYTHON': sys.executable, 'FAKE_TIMER_CLI': str(fake_cli),
     }, harness="""
 $script:calls = @()
-$script:report = @{status='NOT RUN';results=@([ordered]@{name='timer-expiry';status='NOT RUN'})}
+$script:launches = @()
+$script:productCommands = @('input-state','input-off','input-timer-disable')
+$script:serialArgs = @()
+$script:productConnectionArgs = @('--resource','ASRL999::INSTR')
+$script:connectionArgs = $script:productConnectionArgs + @('--validation-connection','asrl')
+$script:report = @{status='NOT RUN';results=@(
+    [ordered]@{name='timer-expiry';status='NOT RUN';planned_path='contributor';actual_path=$null;dispatched_path=$null},
+    [ordered]@{name='timer-disable';status='NOT RUN';planned_path='product';actual_path=$null;dispatched_path=$null}
+)}
 $script:perCommandDeadlineMs = 30000
 $script:totalDeadlineMs = if ($Scenario -eq 'command-timeout') { 600 } else { 900000 }
 $script:expectedLibrary = 'fake'
@@ -1023,6 +1031,7 @@ function Get-TimerMonotonicNs {
 function New-CliProcessInfo([string[]]$Arguments) {
     $command = $Arguments[2]
     $script:calls += $command
+    $script:launches += ,@($Arguments)
     $start = [Diagnostics.ProcessStartInfo]::new($env:FAKE_TIMER_PYTHON)
     $start.Arguments = '\"{0}\" {1} {2}' -f $env:FAKE_TIMER_CLI, $command, $Scenario
     $start.UseShellExecute = $false
@@ -1041,18 +1050,28 @@ catch {
 } finally {
     . ([scriptblock]::Create($cleanup.Substring(1, $cleanup.Length - 2)))
 }
-@{calls=$script:calls;error_code=$script:report.results[0].error_code;
-  statuses=@($script:report.results | ForEach-Object { $_.status })} | ConvertTo-Json -Compress
+@{calls=$script:calls;launches=$script:launches;error_code=$script:report.results[0].error_code;
+  statuses=@($script:report.results | Where-Object { $_.name -cne 'timer-disable' } | ForEach-Object { $_.status });
+  cleanup=@($script:report.results | Where-Object { $_.name.StartsWith('cleanup-') })} | ConvertTo-Json -Depth 8 -Compress
 """)
     assert result.returncode == 0, result.stdout + result.stderr
     evidence = json.loads(result.stdout.splitlines()[-1])
     assert evidence['error_code'] == code and evidence['statuses'][0] == 'FAIL'
+    assert '--validation-connection' in evidence['launches'][0]
+    assert '--hardware-validation' in evidence['launches'][0]
+    assert all(case['planned_path'] == 'product' for case in evidence['cleanup'])
     if scenario == 'late-readback':
         assert evidence['calls'] == ['input-timer-status', 'input-off', 'input-state', 'input-timer-disable']
         assert evidence['statuses'][1:] == ['PASS'] * 3
+        assert all('--validation-connection' not in args and '--hardware-validation' not in args
+                   for args in evidence['launches'][1:])
+        assert all(case['dispatched_path'] == 'product' and case['actual_path'] == 'product'
+                   for case in evidence['cleanup'])
     else:
         assert evidence['calls'] == ['input-timer-status']
         assert evidence['statuses'][1:] == ['NOT RUN'] * 3
+        assert all(case['dispatched_path'] is None and case['actual_path'] is None
+                   for case in evidence['cleanup'])
         assert 'independent operator action required' in result.stdout
 
 
@@ -3298,6 +3317,47 @@ ConvertTo-Json -InputObject $entries -Depth 5 -Compress
     assert entries[2]['arguments'] == ['--hardware-validation', 'transient-cc']
     assert entries[2]['contributor_scope'] == 'transient-cc'
     assert entries[2]['contributor_reason']
+
+
+def test_validation_path_selection_refuses_unknown_and_keeps_special_cases(run_script):
+    # R03/R08/R09: a recognized Product command alone must not authorize
+    # an unknown scope, and an unknown cleanup must never start a process.
+    result = run_script([], harness="""
+$script:productCommands = @('set-cv','measure-log','input-off')
+$script:serialArgs = @()
+$script:asrlSelected = $false
+$ordinary = @{name='cv-low-setup';command='set-cv';args=@('--hardware-validation','cv','--voltage','3','--range','low')}
+$special = @{name='workflow-measure-log-maintain-on';command='measure-log';args=@('--hardware-validation','workflow','--confirm');maintain_on_trial=$true}
+Resolve-ValidationPath $ordinary
+Resolve-ValidationPath $special
+$refused = 0
+foreach ($step in @(
+    @{name='unknown-command';command='unknown';args=@()},
+    @{name='unknown-scope';command='set-cv';args=@('--hardware-validation','unknown')}
+)) {
+    try { Resolve-ValidationPath $step } catch { $refused++ }
+}
+$blocked = New-CleanupCase 'cleanup-unknown' 'unknown'
+$script:report = @{results=@($blocked)}
+$script:perCommandDeadlineMs = 30000
+$script:launches = 0
+function New-CliProcessInfo([string[]]$Arguments) {
+    $script:launches++
+    throw 'Unexpected dispatch.'
+}
+try { Invoke-LiveCommand -Command 'unknown' -CaseName 'cleanup-unknown' -Cleanup } catch { $refused++ }
+@{ordinary=$ordinary;special=$special;refused=$refused;launches=$script:launches;blocked=$blocked} |
+    ConvertTo-Json -Depth 6 -Compress
+""")
+    assert result.returncode == 0, result.stdout + result.stderr
+    evidence = json.loads(result.stdout.splitlines()[-1])
+    assert evidence['ordinary']['planned_path'] == 'product'
+    assert '--hardware-validation' not in evidence['ordinary']['args']
+    assert evidence['special']['planned_path'] == 'contributor'
+    assert evidence['special']['contributor_scope'] == 'workflow'
+    assert evidence['refused'] == 3 and evidence['launches'] == 0
+    assert evidence['blocked']['planned_path'] == 'blocked'
+    assert evidence['blocked']['dispatched_path'] is None
 
 
 def test_system_query_focused_plan(run_script):
