@@ -2777,6 +2777,8 @@ def test_trigger_validation_script_plan_and_noninteractive_refusal(run_script):
     for source in ('hold', 'timer', 'bus', 'external'):
         assert cases[f'trigger-{source}-configure']['command'] == 'trigger-configure'
         assert cases[f'trigger-{source}-source-status']['command'] == 'trigger-status'
+        assert cases[f'trigger-{source}-source-status']['planned_path'] == 'product'
+        assert cases[f'trigger-{source}-source-status']['arguments'] == []
         assert '--confirm' in cases[f'trigger-{source}-on']['arguments']
         assert cases[f'trigger-{source}-off']['command'] == 'input-off'
         software = source in ('hold', 'bus')
@@ -3120,6 +3122,8 @@ def test_sequence_plan_or_noninteractive_refusal(run_script):
     assert report["per_command_deadline_ms"] == 30000 and report["total_deadline_ms"] == 900000
     for case in cases:
         assert "<redacted>" in case["arguments"] and "--confirm" in case["arguments"]
+        assert case["planned_path"] == "product" and case["actual_path"] is None
+        assert "--hardware-validation" not in case["arguments"]
         actions = [step["action"] for step in case["sequence_plan"]]
         assert actions == [
             case["name"].replace("sequence-", "set-"), "input-on", "input-state",
@@ -3177,9 +3181,11 @@ def test_system_query_offline_preflight(run_script):
     assert preflight.stdout.rstrip().endswith('PASS: System Query and ASRL offline preflight')
 
 
-def test_product_validation_dispatch_does_not_fall_back(run_script, tmp_path):
+@pytest.mark.parametrize('scenario,expected_error', [('mismatch', 'readback_mismatch'), ('timeout', 'deadline_expired')])
+def test_product_validation_dispatch_does_not_fall_back(run_script, tmp_path, scenario, expected_error):
     fake_cli = tmp_path / 'fake_product_cli.py'
     fake_cli.write_text(
+        'import time\ntime.sleep(10)\n' if scenario == 'timeout' else
         'import json\n'
         'print(json.dumps({"ok": False, "error": {"code": "readback_mismatch", "details": {}}}))\n'
         'raise SystemExit(3)\n', encoding='utf-8')
@@ -3203,7 +3209,8 @@ function New-CliProcessInfo([string[]]$Arguments) {
     return $start
 }
 try {
-    $null = Invoke-LiveCommand -Command 'set-cv' -CaseName 'cv-low-setup' -ExtraArgs @('--voltage','3','--range','low')
+    $deadline = if ($env:FAKE_PRODUCT_SCENARIO -ceq 'timeout') { 1000 } else { 30000 }
+    $null = Invoke-LiveCommand -Command 'set-cv' -CaseName 'cv-low-setup' -DeadlineMs $deadline -ExtraArgs @('--voltage','3','--range','low')
     throw 'Expected Product failure.'
 } catch {
     if ($script:report.results[0].status -cne 'FAIL') { throw }
@@ -3211,10 +3218,12 @@ try {
 @{launch_count=$script:launches.Count;arguments=$script:launches[0];status=$script:report.results[0].status;
   actual_path=$script:report.results[0].actual_path;error_code=$script:report.results[0].error_code} |
     ConvertTo-Json -Depth 5 -Compress
-""", extra_env={'FAKE_PRODUCT_PYTHON': sys.executable, 'FAKE_PRODUCT_CLI': str(fake_cli)})
+""", extra_env={'FAKE_PRODUCT_PYTHON': sys.executable, 'FAKE_PRODUCT_CLI': str(fake_cli),
+                'FAKE_PRODUCT_SCENARIO': scenario})
     assert result.returncode == 0, result.stdout + result.stderr
     evidence = json.loads(result.stdout.splitlines()[-1])
     assert evidence['status'] == 'FAIL'
+    assert evidence['error_code'] == expected_error
     assert evidence['actual_path'] == 'product'
     assert evidence['launch_count'] == 1
     assert ASRL in evidence['arguments']
