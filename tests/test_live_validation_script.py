@@ -80,7 +80,7 @@ def _script_runner(tmp_path):
                 "'Assert-ReadbackFields','Fail-Case','Invoke-TimerExpiry','Invoke-LiveCommand','Get-WorkflowFailureEvidence',"
                 "'Get-SettingsFailureEvidence',"
                 "'Get-TimerMonotonicNs','Get-TimerRemainingMs','Get-TimerObservationDeadlineNs',"
-                "'Confirm-TimerExpiry','Confirm-WorkflowLoad','Assert-Runtime','Save-Report',"
+                "'Confirm-TimerExpiry','Confirm-WorkflowLoad','Confirm-IdentifyRuntime','Assert-Runtime','Save-Report',"
                 "'New-CliProcessInfo','New-LiveCliProcess','New-CleanupCase','Resolve-ValidationPath',"
                 "'Invoke-OfflineProcess','Invoke-OfflineCommand','Invoke-SelectedPreflight',"
                 "'Test-SourceConnectedTrials','Confirm-OperatorStart','Confirm-IsolatedBatch',"
@@ -788,7 +788,22 @@ def test_transient_offline_preflight(run_script):
 def test_new_transient_script_refuses_invalid_setup(run_script, scope, args):
     result = run_script(['-PlanOnly', '-Modes', scope, *args])
     assert result.returncode == 2, result.stdout + result.stderr
-    assert 'Report:' not in result.stdout
+    # Case-level preflight failure is now reported without publishing invalid
+    # arguments or marking any physical case as executed.
+    path = Path(re.findall(r'Report: (.+?/shareable/report\.json)', result.stdout)[-1])
+    report_text = path.read_text(encoding='utf-8-sig')
+    report = json.loads(report_text)
+    assert report['overall_status'] == 'BLOCKED' and report['hardware_touched'] is False
+    assert report['prechecks']['plan'] == 'FAIL'
+    blocked = [case for case in report['cases'] if case.get('planned_path') == 'blocked']
+    assert len(blocked) == 1 and blocked[0]['command'] == f'set-{scope}'
+    assert blocked[0]['error_code'] == 'planning_failed' and 'arguments' not in blocked[0]
+    assert all(case['status'] == 'NOT RUN' and case['actual_path'] is None
+               and case['dispatched_path'] is None for case in report['cases'])
+    assert report['identify_case']['status'] == 'NOT RUN'
+    assert RESOURCE not in report_text
+    summary = path.with_name('summary.md').read_text(encoding='utf-8-sig')
+    assert f"{blocked[0]['name']}: NOT RUN (planning_failed) [planned: blocked;" in summary
 
 
 def test_input_timer_offline_preflight(run_script):
@@ -994,7 +1009,8 @@ def test_timer_expiry_preserves_cleanup_when_communication_is_trusted(run_script
         'if command == "input-timer-status":\n'
         '    if sys.argv[2] != "late-readback":\n'
         '        time.sleep(1.2)\n'
-        '    result.update(seconds=5, enabled=True, input_state="ON")\n'
+        '    result.update(seconds=5, enabled=True, input_state="ON", '
+        'validation_only=True, validation_scope="input-timer")\n'
         'print(json.dumps({"ok": True, "command": command, "mode": "live", "result": result}))\n',
         encoding='utf-8')
     result = run_script(['-Scenario', scenario], extra_env={
@@ -3223,9 +3239,17 @@ def test_system_query_offline_preflight(run_script):
     ('refusal', 'unsupported_live_scope'), ('success', None),
     ('wrong-command', 'invalid_cli_json'), ('wrong-mode', 'invalid_cli_json'),
     ('missing-envelope', 'invalid_cli_json'), ('contributor-marker', 'invalid_response'),
+    ('scoped-success', None), ('scoped-missing-marker', 'invalid_response'),
+    ('scoped-wrong-scope', 'invalid_response'), ('scoped-string-marker', 'invalid_response'),
+    ('asrl-connection-success', None), ('asrl-connection-wrong-scope', 'invalid_response'),
+    ('asrl-readonly-success', None), ('asrl-readonly-missing-scope', 'invalid_response'),
 ])
 def test_product_validation_dispatch_does_not_fall_back(run_script, tmp_path, scenario, expected_error):
     fake_cli = tmp_path / 'fake_product_cli.py'
+    contributor = scenario.startswith(('scoped-', 'asrl-'))
+    path = 'contributor' if contributor else 'product'
+    command = ('identify' if scenario.startswith('asrl-readonly-') else
+               'set-cc' if scenario.startswith('asrl-connection-') else 'set-cv')
     if scenario == 'timeout':
         source = 'import time\ntime.sleep(10)\n'
     elif scenario in ('mismatch', 'refusal'):
@@ -3234,7 +3258,17 @@ def test_product_validation_dispatch_does_not_fall_back(run_script, tmp_path, sc
         source = f'import json\nprint(json.dumps({payload!r}))\n'
         source += f'raise SystemExit({2 if scenario == "refusal" else 3})\n'
     else:
-        payload = {'ok': True, 'command': 'set-cv', 'mode': 'live', 'result': {'input_state': 'OFF'}}
+        payload = {'ok': True, 'command': command, 'mode': 'live', 'result': {'input_state': 'OFF'}}
+        if contributor and scenario != 'scoped-missing-marker':
+            payload['result']['validation_only'] = True
+        if scenario.startswith('scoped-') and scenario != 'scoped-missing-marker':
+            payload['result']['validation_scope'] = 'cv'
+        if scenario in ('scoped-wrong-scope', 'asrl-connection-wrong-scope'):
+            payload['result']['validation_scope'] = 'cr'
+        if scenario == 'scoped-string-marker':
+            payload['result']['validation_only'] = 'true'
+        if scenario == 'asrl-readonly-success':
+            payload['result']['validation_scope'] = 'asrl-readonly'
         if scenario == 'wrong-command':
             payload['command'] = 'set-cr'
         elif scenario == 'wrong-mode':
@@ -3247,7 +3281,7 @@ def test_product_validation_dispatch_does_not_fall_back(run_script, tmp_path, sc
     fake_cli.write_text(source, encoding='utf-8')
     result = run_script([], harness="""
 $script:report = @{status='NOT RUN';results=@([ordered]@{
-    name='cv-low-setup';command='set-cv';status='NOT RUN';planned_path='product';actual_path=$null
+    name='cv-low-setup';command=$env:FAKE_COMMAND;status='NOT RUN';planned_path=$env:FAKE_PATH;actual_path=$null
 })}
 $script:perCommandDeadlineMs = 30000
 $script:totalDeadlineMs = 900000
@@ -3266,28 +3300,67 @@ function New-CliProcessInfo([string[]]$Arguments) {
 }
 try {
     $deadline = if ($env:FAKE_PRODUCT_SCENARIO -ceq 'timeout') { 1000 } else { 30000 }
-    $null = Invoke-LiveCommand -Command 'set-cv' -CaseName 'cv-low-setup' -DeadlineMs $deadline -ExtraArgs @('--voltage','3','--range','low')
-    if ($env:FAKE_PRODUCT_SCENARIO -cne 'success') { throw 'Expected Product failure.' }
+    $extra = if ($env:FAKE_COMMAND -ceq 'set-cv') {
+        @('--voltage','3','--range','low')
+    } elseif ($env:FAKE_COMMAND -ceq 'set-cc') { @('--current','0.1','--range','high') } else { @() }
+    if ($env:FAKE_PRODUCT_SCENARIO.StartsWith('scoped-')) { $extra = @($extra) + @('--hardware-validation','cv') }
+    $null = Invoke-LiveCommand -Command $env:FAKE_COMMAND -CaseName 'cv-low-setup' -DeadlineMs $deadline -ExtraArgs $extra
+    if (-not $env:FAKE_PRODUCT_SCENARIO.EndsWith('success')) { throw 'Expected dispatch failure.' }
 } catch {
-    if ($env:FAKE_PRODUCT_SCENARIO -ceq 'success' -or $script:report.results[0].status -cne 'FAIL') { throw }
+    if ($env:FAKE_PRODUCT_SCENARIO.EndsWith('success') -or $script:report.results[0].status -cne 'FAIL') { throw }
 }
 @{launch_count=$script:launches.Count;arguments=$script:launches[0];status=$script:report.results[0].status;
   actual_path=$script:report.results[0].actual_path;dispatched_path=$script:report.results[0].dispatched_path;
   error_code=$script:report.results[0].error_code} |
     ConvertTo-Json -Depth 5 -Compress
 """, extra_env={'FAKE_PRODUCT_PYTHON': sys.executable, 'FAKE_PRODUCT_CLI': str(fake_cli),
-                'FAKE_PRODUCT_SCENARIO': scenario})
+                'FAKE_PRODUCT_SCENARIO': scenario, 'FAKE_COMMAND': command, 'FAKE_PATH': path})
     assert result.returncode == 0, result.stdout + result.stderr
     evidence = json.loads(result.stdout.splitlines()[-1])
-    assert evidence['status'] == ('PASS' if scenario == 'success' else 'FAIL')
+    assert evidence['status'] == ('PASS' if expected_error is None else 'FAIL')
     assert evidence['error_code'] == expected_error
-    assert evidence['dispatched_path'] == 'product'
-    assert evidence['actual_path'] == ('product' if scenario == 'success' else None)
+    assert evidence['dispatched_path'] == path
+    assert evidence['actual_path'] == (path if expected_error is None else None)
     assert evidence['launch_count'] == 1
     assert ASRL in evidence['arguments']
-    assert '--validation-connection' not in evidence['arguments']
-    assert '--hardware-validation' not in evidence['arguments']
+    assert ('--validation-connection' in evidence['arguments']) == contributor
+    assert ('--hardware-validation' in evidence['arguments']) == scenario.startswith('scoped-')
     assert '--validation-settings-json' not in evidence['arguments']
+
+
+@pytest.mark.parametrize('runtime_present', [True, False])
+def test_identify_runtime_precheck_report(run_script, tmp_path, runtime_present):
+    report_dir = tmp_path / 'identify-report'
+    result = run_script([], extra_env={
+        'IDENTIFY_REPORT': str(report_dir), 'IDENTIFY_RUNTIME': str(int(runtime_present)),
+    }, harness="""
+$script:reportDirectory = $env:IDENTIFY_REPORT
+$script:report = @{status='NOT RUN';prechecks=@{identify='FAIL'};artifact_mode='minimal';
+    hardware_touched=$true;results=@([ordered]@{name='identify';command='identify';status='PASS';
+        planned_path='product';dispatched_path='product';actual_path='product';actual_execution='live'})}
+$identity = @{result=@{serial_number='PRIVATE-IDENTITY';resource='PRIVATE-RESOURCE'}}
+if ($env:IDENTIFY_RUNTIME -ceq '1') { $identity.result.visa = @{library='fake';manufacturer='fake'} }
+$script:report.results[0]['response'] = $identity
+try {
+    Confirm-IdentifyRuntime $identity
+    $script:report.status = 'PASS'
+} catch {
+    $script:report.status = 'BLOCKED'
+}
+Save-Report
+""")
+    assert result.returncode == 0, result.stdout + result.stderr
+    report_text = (report_dir / 'shareable/report.json').read_text(encoding='utf-8-sig')
+    summary = (report_dir / 'shareable/summary.md').read_text(encoding='utf-8-sig')
+    report = json.loads(report_text)
+    expected = 'PASS' if runtime_present else 'FAIL'
+    assert report['prechecks']['identify'] == report['identify_case']['status'] == expected
+    assert report['overall_status'] == ('PASS' if runtime_present else 'BLOCKED')
+    assert report['identify_case']['actual_path'] == 'product'
+    assert report['identify_case'].get('error_code') == (None if runtime_present else 'runtime_mismatch')
+    assert f'Identify: {expected}' in summary and f'identify: {expected} [planned: product;' in summary
+    assert report['summary_counts']['total'] == 0
+    assert all(token not in report_text + summary for token in ('PRIVATE-IDENTITY', 'PRIVATE-RESOURCE'))
 
 
 @pytest.mark.parametrize('connection,resource', [('usb', RESOURCE), ('asrl', ASRL)])
@@ -3617,4 +3690,14 @@ def test_new_modes_deduplicate_and_leave_physical_cases_not_run(run_script):
 ])
 def test_asrl_script_rejects_unsafe_or_invalid_selection(run_script, extra, resource):
     result = run_script(['-PlanOnly', *extra], resource=resource)
-    assert result.returncode == 2 and 'Report:' not in result.stdout, result.stdout + result.stderr
+    assert result.returncode == 2, result.stdout + result.stderr
+    if '-SerialStopBits' in extra:
+        path = Path(re.findall(r'Report: (.+?/shareable/report\.json)', result.stdout)[-1])
+        report = json.loads(path.read_text(encoding='utf-8-sig'))
+        assert report['overall_status'] == 'BLOCKED' and report['hardware_touched'] is False
+        assert report['prechecks']['plan'] == 'FAIL'
+        assert report['identify_case']['planned_path'] == 'blocked'
+        assert report['identify_case']['error_code'] == 'planning_failed'
+        assert all(case['status'] == 'NOT RUN' for case in report['cases'])
+    else:
+        assert 'Report:' not in result.stdout
