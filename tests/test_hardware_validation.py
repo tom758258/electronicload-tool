@@ -414,7 +414,7 @@ def test_validation_cv_requires_confirmed_cr_led_off_before_mode_write(monkeypat
         with pytest.raises(LoadError) as error:
             setup('cv', settings)
         assert error.value.code == 'readback_mismatch'
-        assert error.value.details['completed_steps'] == ['SYST:REM']
+        assert error.value.details['completed_steps'] == ['SYST:REM', 'RES:LED:STAT 0']
         assert [call for call in fake.calls if '?' not in call] == ['SYST:REM', 'RES:LED:STAT 0']
         return
     setup('cv', settings)
