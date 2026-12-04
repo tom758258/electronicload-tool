@@ -250,7 +250,7 @@ function Save-Report {
             status = $entry.status
         }
         if ($entry.Contains('execution')) { $case.execution = $entry.execution }
-        foreach ($field in @('planned_path','actual_path','actual_execution','contributor_scope','contributor_reason')) {
+        foreach ($field in @('planned_path','dispatched_path','actual_path','actual_execution','contributor_scope','contributor_reason')) {
             if ($entry.Contains($field)) { $case[$field] = $entry[$field] }
         }
         if ($entry.Contains('arguments')) {
@@ -383,6 +383,7 @@ function Save-Report {
         validation_mode = $script:report.validation_mode
         artifact_mode = $script:report.artifact_mode
         hardware_touched = $script:report.hardware_touched
+        hardware_touched_meaning = 'Conservative dispatch indicator; not proof of physical instrument I/O.'
         overall_status = $script:report.status
         per_command_deadline_ms = $script:perCommandDeadlineMs
         total_deadline_ms = $script:totalDeadlineMs
@@ -458,7 +459,9 @@ function Save-Report {
         $path = if ($case.planned_path) {
             $actual = if ($case.actual_path) { $case.actual_path } else { 'not dispatched' }
             if ($case.actual_execution -in @('observation','reuse')) { $actual = $case.actual_execution }
-            " [planned: $($case.planned_path); actual: $actual]"
+            $dispatch = if ($case.dispatched_path) { $case.dispatched_path } else { 'none' }
+            if ($case.dispatched_path -and -not $case.actual_path) { $actual = 'not confirmed' }
+            " [planned: $($case.planned_path); dispatched: $dispatch; actual: $actual]"
         } else { '' }
         $scope = if ($case.contributor_scope) { " [$($case.contributor_scope)]" } else { '' }
         $retained = if ($case.contributor_reason) { " - $($case.contributor_reason)" } else { '' }
@@ -560,6 +563,17 @@ function Resolve-ValidationPath([hashtable]$Step) {
     $scope = if ($scopeIndex -ge 0) { $Step.args[$scopeIndex + 1] } else { $null }
     if ($Step.ContainsKey('reuse_from')) {
         $Step.planned_path = 'reuse'
+        return
+    }
+    # These two preplanned handoff probes need the original ASRL refusal
+    # envelope (before_remote/function/completed_steps). Product set-cc does
+    # not provide it for ordinary CR. Retain the original connection before
+    # dispatch, never switch routes after a Product failure.
+    if ($script:asrlSelected -and -not $script:serialArgs.Count -and
+        $Step.allow_cr_handoff -eq $true -and $Step.command -ceq 'set-cc' -and
+        $Step.name -cin @('set-cc-high','trace-powered-setup-cc') -and $null -eq $scope) {
+        $Step.planned_path = 'contributor'
+        $Step.contributor_reason = 'Original ASRL connection for the authorized CR-origin refusal and preplanned handoff; Product refusal evidence is not equivalent.'
         return
     }
     # Ordinary test intent, not a Product support table. Preserve private expected
@@ -740,11 +754,29 @@ function New-CleanupCase([string]$Name, [string]$Command, [string[]]$Arguments =
     $scopeIndex = [Array]::IndexOf([string[]]$Arguments, '--hardware-validation')
     if ($script:productCommands.Count -or $script:serialArgs.Count) {
         $entry['actual_path'] = $null
-        if (-not $script:serialArgs.Count -and $scopeIndex -lt 0 -and $Command -cin $script:productCommands) {
+        $entry['dispatched_path'] = $null
+        $scope = if ($scopeIndex -ge 0) { $Arguments[$scopeIndex + 1] } else { $null }
+        # This is the existing cleanup intent, not a support matrix. Unknown
+        # commands/scopes must not acquire Contributor authorization here.
+        $known = (
+            ($Arguments.Count -eq 0 -and (
+                ($Name -cin @('cleanup-trigger-input-state','cleanup-timer-state','cleanup-input-state') -and $Command -ceq 'input-state') -or
+                ($Name -ceq 'cleanup-input-off' -and $Command -ceq 'input-off') -or
+                ($Name -ceq 'cleanup-timer-disable' -and $Command -ceq 'input-timer-disable'))) -or
+            ($Arguments.Count -eq 2 -and $scopeIndex -eq 0 -and (
+                ($Name -ceq 'cleanup-timer-disable' -and $Command -ceq 'input-timer-disable' -and $scope -ceq 'input-timer') -or
+                ($Name -ceq 'cleanup-transient-disable' -and $Command -ceq 'transient-disable' -and
+                    $scope -cin @('transient-cc','transient-cv','transient-cr','transient-cw'))))
+        )
+        if (-not $known -or (-not $script:serialArgs.Count -and $scopeIndex -lt 0 -and
+                $Command -cnotin $script:productCommands)) {
+            $entry['planned_path'] = 'blocked'
+            $entry['error_code'] = 'unsupported_live_scope'
+        } elseif (-not $script:serialArgs.Count -and $scopeIndex -lt 0) {
             $entry['planned_path'] = 'product'
         } else {
             $entry['planned_path'] = 'contributor'
-            $entry['contributor_scope'] = if ($scopeIndex -ge 0) { $Arguments[$scopeIndex + 1] } else { $null }
+            $entry['contributor_scope'] = $scope
             $entry['contributor_reason'] = 'Existing scoped cleanup or explicit ASRL serial options.'
         }
     }
@@ -816,15 +848,13 @@ raise SystemExit(main(contributor_stop=stop, settings_on_baseline=handoff))
     $scopeIndex = [Array]::IndexOf([string[]]@($ExtraArgs), '--hardware-validation')
     # Dynamic cleanup uses the same connection policy, never an authorization retry.
     if (-not $entry.Contains('planned_path') -and ($script:productCommands.Count -or $script:serialArgs.Count)) {
-        if (-not $script:serialArgs.Count -and $scopeIndex -lt 0 -and
-                $Command -cin $script:productCommands) {
-            $entry['planned_path'] = 'product'
-        } else {
-            $entry['planned_path'] = 'contributor'
-            $entry['contributor_scope'] = if ($scopeIndex -ge 0) { $ExtraArgs[$scopeIndex + 1] } else { $null }
-            $entry['contributor_reason'] = 'Existing scoped cleanup or explicit ASRL serial options.'
+        $cleanupPlan = New-CleanupCase $CaseName $Command $ExtraArgs
+        foreach ($field in @('planned_path','dispatched_path','actual_path','contributor_scope','contributor_reason','error_code')) {
+            if ($cleanupPlan.Contains($field)) { $entry[$field] = $cleanupPlan[$field] }
         }
-        $entry['actual_path'] = $null
+    }
+    if ($entry.planned_path -ceq 'blocked') {
+        throw "No authorized cleanup route for $CaseName."
     }
     $product = $entry.planned_path -ceq 'product'
     if ($product -and ($scopeIndex -ge 0 -or '--validation-settings-json' -cin $ExtraArgs)) {
@@ -857,8 +887,7 @@ raise SystemExit(main(contributor_stop=stop, settings_on_baseline=handoff))
         [void]$process.Start()
         $started = $true
         if ($entry.Contains('planned_path')) {
-            $entry['actual_path'] = $entry.planned_path
-            $entry['actual_execution'] = 'live'
+            $entry['dispatched_path'] = $entry.planned_path
         }
         $script:report.hardware_touched = $true
         $entry.status = 'FAIL'
@@ -1212,6 +1241,13 @@ raise SystemExit(main(contributor_stop=stop, settings_on_baseline=handoff))
         }
         if ($product -and ($result.result.validation_only -eq $true -or $result.result.validation_scope)) {
             Fail-Case $CaseName 'invalid_response' 'Product case returned Contributor evidence.'
+        }
+        # Record a confirmed response separately from process dispatch. Errors,
+        # including pre-admission refusal and timeout, retain dispatch evidence
+        # without claiming that the Core LIVE path completed.
+        if ($entry.Contains('planned_path')) {
+            $entry['actual_path'] = $entry.planned_path
+            $entry['actual_execution'] = 'live'
         }
         $entry.status = if ($workflowLoad -or $entry.Contains('readback_comparison') -or $CaseName -ceq 'timer-expiry' -or
             ($Command -ceq 'trigger-observe' -and $CaseName.EndsWith('-observed'))) {
@@ -3126,7 +3162,7 @@ try {
     foreach ($step in $allSteps) { Resolve-ValidationPath $step }
     $report.results = @($allSteps | ForEach-Object {
         $entry = [ordered]@{name=$_.name;command=$_.command;arguments=$_.args;status='NOT RUN';
-            planned_path=$_.planned_path;actual_path=$null}
+            planned_path=$_.planned_path;dispatched_path=$null;actual_path=$null}
         foreach ($field in @('contributor_scope','contributor_reason')) {
             if ($_.ContainsKey($field)) { $entry[$field] = $_[$field] }
         }
