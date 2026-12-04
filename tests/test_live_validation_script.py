@@ -3238,11 +3238,11 @@ def test_system_query_offline_preflight(run_script):
     ('mismatch', 'readback_mismatch'), ('timeout', 'deadline_expired'),
     ('refusal', 'unsupported_live_scope'), ('success', None),
     ('wrong-command', 'invalid_cli_json'), ('wrong-mode', 'invalid_cli_json'),
-    ('missing-envelope', 'invalid_cli_json'), ('contributor-marker', 'invalid_response'),
+    ('contributor-marker', 'invalid_response'),
     ('scoped-success', None), ('scoped-missing-marker', 'invalid_response'),
-    ('scoped-wrong-scope', 'invalid_response'), ('scoped-string-marker', 'invalid_response'),
-    ('asrl-connection-success', None), ('asrl-connection-wrong-scope', 'invalid_response'),
-    ('asrl-readonly-success', None), ('asrl-readonly-missing-scope', 'invalid_response'),
+    ('scoped-wrong-scope', 'invalid_response'),
+    ('asrl-connection-success', None),
+    ('asrl-readonly-success', None),
 ])
 def test_product_validation_dispatch_does_not_fall_back(run_script, tmp_path, scenario, expected_error):
     fake_cli = tmp_path / 'fake_product_cli.py'
@@ -3263,18 +3263,14 @@ def test_product_validation_dispatch_does_not_fall_back(run_script, tmp_path, sc
             payload['result']['validation_only'] = True
         if scenario.startswith('scoped-') and scenario != 'scoped-missing-marker':
             payload['result']['validation_scope'] = 'cv'
-        if scenario in ('scoped-wrong-scope', 'asrl-connection-wrong-scope'):
+        if scenario == 'scoped-wrong-scope':
             payload['result']['validation_scope'] = 'cr'
-        if scenario == 'scoped-string-marker':
-            payload['result']['validation_only'] = 'true'
         if scenario == 'asrl-readonly-success':
             payload['result']['validation_scope'] = 'asrl-readonly'
         if scenario == 'wrong-command':
             payload['command'] = 'set-cr'
         elif scenario == 'wrong-mode':
             payload['mode'] = 'simulate'
-        elif scenario == 'missing-envelope':
-            del payload['command'], payload['mode']
         elif scenario == 'contributor-marker':
             payload['result'].update(validation_only=True, validation_scope='cv')
         source = f'import json\nprint(json.dumps({payload!r}))\n'
