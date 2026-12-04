@@ -157,15 +157,18 @@ def _read_setting(session, field: str, suffix: str = ""):
 
 def _status(session, events: bool) -> dict:
     state = c._flag(session, "INP:STAT?")
+    result = {"input_state": state}
     try:
-        result = {"input_state": state, "condition": _condition(session),
-                  "settings": _serialize({field: _read_setting(session, field) for field in REGISTERS})}
+        result["condition"] = _condition(session)
+        result["settings"] = _serialize({field: _read_setting(session, field) for field in REGISTERS})
         if events:
             query = "STAT:QUES:EVEN?"
             result["events"] = _register(c._query(session, query), query)
         return result
     except LoadError as exc:
         exc.details.setdefault("observed_input_state", state)
+        if "condition" in result:
+            exc.details["previous_readback"] = result
         raise
 
 
@@ -401,4 +404,6 @@ def execute(command: str, *, mode: str = "live", resource=None, backend: str = "
                 exc.details.setdefault("input_state", result["input_state"])
                 if "applied" in result:
                     exc.details.setdefault("confirmed", result["applied"])
+                else:
+                    exc.details.setdefault("previous_readback", result)
         raise

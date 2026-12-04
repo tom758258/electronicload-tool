@@ -343,3 +343,20 @@ def test_product_asrl_error_queue_cleanup_retains_consumed_entries(asrl_library,
     ]
     assert asrl_library.events[-2:] == [("close", 11), ("close", 10)]
     assert "PRIVATE-PORT" not in str(exc.value.as_dict())
+
+
+def test_product_asrl_average_cleanup_retains_verified_setting(asrl_library):
+    from electronicload_tool_core import control
+
+    asrl_library.replies["SENS:AVER:COUN?"] = "8"
+    asrl_library.failures[("close", 11)] = OSError("PRIVATE-PORT")
+    with pytest.raises(LoadError) as exc:
+        control.execute("set-average", resource=ASRL_SCOPE["resource"], count=8)
+    assert exc.value.code == "cleanup_failed" and exc.value.details["phase"] == "cleanup"
+    assert exc.value.details["previous_readback"] == {"average_count": 8}
+    assert "input_state" not in exc.value.details
+    assert [event[1] for event in asrl_library.events if event[0] == "query"] == [
+        "*IDN?", "INP:STAT?", "SYST:REM", "INP:STAT?", "SENS:AVER:COUN 8", "SENS:AVER:COUN?",
+    ]
+    assert asrl_library.events[-2:] == [("close", 11), ("close", 10)]
+    assert "PRIVATE-PORT" not in str(exc.value.as_dict())

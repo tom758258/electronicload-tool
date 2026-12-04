@@ -145,7 +145,7 @@ PowerShell 會在明確傳入 `--resource`（CLI）或 `-Resource`（驗證腳�
 
 ### 離線能力資訊
 
-`capabilities --json` 與 `capabilities --model itech-it8812c --json` 回傳由 Core 管理的規劃資訊，不開啟 VISA、不偵測儀器、不回退至其他型號。請參閱 [CLI 合約](../contracts/electronicload-cli-jsonl-contract.md) 及[支援型號](../core/supported-models.zh-TW.md)。Foreground 動作沿用既有 Worker 命令。VON 與成對 CC slew 需要相容的 Fixed CC，且 Input/Short/Transient/Timer 為 OFF。持續生效的 Slow Rise 限制非 CC 模式選擇；實機 Timer 可關閉 Input（模擬不倒數）。兩者皆不隱含停用。依 [Foreground 復原矩陣](../contracts/electronicload-orchestrator-workflows.md) 保留失敗階段、嘗試旗標與最後確認的狀態；Worker Stop 不等於 Input OFF。
+`capabilities --json` 與 `capabilities --model itech-it8812c --json` 回傳由 Core 管理的規劃資訊，不開啟 VISA、不偵測儀器、不回退至其他型號。請參閱 [CLI 合約](../contracts/electronicload-cli-jsonl-contract.md) 及[支援型號](../core/supported-models.zh-TW.md)。Foreground 動作沿用既有 Worker 命令。VON 與成對 CC slew 需要相容的 Fixed CC，且 Input/Short/Transient/Timer 為 OFF。持續生效的 Slow Rise 限制非 CC 模式選擇；實機 Timer 可關閉 Input（模擬不倒數）。兩者皆不隱含停用。依 [Foreground 復原矩陣](../contracts/electronicload-orchestrator-workflows.md) 保留失敗階段、嘗試旗標與最後確認的狀態；Worker Stop 不等於 Input OFF。設定已讀回驗證後若 Guard 或 Cleanup 失敗，`error.details.previous_readback` 可保留先前設定，但不代表目前狀態或成功結果。
 
 <a id="visa-resource-discovery"></a>
 

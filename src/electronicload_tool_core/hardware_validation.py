@@ -201,7 +201,7 @@ def execute_input_timer(command, *, mode, resource, seconds, current, range_name
             if result is not None:
                 if phase == "cleanup":
                     exc.details.setdefault("input_state", result["input_state"])
-                elif phase == "readback":
+                if phase in {"cleanup", "readback"}:
                     exc.details["previous_readback"] = result
         raise
 
@@ -364,6 +364,7 @@ def _perform(session, command, scope, expected, sequence, stop, *, trigger=None,
     _stopping(stop)
     if sequence:
         completed = []
+        pending = None
         snapshot = None
         final_input_states = []
         readback_started = False
@@ -371,24 +372,32 @@ def _perform(session, command, scope, expected, sequence, stop, *, trigger=None,
             _setup_guard(session, stop)
             c._check_mode_change(session, force_led_off=scope == "cr")
             c._mutation_off(session, stop)
-            c._write(session, "SYST:REM")
-            completed.append("SYST:REM")
+            pending = "SYST:REM"
+            c._write(session, pending)
+            completed.append(pending)
+            pending = None
             _setup_guard(session, stop)
             led_off = c._check_mode_change(session, force_led_off=scope == "cr")
-            c._leave_cr_led(session, led_off, stop)
+            c._leave_cr_led(session, led_off, stop, preserve_setup_evidence=preserve_setup_evidence)
             if led_off:
                 completed.append("led_off")
             for write in sequence:
                 _setup_guard(session, stop)
                 _stopping(stop)
+                pending = write
                 c._write(session, write)
                 completed.append(write)
+                pending = None
             readback_started = True
             snapshot = _snapshot(session, scope, require_hold=not trigger_scope)
             _match(snapshot, expected)
             _setup_guard(session, stop, on_input_state=final_input_states.append if preserve_setup_evidence else None)
             return snapshot
         except LoadError as exc:
+            if preserve_setup_evidence:
+                completed.extend(exc.details.get("completed_steps", []))
+                if pending is not None:
+                    exc.details.setdefault("attempted_write", pending)
             exc.details["completed_steps"] = completed
             if preserve_setup_evidence and readback_started:
                 exc.details.setdefault("phase", "readback")

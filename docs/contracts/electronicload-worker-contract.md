@@ -817,6 +817,21 @@ prior observation into a new confirmation. If a verified result is followed by a
 cleanup failure, the terminal remains failed and retains the last confirmed
 `input_state` when available, plus cleanup errors. An earlier observation is
 not a new measurement or proof that the device remains in that state.
+For Product Fixed CC/CR/CR-LED, CV/CW and Slow Rise setup, retain the
+existing completed-write labels, an uncertain `attempted_write` when known,
+and the actual execution/readback phase. A fully verified CC/CR/CR-LED,
+VON or paired Slew setting followed by a failed final Input OFF guard
+retains its verified setting in `previous_readback`; paired Slew also retains
+the earlier CC setup. A failed guard does not establish a new OFF observation.
+If VISA cleanup fails after a complete foreground setting or status result,
+retain that earlier domain result in `previous_readback` (Protection Set
+retains `confirmed`). Preserve Timer seconds/enabled, Average count, Slow
+Rise enabled (including false), Readback configuration and Protection
+condition/settings/events when obtained. A failed final Short query or
+Protection events query can retain the already complete configuration or
+condition/settings, without claiming the failed query returned data.
+Earlier observations, including consumed events, are not a successful job
+or evidence of continued communication trust. Do not repeat a consuming read.
 Absence of evidence must not be interpreted as no write or confirmed OFF.
 For Fixed CV/CW and Average, failure of the first post-write readback retains
 `phase: "readback"` and completed writes even if a complete snapshot is not

@@ -360,7 +360,7 @@ conservatively; normal Worker status does not establish instrument trust.
 | Query/write failure, invalid response, lost or uncertain command/reply trust | Stop dependent work; no further instrument I/O, retry or reconnect based on Worker running. Retain any earlier observed_input_state without treating it as terminal confirmation. Missing attempt flags do not establish no write. Independently verify/cut off if needed. |
 | Input ON attempted and not confirmed | `input_on_attempted: true`, UNKNOWN when unconfirmed. Do not infer OFF. Only trusted communication and existing admission permit an explicit independent Input OFF; otherwise use physical cutoff/manual verification. |
 | Input OFF not confirmed | UNKNOWN; no repeat of uncertain OFF. Direct the operator to independent cutoff/manual verification. |
-| Confirmed last OFF followed by cleanup failure | Retain OFF observation and cleanup failure; the job is failed. Do not treat close or Stop as new OFF evidence. |
+| Confirmed setting/status or last OFF followed by cleanup failure | Retain available previous_readback (or Protection confirmed), including any consumed events and last OFF observation, alongside cleanup failure. The job is failed; do not treat close or Stop as new OFF evidence, or repeat a consuming query. |
 | Error Queue read completed, then cleanup failed | Failed command; retain the consumed entries and any bounded drain observation in previous_readback. Do not drain again to recover consumed entries or assume the queue is still empty. |
 | TRACE restricted recovery or untrusted session | Follow the existing TRACE-specific admission and recovery contract. No override or generalization. |
 

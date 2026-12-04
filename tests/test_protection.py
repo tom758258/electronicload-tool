@@ -416,3 +416,45 @@ def test_product_protection_status_later_failure_retains_input_observation(instr
     assert instrument.calls == ["*IDN?", "INP:STAT?", "STAT:QUES:COND?"]
     assert not instrument.writes
     assert "PRIVATE-RESOURCE" not in str(exc.value.as_dict())
+
+
+@pytest.mark.parametrize("command,arguments", [
+    ("protection-status", {"events": True}),
+    ("protection-clear", {"confirm": True}),
+])
+def test_product_protection_cleanup_failure_retains_readback(instrument, monkeypatch, command, arguments):
+    @contextmanager
+    def opener(_resource, *, query_delay_s):
+        yield instrument, {"library": "PRIVATE-RESOURCE"}
+        raise LoadError("cleanup_failed", "Synthetic close failure.", 3)
+
+    monkeypatch.setattr(protection, "open_session", opener)
+    with pytest.raises(LoadError) as exc:
+        protection.execute(command, resource=RESOURCE, arguments=arguments)
+    assert exc.value.code == "cleanup_failed"
+    assert exc.value.details["phase"] == "cleanup"
+    previous = exc.value.details["previous_readback"]
+    assert previous["input_state"] == "OFF"
+    assert previous["condition"]["raw"] == (8194 if command == "protection-status" else 0)
+    if command == "protection-status":
+        assert previous["events"]["raw"] == 8194
+        assert previous["settings"]["software_current_enabled"] is False
+        assert instrument.calls.count("STAT:QUES:EVEN?") == 1
+        assert not instrument.writes
+    else:
+        assert instrument.writes == ["SYST:REM", "PROT:CLE"]
+    assert "PRIVATE-RESOURCE" not in str(exc.value.as_dict())
+
+
+def test_product_protection_event_failure_retains_completed_status(instrument):
+    instrument.replies["STAT:QUES:EVEN?"] = TimeoutError("PRIVATE-RESOURCE")
+    with pytest.raises(LoadError) as exc:
+        protection.execute("protection-status", resource=RESOURCE, arguments={"events": True})
+    assert exc.value.code == "query_failed"
+    details = exc.value.details
+    assert details["observed_input_state"] == "OFF" and "input_state" not in details
+    previous = details["previous_readback"]
+    assert previous["condition"]["raw"] == 8194 and previous["settings"]["software_current_enabled"] is False
+    assert "events" not in previous and instrument.calls.count("STAT:QUES:EVEN?") == 1
+    assert not instrument.writes
+    assert "PRIVATE-RESOURCE" not in str(exc.value.as_dict())

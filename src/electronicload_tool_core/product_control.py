@@ -155,6 +155,7 @@ def _auxiliary(session, command, voltage, latch, stop):
     completed = []
     pending = None
     phase = "execution"
+    verified = None
     try:
         guard()
         pending = "SYST:REM"
@@ -173,11 +174,14 @@ def _auxiliary(session, command, voltage, latch, stop):
             raise LoadError("readback_mismatch", "VON did not match the requested settings.", 3,
                             expected={"threshold_v": str(expected[0]), "latch": latch},
                             observed={"threshold_v": str(observed[0]), "latch": observed[1]})
+        verified = {"threshold_v": str(observed[0]), "latch": observed[1]}
         c._input_off(session)
     except LoadError as exc:
         exc.details.update(phase=phase, completed_steps=completed)
         if pending is not None:
             exc.details["attempted_write"] = pending
+        if verified is not None:
+            exc.details["previous_readback"] = verified
         raise
     return {"threshold_v": str(expected[0]), "latch": latch, "input_state": "OFF"}
 
@@ -188,6 +192,7 @@ def _set_slew(session, range_name, rise_slew, fall_slew, stop):
     completed = []
     pending = None
     phase = "execution"
+    verified = None
     try:
         _guard(session)
         c._mutation_off(session, stop)
@@ -209,11 +214,14 @@ def _set_slew(session, range_name, rise_slew, fall_slew, stop):
         if observed != expected:
             raise LoadError("readback_mismatch", "Fixed CC Slew did not match readback.", 3,
                             expected=slew, observed=dict(zip(slew, map(str, observed))))
+        verified = dict(zip(slew, map(str, observed)))
         c._input_off(session)
     except LoadError as exc:
         exc.details.update(phase=phase, completed_steps=completed)
         if pending is not None:
             exc.details["attempted_write"] = pending
+        if verified is not None:
+            exc.details["previous_readback"] = verified
         raise
     return slew
 
@@ -311,6 +319,8 @@ def execute(command, *, resource, model_id, asrl, stop, current, voltage, resist
             if result is not None and "input_state" in result:
                 # Preserve the last confirmed state, not a claim that cleanup succeeded.
                 exc.details.setdefault("input_state", result["input_state"])
+            if result is not None and command not in {"input-on", "input-off"}:
+                exc.details.setdefault("previous_readback", result)
             if command == "input-on":
                 exc.details.setdefault("input_on_attempted", result is not None)
                 if exc.code == "already_on":
@@ -332,12 +342,13 @@ def _dispatch(session, command, *, stop, current, voltage, resistance, power, ra
     if command == "input-on":
         return _input_on(session, confirmed, stop)
     if command in c.SLOW_RISE_COMMANDS:
-        return c._slow_rise(session, command, stop)
+        return c._slow_rise(session, command, stop, preserve_setup_evidence=True)
     if command == "cr-led-status":
         return c._cr_status(session)
     if command in c.CR_COMMANDS:
         return c._cr_setup(session, c.validate_resistance(resistance, range_name), range_name,
-                           c.validate_vdrop(vdrop) if command == "set-cr-led" else None, stop)
+                           c.validate_vdrop(vdrop) if command == "set-cr-led" else None, stop,
+                           preserve_setup_evidence=True)
     if command == "set-cc":
         scope = "product"
         c._fixed_setup_guard(session, stop)
@@ -350,12 +361,13 @@ def _dispatch(session, command, *, stop, current, voltage, resistance, power, ra
             scope = "cr-led"
         if stop is not None and stop.is_set():
             raise LoadError("stopping", "Configuration was blocked because Worker is stopping.")
-        result = c._set_fixed_cc(session, current, range_name, stop, scope)
+        result = c._set_fixed_cc(session, current, range_name, stop, scope,
+                                 preserve_setup_evidence=True)
         if rise_slew is not None:
             try:
                 result.update(_set_slew(session, range_name, rise_slew, fall_slew, stop))
             except LoadError as exc:
-                exc.details["previous_readback"] = result
+                exc.details["previous_readback"] = {**result, **exc.details.get("previous_readback", {})}
                 raise
         return result
     if command in {"set-cv", "set-cw"}:
