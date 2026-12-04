@@ -1391,7 +1391,7 @@ $env:ELECTRONICLOAD_TOOL_RESOURCE = "USB0::...::INSTR"
 ## ASRL Contributor 驗證
 
 使用 `-Connection asrl`、明確 `ASRL<number>::INSTR` Resource 與 System VISA（`@ivi`），
-使用與 USB 相同的 FULL 或聚焦矩陣。一般已支援案例直接指定 Resource，沿用既有 VISA 序列設定，不附 Contributor 選項。Standalone Contributor 指令使用
+使用與 USB 相同的 FULL 或聚焦矩陣。一般已支援案例直接指定 Resource，沿用既有 VISA 序列設定，不附 Contributor 選項。既有 CC 與 powered TRACE 的 CR-origin handoff 前置案例預先保留 ASRL Contributor 連線，以取得原有拒絕證據；不是 Product 失敗後重新嘗試。Standalone Contributor 指令使用
 `--validation-connection asrl` 搭配任何指令專屬 `--hardware-validation` 範圍。
 原有三個唯讀 CLI 指令也接受既有 `--hardware-validation asrl-readonly` 選項。
 下列序列覆寫為選用。省略值來自 VISA 及 PyVISA。
@@ -1500,7 +1500,7 @@ FULL 使用 900 秒總期限。緩慢硬體或操作人員觀察可能耗用該�
 
 <a id="contributor-only-trace-hardware-validation"></a>
 
-### 僅 Contributor TRACE 硬體驗證
+### TRACE 硬體驗證與 Contributor 試驗
 
 TRACE Product LIVE 與 Worker LIVE 使用共用 Core 政策。
 明確 Contributor 範圍仍適用於另行核准的互動式儀器試驗，既有 CLI 在 `trace-configure` 及 `trace-start`
@@ -1813,6 +1813,8 @@ Standalone Contributor 範圍 `--hardware-validation trigger` 限 IT8812C USB/AS
 | `shareable/report.json` | Resource 已遮蔽的 PASS/FAIL/NOT RUN、選定設定、預期 Auto Range 與安全發現 |
 | `shareable/summary.md` | 案例狀態與總數 |
 | `private/` | 原始紀錄／Resource，僅搭配 `-DebugArtifacts`；分享前檢查 |
+
+報告分別記錄 `planned_path`、`dispatched_path` 與 `actual_path`。啟動 CLI 子程序只記錄派送；成功回應且通過路徑檢查才填寫 `actual_path`，仍須符合該案例的獨立驗收斷言。拒絕、逾時或未派送不當作已確認的實際路徑。`hardware_touched` 是保守的派送指標，不是儀器實際 I/O 證明。
 
 報告保留於忽略的 `.tmp_tests/readonly-live-*/` 目錄。
 PlanOnly 實體案例維持 **NOT RUN**，絕非 PASS。
