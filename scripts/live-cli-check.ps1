@@ -457,6 +457,7 @@ function Save-Report {
         $reason = if ($case.status -ceq 'NOT RUN' -and $case.error_code) { " ($($case.error_code))" } else { '' }
         $path = if ($case.planned_path) {
             $actual = if ($case.actual_path) { $case.actual_path } else { 'not dispatched' }
+            if ($case.actual_execution -in @('observation','reuse')) { $actual = $case.actual_execution }
             " [planned: $($case.planned_path); actual: $actual]"
         } else { '' }
         $scope = if ($case.contributor_scope) { " [$($case.contributor_scope)]" } else { '' }
@@ -525,7 +526,7 @@ function Invoke-OfflineProcess([string[]]$Arguments) {
 function Get-ProductValidationCommands {
     $query = @'
 import json, sys
-from electronicload_tool_core import control, protection, readback, readonly, trace
+from electronicload_tool_core import control, protection, readback, readonly, trace, workflows
 from electronicload_tool_core.capabilities import capabilities
 from electronicload_tool_core.visa import validate_connection
 
@@ -534,13 +535,19 @@ policy = capabilities(model)
 if backend != policy["connection"]["backend"] or transport not in policy["connection"]["transports"]:
     raise SystemExit(2)
 validate_connection(resource, backend, required=True, asrl=transport == "asrl")
-print(json.dumps(sorted(control.PRODUCT_LIVE_COMMANDS | readonly.PRODUCT_LIVE_COMMANDS
+print(json.dumps({"commands": sorted(control.PRODUCT_LIVE_COMMANDS | readonly.PRODUCT_LIVE_COMMANDS
                         | set(readback.COMMANDS) | set(protection.COMMANDS)
-                        | set(trace.TRACE_COMMANDS))))
+                        | set(trace.TRACE_COMMANDS) | set(workflows.MEASUREMENT_COMMANDS))}))
 '@
     $policy = Invoke-OfflineProcess @('-c', $query, $Target, $Resource, $Backend, $Connection)
     if ($policy.exit_code -ne 0) { throw 'Core Product LIVE policy lookup failed.' }
-    return @($policy.stdout | ConvertFrom-Json -ErrorAction Stop)
+    # A top-level JSON array is emitted as one object by Windows PowerShell 5.1.
+    # Use an object envelope so both engines enumerate the same command strings.
+    $decoded = $policy.stdout | ConvertFrom-Json -ErrorAction Stop
+    if (-not $decoded.commands -or @($decoded.commands | Where-Object { $_ -isnot [string] }).Count) {
+        throw 'Invalid Core Product LIVE command metadata.'
+    }
+    return @($decoded.commands)
 }
 
 function Resolve-ValidationPath([hashtable]$Step) {
@@ -559,6 +566,9 @@ function Resolve-ValidationPath([hashtable]$Step) {
     # settings, handoffs, callbacks and explicit serial overrides.
     $ordinary = (
         $scope -ceq 'system-query' -or
+        ($scope -ceq 'workflow' -and $Step.command -cin @('measure-log','measure-until') -and
+            -not $Step.workflow_load -and -not $Step.maintain_on_trial -and
+            'automatic' -cnotin $Step.args -and '--confirm' -cnotin $Step.args) -or
         ($scope -ceq 'readback' -and $Step.command -cne 'average-status') -or
         ($scope -cin @('cv','cr','cw') -and $Step.command -cin @('set-cv','set-cr','set-cw') -and
             -not $Step.ContainsKey('expected_error')) -or
@@ -719,6 +729,23 @@ function Get-WorkflowFailureEvidence($Details) {
         if ($cleanup.Count) { $evidence.cleanup = $cleanup }
     }
     return $evidence
+}
+
+# Record conditional cleanup intent even when the safety gate prevents dispatch.
+function New-CleanupCase([string]$Name, [string]$Command, [string[]]$Arguments = @()) {
+    $entry = [ordered]@{name=$Name;command=$Command;arguments=$Arguments;status='NOT RUN'}
+    $scopeIndex = [Array]::IndexOf([string[]]$Arguments, '--hardware-validation')
+    if ($script:productCommands.Count -or $script:serialArgs.Count) {
+        $entry['actual_path'] = $null
+        if (-not $script:serialArgs.Count -and $scopeIndex -lt 0 -and $Command -cin $script:productCommands) {
+            $entry['planned_path'] = 'product'
+        } else {
+            $entry['planned_path'] = 'contributor'
+            $entry['contributor_scope'] = if ($scopeIndex -ge 0) { $Arguments[$scopeIndex + 1] } else { $null }
+            $entry['contributor_reason'] = 'Existing scoped cleanup or explicit ASRL serial options.'
+        }
+    }
+    return $entry
 }
 
 function Invoke-LiveCommand([string]$Command, [string]$CaseName,
@@ -1948,7 +1975,9 @@ function Confirm-ProtectionOperator([string]$Name, [string]$Prompt) {
     if ($null -eq $answer -or $answer -cne '') {
         Fail-Case $Name 'confirmation_required' 'The operator did not confirm the Protection step.'
     }
-    ($script:report.results | Where-Object { $_.name -ceq $Name }).status = 'PASS'
+    $entry = $script:report.results | Where-Object { $_.name -ceq $Name }
+    $entry.status = 'PASS'
+    $entry['actual_execution'] = 'observation'
 }
 
 function Invoke-PoweredProtectionTrial([string]$Prefix, [string]$Trial, [switch]$ExplicitOff,
@@ -2275,6 +2304,7 @@ function Invoke-TriggerTrial($Trial) {
             Fail-Case "$prefix-observed" 'trigger_observation_unconfirmed' 'Automatic Trigger waveform or OFF evidence was insufficient.'
         }
         $entry['trigger_observation'] = $evidence
+        if ($entry.planned_path -ceq 'observation') { $entry['actual_execution'] = 'observation' }
         $entry.response = $capture
         if ($script:watch.ElapsedMilliseconds -ge $totalDeadlineMs) {
             Fail-Case "$prefix-observed" 'deadline_expired' 'The total CLI validation deadline expired.'
@@ -2437,7 +2467,7 @@ function Restore-TriggerAfterFailure {
         $null -eq $script:originalTriggerSnapshot -or $script:report.trigger_restore_status -ne 'NOT RUN') { return }
     $script:report.status = 'FAIL'
     if (Test-TriggerRestoreSafe) {
-        $script:report.results += [ordered]@{name='cleanup-trigger-input-state';command='input-state';status='NOT RUN'}
+        $script:report.results += (New-CleanupCase 'cleanup-trigger-input-state' 'input-state')
         try {
             $state = Invoke-LiveCommand -Command 'input-state' -CaseName 'cleanup-trigger-input-state' -Cleanup
             Assert-Runtime $state 'cleanup-trigger-input-state'
@@ -3117,6 +3147,23 @@ try {
             $offlinePlans[$key] = Invoke-OfflineCommand $step.command $extras -MaintainOnTrial:([bool]$step.maintain_on_trial) -Product:$product
         }
         $plan = $offlinePlans[$key]
+        if ($product -and $step.command -cin @('measure-log','measure-until')) {
+            # Validate the same normalized arguments against the Core LIVE
+            # preflight, not merely the dry-run command's accepted syntax.
+            $query = @'
+import json, sys
+from decimal import Decimal
+from electronicload_tool_core.workflows import validate_product_arguments
+arguments = json.loads(sys.argv[2])
+for field in ("interval_s", "threshold", "duration_s", "timeout_s"):
+    if field in arguments:
+        arguments[field] = Decimal(str(arguments[field]))
+validate_product_arguments(sys.argv[1], arguments, mode="live")
+'@
+            $validated = Invoke-OfflineProcess @('-c', $query, $step.command,
+                (ConvertTo-Json -InputObject $plan.result.arguments -Compress))
+            if ($validated.exit_code -ne 0) { throw "Core Product LIVE preflight failed for $($step.name)." }
+        }
         if ($step.execution -ceq 'live') {
             $entry = $report.results | Where-Object { $_.name -ceq $step.name }
             foreach ($field in @('queries','planned_writes','conditional_writes')) {
@@ -3346,6 +3393,7 @@ try {
             }
             $entry = $report.results | Where-Object { $_.name -ceq $step.name }
             $entry.response = $prior.response
+            $entry['actual_execution'] = 'reuse'
             $entry.status = 'PASS'
             continue
         }
@@ -3571,9 +3619,7 @@ try {
         $phase -in @('identify','cases') -and $report.status -eq 'NOT RUN'
     if ($validationInterrupted) { $report.status = 'FAIL' }
     if ($inputOnAttempted) {
-        $report.results += [ordered]@{
-            name = 'cleanup-input-off'; command = 'input-off'; status = 'NOT RUN'
-        }
+        $report.results += (New-CleanupCase 'cleanup-input-off' 'input-off')
         if ($timerProcessStillRunning -or $traceCommunicationUntrusted -or ($triggerManaged -and -not $script:triggerTrusted)) {
             $report.status = 'FAIL'
             if ($traceCommunicationUntrusted) { $report.trace_safe_shutdown_unconfirmed = $true }
@@ -3603,8 +3649,12 @@ try {
         Write-Host 'WARNING: TRACE VISA state untrusted; further I/O forbidden. Use independent manual safety procedure.'
     }
     if ($timerEnableAttempted) {
-        $report.results += [ordered]@{name='cleanup-timer-state';command='input-state';status='NOT RUN'}
-        $report.results += [ordered]@{name='cleanup-timer-disable';command='input-timer-disable';status='NOT RUN'}
+        $timerDisablePlan = $report.results | Where-Object { $_.name -ceq 'timer-disable' }
+        $timerDisableArgs = @(if ($timerDisablePlan.planned_path -cne 'product') {
+            '--hardware-validation'; 'input-timer'
+        })
+        $report.results += (New-CleanupCase 'cleanup-timer-state' 'input-state')
+        $report.results += (New-CleanupCase 'cleanup-timer-disable' 'input-timer-disable' $timerDisableArgs)
         if ($timerProcessStillRunning -or $traceCommunicationUntrusted -or ($triggerManaged -and -not $script:triggerTrusted)) {
             $report.status = 'FAIL'
             Write-Host 'WARNING: Timer cleanup blocked by untrusted communication; operator action required.'
@@ -3612,10 +3662,6 @@ try {
             $state = Invoke-LiveCommand -Command 'input-state' -CaseName 'cleanup-timer-state' -Cleanup
             Assert-Runtime $state 'cleanup-timer-state'
             Assert-InputOff $state 'cleanup-timer-state'
-            $timerDisablePlan = $report.results | Where-Object { $_.name -ceq 'timer-disable' }
-            $timerDisableArgs = @(if ($timerDisablePlan.planned_path -cne 'product') {
-                '--hardware-validation'; 'input-timer'
-            })
             $disabled = Invoke-LiveCommand -Command 'input-timer-disable' -CaseName 'cleanup-timer-disable' `
                 -ExtraArgs $timerDisableArgs -Cleanup
             Assert-Runtime $disabled 'cleanup-timer-disable'
@@ -3629,8 +3675,8 @@ try {
     }
     if ($transientEnableAttempted) {
         # Disable is separate from OFF. Never attempt it with unconfirmed Input state.
-        $report.results += [ordered]@{name='cleanup-input-state';command='input-state';status='NOT RUN'}
-        $report.results += [ordered]@{name='cleanup-transient-disable';command='transient-disable';status='NOT RUN'}
+        $report.results += (New-CleanupCase 'cleanup-input-state' 'input-state')
+        $report.results += (New-CleanupCase 'cleanup-transient-disable' 'transient-disable' @('--hardware-validation',$activeTransientScope))
         if ($traceCommunicationUntrusted -or ($triggerManaged -and -not $script:triggerTrusted)) {
             $report.status = 'FAIL'
             Write-Host 'WARNING: Transient cleanup blocked by untrusted communication; operator action required.'
