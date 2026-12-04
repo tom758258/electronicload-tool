@@ -2029,11 +2029,13 @@ configuration and a bounded observation deadline. It does not enable Input.
 | `private/` | Raw logs/Resource, only with `-DebugArtifacts`; inspect before sharing |
 
 Reports distinguish `planned_path`, `dispatched_path` and `actual_path`. A CLI
-process start records dispatch only; a successful response that passes the path
-check records `actual_path`, subject to the case's independent acceptance
-assertions. Refusal, timeout and undispatched cases do not establish a confirmed
-actual path. `hardware_touched` is a conservative dispatch indicator, not proof
-of physical instrument I/O.
+process start records dispatch only; a successful response must match the
+requested command and LIVE mode and pass the path check before recording
+`actual_path`, subject to the case's independent acceptance assertions. Refusal,
+timeout and undispatched cases do not establish a confirmed actual path.
+Identify path metadata is reported separately in `identify_case`, without raw
+identity or an extra case count. `hardware_touched` is a conservative dispatch
+indicator, not proof of physical instrument I/O.
 
 Reports remain in an ignored `.tmp_tests/readonly-live-*/` directory.
 PlanOnly physical cases remain **NOT RUN**, never PASS. Normal runs do not
