@@ -552,7 +552,7 @@ if backend != policy["connection"]["backend"] or transport not in policy["connec
 validate_connection(resource, backend, required=True, asrl=transport == "asrl")
 print(json.dumps({"commands": sorted(control.PRODUCT_LIVE_COMMANDS | readonly.PRODUCT_LIVE_COMMANDS
                         | set(readback.COMMANDS) | set(protection.COMMANDS)
-                        | set(trace.TRACE_COMMANDS) | set(workflows.MEASUREMENT_COMMANDS) | {sequence.COMMAND})}))
+                        | set(trace.TRACE_COMMANDS) | set(workflows.COMMANDS) | {sequence.COMMAND})}))
 '@
     $policy = Invoke-OfflineProcess @('-c', $query, $Target, $Resource, $Backend, $Connection)
     if ($policy.exit_code -ne 0) { throw 'Core Product LIVE policy lookup failed.' }
