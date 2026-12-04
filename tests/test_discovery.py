@@ -14,6 +14,9 @@ from electronicload_tool_core.identity import MODEL_ID
 USB_GOOD = "USB0::0xFFFF::0x0001::KNOWN::INSTR"
 USB_OTHER = "USB0::0xFFFF::0x0002::OTHER::INSTR"
 USB_BAD = "USB1::0xFFFF::0x0003::BAD::INSTR"
+USB_GOOD_DIAGNOSTIC = "USB0::0xFFFF::0x0001::<redacted>::INSTR"
+USB_OTHER_DIAGNOSTIC = "USB0::0xFFFF::0x0002::<redacted>::INSTR"
+USB_BAD_DIAGNOSTIC = "USB1::0xFFFF::0x0003::<redacted>::INSTR"
 TCP = "TCPIP0::192.0.2.1::INSTR"
 ASRL = "ASRL1::INSTR"
 USB_RAW = "USB0::0xFFFF::0x0004::RAW::RAW"
@@ -118,7 +121,7 @@ def test_live_only_selects_usb_and_any_valid_idn(manager, probe, monkeypatch):
     assert result["resources"][0]["transport"] == "usb"
     assert result["resources"][0]["product_supported"] is True
     assert result["resources"][1]["product_supported"] is False
-    assert result["probe_errors"] == [{"resource": USB_BAD, "code": "invalid_identity"}]
+    assert result["probe_errors"] == [{"resource": USB_BAD_DIAGNOSTIC, "code": "invalid_identity"}]
     assert "PRIVATE-SERIAL" in result["resources"][1]["idn"]  # local-only output
     assert [call[1] for call in probe.calls if call[0] == "open"] == [
         USB_GOOD, USB_OTHER, USB_BAD,
@@ -181,8 +184,8 @@ def test_probe_failures_do_not_block_other_resources(manager, probe):
     assert [row["resource"] for row in result["resources"]] == [USB_OTHER]
     assert ("open", USB_BAD) in probe.calls
     assert result["probe_errors"] == [
-        {"resource": USB_GOOD, "code": "visa_open_failed"},
-        {"resource": USB_BAD, "code": "probe_failed"},
+        {"resource": USB_GOOD_DIAGNOSTIC, "code": "visa_open_failed"},
+        {"resource": USB_BAD_DIAGNOSTIC, "code": "probe_failed"},
     ]
     assert "private resource" not in str(result["probe_errors"])
 
@@ -197,9 +200,9 @@ def test_closed_session_must_not_be_presented_as_live(manager, probe, monkeypatc
     result = discover_resources(live_only=True)
     assert result["resources"] == [] and result["count"] == 0
     assert result["probe_errors"] == [
-        {"resource": USB_GOOD, "code": "cleanup_failed"},
-        {"resource": USB_OTHER, "code": "cleanup_failed"},
-        {"resource": USB_BAD, "code": "cleanup_failed"},
+        {"resource": USB_GOOD_DIAGNOSTIC, "code": "cleanup_failed"},
+        {"resource": USB_OTHER_DIAGNOSTIC, "code": "cleanup_failed"},
+        {"resource": USB_BAD_DIAGNOSTIC, "code": "cleanup_failed"},
     ]
 
 
@@ -225,14 +228,18 @@ def test_list_failure_retains_cleanup_failure(manager):
 
 @pytest.mark.parametrize("reply,code", [("invalid", "invalid_identity"),
                                         (TimeoutError("PRIVATE-RESOURCE"), "probe_failed")])
-def test_probe_preserves_simultaneous_cleanup_failure(fake_visa, monkeypatch, reply, code):
-    monkeypatch.setattr("electronicload_tool_core.discovery._listed_resources", lambda: (USB_BAD,))
+@pytest.mark.parametrize("resource,diagnostic", [
+    (USB_BAD, USB_BAD_DIAGNOSTIC),
+    ("USB1::0xFFFF::0x0003::PRIVATE-SERIAL::2::INSTR", "USB1::0xFFFF::0x0003::<redacted>::2::INSTR"),
+])
+def test_probe_preserves_simultaneous_cleanup_failure(fake_visa, monkeypatch, reply, code, resource, diagnostic):
+    monkeypatch.setattr("electronicload_tool_core.discovery._listed_resources", lambda: (resource,))
     fake_visa.responses["*IDN?"] = reply
     fake_visa.failures["session_close"] = OSError("PRIVATE-RESOURCE")
     result = discover_resources(live_only=True)
     assert result["resources"] == [] and result["count"] == 0
     assert result["probe_errors"] == [
-        {"resource": USB_BAD, "code": code, "cleanup_errors": [{"code": "cleanup_failed"}]},
+        {"resource": diagnostic, "code": code, "cleanup_errors": [{"code": "cleanup_failed"}]},
     ]
     assert fake_visa.calls.count("*IDN?") == 1
     assert fake_visa.calls[-2:] == ["session_close", "manager_close"]

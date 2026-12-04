@@ -15,9 +15,10 @@ from .visa import open_request_session, require_trusted_session
 def _fixed_setup(session, command, settings, stop):
     c._fixed_setup_guard(session, stop)
     scope = command.removeprefix("set-")
+    completed_steps = []
     snapshot = native._perform(session, command, scope, settings,
                                native._sequence(scope, settings), stop, identified=True,
-                               preserve_setup_evidence=True)
+                               preserve_setup_evidence=True, setup_completed_steps=completed_steps)
     try:
         final = readback._fixed(session, scope.upper(), expected=settings)
         # Native setup already confirmed OFF after its snapshot. Do not hide
@@ -26,6 +27,7 @@ def _fixed_setup(session, command, settings, stop):
             raise LoadError("unsafe_input_state", "Fixed setup readback observed unexpected Input ON.", 3)
     except LoadError as exc:
         exc.details.setdefault("phase", "readback")
+        exc.details["completed_steps"] = completed_steps
         exc.details["previous_readback"] = snapshot
         exc.details.setdefault("input_state", "OFF")
         if snapshot["input_state"] != "OFF":
@@ -108,6 +110,10 @@ def _input_on(session, confirmed, stop):
         return c._turn_input_on(session, check_cc)
     scope = function.lower()
     snapshot = native._snapshot(session, scope)
+    if snapshot["input_state"] != "OFF":
+        raise LoadError("unsafe_input_state", "Input ON preflight observed unexpected Input ON.", 3,
+                        previous_readback=snapshot, observed_input_state=snapshot["input_state"],
+                        input_state=snapshot["input_state"])
     settings = native._configuration(scope, snapshot["configuration"])
 
     def check():
@@ -115,13 +121,18 @@ def _input_on(session, confirmed, stop):
         if c._flag(session, c.SLOW_RISE_QUERY) != "OFF":
             raise LoadError("current_slow_rise_enabled", "Disable Current Slow Rise first.")
         observed = native._snapshot(session, scope)
+        guard_states = []
         try:
             native._match(observed, settings)
-            c._mutation_off(session, stop)
+            c._mutation_off(session, stop, on_input_state=guard_states.append)
+            if observed["input_state"] != "OFF":
+                raise LoadError("unsafe_input_state", "Input ON preflight observed unexpected Input ON.", 3)
         except LoadError as exc:
             exc.details["previous_readback"] = observed
             exc.details["observed_input_state"] = observed["input_state"]
-            if exc.code == "readback_mismatch":
+            if guard_states:
+                exc.details.setdefault("input_state", guard_states[-1])
+            elif exc.code == "readback_mismatch":
                 # The final guard was not reached; retain the snapshot observation.
                 exc.details.setdefault("input_state", observed["input_state"])
             raise

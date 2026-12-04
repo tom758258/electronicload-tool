@@ -783,7 +783,9 @@ If the subsequent guard fails, retain the snapshot and its
 `observed_input_state`; report a new `input_state` only if the guard actually
 observed it. A snapshot observing unexpected ON also fails even if the
 existing final guard subsequently confirmed OFF; retain both observations.
-No extra instrument queries are added.
+If the second readback fails or the snapshot is inconsistent, retain the
+actual successfully returned writes in `completed_steps` as well as the
+earlier snapshot. No extra instrument queries are added.
 
 Ordinary Product LIVE failures can include `phase` (open, identity,
 execution, readback, cleanup), `query`, existing `completed_steps`,
@@ -799,11 +801,14 @@ An Input ON rejected by that guard before the explicit ON write retains
 confirmed ON observation; no extra queries or writes are added. If the Fixed
 CC Input ON Timer guard observes ON before the write, the failure preserves
 that observation and `input_on_attempted: false`. For Fixed CV/CR/CW Input ON,
-a successful pre-write snapshot followed by a setting mismatch or guard
-failure retains `previous_readback` and `observed_input_state`. A mismatch
-before the final guard retains that snapshot's `input_state`; if the later
-guard fails to read Input state, it remains UNKNOWN, with the earlier
-observation kept separately. No explicit Input ON was attempted.
+an unexpected ON in the initial, pre-remote or post-remote snapshot prevents
+the explicit ON write, even if the next existing guard observes OFF.
+Retain `previous_readback` and `observed_input_state`. A mismatch or unexpected
+ON before a subsequent guard retains that snapshot's `input_state`; if the
+guard obtains a valid state, retain that last observation even if Stop
+then prevents execution. If the guard fails to read Input state, it remains
+UNKNOWN, with the earlier observation kept separately. A failed job is not a
+new OFF confirmation; no explicit Input ON was attempted.
 For Current Slow Rise enable/disable, a valid Enable readback followed by a
 failed final Input OFF guard retains `previous_readback.enabled` (including
 false), while `enabled: null` continues to indicate an unconfirmed outcome.

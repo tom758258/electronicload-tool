@@ -80,8 +80,13 @@ on an eligible connection, false for an identified unknown model or
 ineligible address, null for an eligible but unverified address. It is not
 command permission or a safety check.
 
-`probe_errors` lists failed eligible live probes as objects with `resource`
-and sanitized `code`; malformed IDN is `invalid_identity`, unexpected native
+`probe_errors` lists failed eligible live probes as objects with a diagnostic
+`resource` and sanitized `code`. USB serial segments are replaced by
+`<redacted>` (including addresses with an interface segment); these masked
+addresses are not selectable VISA resources and may not be unique. ASRL
+addresses have no embedded USB serial. Existing successful and passive
+`resources[]` addresses and IDN fields remain unchanged. Malformed IDN is
+`invalid_identity`, unexpected native
 probe failure is `probe_failed`, and existing Core open/query/cleanup codes
 are retained when available. When cleanup also fails, the probe retains the
 primary code and an optional `cleanup_errors` array of sanitized `{code}`

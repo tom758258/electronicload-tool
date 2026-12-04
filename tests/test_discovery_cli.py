@@ -32,7 +32,7 @@ def test_live_resources_json(monkeypatch, capsys):
                 "manufacturer": "OTHER", "model": "M", "transport": "usb",
                 "backend": "system", "product_supported": False,
             }],
-            "probe_errors": [{"resource": "USB0::...::INSTR", "code": "probe_failed"}],
+            "probe_errors": [{"resource": "USB0::0xFFFF::0x0003::<redacted>::INSTR", "code": "probe_failed"}],
         }
 
     monkeypatch.setattr(cli, "discover_resources", discover)
@@ -41,7 +41,9 @@ def test_live_resources_json(monkeypatch, capsys):
     payload = json.loads(output.out)
     assert payload["result"]["resources"][0]["model_id"] is None and output.err == ""
     assert payload["result"]["resources"][0]["product_supported"] is False
-    assert payload["result"]["probe_errors"][0]["code"] == "probe_failed"
+    assert payload["result"]["probe_errors"] == [
+        {"resource": "USB0::0xFFFF::0x0003::<redacted>::INSTR", "code": "probe_failed"},
+    ]
 
 
 def test_discovery_text_empty(monkeypatch, capsys):

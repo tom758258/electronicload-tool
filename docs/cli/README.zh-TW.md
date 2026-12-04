@@ -163,7 +163,7 @@ PowerShell 會在明確傳入 `--resource`（CLI）或 `-Resource`（驗證腳�
 `Resources:` 或 `Live resources:`，並為實機回應者顯示 `IDN:`。
 探索的文字與 JSON 可能含有**真實 Resource 名稱及 IDN 序號**：
 僅供本機診斷使用，不應發布未遮蔽的輸出。
-若要核對一個操作人員明確選定的 Product ASRL INSTR Resource，使用 `identify --resource RESOURCE --json`。Contributor 的序列埠參數覆寫仍有獨立範圍。探索結果包含 Resource 資訊及各探測失敗的 `probe_errors`；失敗探測不列為已發現設備。不得自動探測未知 COM 埠。
+若要核對一個操作人員明確選定的 Product ASRL INSTR Resource，使用 `identify --resource RESOURCE --json`。Contributor 的序列埠參數覆寫仍有獨立範圍。探索結果包含 Resource 資訊及各探測失敗的 `probe_errors`；失敗探測不列為已發現設備。失敗診斷會遮蔽 USB 序號欄位；遮蔽後的位址不可用於選取設備。既有成功及被動列舉的位址維持不變。不得自動探測未知 COM 埠。
 
 <a id="visa-connection-behavior"></a>
 

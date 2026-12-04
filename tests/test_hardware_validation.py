@@ -1283,6 +1283,8 @@ def test_product_auxiliary_settings_keep_input_off(monkeypatch):
     ("set-cw", {"power": "1"}, "POW?", "1.01", "readback_mismatch"),
     ("set-cw", {"power": "1"}, "POW?", "NaN", "invalid_response"),
     ("set-cw", {"power": "1"}, "POW?", "", "invalid_response"),
+    ("set-cv", {"voltage": "5", "range_name": "low"}, "VOLT?", TimeoutError("PRIVATE-RESOURCE"), "query_failed"),
+    ("set-cw", {"power": "1"}, "POW?", TimeoutError("PRIVATE-RESOURCE"), "query_failed"),
 ])
 def test_product_final_fixed_readback_cannot_override_verified_setup(
     monkeypatch, command, arguments, query, reply, code,
@@ -1292,7 +1294,11 @@ def test_product_final_fixed_readback_cannot_override_verified_setup(
 
     def query_final(command):
         value = original_query(command)
-        return reply if command == query and fake.calls.count(query) == 2 else value
+        if command == query and fake.calls.count(query) == 2:
+            if isinstance(reply, Exception):
+                raise reply
+            return reply
+        return value
 
     fake.query = query_final
     session(fake, monkeypatch)
@@ -1301,6 +1307,8 @@ def test_product_final_fixed_readback_cannot_override_verified_setup(
     assert exc.value.code == code
     assert exc.value.details["phase"] == "readback"
     assert exc.value.details["previous_readback"]["input_state"] == "OFF"
+    assert exc.value.details["completed_steps"] == [call for call in fake.calls if "?" not in call]
+    assert "PRIVATE-RESOURCE" not in str(exc.value.as_dict())
     assert fake.calls.count(query) == 2
     assert not fake.input and "INP ON" not in fake.calls and "INP OFF" not in fake.calls
 
@@ -1367,8 +1375,7 @@ def test_product_fixed_snapshot_and_guard_failures_preserve_evidence(
         assert fake.calls[-1] == "INP:STAT?"
     assert state_reads == (1 if failure == "snapshot_mismatch" else 2)
     assert fake.calls.count(query) == (2 if failure == "snapshot_on" else 1)
-    if failure != "snapshot_on":
-        assert details["completed_steps"][-1] == f"{query[:-1]} {arguments[field]}"
+    assert details["completed_steps"][-1] == f"{query[:-1]} {arguments[field]}"
     assert not fake.input and "INP ON" not in fake.calls and "INP OFF" not in fake.calls
 
 
@@ -1453,6 +1460,52 @@ def test_product_non_cc_input_on_guard_preserves_on_without_attempt(
     assert fake.calls[-1] == "INP:STAT?"
     assert fake.input == (observed_state == "ON")
     assert "PRIVATE-RESOURCE" not in str(exc.value.as_dict())
+
+
+@pytest.mark.parametrize("function", ["VOLT", "RES", "POW"])
+@pytest.mark.parametrize("state_read,stop_after_off,expected_state,expected_reads,remote", [
+    (2, False, "ON", 2, False),   # Initial snapshot before either pre-write check.
+    (3, False, "OFF", 4, False),  # Pre-remote snapshot ON, followed by OFF.
+    (5, False, "OFF", 6, True),   # Post-remote snapshot ON, followed by OFF.
+    (4, True, "OFF", 4, False),   # Stop arrives after pre-remote guard reads OFF.
+    (6, True, "OFF", 6, True),    # Stop arrives after post-remote guard reads OFF.
+])
+def test_product_non_cc_input_on_rejects_inconsistent_state_or_stop(
+    monkeypatch, function, state_read, stop_after_off, expected_state, expected_reads, remote,
+):
+    fake = ValidationFake()
+    fake.function = function
+    stop = Event()
+    original_query = fake.query
+    state_reads = 0
+
+    def query(name):
+        nonlocal state_reads
+        value = original_query(name)
+        if name == "INP:STAT?":
+            state_reads += 1
+            if state_reads == state_read:
+                if stop_after_off:
+                    assert value == "0"
+                    stop.set()
+                else:
+                    return "1"
+        return value
+
+    fake.query = query
+    session(fake, monkeypatch)
+    with pytest.raises(LoadError) as exc:
+        control.execute("input-on", resource=RESOURCE, confirmed=True, stop=stop)
+    details = exc.value.details
+    assert exc.value.code == ("stopping" if stop_after_off else "unsafe_input_state")
+    observed = "OFF" if stop_after_off else "ON"
+    assert details["observed_input_state"] == observed
+    assert details["previous_readback"]["input_state"] == observed
+    assert details["input_state"] == expected_state
+    assert details["input_on_attempted"] is False and details["phase"] == "execution"
+    assert state_reads == expected_reads
+    assert [call for call in fake.calls if "?" not in call] == (["SYST:REM"] if remote else [])
+    assert not fake.input
 
 
 @pytest.mark.parametrize("enable", [True, False])

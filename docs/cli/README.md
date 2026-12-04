@@ -155,7 +155,7 @@ Both commands support `--json` (one success/error object). Text output uses
 `Resources:` or `Live resources:` and displays `IDN:` for live responders.
 Discovery text and JSON may contain **real resource names and IDN serials**:
 use them only as local diagnostics; do not publish unredacted output.
-To verify one explicitly operator-selected ASRL INSTR resource for Product use, run `identify --resource RESOURCE --json`. Contributor serial overrides remain separately scoped. Discovery returns resource metadata and per-probe `probe_errors`; failed probes do not become discovered devices. Do not automatically probe unknown COM ports.
+To verify one explicitly operator-selected ASRL INSTR resource for Product use, run `identify --resource RESOURCE --json`. Contributor serial overrides remain separately scoped. Discovery returns resource metadata and per-probe `probe_errors`; failed probes do not become discovered devices. USB serial segments are masked in failure diagnostics; masked addresses are not selectable resources. Existing successful and passive addresses are unchanged. Do not automatically probe unknown COM ports.
 
 ### VISA connection behavior
 

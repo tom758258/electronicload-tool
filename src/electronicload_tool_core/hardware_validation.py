@@ -351,7 +351,7 @@ def _sequence(scope, settings, *, set_hold=True):
 
 
 def _perform(session, command, scope, expected, sequence, stop, *, trigger=None, trigger_scope=False,
-             fixed_baseline=None, identified=False, preserve_setup_evidence=False):
+             fixed_baseline=None, identified=False, preserve_setup_evidence=False, setup_completed_steps=None):
     if not identified:
         parse_identity(c._query(session, "*IDN?"))
     if command == "input-off":
@@ -363,7 +363,7 @@ def _perform(session, command, scope, expected, sequence, stop, *, trigger=None,
         return _snapshot(session, scope, require_hold=not trigger_scope)
     _stopping(stop)
     if sequence:
-        completed = []
+        completed = [] if setup_completed_steps is None else setup_completed_steps
         pending = None
         snapshot = None
         final_input_states = []

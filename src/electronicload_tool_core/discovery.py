@@ -84,6 +84,12 @@ def discover_resources(*, live_only: bool = False, include_asrl: bool = False) -
                 validate_connection(resource, "system", required=True, asrl=asrl is not None)
             except LoadError:
                 continue
+            diagnostic_resource = resource
+            if asrl is None:
+                # The validated USB address contains a serial number; never add it to failure diagnostics.
+                parts = resource.split("::")
+                parts[3] = "<redacted>"
+                diagnostic_resource = "::".join(parts)
             try:
                 connection = (open_asrl_session(resource, asrl.overrides()) if asrl is not None
                               else open_session(resource, query_delay_s=DISCOVERY_QUERY_DELAY_S))
@@ -106,12 +112,12 @@ def discover_resources(*, live_only: bool = False, include_asrl: bool = False) -
                 rows.append(row)
             except LoadError as exc:
                 # A failed probe is not a live result; do not expose native exception text.
-                failure = {"resource": resource, "code": exc.code}
+                failure = {"resource": diagnostic_resource, "code": exc.code}
                 if exc.details.get("cleanup_errors"):
                     failure["cleanup_errors"] = [{"code": item["code"]} for item in exc.details["cleanup_errors"]]
                 probe_errors.append(failure)
             except Exception:
-                probe_errors.append({"resource": resource, "code": "probe_failed"})
+                probe_errors.append({"resource": diagnostic_resource, "code": "probe_failed"})
     return {"backend": "system", "live_only": live_only, "count": len(rows),
             "resources": rows, "probe_errors": probe_errors}
 
