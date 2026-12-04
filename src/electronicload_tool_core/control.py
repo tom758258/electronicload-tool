@@ -1123,7 +1123,7 @@ def _set_fixed_cc(session, current, range_name, stop, cc_mode_scope=None, *,
     simulated = isinstance(session, ControlSimulator)
     guard_mode = cc_mode_scope is not None or simulated
     allow_led_cleanup = cc_mode_scope == "cr-led" or simulated
-    sequence_scope = cc_mode_scope in {"sequence", "product-sequence"}
+    sequence_scope = cc_mode_scope == "sequence"
     setup_stop = stop if guard_mode else None
     completed = []
     pending = None
@@ -1135,8 +1135,7 @@ def _set_fixed_cc(session, current, range_name, stop, cc_mode_scope=None, *,
             _fixed_setup_guard(session, stop, fixed_only=sequence_scope,
                                on_input_state=on_input_state)
         if sequence_scope:
-            if (cc_mode_scope == "product-sequence"
-                    and _query(session, "FUNC?").upper() in RESISTANCE_FUNCTIONS):
+            if not simulated and _query(session, "FUNC?").upper() in RESISTANCE_FUNCTIONS:
                 raise LoadError("unsupported_live_scope", "CR-to-CC handoff is not physically validated.")
             if _check_mode_change(session, fixed_cc=True):
                 raise LoadError("cr_led_enabled", "Disable CR-LED before Sequence setup.")
@@ -1456,7 +1455,7 @@ def execute(command: str, *, mode: str = "live", resource: str | None = None,
                         "average_count": count}
             with open_request_session(resource, asrl, open_session, model_id=model_id) as (session, runtime):
                 require_trusted_session(session)
-                result = _average(session, command, count, stop)
+                result = _average(session, command, count, stop, preserve_setup_evidence=True)
                 return {**result, **marker, "visa": runtime}
         if mode == "dry-run":
             return {"command": command, "hardware_access": False,

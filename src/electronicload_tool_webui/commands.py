@@ -129,10 +129,8 @@ def workspace_capabilities(workspace):
     if workspace == "protection-setup":
         return {"hardware_power_write_max": str(protection.LIMITS["hardware_power_limit"]),
                 "hardware_power_readback_max": str(protection.HARDWARE_POWER_READBACK_MAX)}
-    if workspace in {"timed-load", "discharge-test"}:
-        command = "cc-timed-load" if workspace == "timed-load" else "cc-discharge"
-        return {"live_settings": {key: str(value) for key, value in workflows.product_cc_settings(command).items()},
-                "live_confirmation": {key: str(value) for key, value in workflows.product_cc_confirmation().items()}}
+    if workspace in {"measure-log", "measure-until", "timed-load", "discharge-test"}:
+        return {"live_confirmation": workflows.product_workflow_confirmation()}
     return {}
 
 
