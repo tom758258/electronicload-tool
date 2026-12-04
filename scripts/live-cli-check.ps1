@@ -145,6 +145,7 @@ $totalDeadlineMs = $(if ($hasValidationModes) { 900000 } else { 240000 })
 $currentText = $Current
 $scriptCurrentCeilingA = 2.0
 $reportDirectory = $null
+$planningCase = $null
 $watch = $null
 $phase = 'plan'
 $averageOriginal = $null
@@ -1268,8 +1269,36 @@ raise SystemExit(main(contributor_stop=stop, settings_on_baseline=handoff))
         if ($externalCapture -and -not $captureReady) {
             Fail-Case $CaseName 'trigger_observation_unconfirmed' 'External capture readiness was not confirmed.'
         }
-        if ($product -and ($result.result.validation_only -eq $true -or $result.result.validation_scope)) {
-            Fail-Case $CaseName 'invalid_response' 'Product case returned Contributor evidence.'
+        $wrongPath = $false
+        if ($product) {
+            $wrongPath = $result.result.validation_only -eq $true -or $result.result.validation_scope
+        } elseif ($entry.planned_path -ceq 'contributor') {
+            # Check the marker for the actual dispatched request. The three
+            # legacy ASRL read-only commands carry their own implicit scope;
+            # other connection-only commands have no named scope.
+            $expectedScope = if ($Command -ceq 'contributor-settings') { 'contributor-settings' }
+                elseif ($scopeIndex -ge 0) { $ExtraArgs[$scopeIndex + 1] }
+                elseif ($Command -cin @('identify','input-state','measure') -and
+                    '--validation-connection' -cin $connection) { 'asrl-readonly' }
+                else { $null }
+            $wrongPath = $result.result.validation_only -isnot [bool] -or
+                -not $result.result.validation_only -or
+                ($expectedScope -and $result.result.validation_scope -cne $expectedScope) -or
+                (-not $expectedScope -and $null -ne $result.result.validation_scope)
+        }
+        if ($wrongPath) {
+            # A mismatched response cannot establish trusted exchange or
+            # authorize another session. Keep the existing failure handling.
+            $exchangeParsed = $false
+            if ($workflowLoad -or $isolatedSettings) {
+                $entry['manual_action_required'] = $true
+                if ($workflowLoad) {
+                    Write-Host "FAIL ${CaseName}: use the independent hardware cutoff now. Input OFF is unconfirmed."
+                } else {
+                    Write-Host "FAIL ${CaseName}: keep the terminals isolated. Verify Input OFF and restoration at the instrument."
+                }
+            }
+            Fail-Case $CaseName 'invalid_response' 'CLI response did not confirm the dispatched validation path.'
         }
         # Record a confirmed response separately from process dispatch. Errors,
         # including pre-admission refusal and timeout, retain dispatch evidence
@@ -1435,6 +1464,15 @@ function Fail-Case([string]$Name, [string]$Code, [string]$Message) {
         }
     }
     throw $Message
+}
+
+function Confirm-IdentifyRuntime([object]$Identity) {
+    if ($null -eq $Identity.result.visa -or
+        [string]::IsNullOrWhiteSpace([string]$Identity.result.visa.library)) {
+        $script:report.prechecks.identify = 'FAIL'
+        Fail-Case 'identify' 'runtime_mismatch' 'VISA runtime library metadata is missing.'
+    }
+    $script:report.prechecks.identify = 'PASS'
 }
 
 function Assert-Runtime([object]$Result, [string]$CaseName) {
@@ -3189,13 +3227,11 @@ try {
         $slowRiseCleanup + @($triggerPlans | Select-Object -Skip 1) + $averageEndSteps + $isolated
     if (-not $serialArgs.Count) { $productCommands = @(Get-ProductValidationCommands) }
     $offlinePlans = [Collections.Generic.Dictionary[string,object]]::new([StringComparer]::Ordinal)
-    foreach ($step in $allSteps) { Resolve-ValidationPath $step }
+    # Establish case identities before per-case validation. Only publish
+    # arguments after the offline request has been accepted.
     $report.results = @($allSteps | ForEach-Object {
-        $entry = [ordered]@{name=$_.name;command=$_.command;arguments=$_.args;status='NOT RUN';
-            planned_path=$_.planned_path;dispatched_path=$null;actual_path=$null}
-        foreach ($field in @('contributor_scope','contributor_reason')) {
-            if ($_.ContainsKey($field)) { $entry[$field] = $_[$field] }
-        }
+        $entry = [ordered]@{name=$_.name;command=$_.command;status='NOT RUN';
+            planned_path=$null;dispatched_path=$null;actual_path=$null}
         if ($_.ContainsKey('execution')) { $entry['execution'] = $_.execution }
         if ($_.ContainsKey('reuse_from')) { $entry['reuse_from'] = $_.reuse_from }
         if ($_.ContainsKey('expected_error')) { $entry['expected_error'] = $_.expected_error }
@@ -3205,9 +3241,24 @@ try {
         if ($_.ContainsKey('check_readback_settings')) { $entry['readback_comparison'] = 'NOT RUN' }
         $entry
     })
+    $reportDirectory = Join-Path $repo ".tmp_tests/$traceRunName"
+    [void][IO.Directory]::CreateDirectory($reportDirectory)
+    foreach ($step in $allSteps) {
+        $planningCase = $report.results | Where-Object { $_.name -ceq $step.name } | Select-Object -First 1
+        Resolve-ValidationPath $step
+        $planningCase.planned_path = $step.planned_path
+        foreach ($field in @('contributor_scope','contributor_reason')) {
+            if ($step.ContainsKey($field)) { $planningCase[$field] = $step[$field] }
+        }
+    }
     $plannedRanges = @{}
     foreach ($step in $allSteps) {
-        if ($step.command -in @('operator-observation','automatic-observation')) { continue }
+        $entry = $report.results | Where-Object { $_.name -ceq $step.name } | Select-Object -First 1
+        $planningCase = $entry
+        if ($step.command -in @('operator-observation','automatic-observation')) {
+            $entry['arguments'] = @()
+            continue
+        }
         $extras = @($step.args)
         $product = $step.planned_path -ceq 'product'
         $key = ConvertTo-Json -InputObject (@($step.command) + $extras + @([bool]$step.maintain_on_trial,$product)) -Compress
@@ -3253,8 +3304,8 @@ if not contains_on:
             $validated = Invoke-OfflineProcess @('-c', $query, $extras[$fileIndex + 1])
             if ($validated.exit_code -ne 0) { throw "Core Product LIVE preflight failed for $($step.name)." }
         }
+        $entry['arguments'] = $step.args
         if ($step.execution -ceq 'live') {
-            $entry = $report.results | Where-Object { $_.name -ceq $step.name }
             foreach ($field in @('queries','planned_writes','conditional_writes')) {
                 if ($step.ContainsKey('reuse_from')) { $entry[$field] = @() }
                 elseif ($null -ne $plan.result.$field) { $entry[$field] = @($plan.result.$field) }
@@ -3295,9 +3346,8 @@ if not contains_on:
             $entry.sequence_plan = $plan.result.steps
         }
     }
+    $planningCase = $null
     $report.prechecks.plan = 'PASS'
-    $reportDirectory = Join-Path $repo ".tmp_tests/$traceRunName"
-    [void][IO.Directory]::CreateDirectory($reportDirectory)
     Write-Host "ElectronicLoad Tool - CLI Validation"
     Write-Host "Target: $Target | Connection: $Connection | Backend: $Backend | Resource: <redacted>"
     Write-Host "Mode: $(if ($PlanOnly) { 'PLAN ONLY' } else { 'LIVE' })"
@@ -3407,13 +3457,9 @@ if not contains_on:
     if ($null -eq $watch) { $watch = [Diagnostics.Stopwatch]::StartNew() }
     $phase = 'identify'
     Write-Host 'Running Identify precheck...'
+    $report.prechecks.identify = 'FAIL'
     $identity = Invoke-LiveCommand -Command 'identify' -CaseName 'identify' -ExtraArgs $planned[0].args
-    $report.prechecks.identify = 'PASS'
-    if ($null -eq $identity.result.visa -or
-        [string]::IsNullOrWhiteSpace([string]$identity.result.visa.library)) {
-        $report.prechecks.identify = 'FAIL'
-        throw 'VISA runtime library metadata is missing.'
-    }
+    Confirm-IdentifyRuntime $identity
     $expectedLibrary = $identity.result.visa.library
     $expectedManufacturer = $identity.result.visa.manufacturer
     $report.prechecks.runtime = 'OBSERVED (not operator-verified)'
@@ -3690,6 +3736,13 @@ if not contains_on:
     }
     exit 0
 } catch {
+    if ($phase -ceq 'plan' -and $null -ne $planningCase) {
+        $report.prechecks.plan = 'FAIL'
+        $planningCase.planned_path = 'blocked'
+        $planningCase['error_code'] = 'planning_failed'
+        # The case never dispatched. Do not publish unvalidated arguments.
+        if ($planningCase.Contains('arguments')) { $planningCase.Remove('arguments') }
+    }
     if ($report.status -ne 'BLOCKED') {
         $report.status = $(if ($phase -eq 'cases') { 'FAIL' } else { 'BLOCKED' })
     }
