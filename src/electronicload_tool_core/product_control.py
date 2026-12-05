@@ -76,7 +76,23 @@ def _transient_result(function, result):
             "state_source": "instrument_readback"}
 
 
-def _input_on(session, confirmed, stop):
+def _fixed_cc_input_on(session, stop):
+    # Keep the original Fixed CC checks and ON/OFF confirmation.
+    def check_cc():
+        settings = c._check_input_on_conditions(session, stop, allow_cv=False,
+                                                allow_cr=False, allow_cw=False)
+        if c._flag(session, "INP:TIM?") == "ON":
+            timer = native._input_timer_snapshot(session)
+            if not timer["enabled"] or timer["input_state"] != "OFF":
+                raise LoadError("unsafe_input_state", "Timer Input OFF is not confirmed.",
+                                observed_input_state=timer["input_state"], input_state=timer["input_state"])
+        if stop is not None and stop.is_set():
+            raise LoadError("stopping", "Input ON was blocked because Worker is stopping.")
+        return settings
+    return c._turn_input_on(session, check_cc)
+
+
+def _input_on(session, confirmed, stop, *, expected_scope=None, expected=None):
     if confirmed is not True:
         raise LoadError("confirmation_required", "Input ON needs explicit confirmation.")
     if stop is not None and stop.is_set():
@@ -84,6 +100,9 @@ def _input_on(session, confirmed, stop):
     if c._flag(session, "INP:STAT?") != "OFF":
         raise LoadError("already_on", "Input is already ON.")
     selection = readback._selection(session)
+    if expected_scope is not None and (selection["active_mode"] != "fixed"
+                                       or selection["function"].lower() != expected_scope):
+        raise LoadError("unsafe_mode", "Physical mode does not match validation scope.")
     if selection["active_mode"] != "fixed":
         _timer_off(session)
         settings, trigger = _dynamic(session, selection)
@@ -95,26 +114,16 @@ def _input_on(session, confirmed, stop):
         return _transient_result(selection["function"], result)
     function = selection["function"]
     if function == "CC":
-        # Keep the original Fixed CC checks and ON/OFF confirmation.
-        def check_cc():
-            settings = c._check_input_on_conditions(session, stop, allow_cv=False,
-                                                    allow_cr=False, allow_cw=False)
-            if c._flag(session, "INP:TIM?") == "ON":
-                timer = native._input_timer_snapshot(session)
-                if not timer["enabled"] or timer["input_state"] != "OFF":
-                    raise LoadError("unsafe_input_state", "Timer Input OFF is not confirmed.",
-                                    observed_input_state=timer["input_state"], input_state=timer["input_state"])
-            if stop is not None and stop.is_set():
-                raise LoadError("stopping", "Input ON was blocked because Worker is stopping.")
-            return settings
-        return c._turn_input_on(session, check_cc)
+        return _fixed_cc_input_on(session, stop)
     scope = function.lower()
     snapshot = native._snapshot(session, scope)
     if snapshot["input_state"] != "OFF":
         raise LoadError("unsafe_input_state", "Input ON preflight observed unexpected Input ON.", 3,
                         previous_readback=snapshot, observed_input_state=snapshot["input_state"],
                         input_state=snapshot["input_state"])
-    settings = native._configuration(scope, snapshot["configuration"])
+    settings = expected if expected is not None else native._configuration(scope, snapshot["configuration"])
+    if expected is not None:
+        native._match(snapshot, settings)
 
     def check():
         _timer_off(session)
@@ -298,25 +307,33 @@ def execute(command, *, resource, model_id, asrl, stop, current, voltage, resist
         value = {"set-cc": current, "set-cv": voltage, "set-cr": resistance,
                  "set-cr-led": resistance}[command]
         range_name = c.resolve_fixed_range(command, value, range_name)
+    def operation(session):
+        if command in c.AVERAGE_COMMANDS:
+            return c._average(session, command, count, stop, preserve_setup_evidence=True)
+        return _dispatch(session, command, stop=stop, current=current, voltage=voltage,
+                         resistance=resistance, power=power, range_name=range_name,
+                         confirmed=confirmed, transient=transient, list_configuration=list_configuration,
+                         slot=slot, rise_slew=rise_slew, fall_slew=fall_slew, latch=latch,
+                         vdrop=vdrop, trigger_source=trigger_source, trigger_interval=trigger_interval)
+
+    return _execute_native(command, resource=resource, model_id=model_id, asrl=asrl, operation=operation)
+
+
+def _execute_native(command, *, resource, model_id, asrl, operation, marker=None):
+    """Shared physical session, identity, operation and foreground failure evidence."""
     result = None
     phase = "open"
     try:
         with open_request_session(resource, asrl, c.open_session, model_id=model_id) as (session, runtime):
             require_trusted_session(session)
-            if command in c.AVERAGE_COMMANDS:
-                phase = "execution"
-                result = c._average(session, command, count, stop, preserve_setup_evidence=True)
-            else:
+            if command not in c.AVERAGE_COMMANDS:
                 phase = "identity"
                 parse_identity(c._query(session, "*IDN?"))
-                phase = "execution"
-                result = _dispatch(session, command, stop=stop, current=current, voltage=voltage,
-                                   resistance=resistance, power=power, range_name=range_name,
-                                   confirmed=confirmed, transient=transient, list_configuration=list_configuration,
-                                   slot=slot, rise_slew=rise_slew, fall_slew=fall_slew, latch=latch,
-                                   vdrop=vdrop, trigger_source=trigger_source, trigger_interval=trigger_interval)
+            phase = "execution"
+            result = operation(session)
             phase = "cleanup"
-        return {**result, "visa": runtime, **({"transport": "asrl"} if asrl is not None else {})}
+        metadata = marker if marker is not None else ({"transport": "asrl"} if asrl is not None else {})
+        return {**result, "visa": runtime, **metadata}
     except LoadError as exc:
         if command in {*c.FIXED_RANGE_COMMANDS, "set-cw", "input-on", "input-off",
                        "set-von", "von-status", *c.AVERAGE_COMMANDS, *c.SLOW_RISE_COMMANDS}:

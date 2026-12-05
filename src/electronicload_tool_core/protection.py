@@ -396,7 +396,7 @@ def execute(command: str, *, mode: str = "live", resource=None, backend: str = "
             phase = "cleanup"
             return {**result, **marker, "visa": runtime}
     except LoadError as exc:
-        if not hardware_validation and command in COMMANDS:
+        if command in COMMANDS and not snapshot:
             exc.details.setdefault("phase", phase)
             if exc.code == "input_not_off":
                 exc.details.setdefault("input_state", "ON")

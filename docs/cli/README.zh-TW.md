@@ -1065,7 +1065,7 @@ Worker 請求依 [Worker 合約](../contracts/electronicload-worker-contract.md#
 使用 `--simulate` 執行或 `--dry-run` 預覽驗證參數，不等待、讀取模擬器或建立檔案。
 CLI 預設回傳一個 JSON 物件（`--text` 顯示終態量測表格）。按 Ctrl+C 中斷 CLI 執行。
 另行授權執行時，Standalone CLI 可以 `--hardware-validation workflow` 與明確 System VISA Resource
-執行 `measure-log` 及 `measure-until`。兩者預設在同一 Session 核對儀器身分並在唯讀取樣前確認 Input OFF。明確 Contributor 選項 `--input-control maintain` 允許既有 ON 狀態且不發送負載指令。
+執行 `measure-log` 及 `measure-until`。兩者預設在同一 Session 核對儀器身分並在唯讀取樣前確認 Input OFF。明確選項 `--input-control maintain` 允許既有 ON 狀態且不發送負載指令；Product LIVE 此情況須省略 CSV。
 參閱 [Contributor 擴充選擇](#contributor-extension-selection)。
 模擬器使用固定 12 V Source，因此 3 V 截止的放電模擬會於逾時、容量截止或樣本上限結束。
 
@@ -1073,8 +1073,8 @@ CLI 預設回傳一個 JSON 物件（`--text` 顯示終態量測表格）。按 
 | --- | --- | --- |
 | `measure-log` | `--interval-s`，恰好一項 `--count` 或 `--duration-s` | `--input-control` (`maintain` / `automatic`), `--confirm`, `--csv` |
 | `measure-until` | `--interval-s`, `--metric`, `--operator`, `--threshold`, `--timeout-s` | `--input-control` (`maintain` / `automatic`), `--confirm`, `--csv` |
-| `cc-timed-load` | `--current`, `--duration-s`，模擬時 `--confirm` | `--range`, `--interval-s`, `--csv`（Simulate） |
-| `cc-discharge` | `--current`, `--cutoff-voltage`, `--timeout-s`，模擬時 `--confirm` | `--interval-s`（預設 1 s）, `--cutoff-capacity-ah`, `--range`, `--csv` |
+| `cc-timed-load` | `--current`, `--duration-s`，執行時 `--confirm` | `--range`, `--interval-s`, `--csv`（LIVE CSV 須明確指定 Interval） |
+| `cc-discharge` | `--current`, `--cutoff-voltage`, `--timeout-s`，執行時 `--confirm` | `--interval-s`（預設 1 s）, `--cutoff-capacity-ah`, `--range`, `--csv` |
 
 ```powershell
 .\.venv\Scripts\electronicload-tool.exe measure-log --simulate --interval-s 1 --count 60
@@ -1084,7 +1084,7 @@ CLI 預設回傳一個 JSON 物件（`--text` 顯示終態量測表格）。按 
 .\.venv\Scripts\electronicload-tool.exe cc-discharge --dry-run --current 0.5 --cutoff-voltage 3 --cutoff-capacity-ah 1 --timeout-s 7300
 ```
 
-- 量測指令預設保留 Input 狀態。Simulate 的 `--input-control automatic --confirm` 核對既有 Fixed 設定、開啟 Input 並執行 OFF 清理。`measure-log` 讀取電壓、電流及功率。
+- 量測指令預設保留 Input 狀態。Simulate 與 LIVE 的 `--input-control automatic --confirm` 核對既有 Fixed 設定（LIVE 限 Fixed CC）、開啟 Input 並執行 OFF 清理。LIVE Automatic 量測不支援 CSV。`measure-log` 讀取電壓、電流及功率。
   `measure-until` 讀取一個 Metric（`voltage`、`current` 或 `power`），以 `lt`、`le`、`gt` 或 `ge` 比較。
   門檻依所選 Metric 使用 V、A 或 W。滿足條件時結束。
 - 取樣立即開始，略過錯過的 Tick。Interval 接受 0.001 至 3600 秒。
@@ -1096,14 +1096,14 @@ CLI 預設回傳一個 JSON 物件（`--text` 顯示終態量測表格）。按 
   Discharge 在樣本上限仍執行 Input OFF 清理。Timed Load 在 Simulate 取樣 V/A/W（預設 1 秒），達上限後仍等待指定時間。
 - CC 執行要求初始 Input OFF，在啟用 Input 前核對 Fixed CC 設定。
   電流須為正且符合選定 Range（預設 `auto`，或 `low` 或 `high`）。
-  Timed Load 在確認 ON 後等待請求時間。Discharge 在 Input OFF 時讀取初始電壓；
+  LIVE 有載執行使用請求設定，須確認適合的電源、DUT 及獨立硬體截止。固定 10 秒試驗界線僅適用 Contributor。LIVE Timed Load 自 Input ON 寫入起排定 OFF，Simulate 則在確認 ON 後等待請求時間。Discharge 在 Input OFF 時讀取初始電壓；
   若該電壓等於或低於截止值，不啟用 Input 即結束。
   確認 ON 後，Discharge 依序讀取電壓、電流與最新可用功率。
   達到或低於正電壓截止值（V），或達到或高於選用正容量截止值（Ah）時停止。
   電壓截止在電流與功率查詢前結束取樣；容量截止在功率查詢前結束取樣。
   Ah 使用連續電流讀值自身時間戳記積分。第一個樣本從 0 Ah 開始。
 - CC 執行在結束時核對 Input OFF。若 OFF 無法確認，結果指示操作人員獨立關閉電子負載。
-  四個工作流程均回報 `samples`、`sample_count` 與 `last_measurement`。現有 Product LIVE Timed Load 僅回傳電流樣本，新增完整 V/A/W 與有載 CSV 組合須另行授權。
+  四個工作流程均回報 `samples`、`sample_count` 與 `last_measurement`。LIVE Timed Load 省略 Interval 時回傳電流樣本；明確指定 Interval 時取樣 V/A/W 並可選 CSV。LIVE 放電亦支援 CSV。
   Discharge 包含 `capacity_ah` 及讀取時的 Preflight `initial_voltage_v`。
   初始截止時有零負載樣本及零 Ah。截止樣本在 `last_measurement` 僅包含該樣本已收集讀值。
 - 僅明確 `--csv` 建立 CSV。相對路徑自執行程序工作目錄解析。

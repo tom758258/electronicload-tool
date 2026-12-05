@@ -34,7 +34,7 @@ Command syntax, sequences and contributor procedures belong to the
 | `trigger.py`, `trace.py` | Trigger configuration and sampled evidence, TRACE configuration and capture |
 | `protection.py` | Protection settings, condition/event queries and clear |
 | `sequence.py`, `workflows.py` | Validated Software Sequence and measurement/load workflows |
-| `hardware_validation.py`, `contributor_settings.py` | Explicit contributor-only operation and settings trials |
+| `hardware_validation.py`, `contributor_settings.py` | Shared native operation helpers and Contributor-specific settings trials |
 | `simulator.py` | Hardware-free measurement and control state |
 
 ## Current Implementation

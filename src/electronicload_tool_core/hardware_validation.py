@@ -181,8 +181,8 @@ def execute_input_timer(command, *, mode, resource, seconds, current, range_name
                                         else {"enabled": command == "input-timer-enable"})
                     if any(result[key] != value for key, value in expected_setting.items()):
                         raise LoadError("readback_mismatch", "Timer readback did not match.", 3,
-                                        **({"expected": expected_setting, "observed": result,
-                                            "input_state": result["input_state"]} if product else {}))
+                                        expected=expected_setting, observed=result,
+                                        input_state=result["input_state"])
                     c._input_off(session)
                     if result["input_state"] != "OFF":
                         raise LoadError("unsafe_input_state", "Timer readback observed unexpected Input ON.", 3,
@@ -190,7 +190,7 @@ def execute_input_timer(command, *, mode, resource, seconds, current, range_name
             phase = "cleanup"
             return {**result, **marker, "visa": runtime}
     except LoadError as exc:
-        if product:
+        if command in c.INPUT_TIMER_COMMANDS and expected is None:
             exc.details.setdefault("phase", phase)
             if exc.code == "input_not_off":
                 exc.details.setdefault("input_state", "ON")
@@ -351,14 +351,12 @@ def _sequence(scope, settings, *, set_hold=True):
 
 
 def _perform(session, command, scope, expected, sequence, stop, *, trigger=None, trigger_scope=False,
-             fixed_baseline=None, identified=False, preserve_setup_evidence=False, setup_completed_steps=None):
+             fixed_baseline=None, identified=False, preserve_setup_evidence=True, setup_completed_steps=None):
     if not identified:
         parse_identity(c._query(session, "*IDN?"))
     if command == "input-off":
         # Reuse the established explicit OFF and bounded confirmation path.
-        return c._perform(session, command, current=None, voltage=None, resistance=None,
-                          power=None, range_name=None, confirmed=False, stop=stop,
-                          allow_cv=False, allow_cr=False, allow_cw=False)
+        return c._turn_input_off(session)
     if command == "transient-status":
         return _snapshot(session, scope, require_hold=not trigger_scope)
     _stopping(stop)
@@ -1142,12 +1140,20 @@ def _execute_led_or_slow_rise(command, *, scope, mode, resource, current, resist
     if mode == "dry-run":
         return {**marker, "command": command, "hardware_access": False,
                 "expected_configuration": configuration}
-    with open_request_session(resource, asrl, c.open_session, model_id=model_id) as (session, runtime):
-        result = c._perform(session, command, current=current, voltage=None, resistance=resistance,
-                            power=None, range_name=range_name, confirmed=False, stop=stop,
-                            allow_cv=False, allow_cr=False, allow_cw=False,
-                            vdrop=vdrop, cc_mode_scope=scope)
-        return {**result, **marker, "visa": runtime}
+    from . import product_control
+
+    def operation(session):
+        if command == "set-cc":
+            return c._set_fixed_cc(session, current, range_name, stop, scope, preserve_setup_evidence=True)
+        return product_control._dispatch(
+            session, command, stop=stop, current=current, voltage=None, resistance=resistance,
+            power=None, range_name=range_name, confirmed=False, transient=None, list_configuration=None,
+            slot=None, rise_slew=None, fall_slew=None, latch=None, vdrop=vdrop,
+            trigger_source=None, trigger_interval=None,
+        )
+
+    return product_control._execute_native(command, resource=resource, model_id=model_id, asrl=asrl,
+                                           operation=operation, marker=marker)
 
 
 def execute(command, *, scope, mode, resource, current, voltage, resistance, power,
@@ -1197,9 +1203,35 @@ def execute(command, *, scope, mode, resource, current, voltage, resistance, pow
         return {**marker, "command": command, "hardware_access": False,
                 "planned_writes": ["SYST:REM", *actions] if actions else [],
                 "expected_configuration": _serial(expected) if expected else None}
-    with open_request_session(resource, asrl, c.open_session, model_id=model_id) as (session, runtime):
-        result = _perform(session, command, scope, expected, sequence, stop)
-        return {**result, **marker, "visa": runtime}
+    from . import product_control
+
+    def operation(session):
+        if command == setup and scope in {"cv", "cw"}:
+            verified = product_control._fixed_setup(session, command, expected, stop)
+            return {key: verified[key] for key in ("input_state", "enabled", "function_mode", "function",
+                                                   "configuration", "configuration_source")}
+        if command == setup and scope == "cr":
+            verified = c._cr_setup(session, expected["resistance"], expected["range"], None, stop,
+                                   preserve_setup_evidence=True)
+            return {"input_state": verified["input_state"], "enabled": False,
+                    "function_mode": verified["function_mode"], "function": verified["function"],
+                    "configuration": _serial(expected), "configuration_source": "instrument_readback"}
+        if command == "input-on" and not scope.startswith("transient-"):
+            return product_control._input_on(session, confirmed, stop, expected_scope=scope, expected=expected)
+        # The original plain Transient trial specifically uses HOLD; retain that
+        # expectation while sharing the powered operation and Timer interlock.
+        trigger = None
+        if scope.startswith("transient-") and command in {setup, "input-on", "transient-enable", "transient-trigger"}:
+            product_control._timer_off(session)
+            if command == setup:
+                c._fixed_setup_guard(session, stop)
+            else:
+                trigger = {"source": "HOLD"}
+        return _perform(session, command, scope, expected, sequence, stop, identified=True,
+                        trigger=trigger, trigger_scope=trigger is not None)
+
+    return product_control._execute_native(command, resource=resource, model_id=model_id, asrl=asrl,
+                                           operation=operation, marker=marker)
 
 
 def validate_sequence_trial(loops, steps):
@@ -1219,8 +1251,7 @@ def validate_sequence_trial(loops, steps):
                         "Sequence hardware validation permits only the four fixed trials from live-cli-check.ps1.")
 
 
-def sequence_fixed_setup(session, action, settings, stop, *, on_remote_attempt, on_input_state,
-                         product_live=False):
+def sequence_fixed_setup(session, action, settings, stop, *, on_remote_attempt, on_input_state):
     """Apply the authorized Fixed setup without changing other instrument settings."""
     scope = action.removeprefix("set-")
     simulated = isinstance(session, ControlSimulator)
@@ -1235,7 +1266,7 @@ def sequence_fixed_setup(session, action, settings, stop, *, on_remote_attempt, 
         if simulated and c._flag(session, c.LED_QUERY) != "OFF":
             raise LoadError("cr_led_enabled", "Disable CR-LED before Sequence setup.")
         c._set_fixed_cc(session, settings["current"], settings["range"], stop,
-                        "product-sequence" if product_live else "sequence",
+                        "sequence",
                         on_remote_attempt=on_remote_attempt, on_input_state=on_input_state)
         if simulated and "rise_slew" in settings:
             slew = c.validate_fixed_cc_slew(settings["range"], settings["rise_slew"], settings["fall_slew"])

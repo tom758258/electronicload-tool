@@ -31,6 +31,8 @@ Sequence and powered Workflows) retains startup `--allow-input-on` plus
 per-request `confirm_input_on: true`. CLI and WebUI retain explicit operator
 confirmation. No automatic fallback to simulation or other VISA backends.
 
+Product LIVE workflows use the requested settings within Core model limits. Automatic Measure Log/Until uses existing Fixed CC with explicit confirmation; explicit Maintain permits read-only sampling with Input ON without CSV. Timed Load and Discharge accept the supported CSV combinations. The operator must choose suitable source, DUT and independent hardware cutoff. Contributor trial settings and deadlines are not Product parameter limits.
+
 ASRL Product requests use the explicit resource without Contributor options.
 Contributor serial overrides and validation-only observation/trial commands
 remain separate. Discovery is not an identity or LIVE authorization.
@@ -91,7 +93,7 @@ combinations and Contributor-only trial/observation commands remain refused.
 Front-panel powered triggering, native CV/CR/CW LIST and native OCP/OPP/Battery tests
 are not opened. CR-LED and Short setup evidence applies with Input OFF.
 Finite CC LIST uses the validated Trigger combinations. Sequence slew
-combinations and unbounded powered Workflow settings are unsupported.
+combinations and unapproved powered Workflow combinations remain unsupported.
 Ordinary CR-to-CC handoff is refused, including in Sequence and powered Workflow.
 CR-LED exit in standalone Fixed setup requires confirmed LED OFF.
 WebUI exposes System Information, Configuration Readback, SCPI Error Queue,

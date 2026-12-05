@@ -536,7 +536,8 @@ def test_input_state_cleanup_failure_retains_last_confirmed_state(fake_visa):
     assert "PRIVATE-RESOURCE" not in str(exc.value.as_dict())
 
 @pytest.mark.parametrize("all_errors", [False, True])
-def test_error_queue_cleanup_failure_preserves_consumed_entries(fake_visa, monkeypatch, all_errors):
+@pytest.mark.parametrize("scope", [STANDALONE_SCOPE, SYSTEM_SCOPE], ids=["standalone", "contributor"])
+def test_error_queue_cleanup_failure_preserves_consumed_entries(fake_visa, monkeypatch, all_errors, scope):
     replies = iter(['-222,"Data out of range"', '0,"No error"'])
     query = type(fake_visa.session).query
 
@@ -548,7 +549,7 @@ def test_error_queue_cleanup_failure_preserves_consumed_entries(fake_visa, monke
     monkeypatch.setattr(type(fake_visa.session), "query", next_entry)
     fake_visa.failures["session_close"] = OSError("PRIVATE-RESOURCE")
     with pytest.raises(LoadError) as exc:
-        execute("error", all_errors=all_errors, **STANDALONE_SCOPE)
+        execute("error", all_errors=all_errors, **scope)
     entry = {"error_code": -222, "message": "Data out of range"}
     expected = ({"errors": [entry], "read_count": 2, "max_reads": 20,
                  "empty_confirmed": True, "limit_reached": False} if all_errors else entry)
@@ -575,7 +576,8 @@ def test_readback_later_query_failure_retains_input_observation(fake_visa, state
 
 
 @pytest.mark.parametrize("failure", ["short_query", "close"])
-def test_readback_retains_completed_configuration(fake_visa, failure):
+@pytest.mark.parametrize("hardware_validation", [None, "readback"])
+def test_readback_retains_completed_configuration(fake_visa, failure, hardware_validation):
     fake_visa.responses.update({"FUNC:MODE?": "FIX", "FUNC?": "CURR", "TRAN?": "0",
                                 "INP:STAT?": "0", "CURR:RANG?": "6", "CURR?": ".1",
                                 "INP:SHOR:STAT?": "0"})
@@ -584,7 +586,7 @@ def test_readback_retains_completed_configuration(fake_visa, failure):
     else:
         fake_visa.responses["INP:SHOR:STAT?"] = TimeoutError("PRIVATE-RESOURCE")
     with pytest.raises(LoadError) as exc:
-        execute("readback", resource=RESOURCE)
+        execute("readback", resource=RESOURCE, hardware_validation=hardware_validation)
     assert exc.value.code == ("cleanup_failed" if failure == "close" else "query_failed")
     details = exc.value.details
     previous = details["previous_readback"]

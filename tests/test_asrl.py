@@ -205,7 +205,8 @@ def test_asrl_native_cleanup_retains_failures_and_usb_can_open(asrl_library, fak
     with pytest.raises(LoadError) as failure:
         execute("input-state", **ASRL_SCOPE, serial_options=SerialOptions(baud_rate=19200))
     assert failure.value.code == ("query_failed" if primary else "cleanup_failed")
-    assert failure.value.details["input_state"] == "UNKNOWN"
+    assert failure.value.details["input_state"] == ("UNKNOWN" if primary else "OFF")
+    assert failure.value.details["phase"] == ("execution" if primary else "cleanup")
     assert len(failure.value.details["cleanup_errors"]) == len(close_failures)
     assert "PRIVATE" not in str(failure.value.as_dict())
     assert asrl_library.events[-2:] == [("close", 11), ("close", 10)]
@@ -235,7 +236,7 @@ def test_asrl_scope_refuses_before_visa(command, extra):
 
 @pytest.mark.parametrize("command,arguments,replies,traffic", [
     ("input-off", [], {}, ["SYST:REM", "INP OFF", "INP:STAT?"]),
-    ("input-off", ["--hardware-validation", "cv"], {}, ["*IDN?", "SYST:REM", "INP OFF", "INP:STAT?"]),
+    ("input-off", ["--hardware-validation", "cv"], {}, ["SYST:REM", "INP OFF", "INP:STAT?"]),
     ("error", ["--hardware-validation", "system-query"],
      {"SYST:ERR?": '-120,"entry"'}, ["SYST:ERR?"]),
     ("short-status", ["--hardware-validation", "readback"],
@@ -256,12 +257,20 @@ def test_asrl_contributor_reuses_command_after_timed_identity(
     assert asrl_library.events[-2:] == [("close", 11), ("close", 10)]
 
 
-def test_asrl_contributor_refuses_late_identity_before_control_writes(asrl_library, capsys):
-    asrl_library.latency_ms.update(query=570, read=570)
+@pytest.mark.parametrize("arguments", [[], ["--hardware-validation", "cv"]])
+@pytest.mark.parametrize("late", [False, True])
+def test_asrl_contributor_refuses_unverified_identity_before_control_writes(
+    asrl_library, capsys, arguments, late,
+):
+    if late:
+        asrl_library.latency_ms.update(query=570, read=570)
+    else:
+        asrl_library.replies["*IDN?"] = "ITECH Ltd,IT8812B,PRIVATE-SERIAL,1.2"
     assert main(["input-off", "--resource", ASRL_SCOPE["resource"], "--validation-connection", "asrl",
-                 "--json"]) == 3
+                 "--json", *arguments]) == (3 if late else 2)
     error = json.loads(capsys.readouterr().out)["error"]
-    assert error["code"] == "query_failed"
+    assert error["code"] == ("query_failed" if late else "identity_mismatch")
+    assert "PRIVATE" not in str(error)
     assert [event[1] for event in asrl_library.events if event[0] == "query"] == ["*IDN?"]
     assert asrl_library.events[-2:] == [("close", 11), ("close", 10)]
 
@@ -278,6 +287,24 @@ def test_asrl_contributor_keeps_product_and_workflow_refusals(asrl_library, caps
     assert main([command, "--resource", ASRL_SCOPE["resource"], "--json", *args]) == 2
     assert json.loads(capsys.readouterr().out)["error"]["code"] == code
     assert asrl_library.events == []
+
+
+@pytest.mark.parametrize("contributor", [False, True])
+@pytest.mark.parametrize("command,args,code", [
+    ("set-cc", ["--current", "0.1", "--range", "low"], "unsafe_mode"),
+    ("input-on", ["--confirm"], "invalid_response"),
+])
+def test_asrl_fixed_control_refuses_unsafe_state(asrl_library, capsys, contributor, command, args, code):
+    asrl_library.replies.update({"FUNC:MODE?": "FIX", "FUNC?": "CURR", "TRAN?": "0",
+                                 "CURR:RANG?": "6", "CURR?": "0.1",
+                                 "INP:SHOR:STAT?": "1" if command == "set-cc" else "0",
+                                 "INP:TIM?": "1", "INP:TIM:DEL?": "invalid"})
+    connection = ["--validation-connection", "asrl"] if contributor else []
+    assert main([command, "--resource", ASRL_SCOPE["resource"], "--json", *connection, *args]) == (
+        2 if command == "set-cc" else 3)
+    assert json.loads(capsys.readouterr().out)["error"]["code"] == code
+    assert all(event[1].endswith("?") for event in asrl_library.events if event[0] == "query")
+    assert asrl_library.events[-2:] == [("close", 11), ("close", 10)]
 
 
 @pytest.mark.parametrize("command,options,replies,queries", [
@@ -345,13 +372,16 @@ def test_product_asrl_error_queue_cleanup_retains_consumed_entries(asrl_library,
     assert "PRIVATE-PORT" not in str(exc.value.as_dict())
 
 
-def test_product_asrl_average_cleanup_retains_verified_setting(asrl_library):
+@pytest.mark.parametrize("contributor", [False, True])
+def test_asrl_average_cleanup_retains_verified_setting(asrl_library, contributor):
     from electronicload_tool_core import control
 
     asrl_library.replies["SENS:AVER:COUN?"] = "8"
     asrl_library.failures[("close", 11)] = OSError("PRIVATE-PORT")
     with pytest.raises(LoadError) as exc:
-        control.execute("set-average", resource=ASRL_SCOPE["resource"], count=8)
+        control.execute("set-average", resource=ASRL_SCOPE["resource"], count=8,
+                        **({"hardware_validation": "measurement-extensions", "confirmed": True,
+                            "asrl": SerialOptions(baud_rate=19200)} if contributor else {}))
     assert exc.value.code == "cleanup_failed" and exc.value.details["phase"] == "cleanup"
     assert exc.value.details["previous_readback"] == {"average_count": 8}
     assert "input_state" not in exc.value.details

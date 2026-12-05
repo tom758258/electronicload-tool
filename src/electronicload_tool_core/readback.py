@@ -342,7 +342,7 @@ def execute(command, *, mode, resource, backend="system", model_id=MODEL_ID,
             result = snapshot(session, command)
             phase = "cleanup"
     except LoadError as exc:
-        if command == "readback" and hardware_validation is None:
+        if command == "readback":
             exc.details.setdefault("phase", phase)
             if result is not None:
                 exc.details.setdefault("input_state", result["input_state"])

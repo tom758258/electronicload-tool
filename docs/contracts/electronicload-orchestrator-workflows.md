@@ -223,9 +223,7 @@ samples. Inspect `stop_reason` and cleanup rather than merely
 Unconfirmed cleanup requires independent manual action. See
 [Basic Workflows](electronicload-worker-contract.md#basic-workflows) for
 the authoritative result/cleanup/CSV semantics. Product LIVE measurement
-workflows require confirmed Input OFF at entry. Powered LIVE CC workflows use
-only the bounded settings in the CLI guide, require both Input ON gates, and
-retain the independent source/DUT cutoff; the simulated timed-load and
+workflows default to confirmed Input OFF at entry; explicit Maintain permits read-only sampling with Input ON without CSV. Powered LIVE CC and automatic measurement workflows use supported request settings, require both Input ON gates, and retain the independent source/DUT cutoff; the simulated timed-load and
 discharge examples above are not LIVE requests. Contributor CLI validation
 does not itself grant Worker permission.
 
