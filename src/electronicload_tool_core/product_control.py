@@ -76,6 +76,22 @@ def _transient_result(function, result):
             "state_source": "instrument_readback"}
 
 
+def _fixed_cc_input_on(session, stop):
+    # Keep the original Fixed CC checks and ON/OFF confirmation.
+    def check_cc():
+        settings = c._check_input_on_conditions(session, stop, allow_cv=False,
+                                                allow_cr=False, allow_cw=False)
+        if c._flag(session, "INP:TIM?") == "ON":
+            timer = native._input_timer_snapshot(session)
+            if not timer["enabled"] or timer["input_state"] != "OFF":
+                raise LoadError("unsafe_input_state", "Timer Input OFF is not confirmed.",
+                                observed_input_state=timer["input_state"], input_state=timer["input_state"])
+        if stop is not None and stop.is_set():
+            raise LoadError("stopping", "Input ON was blocked because Worker is stopping.")
+        return settings
+    return c._turn_input_on(session, check_cc)
+
+
 def _input_on(session, confirmed, stop, *, expected_scope=None, expected=None):
     if confirmed is not True:
         raise LoadError("confirmation_required", "Input ON needs explicit confirmation.")
@@ -98,19 +114,7 @@ def _input_on(session, confirmed, stop, *, expected_scope=None, expected=None):
         return _transient_result(selection["function"], result)
     function = selection["function"]
     if function == "CC":
-        # Keep the original Fixed CC checks and ON/OFF confirmation.
-        def check_cc():
-            settings = c._check_input_on_conditions(session, stop, allow_cv=False,
-                                                    allow_cr=False, allow_cw=False)
-            if c._flag(session, "INP:TIM?") == "ON":
-                timer = native._input_timer_snapshot(session)
-                if not timer["enabled"] or timer["input_state"] != "OFF":
-                    raise LoadError("unsafe_input_state", "Timer Input OFF is not confirmed.",
-                                    observed_input_state=timer["input_state"], input_state=timer["input_state"])
-            if stop is not None and stop.is_set():
-                raise LoadError("stopping", "Input ON was blocked because Worker is stopping.")
-            return settings
-        return c._turn_input_on(session, check_cc)
+        return _fixed_cc_input_on(session, stop)
     scope = function.lower()
     snapshot = native._snapshot(session, scope)
     if snapshot["input_state"] != "OFF":

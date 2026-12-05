@@ -596,6 +596,7 @@ def test_workflow_cli_uses_one_readonly_visa_session(fake_visa, capsys, command,
                                        "discharge_drop", "discharge_input_off", "product_timed", "product_capacity",
                                        "product_lost", "product_cr_origin", "product_voltage", "product_full_latency",
                                        "product_automatic_log", "product_automatic_until",
+                                       "product_automatic_deadline", "automatic_deadline",
                                        "full_latency", "full_no_budget", "full_lost",
                                        "automatic_log", "automatic_until", "automatic_stop",
                                        "automatic_timeout", "automatic_lost", "automatic_late_off",
@@ -631,6 +632,10 @@ def test_contributor_cc_owns_bounded_on_and_cleanup(clock, monkeypatch, capsys, 
                     clock.now = self.dispatched + 9.0
 
         def query(self, command):
+            if command == "MEAS:VOLT?" and scenario == "automatic_deadline" and self.input:
+                response = super().query(command)
+                clock.now = self.dispatched + 4.99
+                return response
             if command == "MEAS:VOLT?" and scenario == "full_lost" and self.input:
                 self.calls.append(command)
                 raise TimeoutError()
@@ -711,10 +716,12 @@ def test_contributor_cc_owns_bounded_on_and_cleanup(clock, monkeypatch, capsys, 
     if csv_requested:
         settings += ["--csv", str(csv_path)]
     if automatic:
-        command = "measure-log" if scenario in {"automatic_log", "maintain_log"} else "measure-until"
+        command = ("measure-log" if scenario in {"automatic_log", "maintain_log", "automatic_deadline"}
+                   else "measure-until")
         settings = ["--input-control", "maintain" if maintain else "automatic", "--interval-s",
-                    "11" if product and command == "measure-log" else "0.5"]
-        settings += (["--count", "2"] if command == "measure-log" else
+                    "11" if product and scenario == "automatic_log" else "0.5"]
+        settings += (["--duration-s", "5"] if scenario == "automatic_deadline" else
+                     ["--count", "2"] if command == "measure-log" else
                      ["--metric", "current", "--operator", "ge", "--threshold",
                       "0.2" if scenario in {"automatic_stop", "automatic_timeout"} else
                       "0.19" if product else "0.09", "--timeout-s", "4" if product else "2"])
@@ -758,6 +765,12 @@ def test_contributor_cc_owns_bounded_on_and_cleanup(clock, monkeypatch, capsys, 
             assert "off_reply_received_ns" not in details
         return
     assert not fake.input
+    if scenario == "automatic_deadline":
+        assert status == 3 and outcome["error"]["code"] == "workflow_timeout"
+        assert outcome["error"]["details"]["cleanup"]["off_confirmed"]
+        assert fake.calls.count("MEAS:VOLT?") == 1
+        assert "MEAS:CURR?" not in fake.calls and "FETC:POW?" not in fake.calls
+        return
     if scenario in {"automatic_stop", "automatic_timeout", "full_no_budget"}:
         assert status == 3
         error = outcome["error"]

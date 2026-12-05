@@ -10,7 +10,7 @@ from threading import TIMEOUT_MAX
 from time import monotonic, monotonic_ns, sleep
 
 from . import control
-from .errors import LoadError
+from .errors import LoadError, WorkflowDeadlineExceeded
 from .hardware_validation import sequence_fixed_setup, sequence_input_on
 from .identity import MODEL_ID, parse_identity
 from .readonly import BASIC_MEASUREMENTS, QUERIES, read_measurement
@@ -82,7 +82,7 @@ class _BoundedCCSession:
             # A VISA query can include a write, the configured delay and a read.
             travel = ((remaining - self.session.query_delay) / 2 if query else remaining)
             if travel < 0.001:
-                raise LoadError("workflow_timeout", "Workflow reached its Input ON or sampling deadline.", 3)
+                raise WorkflowDeadlineExceeded()
             timeout_ms = min(timeout_ms, int(travel * 1000))
         if timeout_ms != self.timeout_ms:
             self.session.timeout = self.timeout_ms = timeout_ms

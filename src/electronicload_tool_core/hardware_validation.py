@@ -1140,12 +1140,20 @@ def _execute_led_or_slow_rise(command, *, scope, mode, resource, current, resist
     if mode == "dry-run":
         return {**marker, "command": command, "hardware_access": False,
                 "expected_configuration": configuration}
-    with open_request_session(resource, asrl, c.open_session, model_id=model_id) as (session, runtime):
-        result = c._perform(session, command, current=current, voltage=None, resistance=resistance,
-                            power=None, range_name=range_name, confirmed=False, stop=stop,
-                            allow_cv=False, allow_cr=False, allow_cw=False,
-                            vdrop=vdrop, cc_mode_scope=scope)
-        return {**result, **marker, "visa": runtime}
+    from . import product_control
+
+    def operation(session):
+        if command == "set-cc":
+            return c._set_fixed_cc(session, current, range_name, stop, scope, preserve_setup_evidence=True)
+        return product_control._dispatch(
+            session, command, stop=stop, current=current, voltage=None, resistance=resistance,
+            power=None, range_name=range_name, confirmed=False, transient=None, list_configuration=None,
+            slot=None, rise_slew=None, fall_slew=None, latch=None, vdrop=vdrop,
+            trigger_source=None, trigger_interval=None,
+        )
+
+    return product_control._execute_native(command, resource=resource, model_id=model_id, asrl=asrl,
+                                           operation=operation, marker=marker)
 
 
 def execute(command, *, scope, mode, resource, current, voltage, resistance, power,

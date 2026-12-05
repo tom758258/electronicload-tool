@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 from pyvisa.constants import ControlFlow, Parity, StopBits
 
-from .errors import LoadError, communication_error
+from .errors import LoadError, WorkflowDeadlineExceeded, communication_error
 from .model_profiles import usb_query_delay_s
 
 TIMEOUT_MS = 5000
@@ -234,6 +234,8 @@ def open_session(resource: str, *, query_delay_s: float):
 def query(session, command: str) -> str:
     try:
         return session.query(command)
+    except WorkflowDeadlineExceeded:
+        raise
     except Exception as exc:
         error = communication_error("query_failed", f"Query {command} failed.", exc)
         error.details["query"] = command
