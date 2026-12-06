@@ -278,7 +278,9 @@ def test_failed_startup_cleans_owned_server_before_retry(monkeypatch):
     instance.retry_after_stop = False
     instance.startup_error = ""
     instance.messages = Queue()
-    instance.root = SimpleNamespace(after=lambda *args: None, deiconify=lambda: None, destroy=lambda: calls.append("destroy"))
+    instance.root = SimpleNamespace(after=lambda *args: None,
+                                    deiconify=lambda: calls.append("visible"),
+                                    destroy=lambda: calls.append("destroy"))
     instance.lock_controls = lambda locked: None
     instance.quit_button = SimpleNamespace(configure=lambda **kwargs: None)
     instance.status = SimpleNamespace(set=lambda message: None)
@@ -297,7 +299,7 @@ def test_failed_startup_cleans_owned_server_before_retry(monkeypatch):
     instance.messages.put(("startup_failed", runtime))
     instance.messages.put(("ready", runtime))  # Late readiness cannot open the browser.
     instance.process_messages()
-    assert calls == ["drain", "fallback"]
+    assert calls == ["visible", "drain", "fallback"]
     assert instance.runtime is None and instance.thread is None
     assert not instance.closing
 

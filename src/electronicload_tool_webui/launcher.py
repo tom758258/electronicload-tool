@@ -248,6 +248,9 @@ class Launcher:
         self.lock_controls(True)
         self.quit_button.configure(state="disabled")
         self.status.set("Stopping WebUI jobs…")
+        if retry:
+            # Startup is initially hidden; show progress before an owned drain.
+            self.root.deiconify()
         try:
             Thread(target=self.stop, args=(self.runtime, self.thread), daemon=True).start()
         except RuntimeError as exc:
