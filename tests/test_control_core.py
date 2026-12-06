@@ -1326,7 +1326,8 @@ def test_product_input_on_prewrite_failure_preserves_attempt_evidence(monkeypatc
     assert "INP ON" not in fake.calls and "INP OFF" not in fake.calls
 
 
-def test_product_input_off_preserves_confirmed_state_on_cleanup_failure(monkeypatch):
+@pytest.mark.parametrize("scope", [None, "trigger", "input-timer"])
+def test_product_input_off_preserves_confirmed_state_on_cleanup_failure(monkeypatch, scope):
     fake = Fake()
     fake.input = True
 
@@ -1338,7 +1339,7 @@ def test_product_input_off_preserves_confirmed_state_on_cleanup_failure(monkeypa
 
     monkeypatch.setattr(control, "open_session", opener)
     with pytest.raises(LoadError) as exc:
-        control.execute("input-off", resource=RESOURCE)
+        control.execute("input-off", resource=RESOURCE, hardware_validation=scope)
     assert exc.value.code == "cleanup_failed"
     assert exc.value.details["phase"] == "cleanup"
     assert exc.value.details["input_state"] == "OFF"
@@ -1347,13 +1348,14 @@ def test_product_input_off_preserves_confirmed_state_on_cleanup_failure(monkeypa
     assert fake.calls == ["*IDN?", "SYST:REM", "INP OFF", "INP:STAT?"]
 
 
-def test_product_input_off_remote_failure_never_claims_off_attempt(monkeypatch):
+@pytest.mark.parametrize("scope", [None, "trigger", "input-timer"])
+def test_product_input_off_remote_failure_never_claims_off_attempt(monkeypatch, scope):
     fake = Fake()
     fake.input = True
     fake.write_fail = "SYST:REM"
     session(fake, monkeypatch)
     with pytest.raises(LoadError) as exc:
-        control.execute("input-off", resource=RESOURCE)
+        control.execute("input-off", resource=RESOURCE, hardware_validation=scope)
     assert exc.value.code == "write_failed"
     assert exc.value.details["input_state"] == "UNKNOWN"
     assert exc.value.details["input_off_attempted"] is False

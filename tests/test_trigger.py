@@ -1116,6 +1116,25 @@ def test_trigger_physical_snapshot_write_and_restore(monkeypatch, fault):
                     trigger_interval=original["interval_s"]) == original
 
 
+@pytest.mark.parametrize("scope", [None, "transient-cc", "trigger"])
+@pytest.mark.parametrize("timer,mode,code", [
+    ("1", "FIX", "input_timer_enabled"),
+    ("0", "LIST", "list_selected"),
+])
+def test_transient_setup_shares_live_safety_guards(monkeypatch, scope, timer, mode, code):
+    fake = TriggerFake()
+    fake.values["INP:TIM"] = timer
+    fake.mode = mode
+    session(fake, monkeypatch)
+
+    with pytest.raises(LoadError) as error:
+        control.execute("set-transient-cc", resource=RESOURCE, hardware_validation=scope,
+                        transient=transient("pulse", range_name="low"))
+    assert error.value.code == code
+    assert fake.calls and all("?" in call for call in fake.calls)
+    assert not fake.input and fake.mode == mode and fake.values["INP:TIM"] == timer
+
+
 def prepare_native_trigger(monkeypatch, function, source):
     fake = TriggerFake()
     session(fake, monkeypatch)

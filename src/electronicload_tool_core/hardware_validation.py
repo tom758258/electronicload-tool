@@ -114,6 +114,12 @@ def execute_input_timer(command, *, mode, resource, seconds, current, range_name
                 **({"queries": ["*IDN?", "INP:TIM:DEL?", "INP:TIM?", "INP:STAT?"]}
                    if command == "input-timer-status" and expected is not None else {})}
 
+    if command == "input-off":
+        from . import product_control
+
+        return product_control._execute_native(command, resource=resource, model_id=model_id, asrl=asrl,
+                                               operation=c._turn_input_off, marker=marker)
+
     def guard(session):
         _stopping(stop)
         c._input_off(session)
@@ -141,11 +147,7 @@ def execute_input_timer(command, *, mode, resource, seconds, current, range_name
             phase = "identity"
             parse_identity(c._query(session, "*IDN?"))
             phase = "execution"
-            if command == "input-off":
-                result = c._perform(session, command, current=None, voltage=None, resistance=None,
-                                    power=None, range_name=None, confirmed=False, stop=stop,
-                                    allow_cv=False, allow_cr=False, allow_cw=False)
-            elif command == "input-timer-status":
+            if command == "input-timer-status":
                 result = (_observe_input_timer(session, expected, stop) if expected is not None
                           else _input_timer_snapshot(session, timing=True))
             else:
@@ -817,10 +819,22 @@ def execute_trigger(command, *, mode, resource, source, interval, transient, lis
     if command == "input-on" and trigger["source"] == "MANUAL":
         raise LoadError("unsupported_live_scope",
                         "MANUAL Trigger powered contributor LIVE is not physically validated.")
+    if command == "input-off" or transient_setup:
+        from . import product_control
+
+        def operation(session):
+            if command == "input-off":
+                return c._turn_input_off(session)
+            product_control._transient_setup_guard(session, stop)
+            return _perform(session, command, scope, configuration, writes, stop,
+                            trigger_scope=True, identified=True)
+
+        return product_control._execute_native(command, resource=resource, model_id=model_id, asrl=asrl,
+                                               operation=operation, marker=marker)
+
     with open_request_session(resource, asrl, c.open_session, model_id=model_id) as (session, runtime):
-        if scope is not None or command in {"input-off", "transient-disable"}:
-            setup_writes = writes if transient_setup else []
-            result = _perform(session, command, scope or "transient-cc", configuration, setup_writes,
+        if scope is not None or command == "transient-disable":
+            result = _perform(session, command, scope or "transient-cc", configuration, [],
                               stop, trigger=trigger, trigger_scope=True, fixed_baseline=fixed_baseline)
         else:
             parse_identity(c._query(session, "*IDN?"))
@@ -1222,10 +1236,10 @@ def execute(command, *, scope, mode, resource, current, voltage, resistance, pow
         # expectation while sharing the powered operation and Timer interlock.
         trigger = None
         if scope.startswith("transient-") and command in {setup, "input-on", "transient-enable", "transient-trigger"}:
-            product_control._timer_off(session)
             if command == setup:
-                c._fixed_setup_guard(session, stop)
+                product_control._transient_setup_guard(session, stop)
             else:
+                product_control._timer_off(session)
                 trigger = {"source": "HOLD"}
         return _perform(session, command, scope, expected, sequence, stop, identified=True,
                         trigger=trigger, trigger_scope=trigger is not None)

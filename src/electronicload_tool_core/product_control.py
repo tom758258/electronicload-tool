@@ -41,6 +41,11 @@ def _timer_off(session):
         raise LoadError("input_timer_enabled", "Disable Input Timer before this operation.")
 
 
+def _transient_setup_guard(session, stop):
+    _timer_off(session)
+    c._fixed_setup_guard(session, stop)
+
+
 def _dynamic(session, selection):
     function = selection["function"]
     trigger = native._trigger_snapshot(session)
@@ -413,8 +418,7 @@ def _dispatch(session, command, *, stop, current, voltage, resistance, power, ra
         writes.append(f"TRIG:SOUR {SOURCE_TOKENS[trigger_source]}")
         return native._configure_trigger(session, settings, writes, stop)
     if command in c.TRANSIENT_SETUP_COMMANDS:
-        _timer_off(session)
-        c._fixed_setup_guard(session, stop)
+        _transient_setup_guard(session, stop)
         scope = command.removeprefix("set-")
         settings = c.validate_transient(command, transient)
         trigger = native._trigger_snapshot(session)
