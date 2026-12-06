@@ -58,7 +58,7 @@
 <pre><code>python -m pip install &quot;./electronicload_tool-0.1.0-py3-none-any.whl[webui]&quot;
 electronicload-tool-webui-launcher
 </code></pre>
-<p>也可以執行 <code>electronicload-tool-webui</code>，開啟 <code>http://127.0.0.1:8450</code>。兩個入口都支援 <code>--port</code> 與 <code>--version</code>。 Launcher 需要具有圖形介面的 Python/Tk 環境。它會自動啟動 Server， 確認自身 Server 就緒後開啟瀏覽器，並保留執行視窗供 Quit 使用。 未明確指定 Port 時，可選擇其他可用的本機 Port，請使用畫面所顯示的網址； 明確指定的 Port 被占用時會提示錯誤，不會任意更換。若啟動未完成， 待自身 Server 停止後，可輸入 Port 並按 Start 重試。WebUI 僅綁定數字 IPv4 loopback， 不支援遠端主機服務。</p>
+<p>也可以執行 <code>electronicload-tool-webui</code>，開啟 <code>http://127.0.0.1:8450</code>。兩個入口都支援 <code>--port</code> 與 <code>--version</code>。 Launcher 需要具有圖形介面的 Python/Tk 環境。它會自動啟動 Server， 確認自身 Server 就緒後開啟瀏覽器，並保留執行視窗供 Quit 使用。 未明確指定 Port 時，Launcher 從 8450 開始最多嘗試 100 個本機 Port（8450–8549）， 請使用畫面所顯示的網址。若全部無法使用，會顯示已嘗試的範圍並開放手動輸入。 明確指定的 Port 被占用時會提示錯誤，不會任意更換。待自身 Server 停止後， 可輸入其他 Port 並按 Start，僅嘗試選定的 Port。WebUI 僅綁定數字 IPv4 loopback， 不支援遠端主機服務。</p>
 <p>使用 Windows Desktop Bundle 時，保留完整應用程式目錄並開啟 <code>Electronic Load Tool.exe</code>。它會啟動自己的本機 Server，在獨立視窗呈現相同 WebUI。 也可開啟 <code>electronicload-tool-webui-launcher.exe</code> 於瀏覽器操作。Desktop 重啟後 保留外觀與語言偏好，與系統瀏覽器的設定分離。不同程序不應同時控制同一台儀器。</p>
 <h2 id="介面與說明">介面與說明</h2>
 <p>Header 的外觀（系統／淺色／深色）、語言與說明可在操作時使用。Help 依目前語言及 Theme 開啟獨立本機分頁；Server 須維持運作，不需要外部網路。收合區塊不清除資料或停止工作。</p>

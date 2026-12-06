@@ -1,4 +1,4 @@
-"""Real loopback bind and server ownership; no Tk window or physical VISA."""
+"""Loopback bind, launcher controls and server ownership; no physical VISA."""
 
 from threading import Thread
 from time import monotonic, sleep
@@ -18,6 +18,161 @@ def test_default_and_port_conflict():
         if port < 65535:
             with bind_port(port, automatic=True) as available:
                 assert available.getsockname()[1] != port
+
+
+@pytest.mark.parametrize("start,last,available", [
+    (8450, 8549, 8450),
+    (8450, 8549, 8549),
+    (8450, 8549, None),
+    (65534, 65535, None),
+])
+def test_automatic_port_range(monkeypatch, start, last, available):
+    import errno
+    from unittest.mock import sentinel
+
+    from electronicload_tool_webui import launcher
+
+    attempts = []
+
+    def bind(port):
+        attempts.append(port)
+        if port == available:
+            return sentinel.socket
+        # Both conflicts and access-denied binds are retryable.
+        raise OSError(errno.EADDRINUSE if port % 2 else errno.EACCES, "unavailable")
+
+    monkeypatch.setattr(launcher, "bind_local_socket", bind)
+    if available is None:
+        with pytest.raises(OSError, match=rf"{start}\.\.{last}"):
+            launcher.bind_port(start, automatic=True)
+    else:
+        assert launcher.bind_port(start, automatic=True) is sentinel.socket
+    assert attempts == list(range(start, (available if available is not None else last) + 1))
+
+
+def test_launcher_port_fallback_and_manual_retry(monkeypatch):
+    import errno
+    import sys
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    from electronicload_tool_webui import launcher
+
+    class Variable:
+        def __init__(self, *, value):
+            self.value = value
+            self.callbacks = []
+
+        def get(self):
+            return self.value
+
+        def set(self, value):
+            self.value = value
+            for callback in self.callbacks:
+                callback()
+
+        def trace_add(self, _mode, callback):
+            self.callbacks.append(callback)
+
+    dialog = Mock()
+    root = Mock()
+    widgets = {name: Mock(side_effect=lambda *args, **kwargs: Mock())
+               for name in ("Frame", "Label", "Entry", "Checkbutton", "Button")}
+    monkeypatch.setitem(sys.modules, "tkinter", SimpleNamespace(
+        **widgets, BooleanVar=Variable, StringVar=Variable,
+        messagebox=SimpleNamespace(showerror=dialog), TclError=RuntimeError,
+    ))
+    monkeypatch.setattr(launcher, "_apply_window_icon", lambda _root: None)
+    app = launcher.Launcher(root, DEFAULT_PORT, automatic=True)
+    attempts = []
+    sock = Mock()
+    failure = OSError(errno.EADDRINUSE, "occupied")
+
+    def bind(port):
+        attempts.append(port)
+        if failure is not None:
+            raise failure
+        return sock
+
+    runtime = SimpleNamespace(port=9000)
+    create = Mock(return_value=runtime)
+    monkeypatch.setattr(launcher, "bind_local_socket", bind)
+    monkeypatch.setattr(launcher, "create_runtime", create)
+    monkeypatch.setattr(launcher, "Thread", Mock())
+
+    def expect_fallback(title, detail):
+        assert dialog.call_args.args[0] == title
+        assert detail in dialog.call_args.args[1]
+        assert dialog.call_args.kwargs["parent"] is root
+        assert app.status.get() == dialog.call_args.args[1]
+        assert not app.automatic.get()
+        app.port_entry.configure.assert_called_with(state="normal")
+        app.start_button.configure.assert_called_with(state="normal")
+        app.quit_button.configure.assert_called_with(state="normal")
+        root.deiconify.assert_called()
+        root.lift.assert_called()
+
+    app.start(automatic=True)
+    assert attempts == list(range(8450, 8550))
+    expect_fallback("No available port", "8450..8549")
+    create.assert_not_called()
+
+    # Invalid input must never bind a socket, and the URL must not be misleading.
+    attempts.clear()
+    for value in ("", "abc", "0", "-1", "65536"):
+        app.port.set(value)
+        assert app.url.get() == "http://127.0.0.1:"
+        app.start()
+        expect_fallback("Invalid port", "Port must be")
+    assert attempts == []
+    create.assert_not_called()
+
+    app.port.set("8500")
+    assert app.url.get() == "http://127.0.0.1:8500"
+    app.start()
+    assert attempts == [8500]
+    expect_fallback("Port unavailable", "8500 is already in use")
+
+    failure = OSError(errno.EACCES, "denied")
+    app.port.set("8501")
+    app.start()
+    assert attempts == [8500, 8501]
+    expect_fallback("Port unavailable", "8501 was denied")
+
+    # Selecting the default again is still an explicit single-port attempt.
+    app.automatic.set(True)
+    app.update_port()
+    assert app.port.get() == str(DEFAULT_PORT)
+    app.port_entry.configure.assert_called_with(state="disabled")
+    app.start()
+    assert attempts[-1:] == [DEFAULT_PORT]
+    assert len(attempts) == 3
+    expect_fallback("Port unavailable", "8450 was denied")
+
+    failure = OSError(errno.ENETDOWN, "network unavailable")
+    app.start(automatic=True)
+    assert len(attempts) == 4
+    expect_fallback("Start failed", "network unavailable")
+
+    # A failure after the bind is not a port conflict and releases the socket.
+    failure = None
+    app.port.set("9000")
+    create.side_effect = OSError(errno.EADDRINUSE, "runtime setup failed")
+    app.start()
+    expect_fallback("Start failed", "runtime setup failed")
+    sock.close.assert_called_once()
+    assert app.runtime is None
+    create.side_effect = None
+    app.start()
+    assert app.runtime is runtime
+    assert app.url.get() == "http://127.0.0.1:9000"
+    app.show_running()
+    app.config_frame.grid_remove.assert_called_once()
+    app.start_button.grid_remove.assert_called_once()
+    assert app.status.get() == "Running at http://127.0.0.1:9000"
+    app.status_label.configure.assert_called_with(wraplength=0)
+    app.status.set("Shutdown incomplete: long recovery evidence")
+    app.status_label.configure.assert_called_with(wraplength=350)
 
 
 @pytest.mark.parametrize("cleanup_failed", [False, True])
@@ -86,19 +241,23 @@ def test_launcher_auto_start_and_explicit_default_port(monkeypatch):
 
     starts = []
     pending = []
+    hidden = []
     root = SimpleNamespace(after=lambda delay, callback: pending.append(callback),
+                           withdraw=lambda: hidden.append(True),
                            mainloop=lambda: pending.pop(0)())
     monkeypatch.setitem(sys.modules, "tkinter", SimpleNamespace(Tk=lambda: root))
 
     def create(root_arg, port, *, automatic):
         assert root_arg is root
-        return SimpleNamespace(start=lambda: starts.append((port, automatic)))
+        assert len(hidden) == len(starts) + 1
+        return SimpleNamespace(start=lambda *, automatic: starts.append((port, automatic)))
 
     monkeypatch.setattr(launcher, "Launcher", create)
     assert launcher.main([]) == 0
     assert launcher.main(["--port", str(DEFAULT_PORT)]) == 0
     assert launcher.main(["--port", "8460"]) == 0
     assert starts == [(DEFAULT_PORT, True), (DEFAULT_PORT, False), (8460, False)]
+    assert len(hidden) == 3
 
 
 def test_failed_startup_cleans_owned_server_before_retry(monkeypatch):
@@ -119,7 +278,7 @@ def test_failed_startup_cleans_owned_server_before_retry(monkeypatch):
     instance.retry_after_stop = False
     instance.startup_error = ""
     instance.messages = Queue()
-    instance.root = SimpleNamespace(after=lambda *args: None, destroy=lambda: calls.append("destroy"))
+    instance.root = SimpleNamespace(after=lambda *args: None, deiconify=lambda: None, destroy=lambda: calls.append("destroy"))
     instance.lock_controls = lambda locked: None
     instance.quit_button = SimpleNamespace(configure=lambda **kwargs: None)
     instance.status = SimpleNamespace(set=lambda message: None)
@@ -179,7 +338,7 @@ def test_shutdown_incomplete_keeps_quit_retry_and_ignores_late_server_events(mon
     instance.retry_after_stop = False
     instance.startup_error = ""
     instance.messages = Queue()
-    instance.root = SimpleNamespace(after=lambda *args: None, destroy=lambda: calls.append("destroy"))
+    instance.root = SimpleNamespace(after=lambda *args: None, deiconify=lambda: None, destroy=lambda: calls.append("destroy"))
     instance.lock_controls = lambda locked: None
     instance.quit_button = SimpleNamespace(configure=lambda **kwargs: None)
     instance.status = SimpleNamespace(set=lambda message: calls.append(message))
@@ -237,7 +396,7 @@ def test_incomplete_quit_rechecks_listener_after_early_exit_notification(monkeyp
     instance.retry_after_stop = False
     instance.startup_error = ""
     instance.messages = ExitQueue()
-    instance.root = SimpleNamespace(after=lambda *args: None)
+    instance.root = SimpleNamespace(after=lambda *args: None, deiconify=lambda: None)
     instance.status = SimpleNamespace(set=events.append)
     instance.lock_controls = lambda locked: None
     instance.quit_button = SimpleNamespace(configure=lambda **kwargs: None)
@@ -316,7 +475,7 @@ def test_launcher_terminal_result_controls_window_exit(outcome):
     instance.shutdown_incomplete = False
     instance.retry_after_stop = outcome == "startup_exception"
     instance.startup_error = "Startup failed"
-    instance.root = SimpleNamespace(after=lambda *args: None, destroy=lambda: events.append("destroy"))
+    instance.root = SimpleNamespace(after=lambda *args: None, deiconify=lambda: None, destroy=lambda: events.append("destroy"))
     instance.status = SimpleNamespace(set=events.append)
     instance.quit_button = SimpleNamespace(configure=lambda **kwargs: None)
     instance.show_fallback = lambda message: events.append("fallback: " + message)
@@ -436,7 +595,7 @@ def test_dead_listener_drain_retains_monitor_close_result(monkeypatch, tmp_path,
                 instance.starting = False
                 instance.retry_after_stop = False
                 instance.startup_error = ""
-                instance.root = SimpleNamespace(after=lambda *args: None)
+                instance.root = SimpleNamespace(after=lambda *args: None, deiconify=lambda: None)
                 instance.status = SimpleNamespace(set=events.append)
                 instance.lock_controls = lambda locked: None
                 instance.quit_button = SimpleNamespace(configure=lambda **kwargs: None)

@@ -15,10 +15,12 @@ Alternatively run `electronicload-tool-webui` and open
 `http://127.0.0.1:8450`. Both entry points accept `--port` and `--version`.
 The launcher requires a graphical Python/Tk environment. It starts the server
 automatically, opens the browser after verifying its own server is ready, and
-keeps the running window available for Quit. With no explicit port, it may
-select another available local port; use the URL it displays. An occupied
-explicit port is reported instead of silently changed. If startup cannot
-complete, enter a port and select Start after the owned server has stopped.
+keeps the running window available for Quit. With no explicit port, the
+launcher tries up to 100 local ports starting at 8450 (8450–8549). Use the
+displayed URL. If all candidates are unavailable, it shows the attempted range
+and enables manual port entry. An occupied explicit port is reported instead
+of silently changed. After the owned server has stopped, enter another port
+and select Start to try only the selected port.
 The WebUI binds only to numeric IPv4 loopback. Remote hosting is unsupported.
 
 For the Windows Desktop bundle, keep the full application directory together
