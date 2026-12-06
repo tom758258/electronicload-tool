@@ -89,8 +89,11 @@ def create_app(port: int, *, instance_id: str | None = None, manager: JobManager
         # fault is reported rather than retried forever.
         await asyncio.to_thread(jobs.shutdown_for_exit)
 
+    # This local application does not need FastAPI's optional OpenTelemetry
+    # error logging. Keep normal ASGI diagnostics and avoid depending on its
+    # logger API compatibility for every HTTP request.
     app = FastAPI(title="Electronic Load Tool WebUI", docs_url=None, redoc_url=None,
-                  openapi_url=None, lifespan=lifespan)
+                  openapi_url=None, lifespan=lifespan, telemetry={"logs": False})
     app.state.jobs = jobs
 
     @app.middleware("http")

@@ -701,6 +701,8 @@ def test_live_worker_model_range_admission_and_authorization(monkeypatch):
             ('sequence', sequence_request(
                 SEQUENCE_SET, SEQUENCE_ON, SEQUENCE_OFF, confirm_input_on=True,
             )['arguments']),
+            ('measure-log', {'interval_s': 2, 'count': 2, 'input_control': 'automatic',
+                             'confirm_input_on': True}),
             ('cc-timed-load', {'current': 0.1, 'duration_s': 5, 'confirm_input_on': True}),
             ('cc-discharge', {'current': 0.1, 'cutoff_voltage': 4.5, 'timeout_s': 6,
                               'confirm_input_on': True}),

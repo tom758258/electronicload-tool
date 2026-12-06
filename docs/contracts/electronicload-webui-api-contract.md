@@ -85,9 +85,9 @@ returned resource in the UI under existing context/admission rules.
 The generation must equal the current server context. The catalog lists the
 primary command and the `commands` available in each workspace. Workspace
 `capabilities` projects applicable Core LIST limits, software-source eligibility
-Protection write/readback limits, and bounded LIVE CC Workflow settings and
-`live_confirmation` physical prerequisites (source voltage, source current limit,
-and independent cutoff, in V/A/s respectively). Context snapshots include `allowed_commands`
+Protection write/readback limits, and Workflow `live_confirmation` physical prerequisites
+(source voltage, source current limit and independent cutoff, in V/A/s respectively;
+null values require operator-selected conditions rather than fixed trial values). Context snapshots include `allowed_commands`
 and `monitor_allowed` for the current mode/resource and applicable recovery policy;
 these are UI eligibility, not a reservation or instrument-state authorization.
 A terminal snapshot includes `context_availability` with the server's current
@@ -257,13 +257,12 @@ Strict number tokens, loop/step limits, fresh setup, initial OFF and loop OFF
 are validated by Core. A run containing Input ON, a powered CC Workflow or automatic measurement control
 requires explicit `confirm_input_on: true` in Simulate and LIVE; missing
 confirmation is HTTP 409. Dry-run only returns a plan. LIVE rejects unsupported
-categorical combinations and bounded CC settings (403) before admission;
+categorical combinations (403) before admission;
 Core still checks actual identity, interlocks and instrument state.
 
 Sampling workflows accept optional `csv_output` with exactly `pc_output_dir`
 and `filename`; arbitrary `csv` paths and TRACE format/time options are rejected.
-All four workflows support CSV in Simulate. Powered Product LIVE CSV and a custom LIVE
-Timed Load interval remain forbidden; automatic measurement control is Simulate-only. Admission
+All four workflows support CSV in Simulate. LIVE Timed Load with explicit interval and Discharge support CSV; automatic LIVE measurement does not. Explicit Maintain may sample existing Input ON without CSV. Admission
 fixes the path using the existing root and filename safeguards; Core owns
 exclusive creation and partial export. Artifact status is complete only for
 confirmed export, incomplete when Core reports it, otherwise not_confirmed.

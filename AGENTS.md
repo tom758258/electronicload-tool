@@ -158,6 +158,13 @@ future components as already implemented.
   limitation and the focused checks that ran. Live validation is not a
   substitute and should run only when live behavior is in scope and approved.
 - Report every failed, skipped, blocked, or unexecuted verification step.
+- Product LIVE and Contributor Validation must share the same Core implementation
+  for equivalent operations. Contributor authorization must not bypass normal
+  parameter validation or safety requirements.
+- Use representative parameters for real-instrument validation. Do not impose
+  validation fixture parameters as Product limitations.
+- Promoting a feature to Product LIVE does not require changing existing validation
+  cases, parameters, or procedures when the execution implementation is shared.
 
 ## 6. Documentation Boundary
 

@@ -256,7 +256,7 @@ def main(argv: list[str] | None = None, *, timer_on_write_started: Callable[[int
             for field in (*required, *optional):
                 if field == "confirm_input_on":
                     sub.add_argument("--confirm", dest=field, action="store_true",
-                                     help="Confirm simulated Input ON or the Contributor source and independent hardware cutoff.")
+                                     help="Confirm Input ON and, for LIVE, suitable source, DUT and independent hardware cutoff.")
                 else:
                     sub.add_argument("--" + field.replace("_", "-"), required=field in required,
                                      default=argparse.SUPPRESS, choices=choices.get(field),

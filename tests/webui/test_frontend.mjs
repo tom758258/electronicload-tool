@@ -3431,7 +3431,7 @@ async function verifySequenceWorkflows(tempDir) {
   await el("seq-save").events.click();
   assert.equal(downloads.at(-1), "sequence.json");
   assert.equal(submissions.length, priorSubmissions);
-  let liveConfirmation = { source_voltage_v: "5", source_current_limit_a: "0.8", independent_cutoff_s: "10" };
+  let liveConfirmation = { source_voltage_v: null, source_current_limit_a: null, independent_cutoff_s: null };
   const wf = createWorkflowControls({ state, el, t, submit, available, notify,
     capabilities: () => ({ live_confirmation: liveConfirmation }), stopJob });
   wf.contextChanged();
@@ -3481,8 +3481,8 @@ async function verifySequenceWorkflows(tempDir) {
     csv_output: { pc_output_dir: "logs", filename: "" }, confirm_input_on: true });
   state.context = { ...context, context_generation: 3, mode: "live", resource: "ASRL999::INSTR", expected_model_id: "itech-it8812c" };
   wf.contextChanged(); wf.sync({ id: "discharge-test" });
-  assert.equal(el("wf-csv").checked, false); assert.equal(el("wf-csv").disabled, true);
-  assert.equal(el("wf-csv-help").textContent, "wfDischargeCsvLive");
+  assert.equal(el("wf-csv").checked, true); assert.equal(el("wf-csv").disabled, false);
+  assert.equal(el("wf-csv-help").textContent, "field.csv");
   wf.sync({ id: "measure-log" });
   assert.equal(el("wf-csv-help").textContent, "field.csv");
   wf.sync({ id: "discharge-test" });
@@ -3491,16 +3491,27 @@ async function verifySequenceWorkflows(tempDir) {
   const beforeLive = submissions.length;
   confirmed = false; el("wf-start").events.click();
   assert.equal(submissions.length, beforeLive);
-  for (const fragment of ["wfSourceVoltage: 5 V", "wfSourceCurrent: 0.8 A",
-    "wfIndependentCutoff: 10 s", "longConfirm"]) assert.ok(confirmation.includes(fragment));
+  for (const fragment of ["wfLivePhysical", "longConfirm"]) assert.ok(confirmation.includes(fragment));
   confirmed = true; el("wf-start").events.click();
   assert.equal(submissions.at(-1)[0], "cc-discharge");
   assert.equal(submissions.at(-1)[1].cutoff_capacity_ah, "0.00010");
-  assert.ok(!Object.hasOwn(submissions.at(-1)[1], "csv_output"));
-  wf.sync({ id: "timed-load" }); edit("current", "0.1"); edit("duration_s", "5");
+  assert.ok(Object.hasOwn(submissions.at(-1)[1], "csv_output"));
+  wf.sync({ id: "timed-load" }); edit("current", "0.2"); edit("duration_s", "12");
+  edit("interval_s", "2");
   el("wf-start").events.click();
   assert.equal(submissions.at(-1)[0], "cc-timed-load");
-  assert.ok(confirmation.includes("wfIndependentCutoff: 10 s"));
+  assert.equal(submissions.at(-1)[1].interval_s, "2");
+  assert.ok(submissions.at(-1)[1].csv_output);
+  assert.ok(confirmation.includes("wfLivePhysical"));
+  wf.sync({ id: "measure-log" });
+  edit("end", "count", "change"); edit("count", "2");
+  edit("input_control", "automatic", "change");
+  assert.equal(el("wf-csv").disabled, true);
+  el("wf-start").events.click();
+  assert.equal(submissions.at(-1)[0], "measure-log");
+  assert.equal(submissions.at(-1)[1].input_control, "automatic");
+  assert.equal(submissions.at(-1)[1].confirm_input_on, true);
+  assert.ok(!Object.hasOwn(submissions.at(-1)[1], "csv_output"));
   liveConfirmation = null; wf.sync({ id: "timed-load" });
   assert.equal(el("wf-start").disabled, true);
   const beforeMissing = submissions.length; el("wf-start").events.click();

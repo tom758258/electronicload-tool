@@ -11,7 +11,7 @@ import re
 from threading import Event
 from time import monotonic, sleep
 
-from .errors import LoadError, communication_error
+from .errors import LoadError, WorkflowDeadlineExceeded, communication_error
 from .identity import MODEL_ID, parse_identity
 from .visa import (open_request_session, open_session, require_trusted_session,
                    product_serial_options, validate_request_connection)
@@ -589,6 +589,8 @@ def _offline_cw_settings(session) -> dict:
 def _query(session, query: str) -> str:
     try:
         return str(session.query(query)).strip()
+    except WorkflowDeadlineExceeded:
+        raise
     except Exception as exc:
         error = communication_error("query_failed", f"Query {query} failed.", exc)
         error.details["query"] = query
@@ -598,6 +600,8 @@ def _query(session, query: str) -> str:
 def _write(session, command: str) -> None:
     try:
         session.write(command)
+    except WorkflowDeadlineExceeded:
+        raise
     except Exception as exc:
         raise communication_error("write_failed", "An instrument write failed.", exc) from exc
 
@@ -1123,7 +1127,7 @@ def _set_fixed_cc(session, current, range_name, stop, cc_mode_scope=None, *,
     simulated = isinstance(session, ControlSimulator)
     guard_mode = cc_mode_scope is not None or simulated
     allow_led_cleanup = cc_mode_scope == "cr-led" or simulated
-    sequence_scope = cc_mode_scope in {"sequence", "product-sequence"}
+    sequence_scope = cc_mode_scope == "sequence"
     setup_stop = stop if guard_mode else None
     completed = []
     pending = None
@@ -1135,8 +1139,7 @@ def _set_fixed_cc(session, current, range_name, stop, cc_mode_scope=None, *,
             _fixed_setup_guard(session, stop, fixed_only=sequence_scope,
                                on_input_state=on_input_state)
         if sequence_scope:
-            if (cc_mode_scope == "product-sequence"
-                    and _query(session, "FUNC?").upper() in RESISTANCE_FUNCTIONS):
+            if not simulated and _query(session, "FUNC?").upper() in RESISTANCE_FUNCTIONS:
                 raise LoadError("unsupported_live_scope", "CR-to-CC handoff is not physically validated.")
             if _check_mode_change(session, fixed_cc=True):
                 raise LoadError("cr_led_enabled", "Disable CR-LED before Sequence setup.")
@@ -1454,10 +1457,12 @@ def execute(command: str, *, mode: str = "live", resource: str | None = None,
                         "planned_writes": ["SYST:REM", f"SENS:AVER:COUN {count}"],
                         "queries": ["*IDN?", "INP:STAT?", "INP:STAT?", "SENS:AVER:COUN?"],
                         "average_count": count}
-            with open_request_session(resource, asrl, open_session, model_id=model_id) as (session, runtime):
-                require_trusted_session(session)
-                result = _average(session, command, count, stop)
-                return {**result, **marker, "visa": runtime}
+            from . import product_control
+
+            return product_control._execute_native(
+                command, resource=resource, model_id=model_id, asrl=asrl, marker=marker,
+                operation=lambda session: _average(session, command, count, stop, preserve_setup_evidence=True),
+            )
         if mode == "dry-run":
             return {"command": command, "hardware_access": False,
                     **({"average_count": count} if count is not None else {})}
@@ -1642,6 +1647,19 @@ def execute(command: str, *, mode: str = "live", resource: str | None = None,
             simulated.transient_configuration = None
             simulated.last_trigger = None
         return result
+    if asrl is not None and command in {"set-cc", "input-on", "input-off"}:
+        from . import product_control
+
+        def operation(session):
+            if command == "set-cc":
+                return _set_fixed_cc(session, current, range_name, stop, "asrl",
+                                     preserve_setup_evidence=True)
+            if command == "input-on":
+                return product_control._fixed_cc_input_on(session, stop)
+            return _turn_input_off(session)
+
+        return product_control._execute_native(command, resource=resource, model_id=model_id, asrl=asrl,
+                                               operation=operation, marker={})
     with open_request_session(resource, asrl, open_session, model_id=model_id) as (session, runtime):
         result = _perform(session, command, current=current, voltage=voltage,
                           resistance=resistance, power=power,

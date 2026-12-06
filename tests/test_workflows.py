@@ -556,13 +556,15 @@ def test_cli_workflows_use_json_with_simulator_and_refuse_live(command, flags, c
     ("measure-until", ["--metric", "voltage", "--operator", "ge", "--threshold", "12",
                        "--timeout-s", "1"], 1, "condition_met"),
 ])
-def test_workflow_contributor_cli_uses_one_readonly_visa_session(fake_visa, capsys, command, options,
-                                                                count, stop_reason):
+@pytest.mark.parametrize("contributor", [False, True])
+def test_workflow_cli_uses_one_readonly_visa_session(fake_visa, capsys, command, options,
+                                                     count, stop_reason, contributor):
     args = [command, "--resource", "USB0::0xFFFF::0x0001::SYNTHETIC::INSTR",
-            "--hardware-validation", "workflow", "--interval-s", ".001", *options]
-    assert main([*args, "--simulate"]) == 2
-    assert not fake_visa.calls
-    capsys.readouterr()
+            *(["--hardware-validation", "workflow"] if contributor else []), "--interval-s", ".001", *options]
+    if contributor:
+        assert main([*args, "--simulate"]) == 2
+        assert not fake_visa.calls
+        capsys.readouterr()
     assert main(args) == 2
     assert json.loads(capsys.readouterr().out)["error"]["code"] == "input_not_off"
     assert [call for call in fake_visa.calls if isinstance(call, str) and call.endswith("?")] == [
@@ -579,7 +581,8 @@ def test_workflow_contributor_cli_uses_one_readonly_visa_session(fake_visa, caps
     fake_visa.responses["INP:STAT?"] = "0"
     assert main(args) == 0
     result = json.loads(capsys.readouterr().out)["result"]
-    assert result["validation_only"] and result["sample_count"] == count and result["input_state"] == "OFF"
+    assert result.get("validation_only", False) is contributor
+    assert result["sample_count"] == count and result["input_state"] == "OFF"
     assert result["stop_reason"] == stop_reason and result["last_measurement"]["voltage_v"] == 12.0
     assert fake_visa.calls.count("*IDN?") == 1
     assert fake_visa.calls.index("*IDN?") < fake_visa.calls.index("INP:STAT?") < fake_visa.calls.index("MEAS:VOLT?")
@@ -591,7 +594,9 @@ def test_workflow_contributor_cli_uses_one_readonly_visa_session(fake_visa, caps
                                        "sample_gap", "capacity", "stop", "lost", "late_off", "late_off_reply",
                                        "late_on_reply", "late_off_budget_reply", "voltage",
                                        "discharge_drop", "discharge_input_off", "product_timed", "product_capacity",
-                                       "product_lost", "product_cr_origin",
+                                       "product_lost", "product_cr_origin", "product_voltage", "product_full_latency",
+                                       "product_automatic_log", "product_automatic_until",
+                                       "product_automatic_deadline", "automatic_deadline",
                                        "full_latency", "full_no_budget", "full_lost",
                                        "automatic_log", "automatic_until", "automatic_stop",
                                        "automatic_timeout", "automatic_lost", "automatic_late_off",
@@ -602,7 +607,9 @@ def test_contributor_cc_owns_bounded_on_and_cleanup(clock, monkeypatch, capsys, 
     maintain = scenario.startswith("maintain_")
     automatic = scenario.startswith("automatic_") or maintain
     full = scenario.startswith("full_")
-    csv_requested = full or (not product and scenario == "capacity")
+    csv_requested = full or scenario == "capacity"
+    current = 0.2 if product else 0.1
+    duration = 12 if product else 5
 
     class PhysicalLoad(ValidationFake):
         query_delay = 0.25 if scenario == "full_no_budget" else 0.15
@@ -625,6 +632,10 @@ def test_contributor_cc_owns_bounded_on_and_cleanup(clock, monkeypatch, capsys, 
                     clock.now = self.dispatched + 9.0
 
         def query(self, command):
+            if command == "MEAS:VOLT?" and scenario == "automatic_deadline" and self.input:
+                response = super().query(command)
+                clock.now = self.dispatched + 4.99
+                return response
             if command == "MEAS:VOLT?" and scenario == "full_lost" and self.input:
                 self.calls.append(command)
                 raise TimeoutError()
@@ -662,10 +673,11 @@ def test_contributor_cc_owns_bounded_on_and_cleanup(clock, monkeypatch, capsys, 
     fake = PhysicalLoad()
     fake.range = 6
     if automatic:
-        fake.current = 0.1
+        fake.current = current
     if scenario == "cr_origin":
         fake.function = "RES"
-    fake.values.update({"INP:TIM": "0", "MEAS:VOLT": "5", "MEAS:CURR": "0.1", "FETC:POW": "0.5"})
+    fake.values.update({"INP:TIM": "0", "MEAS:VOLT": "5", "MEAS:CURR": str(current),
+                        "FETC:POW": str(5 * current)})
     opened = []
 
     @contextmanager
@@ -696,31 +708,28 @@ def test_contributor_cc_owns_bounded_on_and_cleanup(clock, monkeypatch, capsys, 
     discharge = scenario in {"capacity", "voltage", "discharge_drop", "discharge_input_off"}
     command = "cc-discharge" if discharge else "cc-timed-load"
     settings = (["--cutoff-voltage", "4.5", "--cutoff-capacity-ah", "0.00010", "--interval-s", "0.5",
-                 "--timeout-s", "6"] if discharge else ["--duration-s", "5"])
-    settings = ["--current", "0.1", *settings]
+                 "--timeout-s", "6"] if discharge else ["--duration-s", str(duration)])
+    settings = ["--current", str(current), *settings]
     csv_path = tmp_path / "physical.csv"
     if full:
-        settings += ["--interval-s", "1"]
+        settings += ["--interval-s", "2" if product else "1"]
     if csv_requested:
         settings += ["--csv", str(csv_path)]
     if automatic:
-        command = "measure-log" if scenario in {"automatic_log", "maintain_log"} else "measure-until"
-        settings = ["--input-control", "maintain" if maintain else "automatic", "--interval-s", "0.5"]
-        settings += (["--count", "2"] if command == "measure-log" else
+        command = ("measure-log" if scenario in {"automatic_log", "maintain_log", "automatic_deadline"}
+                   else "measure-until")
+        settings = ["--input-control", "maintain" if maintain else "automatic", "--interval-s",
+                    "11" if product and scenario == "automatic_log" else "0.5"]
+        settings += (["--duration-s", "5"] if scenario == "automatic_deadline" else
+                     ["--count", "2"] if command == "measure-log" else
                      ["--metric", "current", "--operator", "ge", "--threshold",
-                      "0.2" if scenario in {"automatic_stop", "automatic_timeout"} else "0.09",
-                      "--timeout-s", "2"])
+                      "0.2" if scenario in {"automatic_stop", "automatic_timeout"} else
+                      "0.19" if product else "0.09", "--timeout-s", "4" if product else "2"])
     args = [command, "--resource", RESOURCE, *([] if product else ["--hardware-validation", "workflow"]),
             *settings, "--json"]
     assert main(args, workflow_maintain_on_trial=maintain) == 2
     assert json.loads(capsys.readouterr().out)["error"]["code"] == "confirmation_required"
     assert not opened
-    if product and scenario == "capacity":
-        # The previously validated Product case must remain usable without CSV,
-        # while the new CSV combination is still contributor-only.
-        assert main([*args, "--csv", str(csv_path), "--confirm"]) == 2
-        assert json.loads(capsys.readouterr().out)["error"]["code"] == "unsupported_live_scope"
-        assert not opened and not csv_path.exists()
     status = main([*args, "--confirm"], contributor_stop=clock, workflow_on_write_started=reported_start.append,
                   workflow_maintain_on_trial=maintain)
     outcome = json.loads(capsys.readouterr().out)
@@ -756,6 +765,12 @@ def test_contributor_cc_owns_bounded_on_and_cleanup(clock, monkeypatch, capsys, 
             assert "off_reply_received_ns" not in details
         return
     assert not fake.input
+    if scenario == "automatic_deadline":
+        assert status == 3 and outcome["error"]["code"] == "workflow_timeout"
+        assert outcome["error"]["details"]["cleanup"]["off_confirmed"]
+        assert fake.calls.count("MEAS:VOLT?") == 1
+        assert "MEAS:CURR?" not in fake.calls and "FETC:POW?" not in fake.calls
+        return
     if scenario in {"automatic_stop", "automatic_timeout", "full_no_budget"}:
         assert status == 3
         error = outcome["error"]
@@ -781,7 +796,8 @@ def test_contributor_cc_owns_bounded_on_and_cleanup(clock, monkeypatch, capsys, 
         assert details["capacity_ah"] == 0 and details["cleanup"]["off_confirmed"]
         assert details["off_confirmed_ns"] - details["on_write_started_ns"] <= 10**10
         return
-    if scenario in {"stop", "voltage", "early_drop", "sample_gap"} or (scenario == "late_drop" and status != 0):
+    if (scenario in {"stop", "early_drop", "sample_gap"} or (scenario == "voltage" and not product)
+            or (scenario == "late_drop" and status != 0)):
         assert status == 3
         error = outcome["error"]
         expected = {"stop": "stopping", "voltage": "capacity_cutoff_unconfirmed",
@@ -793,7 +809,11 @@ def test_contributor_cc_owns_bounded_on_and_cleanup(clock, monkeypatch, capsys, 
     assert status == 0
     result = outcome["result"]
     assert result["input_state"] == "OFF" and result["cleanup"]["off_confirmed"]
-    assert result["off_confirmed_ns"] - result["on_write_started_ns"] <= 10**10
+    elapsed_on = result["off_confirmed_ns"] - result["on_write_started_ns"]
+    if not product:
+        assert elapsed_on <= 10**10
+    elif not discharge and (not automatic or command == "measure-log"):
+        assert elapsed_on > 10**10
     if automatic:
         assert result["input_control"] == ("maintain" if maintain else "automatic")
         if maintain:
@@ -802,7 +822,7 @@ def test_contributor_cc_owns_bounded_on_and_cleanup(clock, monkeypatch, capsys, 
             assert all(call.endswith("?") or call == "SYST:REM" for call in fake.calls[on + 1:off])
         assert result["stop_reason"] == ("completed" if command == "measure-log" else "condition_met")
         assert result["sample_count"] == len(result["samples"]) == (2 if command == "measure-log" else 1)
-        assert all(row["current_a"] == 0.1 for row in result["samples"])
+        assert all(row["current_a"] == current for row in result["samples"])
         return
     if csv_requested:
         with csv_path.open(encoding="utf-8", newline="") as file:
@@ -817,7 +837,7 @@ def test_contributor_cc_owns_bounded_on_and_cleanup(clock, monkeypatch, capsys, 
     if not discharge:
         if scenario != "late_drop":
             assert fake.loaded_before_off
-        assert 5 * 10**9 <= result["off_write_started_ns"] - result["on_write_started_ns"] <= 5 * 10**9 + 1
+        assert duration * 10**9 <= result["off_write_started_ns"] - result["on_write_started_ns"] <= duration * 10**9 + 1
         # The bounded functional verdict does not imply continuous loading.
         assert result["load_duration_confirmed"] is True
         assert result["load_evidence_resolution_ns"] == 10**9
@@ -827,8 +847,11 @@ def test_contributor_cc_owns_bounded_on_and_cleanup(clock, monkeypatch, capsys, 
         assert result["load_evidence_source"] == "instrument_current_samples"
         assert len(result["current_samples"]) >= 2
         assert result["current_samples"][-1]["sample_completed_ns"] <= result["off_write_started_ns"]
-        assert all(sample["input_state"] == "ON" and sample["current_a"] == 0.1
+        assert all(sample["input_state"] == "ON" and sample["current_a"] == current
                    for sample in result["current_samples"])
+    elif scenario == "voltage":
+        assert result["stop_reason"] == "voltage_cutoff"
+        assert result["last_measurement"]["voltage_v"] == 4.4
     else:
         assert result["stop_reason"] == "capacity_cutoff" and result["capacity_ah"] >= 0.00010
 

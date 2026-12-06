@@ -15,6 +15,13 @@ class LoadError(Exception):
         return result
 
 
+class WorkflowDeadlineExceeded(LoadError):
+    """Local Workflow budget rejected an operation before instrument I/O."""
+
+    def __init__(self):
+        super().__init__("workflow_timeout", "Workflow reached its Input ON or sampling deadline.", 3)
+
+
 def communication_error(code: str, message: str, cause: Exception) -> LoadError:
     # Native exception text can contain a resource or instrument serial number.
     details = {"exception_type": type(cause).__name__}

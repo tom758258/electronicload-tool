@@ -396,7 +396,8 @@ def test_validation_cr_led_exit_stops_on_unconfirmed_off(monkeypatch, failure, c
     with pytest.raises(LoadError) as error:
         run('set-cc', 'cr-led', current='0.1', range_name='low')
     assert error.value.code == code
-    assert error.value.details['completed_steps'] == ['remote']
+    assert error.value.details['completed_steps'] == (['remote'] if failure == 'write' else
+                                                        ['remote', 'RES:LED:STAT 0'])
     assert error.value.details['led_enabled'] is (True if failure == 'ignored' else None)
     assert [call for call in fake.calls if '?' not in call] == ['SYST:REM', 'RES:LED:STAT 0']
     assert fake.function == 'RES' and not fake.input
@@ -414,7 +415,7 @@ def test_validation_cv_requires_confirmed_cr_led_off_before_mode_write(monkeypat
         with pytest.raises(LoadError) as error:
             setup('cv', settings)
         assert error.value.code == 'readback_mismatch'
-        assert error.value.details['completed_steps'] == ['SYST:REM']
+        assert error.value.details['completed_steps'] == ['SYST:REM', 'RES:LED:STAT 0']
         assert [call for call in fake.calls if '?' not in call] == ['SYST:REM', 'RES:LED:STAT 0']
         return
     setup('cv', settings)
@@ -598,7 +599,7 @@ def test_setup_readback_mismatch_reports_failure_without_loading(monkeypatch, sc
     fake = ValidationFake()
     fake.ignore = ignored
     session(fake, monkeypatch)
-    with pytest.raises(LoadError, match='Settings differ') as error:
+    with pytest.raises(LoadError) as error:
         setup(scope, settings)
     assert error.value.code == 'readback_mismatch'
     assert error.value.details['completed_steps']
@@ -770,6 +771,13 @@ def test_product_fixed_cycles_reuse_native_setup(monkeypatch, scope, settings):
     assert control.execute("input-off", resource=RESOURCE)["input_state"] == "OFF"
     assert fake.calls.count("INP ON") == fake.calls.count("INP OFF") == 1
     assert not fake.input
+    product_calls = list(fake.calls)
+    contributor = ValidationFake()
+    session(contributor, monkeypatch)
+    assert setup(scope, settings)["validation_only"] is True
+    assert run("input-on", scope, confirmed=True, validation_settings=settings)["input_state"] == "ON"
+    assert run("input-off", scope)["input_state"] == "OFF"
+    assert contributor.calls == product_calls
 
 
 def test_cli_validation_json_and_precise_voltage(capsys):
@@ -1541,11 +1549,10 @@ def test_slow_rise_final_guard_preserves_observed_setting(monkeypatch, enable, s
     else:
         assert details["previous_readback"] == {"enabled": enable}
         assert fake.calls[-1] == "INP:STAT?"
-    if scope is None:
-        assert details["phase"] == "readback"
-        assert details["completed_steps"] == ["SYST:REM", write]
-        if failure == "final_on":
-            assert details["input_state"] == "ON"
+    assert details["phase"] == "readback"
+    assert details["completed_steps"] == ["SYST:REM", write]
+    if failure == "final_on":
+        assert details["input_state"] == "ON"
     assert [call for call in fake.calls if "?" not in call] == ["SYST:REM", write]
     assert "PRIVATE-RESOURCE" not in str(exc.value.as_dict())
 
@@ -1705,8 +1712,10 @@ def test_product_final_guard_retains_verified_settings(monkeypatch, command, arg
     assert "PRIVATE-RESOURCE" not in str(exc.value.as_dict())
 
 
-@pytest.mark.parametrize("command,arguments", FOREGROUND_SETTINGS)
-def test_product_close_failure_retains_verified_settings(monkeypatch, command, arguments):
+@pytest.mark.parametrize("command,arguments", [*FOREGROUND_SETTINGS,
+    ("set-cr-led", {**FOREGROUND_SETTINGS[3][1], "hardware_validation": "cr-led"}),
+])
+def test_close_failure_retains_verified_settings(monkeypatch, command, arguments):
     from contextlib import contextmanager
 
     baseline = foreground_fake()
@@ -1726,7 +1735,8 @@ def test_product_close_failure_retains_verified_settings(monkeypatch, command, a
     assert exc.value.code == "cleanup_failed"
     details = exc.value.details
     assert details["phase"] == "cleanup"
-    assert details["previous_readback"] == {key: value for key, value in expected.items() if key != "visa"}
+    assert details["previous_readback"] == {key: value for key, value in expected.items()
+                                            if key not in {"visa", "validation_only", "validation_scope"}}
     assert details.get("input_state") == expected.get("input_state")
     assert details["cleanup_errors"] == [{"code": "cleanup_failed"}]
     assert fake.calls == baseline.calls

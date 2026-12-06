@@ -157,6 +157,18 @@ def read_measurement(session, command: str, metric: str | None = None, *,
     return result
 
 
+def _record_read_failure(exc, command, result, phase, *, mode, all_errors=False):
+    if mode == "live" and command in {"identify", "measure", "input-state", ERROR_QUEUE_COMMAND}:
+        exc.details.setdefault("phase", phase)
+    if command == "input-state":
+        exc.details["input_state"] = result["input_state"] if result is not None else "UNKNOWN"
+    elif command == ERROR_QUEUE_COMMAND and result is not None:
+        # Reading the queue consumes entries; close failure cannot undo that read.
+        fields = ("errors", "read_count", "max_reads", "empty_confirmed", "limit_reached") if all_errors else (
+            "error_code", "message")
+        exc.details["previous_readback"] = {key: result[key] for key in fields}
+
+
 def _execute_asrl_readonly(command, mode, model_id, resource, backend, serial_options) -> dict:
     if command not in ASRL_READONLY_COMMANDS or mode == "simulate":
         raise LoadError("unsupported_live_scope", "ASRL read-only validation requires an eligible live or dry-run command.")
@@ -172,18 +184,22 @@ def _execute_asrl_readonly(command, mode, model_id, resource, backend, serial_op
             "timeout_ms": TIMEOUT_MS, "serial_options": overrides,
             "live_access": "blocked", "resource_required_for_live": True,
         }
+    result = None
+    phase = "open"
     try:
         with open_asrl_session(resource, overrides) as (session, runtime):
+            phase = "identity"
             identity = verify_asrl_identity(session)
+            phase = "execution"
             if command == "identify":
                 result = identity.public_result()
             else:
                 session.set_io_timeout(TIMEOUT_MS)
                 result = read_measurement(session, command)
-            return {**result, "visa": runtime, **scope}
+            phase = "cleanup"
+        return {**result, "visa": runtime, **scope}
     except LoadError as exc:
-        if command == "input-state":
-            exc.details["input_state"] = "UNKNOWN"
+        _record_read_failure(exc, command, result, phase, mode=mode)
         raise
 
 
@@ -260,13 +276,5 @@ def execute(
             phase = "cleanup"
         return result
     except LoadError as exc:
-        if mode == "live" and product_live and command in {"identify", "measure", "input-state", ERROR_QUEUE_COMMAND}:
-            exc.details.setdefault("phase", phase)
-        if command == "input-state":
-            exc.details["input_state"] = result["input_state"] if result is not None else "UNKNOWN"
-        elif command == ERROR_QUEUE_COMMAND and result is not None:
-            # Reading the queue consumes entries; close failure cannot undo that read.
-            fields = ("errors", "read_count", "max_reads", "empty_confirmed", "limit_reached") if all_errors else (
-                "error_code", "message")
-            exc.details["previous_readback"] = {key: result[key] for key in fields}
+        _record_read_failure(exc, command, result, phase, mode=mode, all_errors=all_errors)
         raise
