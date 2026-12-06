@@ -146,6 +146,9 @@ class Launcher:
         self.lock_controls(False)
         self.quit_button.configure(state="normal")
         self.status.set(message)
+        if title == "Start failed":
+            # Exception details may be long enough to push Start/Quit off screen.
+            self.status_label.configure(wraplength=350)
         self.root.update_idletasks()
         self.root.deiconify()
         self.root.lift()

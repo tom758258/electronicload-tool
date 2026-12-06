@@ -105,6 +105,7 @@ def test_launcher_port_fallback_and_manual_retry(monkeypatch):
         assert detail in dialog.call_args.args[1]
         assert dialog.call_args.kwargs["parent"] is root
         assert app.status.get() == dialog.call_args.args[1]
+        app.status_label.configure.assert_called_with(wraplength=350 if title == "Start failed" else 0)
         assert not app.automatic.get()
         app.port_entry.configure.assert_called_with(state="normal")
         app.start_button.configure.assert_called_with(state="normal")
@@ -157,9 +158,10 @@ def test_launcher_port_fallback_and_manual_retry(monkeypatch):
     # A failure after the bind is not a port conflict and releases the socket.
     failure = None
     app.port.set("9000")
-    create.side_effect = OSError(errno.EADDRINUSE, "runtime setup failed")
+    detail = "runtime setup failed: " + "nested-directory/" * 16 + "file"
+    create.side_effect = OSError(errno.EADDRINUSE, detail)
     app.start()
-    expect_fallback("Start failed", "runtime setup failed")
+    expect_fallback("Start failed", detail)
     sock.close.assert_called_once()
     assert app.runtime is None
     create.side_effect = None
