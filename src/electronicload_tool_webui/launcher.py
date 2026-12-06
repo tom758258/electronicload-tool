@@ -10,10 +10,22 @@ from time import monotonic, sleep
 import webbrowser
 
 from . import __version__
-from .server import DEFAULT_PORT, bind_local_socket, create_runtime, parse_port
+from .server import DEFAULT_PORT, HOST, bind_local_socket, create_runtime, parse_port
 
 JOB_SHUTDOWN_TIMEOUT = 10.0
 STARTUP_TIMEOUT = 15.0
+
+
+class NoAvailablePort(OSError):
+    """All candidates in the automatic port range failed to bind."""
+
+
+def port_conflict(exc):
+    if getattr(exc, "winerror", None) == 10013 or exc.errno == errno.EACCES:
+        return "access denied"
+    if getattr(exc, "winerror", None) == 10048 or exc.errno == errno.EADDRINUSE:
+        return "in use"
+    return None
 
 
 def bind_port(port, *, automatic):
@@ -22,10 +34,12 @@ def bind_port(port, *, automatic):
         try:
             return bind_local_socket(candidate)
         except OSError as exc:
-            if not automatic or (exc.errno not in {errno.EADDRINUSE, errno.EACCES}
-                                 and getattr(exc, "winerror", None) not in {10048, 10013}):
+            if not automatic or port_conflict(exc) is None:
                 raise
-    raise OSError("No available default port in the configured range.")
+    raise NoAvailablePort(
+        f"No available port was found in {candidates[0]}..{candidates[-1]}. "
+        "Enter another port and select Start."
+    )
 
 
 def _apply_window_icon(root):
@@ -67,7 +81,7 @@ class Launcher:
         frame.columnconfigure(1, weight=1)
         self.automatic = tk.BooleanVar(value=automatic)
         self.port = tk.StringVar(value=str(port))
-        self.url = tk.StringVar(value=f"http://127.0.0.1:{port}")
+        self.url = tk.StringVar(value=f"http://{HOST}:{port}")
         self.status = tk.StringVar(value="Ready")
         self.config_frame = tk.Frame(frame)
         self.config_frame.grid(row=0, column=0, columnspan=2, sticky="ew")
@@ -79,12 +93,13 @@ class Launcher:
         tk.Label(self.config_frame, text="Port").grid(row=1, column=0, sticky="w", pady=(10, 0))
         self.port_entry = tk.Entry(self.config_frame, textvariable=self.port, width=10)
         self.port_entry.grid(row=1, column=1, sticky="w", pady=(10, 0))
-        self.port.trace_add("write", lambda *_: self.url.set(f"http://127.0.0.1:{self.port.get()}"))
+        self.port.trace_add("write", lambda *_: self.update_url())
         tk.Label(frame, text="URL").grid(row=1, column=0, sticky="w", pady=(10, 0))
         tk.Label(frame, textvariable=self.url, anchor="w").grid(
             row=1, column=1, sticky="ew", pady=(10, 0))
-        tk.Label(frame, textvariable=self.status, anchor="w", wraplength=350).grid(
-            row=2, column=0, columnspan=2, sticky="ew", pady=(12, 0))
+        self.status_label = tk.Label(frame, textvariable=self.status, anchor="w", justify="left")
+        self.status_label.grid(row=2, column=0, columnspan=2, sticky="ew", pady=(12, 0))
+        self.status.trace_add("write", lambda *_: self.update_status_wrap())
         button_row = tk.Frame(frame)
         button_row.grid(row=3, column=0, columnspan=2, sticky="e", pady=(14, 0))
         self.start_button = tk.Button(button_row, text="Start", width=10, command=self.start)
@@ -98,6 +113,23 @@ class Launcher:
         if self.automatic.get():
             self.port.set(str(DEFAULT_PORT))
         self.port_entry.configure(state="disabled" if self.automatic.get() else "normal")
+        self.update_url()
+
+    def update_url(self):
+        try:
+            port = parse_port(self.port.get())
+        except argparse.ArgumentTypeError:
+            self.url.set(f"http://{HOST}:")
+        else:
+            self.url.set(f"http://{HOST}:{port}")
+
+    def update_status_wrap(self):
+        # Long recovery evidence must remain readable; ordinary launcher text
+        # uses the same natural size as the companion tools.
+        recovery = self.status.get().startswith(
+            ("Shutdown incomplete:", "WebUI exited:", "Initial shutdown issue:")
+        )
+        self.status_label.configure(wraplength=350 if recovery else 0)
 
     def lock_controls(self, locked):
         state = "disabled" if locked else "normal"
@@ -105,31 +137,58 @@ class Launcher:
         self.default_check.configure(state=state)
         self.port_entry.configure(state="disabled" if locked or self.automatic.get() else "normal")
 
-    def show_fallback(self, message):
+    def show_fallback(self, message, *, title="Start failed"):
+        from tkinter import messagebox
+
         self.automatic.set(False)
         for widget in (self.config_frame, self.start_button):
             widget.grid()
         self.lock_controls(False)
         self.quit_button.configure(state="normal")
         self.status.set(message)
+        if title == "Start failed":
+            # Exception details may be long enough to push Start/Quit off screen.
+            self.status_label.configure(wraplength=350)
+        self.root.update_idletasks()
+        self.root.deiconify()
+        self.root.lift()
+        messagebox.showerror(title, message, parent=self.root)
 
     def show_running(self):
         for widget in (self.config_frame, self.start_button):
             widget.grid_remove()
         self.status.set(f"Running at {self.url.get()}")
         self.root.update_idletasks()
+        self.root.deiconify()
 
-    def start(self):
+    def start(self, *, automatic=False):
         if self.closing or self.runtime is not None:
             return
-        sock = None
         try:
             port = parse_port(self.port.get())
-            sock = bind_port(port, automatic=self.automatic.get())
+        except argparse.ArgumentTypeError as exc:
+            self.show_fallback(str(exc), title="Invalid port")
+            return
+        try:
+            sock = bind_port(port, automatic=automatic)
+        except NoAvailablePort as exc:
+            self.show_fallback(str(exc), title="No available port")
+            return
+        except (OSError, RuntimeError) as exc:
+            conflict = port_conflict(exc) if isinstance(exc, OSError) else None
+            if not automatic and conflict is not None:
+                reason = (f"Port {port} is already in use." if conflict == "in use"
+                          else f"Access to bind port {port} was denied.")
+                self.show_fallback(
+                    f"{reason} Enter another port and select Start.", title="Port unavailable"
+                )
+            else:
+                self.show_fallback(f"Cannot start WebUI: {exc}. Enter a port and select Start.")
+            return
+        try:
             runtime = create_runtime(sock)
         except (OSError, RuntimeError, argparse.ArgumentTypeError) as exc:
-            if sock is not None:
-                sock.close()
+            sock.close()
             self.show_fallback(f"Cannot start WebUI: {exc}. Enter a port and select Start.")
             return
         self.runtime = runtime
@@ -192,6 +251,9 @@ class Launcher:
         self.lock_controls(True)
         self.quit_button.configure(state="disabled")
         self.status.set("Stopping WebUI jobs…")
+        if retry:
+            # Startup is initially hidden; show progress before an owned drain.
+            self.root.deiconify()
         try:
             Thread(target=self.stop, args=(self.runtime, self.thread), daemon=True).start()
         except RuntimeError as exc:
@@ -289,6 +351,8 @@ class Launcher:
                                 self.show_fallback(f"{message} Enter a port and select Start.")
                                 continue
                         self.quit_button.configure(state="normal")
+                        # Initial startup is hidden; never hide a cleanup warning.
+                        self.root.deiconify()
                 elif value is self.runtime and not self.closing and not self.shutdown_incomplete:
                     if kind == "ready" and self.starting and self.thread.is_alive():
                         self.starting = False
@@ -322,9 +386,10 @@ def main(argv=None):
         root = tk.Tk()
     except Exception as exc:
         parser.exit(1, f"Cannot open GUI launcher: {type(exc).__name__}\n")
+    root.withdraw()
     launcher = Launcher(root, args.port if args.port is not None else DEFAULT_PORT,
                         automatic=args.port is None)
-    root.after(0, launcher.start)
+    root.after(0, lambda: launcher.start(automatic=args.port is None))
     root.mainloop()
     return 0
 

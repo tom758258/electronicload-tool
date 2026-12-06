@@ -43,9 +43,10 @@ electronicload-tool-webui-launcher
 `http://127.0.0.1:8450`。兩個入口都支援 `--port` 與 `--version`。
 Launcher 需要具有圖形介面的 Python/Tk 環境。它會自動啟動 Server，
 確認自身 Server 就緒後開啟瀏覽器，並保留執行視窗供 Quit 使用。
-未明確指定 Port 時，可選擇其他可用的本機 Port，請使用畫面所顯示的網址；
-明確指定的 Port 被占用時會提示錯誤，不會任意更換。若啟動未完成，
-待自身 Server 停止後，可輸入 Port 並按 Start 重試。WebUI 僅綁定數字 IPv4 loopback，
+未明確指定 Port 時，Launcher 從 8450 開始最多嘗試 100 個本機 Port（8450–8549），
+請使用畫面所顯示的網址。若全部無法使用，會顯示已嘗試的範圍並開放手動輸入。
+明確指定的 Port 被占用時會提示錯誤，不會任意更換。待自身 Server 停止後，
+可輸入其他 Port 並按 Start，僅嘗試選定的 Port。WebUI 僅綁定數字 IPv4 loopback，
 不支援遠端主機服務。
 
 ## Windows Desktop
