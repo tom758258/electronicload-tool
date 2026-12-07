@@ -9,14 +9,14 @@ No automatic retries, rollback, Input OFF, local switch or error-queue reads.
 
 from datetime import datetime, timezone
 from decimal import Decimal, localcontext
-from time import monotonic_ns, sleep
+from time import monotonic_ns
 
 from . import control as c, readback
 from .errors import LoadError
 from .identity import parse_identity
 from .readback import TRANSIENT_LEVEL_QUERIES, fixed_slew_status, transient_mode, transient_values
 from .simulator import ControlSimulator
-from .visa import VALIDATION_QUERY_BUDGET_S, open_request_session
+from .visa import open_request_session
 from .trigger import (TRIGGER_INTERVAL_QUERY,
                       TRIGGER_SOURCE_QUERY, read_source,
                       software_trigger, validate_interval)
@@ -31,15 +31,19 @@ _FIXED = {"FIX", "FIXED"}
 _CURRENT = {"CURR", "CURRENT"}
 
 
-def _input_timer_snapshot(session, *, timing=False):
+INPUT_TIMER_READBACK_QUERIES = ("INP:TIM:DEL?", "INP:TIM?", "INP:STAT?")
+
+
+def input_timer_snapshot(session, *, timing=False):
     # IT8800 Programming Guide V2.1 printed pp.45–46, including IT8812C.
     # DELay's command-syntax line omits :DELay; its example and query include it.
-    value = _number(session, "INP:TIM:DEL?")
+    seconds_query, enabled_query, input_query = INPUT_TIMER_READBACK_QUERIES
+    value = _number(session, seconds_query)
     if value != value.to_integral_value() or not c.INPUT_TIMER_LIMITS[0] <= value <= c.INPUT_TIMER_LIMITS[1]:
         raise LoadError("invalid_response", "Invalid Input Timer seconds readback.", 3)
-    enabled = c._flag(session, "INP:TIM?") == "ON"
+    enabled = c._flag(session, enabled_query) == "ON"
     query_started = monotonic_ns() if timing else None
-    state = c._flag(session, "INP:STAT?")
+    state = c._flag(session, input_query)
     result = {"seconds": int(value), "enabled": enabled, "input_state": state,
               "state_source": "instrument_readback"}
     if timing:
@@ -48,32 +52,9 @@ def _input_timer_snapshot(session, *, timing=False):
     return result
 
 
-def _observe_input_timer(session, expected, stop):
-    """Collect the first OFF in one identified, read-only VISA session."""
-    deadline_ns = expected["on_write_started_ns"] + (expected["seconds"] + 1) * 10**9
-    observations = []
-    # Do not start an entire snapshot when even its configured delays cannot
-    # fit. The existing runner deadline also bounds a blocked VISA exchange.
-    minimum_ns = int(3 * getattr(session, "query_delay", VALIDATION_QUERY_BUDGET_S) * 10**9)
-    while deadline_ns - monotonic_ns() > minimum_ns:
-        _stopping(stop)
-        status = _input_timer_snapshot(session, timing=True)
-        observations.append(status)
-        if (status["input_state"] == "OFF" or not status["enabled"]
-                or status["seconds"] != expected["seconds"]):
-            break
-        remaining_ns = deadline_ns - monotonic_ns()
-        if remaining_ns <= minimum_ns:
-            break
-        sleep(min(0.05, (remaining_ns - minimum_ns) / 1e9))
-    if not observations:
-        raise LoadError("timer_expiry_unconfirmed", "No time remains for the Timer observation.", 3)
-    return {**observations[-1], "timer_observations": observations}
-
-
 def execute_input_timer(command, *, mode, resource, seconds, current, range_name,
                         expected, confirmed, stop, model_id, asrl=None, on_write_started=None, product=False):
-    """Use the validated native Timer path; observation remains Contributor-only."""
+    """Run native Timer commands and confirmed Contributor Timer Input ON."""
     if mode not in {"live", "dry-run"} or command not in {*c.INPUT_TIMER_COMMANDS,
                                                            "input-on", "input-off"}:
         raise LoadError("argument_error", "Command/mode does not match Input Timer validation.")
@@ -91,19 +72,8 @@ def execute_input_timer(command, *, mode, resource, seconds, current, range_name
         selected = c.resolve_fixed_range("set-cc", expected["current"], expected["range"])
         expected = {"current": c.validate_current(expected["current"], selected),
                     "range": selected, "seconds": c.validate_input_timer(expected["seconds"])}
-    elif command == "input-timer-status" and expected is not None:
-        fields = {"seconds"} if mode == "dry-run" else {"seconds", "on_write_started_ns", "on_confirmed_ns"}
-        if confirmed or not isinstance(expected, dict) or set(expected) != fields:
-            raise LoadError("argument_error", "Supply the bounded Timer observation settings.")
-        c.validate_input_timer(expected["seconds"])
-        if mode == "live":
-            start, confirmed_at = expected["on_write_started_ns"], expected["on_confirmed_ns"]
-            now = monotonic_ns()
-            if (expected["seconds"] != 5 or type(start) is not int or type(confirmed_at) is not int
-                    or not 0 < start <= confirmed_at <= now or now >= start + 6 * 10**9):
-                raise LoadError("argument_error", "A current five-second Timer observation window is required.")
     elif expected is not None or confirmed:
-        raise LoadError("argument_error", "Expected settings/confirmation apply only to Input ON or bounded Timer status.")
+        raise LoadError("argument_error", "Expected settings and confirmation apply only to Timer Input ON.")
     writes = {"set-input-timer": f"INP:TIM:DEL {seconds}",
               "input-timer-enable": "INP:TIM 1", "input-timer-disable": "INP:TIM 0",
               "input-on": "INP ON", "input-off": "INP OFF"}
@@ -111,9 +81,7 @@ def execute_input_timer(command, *, mode, resource, seconds, current, range_name
     if mode == "dry-run":
         return {**marker, "command": command, "hardware_access": False,
                 "planned_writes": ["SYST:REM", writes[command]] if command in writes else [],
-                "expected_configuration": _serial(expected) if expected else None,
-                **({"queries": ["*IDN?", "INP:TIM:DEL?", "INP:TIM?", "INP:STAT?"]}
-                   if command == "input-timer-status" and expected is not None else {})}
+                "expected_configuration": _serial(expected) if expected else None}
 
     if command == "input-off":
         from . import product_control
@@ -131,7 +99,7 @@ def execute_input_timer(command, *, mode, resource, seconds, current, range_name
                     or c._flag(session, "INP:SHOR:STAT?") != "OFF"):
                 raise LoadError("unsafe_mode", "Timer validation requires Fixed CC, Short/Transient OFF.")
             if command == "input-on":
-                timer = _input_timer_snapshot(session)
+                timer = input_timer_snapshot(session)
                 if (timer["input_state"] != "OFF" or not timer["enabled"]
                         or timer["seconds"] != expected["seconds"]
                         or settings["range"] != expected["range"]
@@ -149,8 +117,7 @@ def execute_input_timer(command, *, mode, resource, seconds, current, range_name
             parse_identity(c._query(session, "*IDN?"))
             phase = "execution"
             if command == "input-timer-status":
-                result = (_observe_input_timer(session, expected, stop) if expected is not None
-                          else _input_timer_snapshot(session, timing=True))
+                result = input_timer_snapshot(session, timing=True)
             else:
                 guard(session)
                 pending = "SYST:REM"
@@ -179,7 +146,7 @@ def execute_input_timer(command, *, mode, resource, seconds, current, range_name
                     completed.append(pending)
                     pending = None
                     phase = "readback"
-                    result = _input_timer_snapshot(session)
+                    result = input_timer_snapshot(session)
                     expected_setting = ({"seconds": seconds} if command == "set-input-timer"
                                         else {"enabled": command == "input-timer-enable"})
                     if any(result[key] != value for key, value in expected_setting.items()):

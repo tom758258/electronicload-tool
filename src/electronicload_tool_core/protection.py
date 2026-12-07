@@ -66,7 +66,6 @@ TRIALS = {
     "hardware-power-baseline": {},
     "hardware-power": {"hardware_power_limit": Decimal("0.50")},
 }
-HARDWARE_POWER_TRIALS = ("hardware-power-baseline", "hardware-power")
 TRIAL_CURRENT = Decimal("0.20")
 
 
@@ -303,72 +302,62 @@ def _trial_guard(session, trial: str, stop) -> None:
     c._mutation_off(session, stop)
 
 
-def _run_trial(session, trial: str, stop) -> dict:
-    _trial_guard(session, trial, stop)
-    c._write(session, "SYST:REM")
-    _trial_guard(session, trial, stop)
-    try:
-        c._write(session, "INP ON")
-        # Capture the software trial's available stimulus before the delay
-        # expires. A late sample cannot disprove an observed trip.
-        sample = {}
-        if trial not in HARDWARE_POWER_TRIALS:
-            sample = {"voltage_v": c._number(session, "MEAS:VOLT?"),
-                      "current_a": c._number(session, "MEAS:CURR?")}
-            sample["power_w"] = sample["voltage_v"] * sample["current_a"]
-        # Give the one-second software delay time to expire. The caller bounds
-        # the complete process, including queries and explicit OFF.
-        sleep(2)
-        result = {"input_state": c._flag(session, "INP:STAT?"), "condition": _condition(session), **sample}
-        if trial in HARDWARE_POWER_TRIALS:
-            result.update(voltage_v=c._number(session, "MEAS:VOLT?"),
-                          current_a=c._number(session, "MEAS:CURR?"),
-                          power_w=c._number(session, "FETC:POW?"))
-            result["calculated_power_w"] = result["voltage_v"] * result["current_a"]
-    except LoadError as exc:
-        exc.details.update(input_on_attempted=True, input_state="UNKNOWN", operator_action_required=True)
-        raise
-    return result
+def execute_trial(trial, *, observe, confirmed, mode="live", resource=None, backend="system",
+                  model_id=MODEL_ID, stop=None, asrl=None):
+    """Authorize and dispatch the guarded Input ON used by a Protection trial."""
+    if mode not in {"live", "dry-run"}:
+        raise LoadError("argument_error", "Contributor Protection validation requires LIVE or dry-run.")
+    if model_id != MODEL_ID:
+        raise LoadError("unsupported_model", "The requested profile is not registered.")
+    if type(trial) is not str or trial not in TRIALS:
+        raise LoadError("argument_error", "Select a contributor Protection trial.")
+    if confirmed is not True:
+        raise LoadError("confirmation_required", "Input ON requires explicit confirmation.")
+    validate_request_connection(resource, backend, mode=mode, asrl=asrl, allowed=True)
+    marker = {"validation_only": True, "validation_scope": "protection"}
+    if mode == "dry-run":
+        return {**marker, "command": "input-on", "hardware_access": False, "events": False,
+                "planned_writes": ["SYST:REM", "INP ON"], "trial": trial, "current_a": str(TRIAL_CURRENT)}
+    with open_request_session(resource, asrl, open_session, model_id=model_id) as (session, runtime):
+        parse_identity(c._query(session, "*IDN?"))
+        _trial_guard(session, trial, stop)
+        c._write(session, "SYST:REM")
+        _trial_guard(session, trial, stop)
+        try:
+            c._write(session, "INP ON")
+            result = observe(session, trial)
+        except LoadError as exc:
+            exc.details.update(input_on_attempted=True, input_state="UNKNOWN", operator_action_required=True)
+            raise
+        return {**result, **marker, "visa": runtime}
 
 
 def execute(command: str, *, mode: str = "live", resource=None, backend: str = "system",
             model_id: str = MODEL_ID, arguments=None, simulator=None, stop=None,
-            hardware_validation: bool = False, snapshot: bool = False, trial: str | None = None,
+            hardware_validation: bool = False, snapshot: bool = False,
             asrl=None) -> dict:
-    if mode not in {"live", "dry-run", "simulate"} or command not in (*COMMANDS, "input-on"):
+    if mode not in {"live", "dry-run", "simulate"} or command not in COMMANDS:
         raise LoadError("argument_error", "Unknown Protection command or mode.")
     if model_id != MODEL_ID:
         raise LoadError("unsupported_model", "The requested profile is not registered.")
     if hardware_validation and mode == "simulate":
         raise LoadError("argument_error", "Contributor Protection validation requires LIVE or dry-run.")
-    if (snapshot and (not hardware_validation or command != "protection-status")) or (
-            command != "input-on" and trial is not None):
+    if snapshot and (not hardware_validation or command != "protection-status"):
         raise LoadError("argument_error", "Unexpected contributor Protection arguments.")
     args = {} if arguments is None else arguments
-    if command == "input-on":
-        if not hardware_validation or type(trial) is not str or trial not in TRIALS:
-            raise LoadError("argument_error", "Select a contributor Protection trial.")
-        if args != {"confirm": True} or args["confirm"] is not True:
-            raise LoadError("confirmation_required", "Input ON requires explicit confirmation.")
-        settings = {}
-    else:
-        settings = validate_arguments(command, args)
+    settings = validate_arguments(command, args)
     if not hardware_validation and asrl is not None:
         raise LoadError("unsupported_live_scope", "Explicit Contributor serial options require a Contributor scope.")
     if not hardware_validation and asrl is None:
         asrl = product_serial_options(resource, mode)
-    validate_request_connection(resource, backend, mode=mode, asrl=asrl,
-                                allowed=command in COMMANDS or hardware_validation)
+    validate_request_connection(resource, backend, mode=mode, asrl=asrl, allowed=True)
     marker = {"validation_only": True, "validation_scope": "protection"} if hardware_validation else {}
     if mode == "dry-run":
         writes = [f"{REGISTERS[field]} {_write_token(value)}" for field, value in settings.items()]
         if command == "protection-clear":
             writes = ["PROT:CLE"]
-        elif trial is not None:
-            writes = ["INP ON"]
         return {**marker, "command": command, "hardware_access": False, "events": args.get("events", False),
-                "planned_writes": ["SYST:REM", *writes] if writes else [],
-                **({"trial": trial, "current_a": str(TRIAL_CURRENT)} if trial else {})}
+                "planned_writes": ["SYST:REM", *writes] if writes else []}
     if mode == "simulate":
         require_trusted_session(simulator)
         result = _simulate(command, settings, args.get("events", False),
@@ -389,14 +378,12 @@ def execute(command: str, *, mode: str = "live", resource=None, backend: str = "
                     result["fixed_cc"] = cc
             elif command == "protection-set":
                 result = _set(session, settings, stop)
-            elif command == "protection-clear":
-                result = _clear(session, stop)
             else:
-                result = _run_trial(session, trial, stop)
+                result = _clear(session, stop)
             phase = "cleanup"
             return {**result, **marker, "visa": runtime}
     except LoadError as exc:
-        if command in COMMANDS and not snapshot:
+        if not snapshot:
             exc.details.setdefault("phase", phase)
             if exc.code == "input_not_off":
                 exc.details.setdefault("input_state", "ON")

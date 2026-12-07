@@ -16,7 +16,7 @@ from electronicload_tool_core.identity import MODEL_ID
 from electronicload_tool_core.protection import (ARGUMENTS as PROTECTION_ARGUMENTS,
                                                 COMMANDS as PROTECTION_COMMANDS,
                                                 DEFAULTS as PROTECTION_DEFAULTS,
-                                                LIMITS as PROTECTION_LIMITS, TRIALS as PROTECTION_TRIALS,
+                                                LIMITS as PROTECTION_LIMITS,
                                                 execute as protection_execute)
 from electronicload_tool_core.readback import (COMMANDS as READBACK_COMMANDS,
                                                CONTROL_STATUS_COMMANDS, SCOPE as READBACK_SCOPE)
@@ -265,11 +265,11 @@ def main(argv: list[str] | None = None, *, timer_on_write_started: Callable[[int
             sub.add_argument("--hardware-validation", choices=("input-timer", "cv", "cr", "cw", "transient-cc",
                                                                "transient-cv", "transient-cr", "transient-cw",
                                                                "cr-led", "current-slow-rise", "trigger",
-                                                               *((READBACK_SCOPE,) if name == "transient-status" else ()),
-                                                               *(("protection",) if name == "input-on" else ())),
+                                                               *((READBACK_SCOPE,) if name == "transient-status" else ())),
                              help="Explicit contributor hardware-validation scope; not Product LIVE.")
-            sub.add_argument("--validation-settings-json",
-                             help="Expected complete setup for validation enable, ON and trigger.")
+            if name != "input-timer-status":
+                sub.add_argument("--validation-settings-json",
+                                 help="Expected complete setup for validation enable, ON and trigger.")
         elif name in {"set-list-cc", "list-trigger", "list-exit"}:
             sub.add_argument("--hardware-validation", choices=("trigger",),
                              help="Explicit CLI-only Trigger hardware validation.")
@@ -296,9 +296,6 @@ def main(argv: list[str] | None = None, *, timer_on_write_started: Callable[[int
                              default=argparse.SUPPRESS)
         if name in {"protection-set", "protection-clear", "input-on", SEQUENCE_COMMAND}:
             sub.add_argument("--confirm", action="store_true")
-        if name == "input-on":
-            sub.add_argument("--protection-trial", choices=tuple(PROTECTION_TRIALS),
-                             help="Select a case for contributor Protection validation.")
         if name == "trace-configure":
             sub.add_argument("--source", required=True, choices=tuple(SAMPLE_FIELDS))
             sub.add_argument("--points", required=True, type=int)
@@ -466,11 +463,8 @@ def main(argv: list[str] | None = None, *, timer_on_write_started: Callable[[int
                 if text_samples is not None:
                     text_samples.close()
             args.json = not args.text
-        elif (args.command in PROTECTION_COMMANDS
-              or getattr(args, "hardware_validation", None) == "protection"):
-            if getattr(args, "validation_settings_json", None) is not None:
-                raise LoadError("argument_error", "Use --protection-trial for contributor Input ON.")
-            fields = PROTECTION_ARGUMENTS.get(args.command, {"confirm"})
+        elif args.command in PROTECTION_COMMANDS:
+            fields = PROTECTION_ARGUMENTS[args.command]
             arguments = {key: value for key, value in vars(args).items() if key in fields}
             if "software_current_enabled" in arguments:
                 arguments["software_current_enabled"] = arguments["software_current_enabled"] == "on"
@@ -478,7 +472,7 @@ def main(argv: list[str] | None = None, *, timer_on_write_started: Callable[[int
                 args.command, mode=mode, resource=args.resource, backend=args.backend, model_id=args.model,
                 arguments=arguments, hardware_validation=args.hardware_validation == "protection",
                 snapshot=getattr(args, "validation_snapshot", False),
-                trial=getattr(args, "protection_trial", None), asrl=asrl,
+                asrl=asrl,
             )
         elif args.command in TRACE_COMMANDS:
             fields = CONFIG_FIELDS if args.command == "trace-configure" else CSV_FIELDS
@@ -488,8 +482,6 @@ def main(argv: list[str] | None = None, *, timer_on_write_started: Callable[[int
                                    arguments={key: value for key, value in vars(args).items()
                                               if key in fields})
         elif args.command in CONTROL_COMMANDS:
-            if getattr(args, "protection_trial", None) is not None:
-                raise LoadError("argument_error", "--protection-trial requires --hardware-validation protection.")
             list_configuration = None
             if args.command == "set-list-cc":
                 try:

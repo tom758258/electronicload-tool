@@ -501,7 +501,9 @@ function Invoke-OfflineProcess([string[]]$Arguments) {
 function Invoke-OfflineCommand([string]$Command, [string[]]$ExtraArgs = @(), [switch]$MaintainOnTrial) {
     $launcher = if ($MaintainOnTrial) {
         'from scripts.workflow_validation import main; raise SystemExit(main())'
-    } elseif ($Command -cin @('trigger-observe','contributor-settings')) {
+    } elseif ($Command -cin @('trigger-observe','contributor-settings') -or
+              ($Command -ceq 'input-timer-status' -and '--validation-settings-json' -cin $ExtraArgs) -or
+              ($Command -ceq 'input-on' -and '--protection-trial' -cin $ExtraArgs)) {
         'from scripts.validation_cli import main; raise SystemExit(main())'
     } else { 'from electronicload_tool_cli.cli import main; raise SystemExit(main())' }
     $arguments = @('-c', $launcher,
@@ -660,7 +662,9 @@ raise SystemExit(main(contributor_stop=stop, settings_on_baseline=handoff))
             $launcher = $launcher.Replace('from electronicload_tool_cli.cli import main, _show_settings_baseline',
                 'from scripts.validation_cli import main, _show_settings_baseline')
         }
-    } elseif ($Command -ceq 'trigger-observe') {
+    } elseif ($Command -ceq 'trigger-observe' -or
+              ($Command -ceq 'input-timer-status' -and $TimerObservationDeadlineNs) -or
+              ($Command -ceq 'input-on' -and '--protection-trial' -cin $ExtraArgs)) {
         $launcher = 'from scripts.validation_cli import main; raise SystemExit(main())'
     } elseif ($DebugArtifacts -and $Command -in @('protection-set','protection-status')) {
         $launcher = 'import logging; logging.basicConfig(); logging.getLogger("electronicload_tool_core.protection").setLevel(logging.DEBUG); ' + $launcher

@@ -347,7 +347,9 @@ Verify the four async Manifest entries, unchanged protocol/schema and runtime
 status, HTTP argument rejection before jobs, accepted-job failures, CLI forwarding
 and supported LIVE Timer Fake VISA dispatch plus unsupported-scope refusal. Record physical
 Timer SCPI with Fake VISA only; verify readback, remote-transition safety
-rechecks, Stop, uncertain ON, and no implicit retry/OFF.
+rechecks, Stop, uncertain ON, and no implicit retry/OFF. Check timed
+observation through the script helper and refusal of the validation-only
+observation arguments at the standalone CLI.
 
 Run `scripts/preflight-cli.ps1 -InputTimerOnly` and Timer-only script PlanOnly /
 noninteractive refusals using a fictional USB resource with VISA
@@ -466,7 +468,8 @@ Transient timing tests. Follow the
 Run `tests/test_protection.py`, Protection cases in `tests/test_worker.py`
 and `tests/test_live_validation_script.py`, and the affected help/version
 checks. Run Ruff on modified Python files. Recording Fake VISA covers the
-Input OFF guards, identity, exact readback, partial or uncertain writes,
+Input OFF guards, identity, exact readback, partial or uncertain writes, and
+confirmation and observation through the powered trial helper. Check
 restoration before automatic Clear after physical isolation, delayed condition
 readback without retrying Clear, and Clear's one bounded OFF attempt. Verify
 that failed bounded Clear retains its error and restores/verifies settings only

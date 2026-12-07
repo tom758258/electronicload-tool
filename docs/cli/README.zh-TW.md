@@ -1162,9 +1162,9 @@ ASRL 請參閱 [Contributor 連線與預覽](#asrl-contributor-validation)。
 
 ## CLI 驗證腳本
 
-實機驗證腳本使用 Python 輔助程式執行 Trigger 觀測及隔離設定試驗。
-
-從儲存庫根目錄執行這些 PowerShell 腳本。離線驗證不構成實體儀器操作授權。
+從儲存庫根目錄執行這些 PowerShell 腳本。實機驗證腳本使用 Python 輔助程式執行
+Trigger 觀測、隔離設定試驗、Input Timer 定時觀測及 Protection 有載試驗。
+離線驗證不構成實體儀器操作授權。
 
 | 腳本 | 用途 | 實體硬體 |
 | --- | --- | --- |
@@ -1572,7 +1572,7 @@ PlanOnly 接受 3–10 秒。實機試驗使用 5 秒及正 CC 最高 2 A（預�
 搭配完整預期 `current`、`range` 與整數 `seconds` 確認 Input ON。
 Remote 轉換前後 Core 重新檢查實體 OFF、CC 設定、Short/Transient OFF 與 Timer 讀回。
 Core 在等待儀器前發出 SCPI ON 寫入開始訊號，使相同六秒期限涵蓋 ON 子程序與觀察。
-確認 ON 後立即由單一唯讀 CLI 程序開啟並識別一個 VISA Session，
+確認 ON 後，驗證腳本立即啟動單一唯讀 Python 輔助程式，開啟並識別一個 VISA Session，
 收集 Timer/Input 快照直到首次 OFF 或觀察期限。
 不為每個樣本重新開啟 VISA 或重啟 Python。
 腳本要求有時間證據的 ON 觀察，且自寫入開始六秒內首次 OFF。
@@ -1580,10 +1580,10 @@ ON 查詢開始至 OFF 查詢完成的保守區間最多一秒，且不得在五
 明確提前 OFF、缺少 ON 證據或較寬區間皆失敗；後續 OFF 查詢不可取代首次 OFF。
 這是有界功能驗收，而非精確時間校正。每次 Poll 遵守剩餘觀察視窗。
 視窗結束仍無有效觀察時，腳本失敗並開始 OFF 清理。
-若 CLI 程序於期限仍在執行，腳本在等待程序結束前立即提示使用獨立硬體截止。
+若觀察程序於期限仍在執行，腳本在等待程序結束前立即提示使用獨立硬體截止。
 VISA 清理需要程序已結束且既有通訊規則允許。
 包含 Trigger 的執行中通訊失敗要求獨立操作人員行動。
-CLI 記錄寫入、ON 確認及 Input 查詢時間。
+驗證腳本收集寫入、ON 確認及 Input 查詢的時間戳。
 `-DebugArtifacts` 私下儲存這些觀察。
 腳本送出並核對明確 OFF、獨立停用 Timer 並讀取最終狀態。
 依定時 ON/OFF 證據及已驗證清理自動驗收。
@@ -1663,7 +1663,7 @@ Core 在既有 Session 處理可信清理。設定或 Input ON 期間的 Remote 
 0.8 A 限流，以及獨立人工截止。腳本檢查目前模式及互鎖、
 儲存並還原原始 Fixed CC 與 Protection 設定，在第一次失敗試驗時停止。
 暫時 Fixed CC 設定值為 0.20 A。初次 Enter 授權專用 Source 就緒的有載試驗。
-腳本保留各 CLI 確認 Gate。Software Trip 要求實體 Source 隔離後，
+每次有載試驗前，Python 驗證輔助程式沿用 Core 的明確確認與儀器互鎖。Software Trip 要求實體 Source 隔離後，
 操作人員於下一個有載試驗提示時重新連接並啟用同一 Source。
 實體配置未變更時不要求額外確認。
 

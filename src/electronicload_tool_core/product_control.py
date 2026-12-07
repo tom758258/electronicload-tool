@@ -87,7 +87,7 @@ def _fixed_cc_input_on(session, stop):
         settings = c._check_input_on_conditions(session, stop, allow_cv=False,
                                                 allow_cr=False, allow_cw=False)
         if c._flag(session, "INP:TIM?") == "ON":
-            timer = native._input_timer_snapshot(session)
+            timer = native.input_timer_snapshot(session)
             if not timer["enabled"] or timer["input_state"] != "OFF":
                 raise LoadError("unsafe_input_state", "Timer Input OFF is not confirmed.",
                                 observed_input_state=timer["input_state"], input_state=timer["input_state"])

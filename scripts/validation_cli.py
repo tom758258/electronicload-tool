@@ -8,15 +8,17 @@ from electronicload_tool_cli.cli import _emit_error, _Parser, _show_settings_bas
 from electronicload_tool_cli.json_input import decode_decimal_json
 from electronicload_tool_core.errors import LoadError
 from electronicload_tool_core.identity import MODEL_ID
+from electronicload_tool_core.protection import TRIALS as PROTECTION_TRIALS
 from electronicload_tool_core.visa import SERIAL_CHOICES, SerialOptions
 
 from .contributor_settings import COMMAND as SETTINGS_COMMAND, TRIALS as SETTINGS_TRIALS, execute as settings_execute
+from .powered_validation import execute_protection_trial, observe_input_timer
 from .trigger_observation import TRIGGER_OBSERVATION_COMMAND, execute_trigger_observation
 
 
 def main(argv=None, *, contributor_stop=None, settings_on_baseline=_show_settings_baseline):
     argv = list(sys.argv[1:] if argv is None else argv)
-    commands = (TRIGGER_OBSERVATION_COMMAND, SETTINGS_COMMAND)
+    commands = (TRIGGER_OBSERVATION_COMMAND, SETTINGS_COMMAND, "input-timer-status", "input-on")
     command = argv[0] if argv and argv[0] in commands else None
     mode = "dry-run" if "--dry-run" in argv else "simulate" if "--simulate" in argv else "live"
     json_output = "--json" in argv
@@ -59,6 +61,13 @@ def main(argv=None, *, contributor_stop=None, settings_on_baseline=_show_setting
             sub.add_argument("--confirm-isolated", action="store_true",
                              help="Confirm source and DUT isolation, Input OFF, and permission to overwrite the specified slot.")
             continue
+        if name == "input-timer-status":
+            sub.add_argument("--hardware-validation", choices=("input-timer",), required=True)
+            sub.add_argument("--validation-settings-json", required=True)
+        elif name == "input-on":
+            sub.add_argument("--hardware-validation", choices=("protection",), required=True)
+            sub.add_argument("--protection-trial", choices=tuple(PROTECTION_TRIALS), required=True)
+            sub.add_argument("--confirm", action="store_true")
     try:
         if json_output and any(flag in argv for flag in ("--help", "-h", "--version")):
             raise LoadError("argument_error", "Request help or version separately from --json.")
@@ -86,6 +95,18 @@ def main(argv=None, *, contributor_stop=None, settings_on_baseline=_show_setting
                                       previous_slot_width=args.previous_slot_width, asrl=asrl, stop=contributor_stop,
                                       on_baseline=settings_on_baseline, readback_trial=args.readback_trial,
                                       deadline_ns=args.deadline_ns, origin_function=args.origin_function)
+        elif args.command == "input-timer-status":
+            try:
+                expected = json.loads(args.validation_settings_json)
+            except (ValueError, UnicodeError, RecursionError) as exc:
+                raise LoadError("argument_error", "Validation settings JSON is invalid.") from exc
+            result = observe_input_timer(expected, mode=mode, resource=args.resource, backend=args.backend,
+                                         model_id=args.model, asrl=asrl, stop=contributor_stop)
+        else:
+            result = execute_protection_trial(
+                args.protection_trial, mode=mode, resource=args.resource, backend=args.backend,
+                model_id=args.model, confirmed=args.confirm, asrl=asrl, stop=contributor_stop,
+            )
     except LoadError as exc:
         return _emit_error(exc, command, mode, json_output)
     except KeyboardInterrupt:
