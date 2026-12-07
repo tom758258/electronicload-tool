@@ -6,10 +6,11 @@ from threading import Event
 import pytest
 
 from electronicload_tool_cli.cli import main
-from electronicload_tool_core import control, hardware_validation
+from electronicload_tool_core import control, native_control
 from electronicload_tool_core.errors import LoadError
 from electronicload_tool_core.simulator import ControlSimulator
 from test_control_core import RESOURCE, session
+from scripts import powered_validation
 from test_hardware_validation import ValidationFake
 
 
@@ -202,7 +203,7 @@ def test_input_timer_validation_fake_cycle_and_read_only_status(monkeypatch):
 
 
 @pytest.mark.parametrize("expiry_s,delay_s", [(5.01, 0.15), (4.85, 0.15), (7, 0.15)])
-def test_input_timer_observation_uses_one_session_and_preserves_first_off(monkeypatch, expiry_s, delay_s):
+def test_input_timer_observation_uses_one_session_and_preserves_first_off(monkeypatch, capsys, expiry_s, delay_s):
     # Existing cycle/status coverage cannot expose the per-process polling
     # cost. Model each actual VISA query delay within the observation session.
     start = 10_000_000_000
@@ -225,12 +226,17 @@ def test_input_timer_observation_uses_one_session_and_preserves_first_off(monkey
         return response
 
     monkeypatch.setattr(fake, "query", timed_query)
-    monkeypatch.setattr(hardware_validation, "monotonic_ns", lambda: now)
-    monkeypatch.setattr(hardware_validation, "sleep", advance)
+    monkeypatch.setattr(native_control, "monotonic_ns", lambda: now)
+    monkeypatch.setattr(powered_validation, "monotonic_ns", lambda: now)
+    monkeypatch.setattr(powered_validation, "sleep", advance)
     session(fake, monkeypatch)
     settings = {"seconds": 5, "on_write_started_ns": start,
                 "on_confirmed_ns": start + 500_000_000}
-    result = timer_validation("input-timer-status", validation_settings=settings)
+    assert main(["input-timer-status", "--json", "--resource", RESOURCE,
+                 "--hardware-validation", "input-timer", "--validation-settings-json", json.dumps(settings)]) == 2
+    assert json.loads(capsys.readouterr().out)["error"]["code"] == "argument_error"
+    assert not fake.calls
+    result = powered_validation.observe_input_timer(settings, resource=RESOURCE)
     observations = result["timer_observations"]
     assert fake.calls.count("*IDN?") == 1
     assert all(command.endswith("?") for command in fake.calls)

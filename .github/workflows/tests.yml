@@ -29,7 +29,7 @@ jobs:
       - name: Prepare ignored test directory
         run: python -c "from pathlib import Path; Path('.tmp_tests').mkdir(exist_ok=True)"
       - name: Run Ruff
-        run: uv run --no-sync python -m ruff check src tests
+        run: uv run --no-sync python -m ruff check src tests scripts
       - name: Collect PowerShell validation tests without executing scripts
         run: uv run --no-sync python -m pytest --collect-only --strict-markers -q tests/test_live_validation_script.py
       - name: Check WebUI JavaScript modules
@@ -235,6 +235,11 @@ jobs:
           filters: |
             fast:
               - 'src/**'
+              - 'scripts/validation_cli.py'
+              - 'scripts/contributor_settings.py'
+              - 'scripts/trigger_observation.py'
+              - 'scripts/workflow_validation.py'
+              - 'scripts/powered_validation.py'
               - 'tests/**'
               - 'pyproject.toml'
               - 'uv.lock'
@@ -242,12 +247,19 @@ jobs:
             validation:
               - 'scripts/preflight-cli.ps1'
               - 'scripts/live-cli-check.ps1'
+              - 'scripts/validation_cli.py'
+              - 'scripts/contributor_settings.py'
+              - 'scripts/trigger_observation.py'
+              - 'scripts/workflow_validation.py'
+              - 'scripts/powered_validation.py'
               - 'tests/test_live_validation_script.py'
               - 'src/electronicload_tool_core/control.py'
-              - 'src/electronicload_tool_core/hardware_validation.py'
+              - 'src/electronicload_tool_core/native_control.py'
+              - 'src/electronicload_tool_core/contributor_control.py'
+              - 'src/electronicload_tool_core/product_control.py'
+              - 'src/electronicload_tool_core/support_policy.py'
               - 'src/electronicload_tool_core/trace.py'
               - 'src/electronicload_tool_core/visa.py'
-              - 'src/electronicload_tool_core/contributor_settings.py'
               - 'src/electronicload_tool_core/discovery.py'
               - 'src/electronicload_tool_core/errors.py'
               - 'src/electronicload_tool_core/identity.py'

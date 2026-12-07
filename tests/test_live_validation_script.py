@@ -44,7 +44,7 @@ def _script_runner(tmp_path):
         '    raise AssertionError("Physical VISA forbidden in script tests")\n'
         'pyvisa.ResourceManager = forbidden\n'
         'pyvisa.highlevel.open_visa_library = forbidden\n', encoding='utf-8')
-    env = dict(os.environ, PYTHONPATH=str(tmp_path))
+    env = dict(os.environ, PYTHONPATH=os.pathsep.join((str(tmp_path), str(ROOT))))
     for name in ('XDG_CACHE_HOME', 'XDG_CONFIG_HOME', 'XDG_DATA_HOME'):
         directory = tmp_path / name.lower()
         directory.mkdir()

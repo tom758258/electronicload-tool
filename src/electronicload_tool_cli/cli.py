@@ -9,17 +9,14 @@ from decimal import Decimal, InvalidOperation
 from importlib.metadata import version
 from pathlib import Path
 
-from electronicload_tool_core.contributor_settings import (COMMAND as SETTINGS_COMMAND, TRIALS as SETTINGS_TRIALS,
-                                                          execute as settings_execute)
 from electronicload_tool_core.capabilities import capabilities
 from electronicload_tool_core.discovery import discover_resources
 from electronicload_tool_core.errors import LoadError
 from electronicload_tool_core.identity import MODEL_ID
-from electronicload_tool_core.hardware_validation import TRIGGER_OBSERVATION_COMMAND, execute_trigger_observation
 from electronicload_tool_core.protection import (ARGUMENTS as PROTECTION_ARGUMENTS,
                                                 COMMANDS as PROTECTION_COMMANDS,
                                                 DEFAULTS as PROTECTION_DEFAULTS,
-                                                LIMITS as PROTECTION_LIMITS, TRIALS as PROTECTION_TRIALS,
+                                                LIMITS as PROTECTION_LIMITS,
                                                 execute as protection_execute)
 from electronicload_tool_core.readback import (COMMANDS as READBACK_COMMANDS,
                                                CONTROL_STATUS_COMMANDS, SCOPE as READBACK_SCOPE)
@@ -95,10 +92,6 @@ def _workflow_number(value: str) -> Decimal:
         raise argparse.ArgumentTypeError("Expected a number.") from exc
 
 
-def _show_settings_baseline(settings):
-    print("Settings recovery baseline (private):", json.dumps(settings, default=str), file=sys.stderr, flush=True)
-
-
 class _TextSampleOutput:
     """Decouple terminal I/O from instrument timing; at most MAX_SAMPLES rows."""
 
@@ -138,7 +131,7 @@ class _TextSampleOutput:
 
 def main(argv: list[str] | None = None, *, timer_on_write_started: Callable[[int], None] | None = None,
          workflow_on_write_started: Callable[[int], None] | None = None, contributor_stop=None,
-         settings_on_baseline=_show_settings_baseline, workflow_maintain_on_trial=False) -> int:
+         workflow_powered_observation=None) -> int:
     text_samples = None
     argv = list(sys.argv[1:] if argv is None else argv)
     json_output = ("--json" in argv or
@@ -146,7 +139,7 @@ def main(argv: list[str] | None = None, *, timer_on_write_started: Callable[[int
                     and not {"--help", "-h", "--text"}.intersection(argv)))
     mode = "dry-run" if "--dry-run" in argv else "simulate" if "--simulate" in argv else "live"
     command_names = (*COMMANDS, *CONTROL_COMMANDS, *TRACE_COMMANDS, *PROTECTION_COMMANDS, SEQUENCE_COMMAND,
-                     *WORKFLOW_COMMANDS, SETTINGS_COMMAND, TRIGGER_OBSERVATION_COMMAND,
+                     *WORKFLOW_COMMANDS,
                      "list-resources", "capabilities", "manifest", "worker",
                      "send-command", "status", "stop", "wait-ready", "user-guide")
     command = argv[0] if argv and argv[0] in command_names else None
@@ -218,25 +211,6 @@ def main(argv: list[str] | None = None, *, timer_on_write_started: Callable[[int
         for field, choices in SERIAL_CHOICES.items():
             sub.add_argument("--serial-" + field.replace("_", "-"), choices=tuple(choices),
                              default=argparse.SUPPRESS)
-        if name == TRIGGER_OBSERVATION_COMMAND:
-            sub.add_argument("--hardware-validation", choices=("trigger",), required=True)
-            sub.add_argument("--validation-settings-json", required=True)
-            sub.add_argument("--observation-seconds", type=int, required=True)
-            sub.add_argument("--deadline-ns", type=int, help=argparse.SUPPRESS)
-            sub.add_argument("--confirm", action="store_true")
-            continue
-        if name == SETTINGS_COMMAND:
-            sub.add_argument("--deadline-ns", type=int, help=argparse.SUPPRESS)
-            sub.add_argument("--trial", required=True, choices=SETTINGS_TRIALS)
-            sub.add_argument("--origin-function", choices=("CC", "CV", "CR", "CW"), help=argparse.SUPPRESS)
-            sub.add_argument("--readback-trial", action="store_true",
-                             help="Use the explicitly authorized automatic Readback procedure.")
-            sub.add_argument("--slot", type=int, help="Explicit scratch slot to overwrite for the LIST trial.")
-            sub.add_argument("--previous-slot-width", type=_workflow_number,
-                             help="Previously verified first-step width in seconds for that scratch slot.")
-            sub.add_argument("--confirm-isolated", action="store_true",
-                             help="Confirm source and DUT isolation, Input OFF, and permission to overwrite the specified slot.")
-            continue
         if name in NATIVE_MEASUREMENTS or name == "set-average" or name in WORKFLOW_COMMANDS:
             scope = CONTRIBUTOR_SCOPE if name in WORKFLOW_COMMANDS else MEASUREMENT_VALIDATION_SCOPE
             sub.add_argument("--hardware-validation", choices=(scope,),
@@ -287,11 +261,11 @@ def main(argv: list[str] | None = None, *, timer_on_write_started: Callable[[int
             sub.add_argument("--hardware-validation", choices=("input-timer", "cv", "cr", "cw", "transient-cc",
                                                                "transient-cv", "transient-cr", "transient-cw",
                                                                "cr-led", "current-slow-rise", "trigger",
-                                                               *((READBACK_SCOPE,) if name == "transient-status" else ()),
-                                                               *(("protection",) if name == "input-on" else ())),
+                                                               *((READBACK_SCOPE,) if name == "transient-status" else ())),
                              help="Explicit contributor hardware-validation scope; not Product LIVE.")
-            sub.add_argument("--validation-settings-json",
-                             help="Expected complete setup for validation enable, ON and trigger.")
+            if name != "input-timer-status":
+                sub.add_argument("--validation-settings-json",
+                                 help="Expected complete setup for validation enable, ON and trigger.")
         elif name in {"set-list-cc", "list-trigger", "list-exit"}:
             sub.add_argument("--hardware-validation", choices=("trigger",),
                              help="Explicit CLI-only Trigger hardware validation.")
@@ -318,9 +292,6 @@ def main(argv: list[str] | None = None, *, timer_on_write_started: Callable[[int
                              default=argparse.SUPPRESS)
         if name in {"protection-set", "protection-clear", "input-on", SEQUENCE_COMMAND}:
             sub.add_argument("--confirm", action="store_true")
-        if name == "input-on":
-            sub.add_argument("--protection-trial", choices=tuple(PROTECTION_TRIALS),
-                             help="Select a case for contributor Protection validation.")
         if name == "trace-configure":
             sub.add_argument("--source", required=True, choices=tuple(SAMPLE_FIELDS))
             sub.add_argument("--points", required=True, type=int)
@@ -483,34 +454,13 @@ def main(argv: list[str] | None = None, *, timer_on_write_started: Callable[[int
                                           hardware_validation=scope, asrl=asrl, stop=contributor_stop,
                                           on_write_started=workflow_on_write_started,
                                           **({"on_sample": text_samples.publish} if text_samples else {}),
-                                          **({"maintain_on_trial": True} if workflow_maintain_on_trial else {}))
+                                          powered_observation=workflow_powered_observation)
             finally:
                 if text_samples is not None:
                     text_samples.close()
             args.json = not args.text
-        elif args.command == TRIGGER_OBSERVATION_COMMAND:
-            try:
-                expected = decode_decimal_json(args.validation_settings_json)
-            except (ValueError, UnicodeError, RecursionError) as exc:
-                raise LoadError("argument_error", "Trigger observation JSON is invalid.") from exc
-            result = execute_trigger_observation(
-                mode=mode, resource=args.resource, backend=args.backend, model_id=args.model,
-                expected=expected, seconds=args.observation_seconds, confirmed=args.confirm,
-                deadline_ns=args.deadline_ns, asrl=asrl,
-                on_external_ready=lambda: print("Trigger capture ready: apply external pulse now.",
-                                                file=sys.stderr, flush=True),
-            )
-        elif args.command == SETTINGS_COMMAND:
-            result = settings_execute(args.trial, mode=mode, model_id=args.model, backend=args.backend,
-                                      resource=args.resource, confirmed=args.confirm_isolated, slot=args.slot,
-                                      previous_slot_width=args.previous_slot_width, asrl=asrl, stop=contributor_stop,
-                                      on_baseline=settings_on_baseline, readback_trial=args.readback_trial,
-                                      deadline_ns=args.deadline_ns, origin_function=args.origin_function)
-        elif (args.command in PROTECTION_COMMANDS
-              or getattr(args, "hardware_validation", None) == "protection"):
-            if getattr(args, "validation_settings_json", None) is not None:
-                raise LoadError("argument_error", "Use --protection-trial for contributor Input ON.")
-            fields = PROTECTION_ARGUMENTS.get(args.command, {"confirm"})
+        elif args.command in PROTECTION_COMMANDS:
+            fields = PROTECTION_ARGUMENTS[args.command]
             arguments = {key: value for key, value in vars(args).items() if key in fields}
             if "software_current_enabled" in arguments:
                 arguments["software_current_enabled"] = arguments["software_current_enabled"] == "on"
@@ -518,7 +468,7 @@ def main(argv: list[str] | None = None, *, timer_on_write_started: Callable[[int
                 args.command, mode=mode, resource=args.resource, backend=args.backend, model_id=args.model,
                 arguments=arguments, hardware_validation=args.hardware_validation == "protection",
                 snapshot=getattr(args, "validation_snapshot", False),
-                trial=getattr(args, "protection_trial", None), asrl=asrl,
+                asrl=asrl,
             )
         elif args.command in TRACE_COMMANDS:
             fields = CONFIG_FIELDS if args.command == "trace-configure" else CSV_FIELDS
@@ -528,8 +478,6 @@ def main(argv: list[str] | None = None, *, timer_on_write_started: Callable[[int
                                    arguments={key: value for key, value in vars(args).items()
                                               if key in fields})
         elif args.command in CONTROL_COMMANDS:
-            if getattr(args, "protection_trial", None) is not None:
-                raise LoadError("argument_error", "--protection-trial requires --hardware-validation protection.")
             list_configuration = None
             if args.command == "set-list-cc":
                 try:
@@ -574,9 +522,6 @@ def main(argv: list[str] | None = None, *, timer_on_write_started: Callable[[int
                 trigger_source=getattr(args, "source", None),
                 trigger_interval=getattr(args, "interval_s", None),
                 timer_on_write_started=timer_on_write_started,
-                stop=contributor_stop if scope == "trigger" and args.command == "set-cc" else None,
-                on_trigger_fixed_baseline=(settings_on_baseline
-                                           if scope == "trigger" and args.command == "set-cc" else None),
                 asrl=asrl,
             )
         else:

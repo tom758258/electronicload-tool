@@ -10,6 +10,7 @@ from electronicload_tool_cli.cli import main
 from electronicload_tool_core import protection
 from electronicload_tool_core.errors import LoadError
 from electronicload_tool_core.simulator import ControlSimulator
+from scripts import powered_validation
 
 RESOURCE = "USB0::0xFFFF::0x0001::SYNTHETIC::INSTR"
 
@@ -297,34 +298,56 @@ def test_protection_set_bad_arguments_have_no_side_effects(instrument, arguments
     "software-current", "software-power", "hardware-power-baseline", "hardware-power",
 ])
 def test_protection_trial_requires_exact_profile_and_refuses_interfering_protection(instrument, monkeypatch, trial):
-    monkeypatch.setattr(protection, "sleep", lambda _: None)
+    hardware_power = trial in {"hardware-power-baseline", "hardware-power"}
+
+    def wait_for_protection(seconds):
+        instrument.calls.append(("wait", seconds))
+        if not hardware_power:
+            instrument.replies["INP:STAT?"] = "0"
+
+    monkeypatch.setattr(powered_validation, "sleep", wait_for_protection)
     instrument.replies["STAT:QUES:COND?"] = "0"
     for field, value in protection.TRIALS[trial].items():
         instrument.replies[protection.REGISTERS[field] + "?"] = "1" if value is True else str(value)
     physical("protection-status", snapshot=True)
-    arguments = {"trial": trial, "arguments": {"confirm": True}}
+    with pytest.raises(LoadError) as error:
+        powered_validation.execute_protection_trial(trial, resource=RESOURCE, confirmed=False)
+    assert error.value.code == "confirmation_required"
+    assert instrument.writes == []
+
+    def run_trial():
+        return powered_validation.execute_protection_trial(trial, resource=RESOURCE, confirmed=True)
+
     if trial == "hardware-power-baseline":
         instrument.replies["POW:CONF?"] = "0.50"
         with pytest.raises(LoadError, match="existing protection") as error:
-            physical("input-on", **arguments)
+            run_trial()
         assert error.value.details["input_state"] == "OFF"
         assert instrument.writes == []
         instrument.replies.update({"POW:CONF?": "250", "MEAS:CURR?": "0.20", "FETC:POW?": "0.60"})
     instrument.replies["INP:TIM?"] = "1"
     with pytest.raises(LoadError, match="could affect the trial"):
-        physical("input-on", **arguments)
+        run_trial()
     assert instrument.writes == []
     instrument.replies["INP:TIM?"] = "0"
     instrument.on_write = lambda command: (
         instrument.replies.update({"CURR?": "0.3"}) if command == "SYST:REM" else None
     )
     with pytest.raises(LoadError, match="0.20 A"):
-        physical("input-on", **arguments)
+        run_trial()
     assert instrument.writes == ["SYST:REM"]
     instrument.on_write = lambda _: None
     instrument.replies["CURR?"] = "0.2"
-    result = physical("input-on", **arguments)
-    assert result["input_state"] == "ON" and instrument.writes[-2:] == ["SYST:REM", "INP ON"]
+    result = run_trial()
+    assert instrument.writes[-2:] == ["SYST:REM", "INP ON"]
+    after_dispatch = instrument.calls[instrument.calls.index("INP ON") + 1:]
+    if hardware_power:
+        assert result["input_state"] == "ON"
+        assert after_dispatch == [("wait", 2), "INP:STAT?", "STAT:QUES:COND?",
+                                  "MEAS:VOLT?", "MEAS:CURR?", "FETC:POW?"]
+    else:
+        assert result["input_state"] == "OFF"
+        assert after_dispatch == ["MEAS:VOLT?", "MEAS:CURR?", ("wait", 2), "INP:STAT?", "STAT:QUES:COND?"]
     if trial == "hardware-power":
         assert result["calculated_power_w"] == result["power_w"] == 0.5
     if trial == "hardware-power-baseline":
@@ -349,8 +372,8 @@ def test_protection_cli_json_confirmation_and_live_refusal(capsys):
                           ("protection-set", ["--confirm", "--hardware-power-limit", "0.5"])):
         code, result = call(command, "--resource", "TCPIP0::unsupported.invalid::INSTR", "--validation-allow-pending-live-support", *args)
         assert code == 2 and result["error"]["code"] == "invalid_resource"
-    assert call("input-on", "--dry-run", "--confirm", "--protection-trial",
-                "hardware-power")[1]["error"]["code"] == "argument_error"
+    assert call("input-on", "--dry-run", "--confirm", "--hardware-validation", "protection",
+                "--protection-trial", "hardware-power")[1]["error"]["code"] == "argument_error"
 
 
 def test_product_protection_status_and_set(instrument):

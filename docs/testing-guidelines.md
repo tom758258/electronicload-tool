@@ -58,7 +58,8 @@ both to succeed. Full USB/ASRL and fake-response safety/report harnesses are in
 the marked group. Related pure fake-response scenarios may share a PowerShell
 process using separate script scopes, checking every scenario's result;
 real subprocess/deadline, full plan and entry-point checks remain isolated.
-Code quality also collects the PowerShell test module with strict markers
+Code quality runs Ruff over the validation helpers and also collects the PowerShell
+test module with strict markers
 without executing PowerShell or accessing hardware. This checks import-time
 parametrization and marker registration before relying on Windows execution.
 All groups use the child-process VISA blocker. Default and Trigger preflight retain the
@@ -346,7 +347,9 @@ Verify the four async Manifest entries, unchanged protocol/schema and runtime
 status, HTTP argument rejection before jobs, accepted-job failures, CLI forwarding
 and supported LIVE Timer Fake VISA dispatch plus unsupported-scope refusal. Record physical
 Timer SCPI with Fake VISA only; verify readback, remote-transition safety
-rechecks, Stop, uncertain ON, and no implicit retry/OFF.
+rechecks, Stop, uncertain ON, and no implicit retry/OFF. Check timed
+observation through the script helper and refusal of the validation-only
+observation arguments at the standalone CLI.
 
 Run `scripts/preflight-cli.ps1 -InputTimerOnly` and Timer-only script PlanOnly /
 noninteractive refusals using a fictional USB resource with VISA
@@ -446,7 +449,9 @@ restore behavior at the owning Core/CLI boundary; uncertain communication
 requires manual action rather than blind VISA writes.
 
 Use recording Fake VISA for Input OFF guards, exact Source and Timer readback,
-HOLD/BUS dispatch, finite LIST and communication failures. Script tests cover
+HOLD/BUS dispatch, finite LIST and communication failures. Run the Trigger
+observation tests through the validation helper and exercise the LIST sampling
+schedule on both USB and ASRL. Script tests cover
 PlanOnly and noninteractive refusal without simulating operator keystrokes.
 Physical Trigger validation requires separate approval, the operator-supplied
 resource and settings, automatic sampled observation of HOLD, TIMER, BUS and
@@ -463,7 +468,8 @@ Transient timing tests. Follow the
 Run `tests/test_protection.py`, Protection cases in `tests/test_worker.py`
 and `tests/test_live_validation_script.py`, and the affected help/version
 checks. Run Ruff on modified Python files. Recording Fake VISA covers the
-Input OFF guards, identity, exact readback, partial or uncertain writes,
+Input OFF guards, identity, exact readback, partial or uncertain writes, and
+confirmation and observation through the powered trial helper. Check
 restoration before automatic Clear after physical isolation, delayed condition
 readback without retrying Clear, and Clear's one bounded OFF attempt. Verify
 that failed bounded Clear retains its error and restores/verifies settings only

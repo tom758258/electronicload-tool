@@ -132,7 +132,6 @@ lists the implemented CLI surface, not a LIVE allowlist. See
 | Protection | `protection-status`, `protection-set`, `protection-clear` | [Protection](#protection) |
 | Sequence and workflows | `sequence`, `measure-log`, `measure-until`, `cc-timed-load`, `cc-discharge` | [Software Sequence](#software-sequence), [Basic Workflows](#basic-workflows) |
 | Worker and clients | `worker`, `send-command`, `status`, `stop`, `wait-ready` | [Worker and Automation](#worker-and-automation) |
-| Contributor only | `contributor-settings`, `trigger-observe` | [Controlled instrument validation](#controlled-instrument-validation) |
 
 ## Resource Discovery and Live Connection
 
@@ -1268,8 +1267,12 @@ physical validation.
 
 ## CLI Validation Scripts
 
-Run these PowerShell scripts from the repository root. Offline validation
-does not authorize physical instrument operation.
+Run these PowerShell scripts from the repository root. The live validation
+runner uses its Python helpers for Trigger baseline preparation, restoration
+and observation, isolated settings trials, timed Input Timer observation,
+and powered Protection trials. These trial entry points are not installed CLI
+commands; normal Fixed CC remains available through the CLI.
+Offline validation does not authorize physical instrument operation.
 
 | Script | Purpose | Real hardware |
 | --- | --- | --- |
@@ -1725,9 +1728,10 @@ expected `current`, `range` and integer `seconds`. Before and after remote
 transition Core rechecks physical OFF, CC settings, Short/Transient OFF and Timer
 readback. Core signals the SCPI ON write start before waiting for the instrument,
 so the same six-second deadline covers the ON subprocess and observation.
-Immediately after ON confirmation, a single read-only CLI process opens and
-identifies one VISA session and collects Timer/Input snapshots until the first OFF
-or the observation deadline. It does not reopen VISA or restart Python for each sample. The script requires a timed ON observation followed
+Immediately after ON confirmation, the validation runner starts one read-only
+Python helper. It identifies one VISA session and collects Timer/Input
+snapshots until the first OFF or the observation deadline. The script requires
+a timed ON observation followed
 by the first OFF within six seconds of the write start. The conservative
 bracket from the ON query start to the OFF query completion must be at most
 one second and must not end before the five-second boundary. A definite
@@ -1735,14 +1739,13 @@ early OFF, absent ON evidence or a wider bracket fails; later OFF queries
 cannot replace the first OFF. This is bounded functional acceptance, not
 exact timing calibration. Each poll respects the remaining
 observation window. When the window closes without a valid observation, the
-script fails and begins OFF cleanup. If the CLI process is still running at
-the deadline, the script prompts you to use the independent hardware cutoff
-immediately, before it waits for the process to exit. VISA cleanup requires that
+script fails and begins OFF cleanup. If the observation process runs past the
+deadline, the script prompts you to use the independent hardware cutoff before
+it waits for the process to exit. VISA cleanup requires that
 the process has exited and the existing communication rules permit it. A
 communication failure in a run that includes Trigger requires independent
-operator action. The CLI records the write, ON confirmation and Input query
-times. `-DebugArtifacts`
-saves these observations privately. The script sends and verifies explicit
+operator action. The validation runner collects the write, ON confirmation
+and Input query timestamps. `-DebugArtifacts` saves these observations privately. The script sends and verifies explicit
 OFF, disables Timer separately and reads the final state. Acceptance is automatic
 from the timed ON/OFF evidence and verified cleanup. The operator must ensure
 the independent cutoff cannot intervene in the observation window and must not
@@ -1830,10 +1833,11 @@ limit, and an independent manual cutoff. The script checks current mode and
 interlocks, saves and restores the original Fixed CC and protection settings,
 and stops at the first failed trial. The temporary Fixed CC setpoint is 0.20 A.
 The initial Enter authorizes the powered trials with the dedicated source
-ready. The script keeps the individual CLI confirmation gates. After a
-software trip requires physical source isolation, the operator reconnects
-and energizes the same source at the next powered trial's prompt. No
-additional confirmation is requested while the physical setup is unchanged.
+ready. The Python validation helper uses Core's explicit confirmation and
+instrument interlocks before each powered trial. When a software trip requires
+physical source isolation, the operator reconnects and energizes the same
+source at the next powered trial's prompt. The runner requires additional confirmation
+only when the physical setup changes.
 
 The script reuses an available independent Readback snapshot only if no intervening mode-changing Workflow ran; otherwise it reads the current state. From Fixed CV
 or CW it confirms Input and Short are both OFF, prepares Fixed CC at 0.20 A Low,
@@ -1968,6 +1972,9 @@ result and requests manual recovery using the private snapshot.
 TIMER uses periodic Transient CC pulses from B to A and back to B; an
 incomplete initial pulse does not count toward the two complete pulses.
 BUS and EXTERNAL use a two-step LIST CC with a zero fixed-current baseline.
+USB and ASRL use the same 250 ms target sampling cycle. When query latency
+exceeds a slot, sampling resumes from the current time. Acceptance uses the
+actual query timestamps and the existing observation deadline.
 Current and RUN are separate observations: only one first-A sample may
 precede the adjacent RUN assertion, with subsequent confirmed A samples and
 a bounded common start/end reporting offset consistent with the finite LIST
@@ -2005,8 +2012,9 @@ compare the expected function, full dynamic configuration and Trigger Setup
 with physical readback. Input ON also requires `--confirm`. When restoring a
 snapshot, contributor `trigger-configure` can supply both Source and interval
 for any source. Ordinary Product and Worker Trigger Setup use the shared Core policy.
-The CLI-only `trigger-observe` command accepts the exact validation
-configuration and a bounded observation deadline. It does not enable Input.
+The validation runner captures the Trigger waveform in one identified VISA
+session using the authorized settings and observation deadline. Input switching
+uses the separate, explicitly confirmed control path.
 
 ### Reports
 

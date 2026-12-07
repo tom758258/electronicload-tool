@@ -135,7 +135,6 @@ PowerShell 會在明確傳入 `--resource`（CLI）或 `-Resource`（驗證腳�
 | Protection | `protection-status`, `protection-set`, `protection-clear` | [Protection](#protection) |
 | Sequence 與工作流程 | `sequence`, `measure-log`, `measure-until`, `cc-timed-load`, `cc-discharge` | [Software Sequence](#software-sequence)、[基本工作流程](#basic-workflows) |
 | Worker 與用戶端 | `worker`, `send-command`, `status`, `stop`, `wait-ready` | [Worker 與自動化](#worker-and-automation) |
-| 僅 Contributor | `contributor-settings`, `trigger-observe` | [受控儀器驗證](#controlled-instrument-validation) |
 
 <a id="resource-discovery-and-live-connection"></a>
 
@@ -1163,7 +1162,10 @@ ASRL 請參閱 [Contributor 連線與預覽](#asrl-contributor-validation)。
 
 ## CLI 驗證腳本
 
-從儲存庫根目錄執行這些 PowerShell 腳本。離線驗證不構成實體儀器操作授權。
+從儲存庫根目錄執行這些 PowerShell 腳本。實機驗證腳本使用 Python 輔助程式執行
+Trigger 基準準備、還原與觀測、隔離設定試驗、Input Timer 定時觀測及 Protection 有載試驗。
+這些試驗入口不屬於正式安裝的 CLI 指令；正常 Fixed CC 仍透過 CLI 使用。
+離線驗證不構成實體儀器操作授權。
 
 | 腳本 | 用途 | 實體硬體 |
 | --- | --- | --- |
@@ -1571,7 +1573,7 @@ PlanOnly 接受 3–10 秒。實機試驗使用 5 秒及正 CC 最高 2 A（預�
 搭配完整預期 `current`、`range` 與整數 `seconds` 確認 Input ON。
 Remote 轉換前後 Core 重新檢查實體 OFF、CC 設定、Short/Transient OFF 與 Timer 讀回。
 Core 在等待儀器前發出 SCPI ON 寫入開始訊號，使相同六秒期限涵蓋 ON 子程序與觀察。
-確認 ON 後立即由單一唯讀 CLI 程序開啟並識別一個 VISA Session，
+確認 ON 後，驗證腳本立即啟動單一唯讀 Python 輔助程式，開啟並識別一個 VISA Session，
 收集 Timer/Input 快照直到首次 OFF 或觀察期限。
 不為每個樣本重新開啟 VISA 或重啟 Python。
 腳本要求有時間證據的 ON 觀察，且自寫入開始六秒內首次 OFF。
@@ -1579,10 +1581,10 @@ ON 查詢開始至 OFF 查詢完成的保守區間最多一秒，且不得在五
 明確提前 OFF、缺少 ON 證據或較寬區間皆失敗；後續 OFF 查詢不可取代首次 OFF。
 這是有界功能驗收，而非精確時間校正。每次 Poll 遵守剩餘觀察視窗。
 視窗結束仍無有效觀察時，腳本失敗並開始 OFF 清理。
-若 CLI 程序於期限仍在執行，腳本在等待程序結束前立即提示使用獨立硬體截止。
+若觀察程序於期限仍在執行，腳本在等待程序結束前立即提示使用獨立硬體截止。
 VISA 清理需要程序已結束且既有通訊規則允許。
 包含 Trigger 的執行中通訊失敗要求獨立操作人員行動。
-CLI 記錄寫入、ON 確認及 Input 查詢時間。
+驗證腳本收集寫入、ON 確認及 Input 查詢的時間戳。
 `-DebugArtifacts` 私下儲存這些觀察。
 腳本送出並核對明確 OFF、獨立停用 Timer 並讀取最終狀態。
 依定時 ON/OFF 證據及已驗證清理自動驗收。
@@ -1662,7 +1664,7 @@ Core 在既有 Session 處理可信清理。設定或 Input ON 期間的 Remote 
 0.8 A 限流，以及獨立人工截止。腳本檢查目前模式及互鎖、
 儲存並還原原始 Fixed CC 與 Protection 設定，在第一次失敗試驗時停止。
 暫時 Fixed CC 設定值為 0.20 A。初次 Enter 授權專用 Source 就緒的有載試驗。
-腳本保留各 CLI 確認 Gate。Software Trip 要求實體 Source 隔離後，
+每次有載試驗前，Python 驗證輔助程式沿用 Core 的明確確認與儀器互鎖。Software Trip 要求實體 Source 隔離後，
 操作人員於下一個有載試驗提示時重新連接並啟用同一 Source。
 實體配置未變更時不要求額外確認。
 
@@ -1755,7 +1757,7 @@ TRACE 在擷取前明確核對 HOLD。
 | `-TriggerListWidthA`, `-TriggerListWidthB`, `-TriggerListRepeat` | 秒為單位的 LIST CC Dwell Time 與有限 Repeat Count。LIST 須符合觀察視窗。 |
 | `-TriggerExternalSetup` | 初始授權前及 EXTERNAL 設備就緒確認時顯示的選用說明備註。 |
 
-Contributor CLI 在一個 Session 取樣儀器電流，
+驗證 Python 輔助程式在一個 Session 取樣儀器電流，
 僅對 HOLD 或 BUS 在觀察到基準及重新檢查 Input ON 後派送 Software Trigger。
 Pulse 或 Dwell 太短而不符合設定 VISA 查詢延遲的計畫遭拒絕。
 檢查有序電流穩態與有界時間區間；樣本解析度不足、缺少 Pulse 或錯誤順序使試驗失敗。
@@ -1775,6 +1777,8 @@ Runner 在啟用 Transient 前、Input ON 及派送前再核對零基準。
 TIMER 使用從 B 到 A 再返回 B 的週期性 Transient CC Pulse；
 不完整初始 Pulse 不計入兩個完整 Pulse。
 BUS 與 EXTERNAL 使用零 Fixed Current 基準的兩 Step LIST CC。
+USB 與 ASRL 使用相同的 250 ms 目標取樣週期。查詢超過取樣時段時，從當下時間恢復取樣。
+驗收採用實際查詢時間戳及既有觀察期限。
 Current 與 RUN 為獨立觀察：僅一個首 A 樣本可先於相鄰 RUN Assertion，
 其後須有已確認 A 樣本，以及符合有限 LIST 持續時間的有界共用起／終點回報偏移。
 缺少、遲到、提前 Clear 或卡住 RUN 證據仍失敗。
@@ -1803,7 +1807,8 @@ Standalone Contributor 範圍 `--hardware-validation trigger` 限 IT8812C USB/AS
 與實體讀回。Input ON 另須 `--confirm`。
 還原快照時 Contributor `trigger-configure` 可對任意 Source 同時提供 Source 與 Interval。
 一般 Product 與 Worker Trigger Setup 使用共用 Core 政策。
-僅 CLI 的 `trigger-observe` 指令接受精確驗證設定及有界觀察期限。不啟用 Input。
+驗證腳本依已授權的設定與觀察期限，在單一已識別的 VISA Session 中擷取 Trigger 波形。
+Input 切換由獨立且明確確認的控制流程執行。
 
 <a id="reports"></a>
 

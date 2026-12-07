@@ -9,6 +9,7 @@ from electronicload_tool_cli import cli
 from electronicload_tool_cli.worker import _arguments
 from electronicload_tool_core import control, readonly
 from electronicload_tool_core.errors import LoadError
+from scripts import validation_cli
 from test_control_core import Fake, RESOURCE, session
 
 
@@ -101,7 +102,7 @@ def test_isolated_auxiliary_trial_restores_or_stops_without_input_on(monkeypatch
     args = ['contributor-settings', '--trial', command, '--resource', RESOURCE, '--json']
     if trial.endswith('_readback'):
         args.append('--readback-trial')
-    assert cli.main(args) == 2 and not fake.calls
+    assert validation_cli.main(args) == 2 and not fake.calls
     capsys.readouterr()
 
     def handle_short(device, write):
@@ -116,7 +117,7 @@ def test_isolated_auxiliary_trial_restores_or_stops_without_input_on(monkeypatch
     if trial == 'slew_unrestorable':
         fake.values['CURR:SLEW:POS'] = '.5'
     original = dict(fake.values)
-    exit_code = cli.main([*args, '--confirm-isolated'])
+    exit_code = validation_cli.main([*args, '--confirm-isolated'])
     output = capsys.readouterr()
     result = json.loads(output.out)
     if trial in {'von', 'slew'}:
@@ -222,10 +223,10 @@ def test_automatic_readback_trials_restore_original_mode_and_settings(
     current = fake.current
     session(fake, monkeypatch)
     args = ["contributor-settings", "--trial", trial, "--resource", RESOURCE, "--json"]
-    assert cli.main(args) == 2 and not fake.calls
+    assert validation_cli.main(args) == 2 and not fake.calls
     capsys.readouterr()
     failed = fault in {"outside", "zero_selector", "function_changed"}
-    assert cli.main([*args, "--confirm-isolated"]) == (3 if failed else 0)
+    assert validation_cli.main([*args, "--confirm-isolated"]) == (3 if failed else 0)
     output = capsys.readouterr()
     payload = json.loads(output.out)
     if fault == "zero_selector":
@@ -285,7 +286,7 @@ def test_automatic_transient_readback_accepts_scpi_slew_max_and_retains_safe_bas
         "TRIG:SOUR": "HOLD", "TRIG:TIM": "1", "INP:TIM": "0",
     })
     session(fake, monkeypatch)
-    status = cli.main([
+    status = validation_cli.main([
         "contributor-settings", "--trial", "transient", "--readback-trial",
         "--resource", RESOURCE, "--json", "--confirm-isolated",
     ])
@@ -329,15 +330,15 @@ def test_isolated_mixed_handoff_then_standalone_guard(monkeypatch, capsys, origi
     expected = {"CURR": "CC", "VOLT": "CV", "RES": "CR", "POW": "CW", "led": "CR"}.get(origin, "CC")
     args = ["contributor-settings", "--trial", "fixed-cc-handoff", "--origin-function", expected,
             "--resource", RESOURCE, "--json"]
-    assert cli.main(args) == 2 and not fake.calls
+    assert validation_cli.main(args) == 2 and not fake.calls
     capsys.readouterr()
-    code = cli.main([*args, "--confirm-isolated"])
+    code = validation_cli.main([*args, "--confirm-isolated"])
     capsys.readouterr()
     writes = [command for command in fake.calls if "?" not in command]
     if origin in {"CURR", "VOLT", "RES", "POW"}:
         assert code == 0 and fake.function == "CURR" and not fake.input
         assert writes == ([] if origin == "CURR" else ["SYST:REM", "FUNC CURR"])
-        assert cli.main(["contributor-settings", "--trial", "von", "--resource", RESOURCE,
+        assert validation_cli.main(["contributor-settings", "--trial", "von", "--resource", RESOURCE,
                          "--json", "--confirm-isolated"]) == 0
         assert not fake.input
     else:

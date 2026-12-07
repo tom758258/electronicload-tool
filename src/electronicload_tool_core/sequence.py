@@ -6,14 +6,11 @@ from threading import Event
 
 from . import control
 from .errors import LoadError
-from .hardware_validation import (
-    sequence_fixed_setup,
-    sequence_input_on,
-    validate_sequence_trial,
-)
+from .native_control import sequence_fixed_setup, sequence_input_on
 from .identity import MODEL_ID, parse_identity
 from .readonly import read_measurement
 from .simulator import ControlSimulator
+from .support_policy import validate_sequence_trial
 from .visa import (open_request_session, open_session, product_serial_options, require_trusted_session,
                    validate_request_connection)
 
