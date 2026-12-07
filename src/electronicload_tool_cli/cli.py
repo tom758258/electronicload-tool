@@ -92,10 +92,6 @@ def _workflow_number(value: str) -> Decimal:
         raise argparse.ArgumentTypeError("Expected a number.") from exc
 
 
-def _show_settings_baseline(settings):
-    print("Settings recovery baseline (private):", json.dumps(settings, default=str), file=sys.stderr, flush=True)
-
-
 class _TextSampleOutput:
     """Decouple terminal I/O from instrument timing; at most MAX_SAMPLES rows."""
 
@@ -135,7 +131,7 @@ class _TextSampleOutput:
 
 def main(argv: list[str] | None = None, *, timer_on_write_started: Callable[[int], None] | None = None,
          workflow_on_write_started: Callable[[int], None] | None = None, contributor_stop=None,
-         settings_on_baseline=_show_settings_baseline, workflow_powered_observation=None) -> int:
+         workflow_powered_observation=None) -> int:
     text_samples = None
     argv = list(sys.argv[1:] if argv is None else argv)
     json_output = ("--json" in argv or
@@ -526,9 +522,6 @@ def main(argv: list[str] | None = None, *, timer_on_write_started: Callable[[int
                 trigger_source=getattr(args, "source", None),
                 trigger_interval=getattr(args, "interval_s", None),
                 timer_on_write_started=timer_on_write_started,
-                stop=contributor_stop if scope == "trigger" and args.command == "set-cc" else None,
-                on_trigger_fixed_baseline=(settings_on_baseline
-                                           if scope == "trigger" and args.command == "set-cc" else None),
                 asrl=asrl,
             )
         else:

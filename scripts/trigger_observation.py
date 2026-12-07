@@ -9,7 +9,8 @@ from electronicload_tool_core.errors import LoadError
 from electronicload_tool_core.identity import MODEL_ID, parse_identity
 from electronicload_tool_core.native_control import (
     _check_trigger, _configuration, _finite_list, _list_snapshot, _match, _number,
-    _require_trigger_input_on, _snapshot,
+    _require_trigger_input_on, _snapshot, apply_fixed_cc_selector, fixed_cc_selector_values,
+    fixed_cc_selector_writes,
 )
 from electronicload_tool_core.protection import FAULT_MASK, _condition
 from electronicload_tool_core.trigger import (
@@ -28,6 +29,45 @@ TIMER_GUARD_ALLOWANCE_S = 5
 # Eight current slots per default 2 s dwell; reserve a nominal 50 ms RUN tail.
 LIST_OBSERVATION_CYCLE_NS = 250_000_000
 LIST_RUN_TAIL_NS = 50_000_000
+
+
+def execute_trigger_fixed_cc(*, mode, resource, current, range_name, expected, stop,
+                             model_id=MODEL_ID, backend="system", asrl=None, on_baseline=None):
+    """Temporary zero Fixed CC for the bounded Contributor Trigger trial."""
+    if mode not in {"live", "dry-run"} or not isinstance(expected, dict):
+        raise LoadError("argument_error", "Supply the Trigger Fixed CC baseline operation.")
+    if model_id != MODEL_ID:
+        raise LoadError("unsupported_model", "The requested profile is not registered.")
+    validate_request_connection(resource, backend, mode=mode, asrl=asrl, allowed=True)
+    operation = expected.get("fixed_cc_baseline")
+    if operation == "prepare" and set(expected) == {"fixed_cc_baseline"}:
+        value, selector = fixed_cc_selector_values(current, 0, range_name)
+        if value != 0 or range_name != "low":
+            raise LoadError("argument_error", "Trigger preparation requires zero Low-range Fixed CC.")
+    elif operation == "restore" and set(expected) == {"fixed_cc_baseline", "selector_a"}:
+        value, selector = fixed_cc_selector_values(current, expected["selector_a"], range_name)
+    else:
+        raise LoadError("argument_error", "Invalid Trigger Fixed CC baseline operation.")
+    writes = fixed_cc_selector_writes(value, selector)
+    marker = {"validation_only": True, "validation_scope": "trigger"}
+    if mode == "dry-run":
+        return {**marker, "command": "set-cc", "hardware_access": False,
+                "range": range_name, "planned_writes": ["SYST:REM", *writes],
+                "conditional_writes": [
+                    {"condition": "prepare from Fixed CR with LED ON; verify LED OFF before mode selection",
+                     "writes": ["RES:LED:STAT 0"]},
+                    {"condition": "prepare from a different supported selection",
+                     "writes": ["FUNC:MODE FIX", "FUNC CURR"]},
+                ] if operation == "prepare" else [],
+                "queries": ["*IDN?", "INP:STAT?", "TRAN?", "INP:SHOR:STAT?",
+                            "CURR:SLEW:STAT?", "FUNC:MODE?", "FUNC?", "RES:LED:STAT?",
+                            "CURR:RANG?", "CURR?"]}
+    with open_request_session(resource, asrl, c.open_session, model_id=model_id) as (session, runtime):
+        result = apply_fixed_cc_selector(session, current=value, selector=selector, range_name=range_name,
+                                         stop=stop, allow_selection=operation == "prepare", on_snapshot=on_baseline)
+        original = result.pop("previous_settings", None)
+        return {**marker, "visa": runtime, **result,
+                **({"original_fixed_cc": original} if original is not None else {})}
 
 
 def execute_trigger_observation(*, mode, resource, backend, model_id, expected, seconds,

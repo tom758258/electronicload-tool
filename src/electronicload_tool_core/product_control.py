@@ -7,7 +7,7 @@ from .native_control import _guard_settings, _list_settings, _slew, _slew_writes
 from .errors import LoadError
 from .identity import parse_identity
 from .simulator import transient_settings
-from .trigger import (PRODUCT_LIST_SOURCES, PRODUCT_TRANSIENT_SOURCES, SOURCE_TOKENS,
+from .trigger import (PRODUCT_LIST_SOURCES, PRODUCT_TRANSIENT_SOURCES,
                       software_trigger, validate_setup)
 from .visa import open_request_session, require_trusted_session
 
@@ -414,8 +414,8 @@ def _dispatch(session, command, *, stop, current, voltage, resistance, power, ra
                 "input_state": c._flag(session, "INP:STAT?"), "state_source": "instrument_readback"}
     if command == "trigger-configure":
         settings = validate_setup(trigger_source, trigger_interval)
-        writes = ([f"TRIG:TIM {settings['interval_s']:f}"] if "interval_s" in settings else [])
-        writes.append(f"TRIG:SOUR {SOURCE_TOKENS[trigger_source]}")
+        writes = ([native.trigger_interval_write(settings["interval_s"])] if "interval_s" in settings else [])
+        writes.append(native.trigger_source_write(trigger_source))
         return native._configure_trigger(session, settings, writes, stop)
     if command in c.TRANSIENT_SETUP_COMMANDS:
         _transient_setup_guard(session, stop)

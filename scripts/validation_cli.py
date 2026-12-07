@@ -4,8 +4,9 @@ import argparse
 import json
 import sys
 
-from electronicload_tool_cli.cli import _emit_error, _Parser, _show_settings_baseline, _workflow_number
+from electronicload_tool_cli.cli import _current_token, _emit_error, _Parser, _workflow_number
 from electronicload_tool_cli.json_input import decode_decimal_json
+from electronicload_tool_core.control import FIXED_RANGE_CHOICES
 from electronicload_tool_core.errors import LoadError
 from electronicload_tool_core.identity import MODEL_ID
 from electronicload_tool_core.protection import TRIALS as PROTECTION_TRIALS
@@ -13,12 +14,16 @@ from electronicload_tool_core.visa import SERIAL_CHOICES, SerialOptions
 
 from .contributor_settings import COMMAND as SETTINGS_COMMAND, TRIALS as SETTINGS_TRIALS, execute as settings_execute
 from .powered_validation import execute_protection_trial, observe_input_timer
-from .trigger_observation import TRIGGER_OBSERVATION_COMMAND, execute_trigger_observation
+from .trigger_observation import TRIGGER_OBSERVATION_COMMAND, execute_trigger_fixed_cc, execute_trigger_observation
+
+
+def _show_settings_baseline(settings):
+    print("Settings recovery baseline (private):", json.dumps(settings, default=str), file=sys.stderr, flush=True)
 
 
 def main(argv=None, *, contributor_stop=None, settings_on_baseline=_show_settings_baseline):
     argv = list(sys.argv[1:] if argv is None else argv)
-    commands = (TRIGGER_OBSERVATION_COMMAND, SETTINGS_COMMAND, "input-timer-status", "input-on")
+    commands = (TRIGGER_OBSERVATION_COMMAND, SETTINGS_COMMAND, "input-timer-status", "input-on", "set-cc")
     command = argv[0] if argv and argv[0] in commands else None
     mode = "dry-run" if "--dry-run" in argv else "simulate" if "--simulate" in argv else "live"
     json_output = "--json" in argv
@@ -42,6 +47,12 @@ def main(argv=None, *, contributor_stop=None, settings_on_baseline=_show_setting
         for field, choices in SERIAL_CHOICES.items():
             sub.add_argument("--serial-" + field.replace("_", "-"), choices=tuple(choices),
                              default=argparse.SUPPRESS)
+        if name == "set-cc":
+            sub.add_argument("--hardware-validation", choices=("trigger",), required=True)
+            sub.add_argument("--current", required=True, type=_current_token)
+            sub.add_argument("--range", required=True, choices=FIXED_RANGE_CHOICES)
+            sub.add_argument("--validation-settings-json", required=True)
+            continue
         if name == TRIGGER_OBSERVATION_COMMAND:
             sub.add_argument("--hardware-validation", choices=("trigger",), required=True)
             sub.add_argument("--validation-settings-json", required=True)
@@ -77,7 +88,17 @@ def main(argv=None, *, contributor_stop=None, settings_on_baseline=_show_setting
         asrl = SerialOptions(**serial) if args.validation_connection == "asrl" else None
         if serial and asrl is None:
             raise LoadError("argument_error", "Serial options require ASRL contributor validation.")
-        if args.command == TRIGGER_OBSERVATION_COMMAND:
+        if args.command == "set-cc":
+            try:
+                expected = decode_decimal_json(args.validation_settings_json)
+            except (ValueError, UnicodeError, RecursionError) as exc:
+                raise LoadError("argument_error", "Validation settings JSON is invalid.") from exc
+            result = execute_trigger_fixed_cc(
+                mode=mode, resource=args.resource, backend=args.backend, model_id=args.model,
+                current=args.current, range_name=args.range, expected=expected, stop=contributor_stop,
+                asrl=asrl, on_baseline=settings_on_baseline,
+            )
+        elif args.command == TRIGGER_OBSERVATION_COMMAND:
             try:
                 expected = decode_decimal_json(args.validation_settings_json)
             except (ValueError, UnicodeError, RecursionError) as exc:

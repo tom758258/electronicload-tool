@@ -9,8 +9,8 @@ from electronicload_tool_core.native_control import (
     _guard_settings as _guard, _list_settings, _require_restorable_list_fixed, _restore_list_fixed,
     _select_fixed, _selection_guard, _slew, _slew_writes, _stopping, _trigger_snapshot,
     _von, _von_writes, list_program_writes, list_slot_write, list_width_write, short_write,
+    transient_enable_write, transient_setting_write, trigger_interval_write, trigger_source_write,
 )
-from electronicload_tool_core.trigger import SOURCE_TOKENS
 from electronicload_tool_core.identity import MODEL_ID, parse_identity
 from electronicload_tool_core.visa import VALIDATION_QUERY_BUDGET_S, open_request_session, validate_request_connection
 
@@ -293,7 +293,7 @@ def _with_selection(session, original, function, exercise, restore, baseline):
                     or _trigger_snapshot(session) != original_trigger):
                 raise _mismatch("Original Transient or Trigger was not restored before enabling.")
             _selection_guard(session)
-            write("TRAN ON")
+            write(transient_enable_write(True))
         if readback._selection(session) != original:
             raise _mismatch("Original mode selection was not restored.")
 
@@ -359,8 +359,8 @@ def _fixed_readback_trial(session, function):
         observe(original)
         if change_selector:
             # IT8812C accepts a numeric selector before a nonzero Low CC level.
-            write(f"CURR:RANG {candidate:f}")
-        write(f"{prefix} {candidate:f}")
+            write(c.cc_range_write(candidate))
+        write(c.fixed_setpoint_write(function, candidate))
         return {"observed": observe(candidate, testing=True), "expected_setpoint": str(candidate)}
 
     def restore():
@@ -371,9 +371,9 @@ def _fixed_readback_trial(session, function):
             raise _mismatch("Fixed Range changed; original setpoint cannot be safely restored.")
         if change_selector:
             c._input_off(session)
-            c._write(session, f"CURR:RANG {cc_selector:f}")
+            c._write(session, c.cc_range_write(cc_selector))
         c._input_off(session)
-        c._write(session, f"{prefix} {original:f}")
+        c._write(session, c.fixed_setpoint_write(function, original))
         observe(original)
 
     return exercise, restore, {"fixed": baseline}
@@ -426,26 +426,26 @@ def _transient_readback_trial(session):
                 or c._decimal_readback(session, "CURR?") != fixed_current
                 or _trigger_snapshot(session) != trigger):
             raise _mismatch("Original Transient settings changed before testing.")
-        for field, query in readback.SLEW_QUERIES.items():
+        for field in readback.SLEW_QUERIES:
             if baseline[field] != original[field]:
-                write(f"{query} {baseline[field]:f}")
+                write(transient_setting_write("CC", field, baseline[field]))
         if settings() != baseline:
             raise _mismatch("The safe Transient Slew baseline was not confirmed.")
         if change_selector:
-            write(f"CURR:RANG {selector:f}")
+            write(c.cc_range_write(selector))
             if (readback._range(session, "CC")[0] != range_name
                     or c._decimal_readback(session, "CURR?") != fixed_current
                     or settings() != baseline):
                 raise _mismatch("Transient CC selector changed other settings.")
-        write(f"CURR:TRAN:ALEV {candidate['level_a']:f}")
+        write(transient_setting_write("CC", "level_a", candidate["level_a"]))
         if source_changed:
-            write("TRIG:SOUR HOLD")
+            write(trigger_source_write("HOLD"))
         if settings() != candidate:
             raise _mismatch("Transient setup did not match.")
         if _trigger_snapshot(session)["source"] != "HOLD":
             raise _mismatch("Transient Trigger Source did not match.")
         _guard(session)
-        write("TRAN ON")
+        write(transient_enable_write(True))
         observed = readback.snapshot(session, "transient-status")
         wanted = readback.transient_settings("CC", candidate)
         actual = observed["configuration"]
@@ -464,22 +464,22 @@ def _transient_readback_trial(session):
     def restore():
         c._input_off(session)
         if c._flag(session, "TRAN?") != "OFF":
-            c._write(session, "TRAN OFF")
+            c._write(session, transient_enable_write(False))
         _guard(session)
         if readback._range(session, "CC")[0] != baseline["range"]:
             raise _mismatch("Transient Range changed; cannot restore level A.")
-        c._write(session, f"CURR:TRAN:ALEV {baseline['level_a']:f}")
+        c._write(session, transient_setting_write("CC", "level_a", baseline["level_a"]))
         if (settings() != baseline
                 or c._decimal_readback(session, "CURR?") != fixed_current):
             raise _mismatch("Transient baseline was not restored before restoring the selector.")
         if readback._range(session, "CC")[1] != original_selector:
             c._input_off(session)
-            c._write(session, f"CURR:RANG {original_selector:f}")
+            c._write(session, c.cc_range_write(original_selector))
         if source_changed:
             c._input_off(session)
-            c._write(session, f"TRIG:TIM {trigger['interval_s']:f}")
+            c._write(session, trigger_interval_write(trigger["interval_s"]))
             c._input_off(session)
-            c._write(session, f"TRIG:SOUR {SOURCE_TOKENS[trigger['source']]}")
+            c._write(session, trigger_source_write(trigger["source"]))
         if (settings() != baseline or readback._range(session, "CC")[1] != original_selector
                 or c._decimal_readback(session, "CURR?") != fixed_current
                 or _trigger_snapshot(session) != trigger):
@@ -559,7 +559,7 @@ def _average_readback_trial(session):
     def exercise(write):
         if c._average_count(session) != original:
             raise _mismatch("Original Average setting changed before testing.")
-        write(f"SENS:AVER:COUN {candidate}")
+        write(c.average_count_write(candidate))
         observed = readback.snapshot(session, "average-status")
         if observed["average_count"] != candidate:
             raise _mismatch("Average readback differs from the test count.")
@@ -567,7 +567,7 @@ def _average_readback_trial(session):
 
     def restore():
         c._input_off(session)
-        c._write(session, f"SENS:AVER:COUN {original}")
+        c._write(session, c.average_count_write(original))
         if c._average_count(session) != original:
             raise _mismatch("Original Average count was not restored.")
 

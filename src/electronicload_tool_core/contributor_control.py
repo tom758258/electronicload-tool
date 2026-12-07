@@ -7,106 +7,10 @@ from .errors import LoadError
 from .identity import parse_identity
 from .native_control import (
     FUNCTIONS, _configuration, _configure_trigger, _execute_list, _finite_list, _list_writes,
-    _number, _perform, _sequence, _serial, _setup_guard, _trigger_snapshot,
+    _perform, _sequence, _serial, _trigger_snapshot, trigger_interval_write, trigger_source_write,
 )
-from .trigger import SOURCE_TOKENS, TRIGGER_COMMANDS, software_trigger, validate_setup
-from .visa import open_request_session, require_trusted_session
-
-
-def _trigger_fixed_values(current, selector, range_name):
-    value = c.validate_current(current, range_name)
-    raw = c._decimal(selector)
-    if value > Decimal(2) or raw < value or c._range_name(raw) != range_name:
-        raise LoadError("unsafe_mode", "Fixed CC baseline cannot safely be restored within Trigger limits.")
-    return value, raw
-
-
-def _trigger_fixed_selection(session):
-    mode, function = c._load_mode(session)
-    if mode not in {"FIX", "FIXED"} or function not in FUNCTIONS["transient-cc"]:
-        raise LoadError("unsafe_mode", "Fixed CC is required for Trigger baseline operations.")
-    return function
-
-
-def _trigger_fixed_snapshot(session):
-    _trigger_fixed_selection(session)
-    selector = _number(session, "CURR:RANG?")
-    current = _number(session, "CURR?")
-    range_name = c._range_name(selector)
-    value, raw = _trigger_fixed_values(current, selector, range_name)
-    return {"range": range_name, "current_a": str(value), "selector_a": str(raw)}
-
-
-def execute_trigger_fixed_cc(*, mode, resource, current, range_name, expected, stop,
-                             model_id, asrl=None, on_baseline=None):
-    """Temporary zero Fixed CC for the bounded Contributor Trigger trial."""
-    if mode not in {"live", "dry-run"} or not isinstance(expected, dict):
-        raise LoadError("argument_error", "Supply the Trigger Fixed CC baseline operation.")
-    operation = expected.get("fixed_cc_baseline")
-    if operation == "prepare" and set(expected) == {"fixed_cc_baseline"}:
-        value, selector = _trigger_fixed_values(current, 0, range_name)
-        if value != 0 or range_name != "low":
-            raise LoadError("argument_error", "Trigger preparation requires zero Low-range Fixed CC.")
-    elif operation == "restore" and set(expected) == {"fixed_cc_baseline", "selector_a"}:
-        value, selector = _trigger_fixed_values(current, expected["selector_a"], range_name)
-    else:
-        raise LoadError("argument_error", "Invalid Trigger Fixed CC baseline operation.")
-    writes = ["CURR 0", f"CURR:RANG {selector:f}"]
-    if operation == "restore" and value != 0:
-        writes.append(f"CURR {value:f}")
-    marker = {"validation_only": True, "validation_scope": "trigger"}
-    if mode == "dry-run":
-        return {**marker, "command": "set-cc", "hardware_access": False,
-                "range": range_name, "planned_writes": ["SYST:REM", *writes],
-                "conditional_writes": [
-                    {"condition": "prepare from Fixed CR with LED ON; verify LED OFF before mode selection",
-                     "writes": ["RES:LED:STAT 0"]},
-                    {"condition": "prepare from a different supported selection",
-                     "writes": ["FUNC:MODE FIX", "FUNC CURR"]},
-                ] if operation == "prepare" else [],
-                "queries": ["*IDN?", "INP:STAT?", "TRAN?", "INP:SHOR:STAT?",
-                            "CURR:SLEW:STAT?", "FUNC:MODE?", "FUNC?", "RES:LED:STAT?",
-                            "CURR:RANG?", "CURR?"]}
-    with open_request_session(resource, asrl, c.open_session, model_id=model_id) as (session, runtime):
-        require_trusted_session(session)
-        parse_identity(c._query(session, "*IDN?"))
-        _setup_guard(session, stop)
-        c._check_mode_change(session)
-        if operation == "restore":
-            _trigger_fixed_selection(session)
-        c._mutation_off(session, stop)
-        c._write(session, "SYST:REM")
-        _setup_guard(session, stop)
-        led_off = c._check_mode_change(session)
-        original = None
-        if operation == "prepare":
-            c._leave_cr_led(session, led_off, stop)
-            active_mode, function = c._load_mode(session)
-            if active_mode not in {"FIX", "FIXED"} or function not in FUNCTIONS["transient-cc"]:
-                for write in ("FUNC:MODE FIX", "FUNC CURR"):
-                    _setup_guard(session, stop)
-                    c._mutation_off(session, stop)
-                    c._write(session, write)
-            original = _trigger_fixed_snapshot(session)
-            # The runner acknowledges the private recovery snapshot BEFORE
-            # any Fixed CC setpoint or selector mutation. Cancellation stops
-            # the trial without changing those values.
-            if on_baseline is not None:
-                on_baseline(original)
-        for write in writes:
-            _setup_guard(session, stop)
-            _trigger_fixed_selection(session)
-            c._mutation_off(session, stop)
-            c._write(session, write)
-        actual = _trigger_fixed_snapshot(session)
-        if (actual["range"] != range_name or Decimal(actual["current_a"]) != value
-                or Decimal(actual["selector_a"]) != selector):
-            raise LoadError("readback_mismatch", "Trigger Fixed CC baseline did not match readback.", 3)
-        c._input_off(session)
-        return {**marker, "visa": runtime, "input_state": "OFF", "function": "CURR",
-                "range": range_name, "current_a": actual["current_a"],
-                "range_readback_a": actual["selector_a"],
-                **({"original_fixed_cc": original} if original is not None else {})}
+from .trigger import TRIGGER_COMMANDS, software_trigger, validate_setup
+from .visa import open_request_session
 
 
 def _trigger_expected_baseline(expected, trigger, function):
@@ -141,8 +45,8 @@ def execute_trigger(command, *, mode, resource, source, interval, transient, lis
         # The contributor script supplies both fields when restoring a full snapshot.
         trigger = validate_setup(source, interval, restoring=interval is not None)
         if interval is not None:
-            writes.append(f"TRIG:TIM {trigger['interval_s']:f}")
-        writes.append(f"TRIG:SOUR {SOURCE_TOKENS[source]}")
+            writes.append(trigger_interval_write(trigger["interval_s"]))
+        writes.append(trigger_source_write(source))
     elif transient_setup:
         scope = command.removeprefix("set-")
         configuration = _configuration(scope, transient)

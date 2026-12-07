@@ -623,7 +623,7 @@ def test_hold_observation_dispatches_one_trigger_after_zero_fixed_baseline(
     (0.1, 0.2, "selected_list"),
 ])
 def test_trigger_fixed_cc_baseline_is_saved_before_mutation_and_restored(
-    monkeypatch, initial, selector, scenario,
+    monkeypatch, capsys, initial, selector, scenario,
 ):
     fake = TriggerFake()
     fake.current, fake.range = initial, selector
@@ -648,25 +648,28 @@ def test_trigger_fixed_cc_baseline_is_saved_before_mutation_and_restored(
         if scenario == "cancel":
             stop.set()
 
-    options = dict(current="0", range_name="low", stop=stop,
-                   validation_settings={"fixed_cc_baseline": "prepare"},
-                   on_trigger_fixed_baseline=handoff)
-    plan = physical("set-cc", mode="dry-run", current="0", range_name="low",
-                    validation_settings={"fixed_cc_baseline": "prepare"})
+    args = ["set-cc", "--hardware-validation", "trigger", "--resource", RESOURCE, "--json",
+            "--current", "0", "--range", "low", "--validation-settings-json",
+            json.dumps({"fixed_cc_baseline": "prepare"})]
+    assert cli.main(args) == 2 and not fake.calls
+    assert json.loads(capsys.readouterr().out)["error"]["code"] == "argument_error"
+    assert validation_cli.main([*args, "--dry-run"]) == 0
+    plan = json.loads(capsys.readouterr().out)["result"]
     assert plan["hardware_access"] is False and not fake.calls
     assert "RES:LED:STAT?" in plan["queries"]
     assert any(item["writes"] == ["RES:LED:STAT 0"] for item in plan["conditional_writes"])
     if scenario in {"cancel", "unsafe", "input_on", "short", "cr_led_ignored"}:
-        with pytest.raises(LoadError) as error:
-            physical("set-cc", **options)
+        assert validation_cli.main(args, contributor_stop=stop, settings_on_baseline=handoff) != 0
+        error = json.loads(capsys.readouterr().out)["error"]
         assert not any(call.startswith(("CURR ", "CURR:RANG ", "INP ON")) for call in fake.calls)
         if scenario == "cr_led_ignored":
-            assert error.value.code == "readback_mismatch"
+            assert error["code"] == "readback_mismatch"
             assert fake.values["RES:LED:STAT"] == "1" and not snapshots
             assert fake.calls.count("RES:LED:STAT 0") == 1
             assert "FUNC:MODE FIX" not in fake.calls and "FUNC CURR" not in fake.calls
         return
-    prepared = physical("set-cc", **options)
+    assert validation_cli.main(args, contributor_stop=stop, settings_on_baseline=handoff) == 0
+    prepared = json.loads(capsys.readouterr().out)["result"]
     assert prepared["input_state"] == "OFF" and fake.current == fake.range == 0
     assert (fake.mode, fake.function) == ("FIX", "CURR")
     if scenario == "cr_led_on":
@@ -681,9 +684,12 @@ def test_trigger_fixed_cc_baseline_is_saved_before_mutation_and_restored(
     assert Decimal(original["current_a"]) == Decimal(str(initial))
     assert Decimal(original["selector_a"]) == Decimal(str(selector))
     fake.range = 6  # Later Transient/LIST setup changes the active selector.
-    restored = physical("set-cc", current=original["current_a"], range_name=original["range"],
-                        validation_settings={"fixed_cc_baseline": "restore",
-                                             "selector_a": original["selector_a"]})
+    restore_args = ["set-cc", "--hardware-validation", "trigger", "--resource", RESOURCE, "--json",
+                    "--current", original["current_a"], "--range", original["range"],
+                    "--validation-settings-json", json.dumps({"fixed_cc_baseline": "restore",
+                                                               "selector_a": original["selector_a"]})]
+    assert validation_cli.main(restore_args) == 0
+    restored = json.loads(capsys.readouterr().out)["result"]
     assert restored["input_state"] == "OFF"
     assert (fake.current, fake.range) == (initial, selector)
     assert (fake.mode, fake.function) == ("FIX", "CURR")

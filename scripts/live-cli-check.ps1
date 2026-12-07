@@ -502,6 +502,7 @@ function Invoke-OfflineCommand([string]$Command, [string[]]$ExtraArgs = @(), [sw
     $launcher = if ($MaintainOnTrial) {
         'from scripts.workflow_validation import main; raise SystemExit(main())'
     } elseif ($Command -cin @('trigger-observe','contributor-settings') -or
+              ($Command -ceq 'set-cc' -and '--hardware-validation' -cin $ExtraArgs -and 'trigger' -cin $ExtraArgs) -or
               ($Command -ceq 'input-timer-status' -and '--validation-settings-json' -cin $ExtraArgs) -or
               ($Command -ceq 'input-on' -and '--protection-trial' -cin $ExtraArgs)) {
         'from scripts.validation_cli import main; raise SystemExit(main())'
@@ -645,7 +646,7 @@ function Invoke-LiveCommand([string]$Command, [string]$CaseName,
     } elseif ($baselineHandoff) {
         $launcher = @'
 import os, sys, threading
-from electronicload_tool_cli.cli import main, _show_settings_baseline
+from scripts.validation_cli import main, _show_settings_baseline
 
 stop = threading.Event()
 
@@ -658,11 +659,8 @@ def handoff(baseline):
 
 raise SystemExit(main(contributor_stop=stop, settings_on_baseline=handoff))
 '@
-        if ($isolatedSettings) {
-            $launcher = $launcher.Replace('from electronicload_tool_cli.cli import main, _show_settings_baseline',
-                'from scripts.validation_cli import main, _show_settings_baseline')
-        }
     } elseif ($Command -ceq 'trigger-observe' -or
+              ($Command -ceq 'set-cc' -and '--hardware-validation' -cin $ExtraArgs -and 'trigger' -cin $ExtraArgs) -or
               ($Command -ceq 'input-timer-status' -and $TimerObservationDeadlineNs) -or
               ($Command -ceq 'input-on' -and '--protection-trial' -cin $ExtraArgs)) {
         $launcher = 'from scripts.validation_cli import main; raise SystemExit(main())'

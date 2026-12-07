@@ -1163,7 +1163,8 @@ ASRL 請參閱 [Contributor 連線與預覽](#asrl-contributor-validation)。
 ## CLI 驗證腳本
 
 從儲存庫根目錄執行這些 PowerShell 腳本。實機驗證腳本使用 Python 輔助程式執行
-Trigger 觀測、隔離設定試驗、Input Timer 定時觀測及 Protection 有載試驗。
+Trigger 基準準備、還原與觀測、隔離設定試驗、Input Timer 定時觀測及 Protection 有載試驗。
+這些試驗入口不屬於正式安裝的 CLI 指令；正常 Fixed CC 仍透過 CLI 使用。
 離線驗證不構成實體儀器操作授權。
 
 | 腳本 | 用途 | 實體硬體 |
@@ -1756,7 +1757,7 @@ TRACE 在擷取前明確核對 HOLD。
 | `-TriggerListWidthA`, `-TriggerListWidthB`, `-TriggerListRepeat` | 秒為單位的 LIST CC Dwell Time 與有限 Repeat Count。LIST 須符合觀察視窗。 |
 | `-TriggerExternalSetup` | 初始授權前及 EXTERNAL 設備就緒確認時顯示的選用說明備註。 |
 
-Contributor CLI 在一個 Session 取樣儀器電流，
+驗證 Python 輔助程式在一個 Session 取樣儀器電流，
 僅對 HOLD 或 BUS 在觀察到基準及重新檢查 Input ON 後派送 Software Trigger。
 Pulse 或 Dwell 太短而不符合設定 VISA 查詢延遲的計畫遭拒絕。
 檢查有序電流穩態與有界時間區間；樣本解析度不足、缺少 Pulse 或錯誤順序使試驗失敗。

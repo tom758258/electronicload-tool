@@ -1268,8 +1268,10 @@ physical validation.
 ## CLI Validation Scripts
 
 Run these PowerShell scripts from the repository root. The live validation
-runner uses its Python helpers for Trigger observation, isolated settings
-trials, timed Input Timer observation, and powered Protection trials.
+runner uses its Python helpers for Trigger baseline preparation, restoration
+and observation, isolated settings trials, timed Input Timer observation,
+and powered Protection trials. These trial entry points are not installed CLI
+commands; normal Fixed CC remains available through the CLI.
 Offline validation does not authorize physical instrument operation.
 
 | Script | Purpose | Real hardware |

@@ -64,8 +64,9 @@ The following are additional CLI surfaces, not Worker domain commands:
 | `send-command`, `status`, `stop`, `wait-ready` | One HTTP response or CLI-owned error object; see Worker client JSON. |
 
 The repository's [controlled validation procedure](../cli/README.md#controlled-instrument-validation)
-uses private script entry points for Trigger observation, isolated settings
-trials, timed Input Timer observation, and powered Protection trials. Their
+uses private script entry points for Trigger baseline preparation, restoration
+and observation, isolated settings trials, timed Input Timer observation,
+and powered Protection trials. Their
 results belong to the validation runner.
 
 Discovery is an explicit separate operation, not a fallback from a failed LIVE

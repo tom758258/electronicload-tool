@@ -16,8 +16,8 @@ from .errors import LoadError
 from .identity import parse_identity
 from .readback import TRANSIENT_LEVEL_QUERIES, fixed_slew_status, transient_mode, transient_values
 from .simulator import ControlSimulator
-from .visa import open_request_session
-from .trigger import (TRIGGER_INTERVAL_QUERY,
+from .visa import open_request_session, require_trusted_session
+from .trigger import (SOURCE_TOKENS, TRIGGER_INTERVAL_QUERY,
                       TRIGGER_SOURCE_QUERY, read_source,
                       software_trigger, validate_interval)
 
@@ -287,36 +287,136 @@ def _setup_guard(session, stop, *, on_input_state=None):
         raise LoadError("unsafe_mode", "Setup requires Transient and Short OFF.")
 
 
+def transient_setting_write(function, field, value):
+    prefix = c.TRANSIENT_FUNCTIONS[function]
+    queries = (TRANSIENT_LEVEL_QUERIES if function == "CC" else
+               {"level_a": f"{prefix}:TRAN:ALEV", "level_b": f"{prefix}:TRAN:BLEV"})
+    return f"{queries[field]} {value:f}"
+
+
+def trigger_source_write(source):
+    return f"TRIG:SOUR {SOURCE_TOKENS[source]}"
+
+
+def trigger_interval_write(interval):
+    return f"TRIG:TIM {interval:f}"
+
+
+def transient_enable_write(enabled):
+    return "TRAN ON" if enabled else "TRAN OFF"
+
+
+def fixed_cc_selector_values(current, selector, range_name):
+    value = c.validate_current(current, range_name)
+    raw = c._decimal(selector)
+    if value > Decimal(2) or raw < value or c._range_name(raw) != range_name:
+        raise LoadError("unsafe_mode", "Fixed CC baseline cannot safely be restored within Trigger limits.")
+    return value, raw
+
+
+def _fixed_cc_selector_selection(session):
+    mode, function = c._load_mode(session)
+    if mode not in {"FIX", "FIXED"} or function not in FUNCTIONS["transient-cc"]:
+        raise LoadError("unsafe_mode", "Fixed CC is required for Trigger baseline operations.")
+    return function
+
+
+def _fixed_cc_selector_snapshot(session):
+    _fixed_cc_selector_selection(session)
+    selector = _number(session, "CURR:RANG?")
+    current = _number(session, "CURR?")
+    range_name = c._range_name(selector)
+    value, raw = fixed_cc_selector_values(current, selector, range_name)
+    return {"range": range_name, "current_a": str(value), "selector_a": str(raw)}
+
+
+def fixed_cc_selector_writes(value, selector):
+    writes = [c.fixed_setpoint_write("CC", Decimal(0)), c.cc_range_write(selector)]
+    if value != 0:
+        writes.append(c.fixed_setpoint_write("CC", value))
+    return writes
+
+
+def apply_fixed_cc_selector(session, *, current, selector, range_name, stop, allow_selection=False, on_snapshot=None):
+    """Set an exact bounded CC selector with a safe zero-before-range sequence.
+
+    Selection changes are allowed only for zero Low CC. A caller may retain
+    the pre-mutation snapshot in the same identified session.
+    """
+    value, selector = fixed_cc_selector_values(current, selector, range_name)
+    if allow_selection and (value != 0 or range_name != "low"):
+        raise LoadError("argument_error", "Trigger preparation requires zero Low-range Fixed CC.")
+    writes = fixed_cc_selector_writes(value, selector)
+    require_trusted_session(session)
+    parse_identity(c._query(session, "*IDN?"))
+    _setup_guard(session, stop)
+    c._check_mode_change(session)
+    if not allow_selection:
+        _fixed_cc_selector_selection(session)
+    c._mutation_off(session, stop)
+    c._write(session, "SYST:REM")
+    _setup_guard(session, stop)
+    led_off = c._check_mode_change(session)
+    original = None
+    if allow_selection:
+        c._leave_cr_led(session, led_off, stop)
+        active_mode, function = c._load_mode(session)
+        if active_mode not in {"FIX", "FIXED"} or function not in FUNCTIONS["transient-cc"]:
+            for write in ("FUNC:MODE FIX", "FUNC CURR"):
+                _setup_guard(session, stop)
+                c._mutation_off(session, stop)
+                c._write(session, write)
+        original = _fixed_cc_selector_snapshot(session)
+        # Allow the caller to acknowledge the exact recovery snapshot before
+        # any setpoint or selector mutation. The next guard honors Stop.
+        if on_snapshot is not None:
+            on_snapshot(original)
+    for write in writes:
+        _setup_guard(session, stop)
+        _fixed_cc_selector_selection(session)
+        c._mutation_off(session, stop)
+        c._write(session, write)
+    actual = _fixed_cc_selector_snapshot(session)
+    if (actual["range"] != range_name or Decimal(actual["current_a"]) != value
+            or Decimal(actual["selector_a"]) != selector):
+        raise LoadError("readback_mismatch", "Trigger Fixed CC baseline did not match readback.", 3)
+    c._input_off(session)
+    return {"input_state": "OFF", "function": "CURR",
+            "range": range_name, "current_a": actual["current_a"],
+            "range_readback_a": actual["selector_a"],
+            **({"previous_settings": original} if original is not None else {})}
+
+
 def _sequence(scope, settings, *, set_hold=True):
     sequence = ["FUNC:MODE FIX", f"FUNC {FUNCTIONS[scope][0]}"]
     if scope == "cv":
         ceiling = c.CV_RANGE_LIMITS[settings["range"]]
         sequence += ["VOLT:RANG:AUTO OFF", f"VOLT:RANG {ceiling}",
-                     f"VOLT {settings['voltage']:f}"]
+                     c.fixed_setpoint_write("CV", settings["voltage"])]
     elif scope == "cr":
         return list(c._cr_sequence(settings["resistance"], settings["range"]))
     elif scope == "cw":
-        sequence += [f"POW {settings['power']:f}"]
+        sequence += [c.fixed_setpoint_write("CW", settings["power"])]
     else:
         prefix = FUNCTIONS[scope][0]
         if scope == "transient-cc":
-            selector = f"{max(settings['level_a'], settings['level_b']):f}"
-            sequence += [f"CURR:RANG {'MAX' if settings['range'] == 'high' else selector}"]
+            selector = max(settings["level_a"], settings["level_b"])
+            sequence += [c.cc_range_write("MAX" if settings["range"] == "high" else selector)]
         elif scope == "transient-cv":
             sequence += ["VOLT:RANG:AUTO OFF", f"VOLT:RANG {c.CV_RANGE_LIMITS[settings['range']]}"]
         elif scope == "transient-cr":
             sequence += [f"RES:RANG {c.CR_RANGE_LIMITS[settings['range']][1]}"]
         sequence += [f"{prefix}:TRAN:MODE {MODES[settings['transient_mode']]}"]
-        queries = (TRANSIENT_LEVEL_QUERIES if scope == "transient-cc" else
-                   {"level_a": f"{prefix}:TRAN:ALEV", "level_b": f"{prefix}:TRAN:BLEV"})
-        sequence += [f"{query} {settings[field]:f}" for field, query in queries.items()]
+        fields = TRANSIENT_LEVEL_QUERIES if scope == "transient-cc" else ("level_a", "level_b")
+        sequence += [transient_setting_write(scope.removeprefix("transient-").upper(), field, settings[field])
+                     for field in fields]
         if settings["transient_mode"] == "continuous":
             sequence += [f"{prefix}:TRAN:AWID {settings['width_a']:f}",
                          f"{prefix}:TRAN:BWID {settings['width_b']:f}"]
         elif settings["transient_mode"] == "pulse":
             sequence += [f"{prefix}:TRAN:AWID {settings['pulse_width']:f}"]
         if set_hold:
-            sequence += ["TRIG:SOUR HOLD"]
+            sequence += [trigger_source_write("HOLD")]
     return sequence
 
 
@@ -439,7 +539,7 @@ def _perform(session, command, scope, expected, sequence, stop, *, trigger=None,
         c._write(session, software_trigger(trigger["source"]) if trigger else "TRIG:IMM")
         return {**snapshot, "trigger_dispatched_at_utc": datetime.now(timezone.utc).isoformat(),
                 "waveform_completion_known": False}
-    c._write(session, "TRAN ON" if enabling_transient else "TRAN OFF")
+    c._write(session, transient_enable_write(enabling_transient))
     if (c._flag(session, "TRAN?") == "ON") != enabling_transient:
         raise LoadError("readback_mismatch", "Transient enable readback did not match.", 3)
     c._input_off(session)
@@ -787,7 +887,7 @@ def _restore_list_fixed(session, fixed):
         raise _settings_mismatch("Original Fixed CC setpoint was not restored.")
     if actual["range_readback_a"] != fixed["range_readback_a"]:
         c._input_off(session)
-        c._write(session, f"CURR:RANG {Decimal(str(fixed['range_readback_a'])):f}")
+        c._write(session, c.cc_range_write(Decimal(str(fixed["range_readback_a"]))))
         actual = readback._fixed(session, "CC")
     if actual != fixed:
         raise _settings_mismatch("Original Fixed CC settings were not restored.")
@@ -814,7 +914,7 @@ def _select_fixed(session, function, write, *, allow_transient=False):
     if function == "CR" and c._flag(session, c.LED_QUERY) != "OFF":
         raise LoadError("unsafe_mode", "Plain CR settings require LED OFF.")
     if state["transient_enabled"]:
-        write("TRAN OFF")
+        write(transient_enable_write(False))
         state = _selection_guard(session)
     if state["active_mode"] == "list":
         write("FUNC:MODE FIX")
