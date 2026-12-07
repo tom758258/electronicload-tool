@@ -130,7 +130,9 @@ def workspace_capabilities(workspace):
         return {"hardware_power_write_max": str(protection.LIMITS["hardware_power_limit"]),
                 "hardware_power_readback_max": str(protection.HARDWARE_POWER_READBACK_MAX)}
     if workspace in {"measure-log", "measure-until", "timed-load", "discharge-test"}:
-        return {"live_confirmation": workflows.product_workflow_confirmation()}
+        return {"live_confirmation": workflows.product_workflow_confirmation(),
+                **({"measurement": workflows.measurement_options(workspace)}
+                   if workspace in workflows.MEASUREMENT_COMMANDS else {})}
     return {}
 
 

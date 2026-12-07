@@ -210,7 +210,7 @@ The examples are not powered LIVE settings:
 | Command | Example arguments | Completion evidence |
 | --- | --- | --- |
 | `measure-log` | `{"interval_s":1,"count":3}` | Sample count/last measurement and stop reason. |
-| `measure-until` | `{"interval_s":1,"metric":"voltage","operator":"ge","threshold":4.5,"timeout_s":5}` | Check condition_met versus other terminal reasons; timeout is failure. |
+| `measure-until` | `{"interval_s":1,"metric":"voltage","operator":"ge","threshold":4.5,"timeout_s":5,"window_size":3,"match_ratio":100}` | `condition_met` confirms the full window met the requested ratio. Timeout is failure. |
 | `cc-timed-load` | `{"current":0.1,"duration_s":2,"confirm_input_on":true}` | Duration result, final Input state, cleanup. |
 | `cc-discharge` | `{"current":0.1,"cutoff_voltage":3,"timeout_s":5,"confirm_input_on":true}` | Capacity, stop reason, sample summary, final Input and cleanup. |
 
@@ -220,6 +220,15 @@ A sample limit is a successful terminal reason, not proof of reaching a
 voltage or capacity target. Initial voltage cutoff can return zero load
 samples. Inspect `stop_reason` and cleanup rather than merely
 `ok`. For Stop, timeout or export failure, preserve partial evidence.
+For Measure Log use one of count, duration or `manual_stop: true`. Measure
+Until defaults to one sample and a 100% match ratio when the window options
+are omitted. A successful terminal at the sample limit does not fulfill
+the Until condition. Use `condition_evaluation` for the final window counts
+and ratios. Use `sample_count` for the total and `retained_sample_count` for
+the number of available rows. When `samples_truncated` is true, rows in the
+terminal or partial result are only the retained tail. A requested, confirmed
+CSV export includes all valid samples. LIVE with Input ON requires a bounded
+end condition for either command and uses the 10,000-sample limit.
 Unconfirmed cleanup requires independent manual action. See
 [Basic Workflows](electronicload-worker-contract.md#basic-workflows) for
 the authoritative result/cleanup/CSV semantics. Product LIVE measurement

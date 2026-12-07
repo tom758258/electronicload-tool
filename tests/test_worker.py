@@ -1984,7 +1984,13 @@ def test_workflow_worker_common_jobs_validation_and_simulator_state(worker, caps
     }
     assert main(["manifest", "--json"]) == 0
     manifest = json.loads(capsys.readouterr().out)
-    assert all(manifest["commands"][command] == {"kind": "async_job"} for command in arguments)
+    assert all(manifest["commands"][command]["kind"] == "async_job" for command in arguments)
+    log_options = manifest["commands"]["measure-log"]["measurement"]
+    assert log_options["end_conditions"] == ["count", "duration_s", "manual_stop"]
+    assert log_options["max_samples"] == 1_000_000 and log_options["restricted_max_samples"] == 10_000
+    until_options = manifest["commands"]["measure-until"]["measurement"]
+    assert until_options["timeout_optional"] and until_options["window_size"]["default"] == 1
+    assert until_options["match_ratio"]["default"] == 100
     assert manifest["features"]["common.job_cancel"]["commands"] == ["trace-start"]
 
     def call(command, values, mode="simulate"):
@@ -2028,7 +2034,13 @@ def test_workflow_worker_common_jobs_validation_and_simulator_state(worker, caps
         code, rejection = http(ready["command_url"], request("measure-log", {"interval_s": 1, **options}))
         assert code == 400 and rejection["error"]["code"] == "argument_error"
         assert rejection["worker_job_id"] is None
-    assert call("measure-until", arguments["measure-until"])["stop_reason"] == "condition_met"
+    until = call("measure-until", arguments["measure-until"])
+    assert until["stop_reason"] == "condition_met" and until["sample_count"] == 1
+    options = {key: value for key, value in arguments["measure-until"].items() if key != "timeout_s"}
+    until = call("measure-until", {**options, "window_size": 3, "match_ratio": 67})
+    assert until["sample_count"] == 3 and until["condition_evaluation"]["required_match_count"] == 3
+    preview = call("measure-log", {"interval_s": 1, "manual_stop": True}, mode="dry_run")
+    assert preview["arguments"]["manual_stop"] and preview["measurement"] == log_options
     assert call("cc-timed-load", arguments["cc-timed-load"])["stop_reason"] == "duration_elapsed"
     automatic = call("measure-log", {**arguments["measure-log"], "input_control": "automatic",
                                      "confirm_input_on": True})
@@ -2038,6 +2050,29 @@ def test_workflow_worker_common_jobs_validation_and_simulator_state(worker, caps
     assert call("cc-discharge", {**arguments["cc-discharge"], "csv": str(path)})["csv_written"]
     assert path.is_file()
     assert call("input-state", {})["input_state"] == "OFF"
+
+
+def test_workflow_worker_keeps_total_and_tail_in_terminal_jsonl(trace_worker_with_session, monkeypatch):
+    from electronicload_tool_core import workflows
+    from electronicload_tool_core.simulator import ControlSimulator
+
+    clock = [0.0]
+    monkeypatch.setattr(workflows, "monotonic", lambda: clock[0])
+
+    def advance(stop, delay):
+        clock[0] += delay
+        workflows._check_stop(stop)
+
+    monkeypatch.setattr(workflows, "_wait", advance)
+    ready, events = trace_worker_with_session(ControlSimulator())
+    code, accepted = http(ready["command_url"], request("measure-log", {"interval_s": 1, "count": 10_002}))
+    assert code == 202
+    terminal = wait_finished(events, accepted["worker_job_id"])
+    assert terminal["state"] == "succeeded"
+    result = terminal["result"]
+    assert result["sample_count"] == 10_002 and result["samples_truncated"]
+    assert result["retained_sample_count"] == len(result["samples"]) == 10_000
+    assert result["samples"][0]["sample_index"] == 3 and result["samples"][-1]["sample_index"] == 10_002
 
 
 def test_workflow_worker_stop_waits_for_off_confirmation(trace_worker_with_session):
@@ -2105,18 +2140,22 @@ def test_workflow_worker_valid_live_jobs_fail_before_fake_visa(capsys, fake_visa
 
     runtime = Runtime(mode="live", resource="TCPIP0::unsupported.invalid::INSTR",
                       allow_input_on=True)
-    for command, arguments in (
-        ("measure-log", {"interval_s": 1, "count": 1}),
+    for command, arguments, expected in (
+        ("measure-log", {"interval_s": 1, "count": 1}, "invalid_resource"),
         ("cc-discharge", {"current": 0.5, "cutoff_voltage": 3, "timeout_s": 5,
-                          "confirm_input_on": True}),
+                          "confirm_input_on": True}, "invalid_resource"),
+        ("measure-log", {"interval_s": 1, "manual_stop": True, "input_control": "automatic",
+                         "confirm_input_on": True}, "unsupported_live_scope"),
+        ("measure-until", {"interval_s": 1, "metric": "voltage", "operator": "ge", "threshold": 5,
+                           "input_control": "automatic", "confirm_input_on": True}, "unsupported_live_scope"),
     ):
         job = {"command": command, "worker_job_id": command, "job_id": None}
         runtime.run_job(job, arguments, {"mode": "live"})
         terminal = runtime.snapshot()["last_job"]
-        assert terminal["state"] == "failed" and terminal["error"]["code"] == "invalid_resource"
+        assert terminal["state"] == "failed" and terminal["error"]["code"] == expected
     terminal_events = [event for line in capsys.readouterr().out.splitlines()
                        if (event := json.loads(line))["event"] == "job_finished"]
-    assert len(terminal_events) == 2 and not fake_visa.calls
+    assert len(terminal_events) == 4 and not fake_visa.calls
 
 
 @pytest.mark.parametrize("resource", [

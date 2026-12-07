@@ -16,6 +16,8 @@ class Element {
   hasAttribute(name) { return Object.hasOwn(this.attributes ?? {}, name); }
   replaceChildren(...nodes) { this.children = nodes; }
   append(...nodes) { this.children.push(...nodes); }
+  get firstChild() { return this.children[0]; }
+  removeChild(node) { this.children.splice(this.children.indexOf(node), 1); }
 }
 const limits = { request_bytes: 65536, history: 100, monitor_samples: 5000 };
 const listCapabilities = { min_steps: 2, max_steps: 84, min_slot: 1, max_slot: 7, infinite_repeat: 65536,
@@ -3046,6 +3048,18 @@ async function verifyJobSseAndNewEditors(tempDir) {
   ]);
   await followJobStream("S", value => progress.push(value.progress_samples?.map(row => row.sample_index) || value.status));
   assert.deepEqual(progress, [[1], [1, 2], "completed"]);
+  const row = sample_index => ({ sample_index, voltage_v: 5 });
+  progress.length = 0;
+  globalThis.fetch = async () => stream([
+    { ...running, progress_limit: 2, progress_offset: 0, progress_samples: [firstRow, secondRow] },
+    { ...running, progress_limit: 2, progress_offset: 2, progress_samples: [row(3)] },
+    { ...running, progress_limit: 2, progress_offset: 10, progress_samples: [row(11), row(12)] },
+    { ...running, progress_limit: 2, progress_offset: 12, progress_samples: [row(13)] },
+    terminal,
+  ]);
+  await followJobStream("S", value => progress.push(value.progress_samples?.map(item => item.sample_index) || value.status));
+  assert.deepEqual(progress, [[1, 2], [2, 3], [11, 12], [12, 13], "completed"]);
+
   globalThis.fetch = async path => {
     if (path.endsWith("/events")) return stream([running]);
     gets++; return { ok: true, json: async () => terminal };
@@ -3433,7 +3447,11 @@ async function verifySequenceWorkflows(tempDir) {
   assert.equal(submissions.length, priorSubmissions);
   let liveConfirmation = { source_voltage_v: null, source_current_limit_a: null, independent_cutoff_s: null };
   const wf = createWorkflowControls({ state, el, t, submit, available, notify,
-    capabilities: () => ({ live_confirmation: liveConfirmation }), stopJob });
+    capabilities: id => ({ live_confirmation: liveConfirmation,
+      measurement: ["measure-log", "measure-until"].includes(id) ? {
+        max_samples: 1_000_000, restricted_max_samples: 10_000, max_retained_samples: 10_000,
+        window_size: { min: 1, max: 1000, default: 1 }, match_ratio: { min: 1, max: 100, default: 100 },
+      } : undefined }), stopJob });
   wf.contextChanged();
   const beforeInvalid = submissions.length;
   for (const id of ["measure-log", "measure-until", "timed-load", "discharge-test"]) {
@@ -3465,11 +3483,55 @@ async function verifySequenceWorkflows(tempDir) {
   el("wf-csv").checked = false; el("wf-csv").events.change();
   el("wf-start").events.click();
   assert.deepEqual(submissions.at(-1)[1], { interval_s: "1", duration_s: "3" });
-  wf.sync({ id: "measure-until" }); edit("metric", "power", "change"); edit("threshold", "1"); edit("timeout_s", "4");
+  assert.match(el("wf-csv-help").textContent, /wfNoCsv/);
+  translate = localizedText;
+  edit("end", "manual_stop", "change");
+  assert.equal(el("wf-field-count").hidden, true);
+  assert.equal(el("wf-field-duration_s").hidden, true);
+  assert.match(el("wf-measurement-hint").textContent, /1,000,000/);
+  el("wf-start").events.click();
+  assert.deepEqual(submissions.at(-1)[1], { interval_s: "1", manual_stop: true });
+  setLocale("zh-TW"); wf.sync();
+  assert.match(el("wf-csv-help").textContent, /最近 10,000 筆/);
+  setLocale("en");
+  wf.sync({ id: "measure-until" });
+  assert.equal(el("wf-timeout_enabled").checked, true);
+  assert.equal(el("wf-window_size").value, "1");
+  assert.equal(el("wf-match_ratio").value, "100");
+  edit("metric", "power", "change"); edit("threshold", "1"); edit("timeout_s", "4");
+  edit("window_size", "6"); edit("match_ratio", "80");
+  assert.match(el("wf-measurement-hint").textContent, /timeout may expire/);
+  el("wf-timeout_enabled").checked = false; el("wf-timeout_enabled").events.change();
+  assert.equal(el("wf-field-timeout_s").hidden, true);
   assert.equal(el("wf-threshold-unit").textContent, "W");
   el("wf-start").events.click();
   assert.equal(submissions.at(-1)[1].metric, "power");
+  assert.equal(submissions.at(-1)[1].window_size, 6);
+  assert.equal(submissions.at(-1)[1].match_ratio, 80);
+  assert.ok(!Object.hasOwn(submissions.at(-1)[1], "timeout_s"));
   assert.ok(submissions.at(-1)[1].csv_output);
+  const { renderWorkflowSamples, resultText } = await import(pathToFileURL(join(tempDir, "presentation.js")).href);
+  const table = new Element(), clipboard = [];
+  Object.defineProperty(globalThis, "navigator", {
+    configurable: true, value: { clipboard: { writeText: async value => clipboard.push(value) } },
+  });
+  const rows = [1, 2, 3].map(sample_index => ({ sample_index, voltage_v: 5 }));
+  renderWorkflowSamples(table, rows.slice(0, 2), "log", "wfRunningSamples", notify, localizedText);
+  const detail = table.children[0], [, actions, scroll] = detail.children;
+  const body = scroll.children[0].children[1], keptRow = body.children[1];
+  renderWorkflowSamples(table, rows.slice(1), "log", "wfRunningSamples", notify, localizedText);
+  assert.equal(table.children[0], detail);
+  assert.equal(body.children[0], keptRow);
+  assert.equal(actions.children[0].textContent, "Showing 2 of 3 samples");
+  assert.equal(actions.children[1].textContent, "Copy Retained Samples");
+  await actions.children[1].events.click();
+  assert.equal(clipboard[0], "sample_index,voltage_v\n2,5\n3,5");
+  assert.match(resultText({ window_size: 10, window_sample_count: 10, matched_sample_count: 7,
+    required_match_count: 8, observed_match_ratio: 70, match_ratio: 80 }, "condition_evaluation", localizedText),
+    /Window Samples: 10 \/ 10.*Matched Samples: 7 \/ 10.*Required Matches: 8.*Match Ratio: 70% \/ 80%/s);
+  renderWorkflowSamples(table, null);
+  assert.equal(table.children.length, 0);
+  translate = key => key;
   wf.sync({ id: "measure-log" });
   assert.equal(el("wf-duration_s").value, "3"); assert.equal(el("wf-csv").checked, false);
   wf.sync({ id: "timed-load" }); edit("current", "0.1"); edit("duration_s", "1");
@@ -3484,7 +3546,7 @@ async function verifySequenceWorkflows(tempDir) {
   assert.equal(el("wf-csv").checked, true); assert.equal(el("wf-csv").disabled, false);
   assert.equal(el("wf-csv-help").textContent, "field.csv");
   wf.sync({ id: "measure-log" });
-  assert.equal(el("wf-csv-help").textContent, "field.csv");
+  assert.equal(el("wf-csv-help").textContent, "wfLongCsv");
   wf.sync({ id: "discharge-test" });
   edit("current", "0.1"); edit("cutoff_voltage", "4.5"); edit("timeout_s", "6");
   edit("interval_s", "0.5"); edit("cutoff_capacity_ah", "0.00010");

@@ -27,6 +27,8 @@ def observe_powered_maintain(session, command, settings, stop, result, quantitie
             return inner["stop_reason"]
         finally:
             result.update(sample_count=inner["sample_count"], last_measurement=inner["last_measurement"])
+            if "condition_evaluation" in inner:
+                result["condition_evaluation"] = inner["condition_evaluation"]
             bounded.sample_deadline = None
 
     _run_cc(bounded, {**settings, "input_control": "automatic"}, stop, result,

@@ -455,20 +455,22 @@ def test_system_query_simulator_is_persistent_and_separate(monkeypatch):
 def test_workflow_running_samples_are_incremental(manager, monkeypatch):
     current = context(manager, "simulate")
     entered, advance, second, release = Event(), Event(), Event(), Event()
-    rows = [{"sample_index": 1, "voltage_v": 5.0}, {"sample_index": 2, "voltage_v": 5.1}]
+    rows = [{"sample_index": index, "voltage_v": 5.0} for index in range(1, 10_003)]
 
     def execute(command, snapshot, simulator, parameters, *, on_sample, **kwargs):
         on_sample(rows[0])
         entered.set()
         assert advance.wait(3)
-        on_sample(rows[1])
+        for row in rows[1:]:
+            on_sample(row)
         second.set()
         assert release.wait(3)
-        return {"samples": rows, "sample_count": 2}
+        return {"samples": rows[2:], "sample_count": len(rows),
+                "retained_sample_count": 10_000, "samples_truncated": True}
 
     monkeypatch.setattr(commands, "execute", execute)
     admitted = manager.submit({
-        "command": "measure-log", "parameters": {"interval_s": 1, "count": 2},
+        "command": "measure-log", "parameters": {"interval_s": 1, "count": len(rows)},
         "runtime": {"mode": "simulate", "backend": "system",
                     "planning_model_id": current["planning_model_id"],
                     "context_generation": current["context_generation"]},
@@ -483,13 +485,17 @@ def test_workflow_running_samples_are_incremental(manager, monkeypatch):
         advance.set()
         assert second.wait(1)
         marker, snapshot = manager.stream_snapshot(ref, marker)
-        assert snapshot["progress_offset"] == 1 and snapshot["progress_samples"] == rows[1:]
-        assert manager.get(job_id)["progress_samples"] == rows
+        assert snapshot["progress_offset"] == 2 and snapshot["progress_samples"] == rows[2:]
+        assert snapshot["progress_limit"] == 10_000
+        assert manager.stream_snapshot(ref, marker)[1] is None
+        recovery = manager.get(job_id)
+        assert recovery["progress_offset"] == 2 and recovery["progress_samples"] == rows[2:]
+        assert manager.stream_snapshot(ref, None)[1]["progress_samples"] == recovery["progress_samples"]
     finally:
         advance.set()
         release.set()
     final = finish(manager, job_id)
-    assert final["status"] == "completed" and final["result"]["samples"] == rows
+    assert final["status"] == "completed" and final["result"]["samples"] == rows[2:]
     assert "progress_samples" not in final
 
 

@@ -1304,8 +1304,9 @@ def test_sequence_workflows_use_shared_simulator_and_csv(client, tmp_path, monke
         k: v for k, v in detail.items() if k != "samples"}}}
     assert client.get(url).json() == duplicate
     until = terminal(client, "measure-until", sim, {"metric": "current", "operator": "ge",
-                     "threshold": 0.1, "interval_s": 0.001, "timeout_s": 1})
+                     "threshold": 0.1, "interval_s": 0.001, "window_size": 3, "match_ratio": 80})
     assert until["status"] == "completed" and until["result"]["stop_reason"] == "condition_met"
+    assert until["result"]["sample_count"] == 3 and until["result"]["condition_evaluation"]["match_ratio"] == 80
     assert until["result"]["last_measurement"] == {"current_a": 0.1}
     assert "csv_artifact" not in until
     assert terminal(client, "input-state", sim)["result"]["input_state"] == "ON"
@@ -1519,6 +1520,28 @@ def test_sequence_workflows_live_readonly_and_exact_policy(client, monkeypatch, 
         assert job["status"] == "failed" and job["error"]["code"] == "input_not_off", job
         assert load.input_on and all(call.endswith("?") for call in load.io)
 
+    # Requests that require OFF still use the actual instrument's initial observation.
+    for command, arguments in (
+        ("measure-log", {"manual_stop": True}),
+        ("measure-log", {"count": 10_001}),
+        ("measure-until", {"metric": "voltage", "operator": "ge", "threshold": 1}),
+    ):
+        parameters = {**arguments, "interval_s": 0.001, "input_control": "maintain"}
+        before = len(load.io)
+        job = terminal(client, command, live, parameters)
+        assert job["status"] == "failed" and job["error"]["details"]["sample_count"] == 0
+        assert load.io[before:] == ["*IDN?", "INP:STAT?"] and load.input_on
+        if "count" not in arguments:
+            body = payload(live, command)
+            body["parameters"] = {**parameters, "input_control": "automatic", "confirm_input_on": True}
+            assert client.post("/api/jobs", json=body).status_code == 403
+            assert load.io[before:] == ["*IDN?", "INP:STAT?"]
+    load.input_on = False
+    off = terminal(client, "measure-until", live, {"metric": "voltage", "operator": "ge", "threshold": 1,
+                   "interval_s": 0.001, "window_size": 3})
+    assert off["status"] == "completed" and off["result"]["sample_count"] == 3
+    load.input_on = True
+
     # Explicit Maintain is read-only with existing ON; default and CSV still
     # require initial OFF. Exercise both measurement workspaces on USB and ASRL.
     for command, parameters in powered[2:]:
@@ -1606,6 +1629,11 @@ def test_sequence_workflow_cooperative_stop_through_real_simulator(client, monke
     elif complete:
         settings[command].update({"count": 1} if command == "measure-log" else {"threshold": 13})
         settings[command]["csv_output"] = {"pc_output_dir": str(tmp_path), "filename": "final.csv"}
+    elif command == "measure-log":
+        settings[command].pop("count")
+        settings[command]["manual_stop"] = True
+    elif command == "measure-until":
+        settings[command].pop("timeout_s")
     body = payload(current, command)
     body["parameters"] = settings[command]
     accepted = client.post("/api/jobs", json=body)

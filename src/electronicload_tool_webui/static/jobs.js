@@ -6,7 +6,7 @@ const terminal = job => ["completed", "failed", "cancelled"].includes(job.status
 // job, and a lost stream must never cause another POST of the command.
 export async function followJobStream(jobId, onUpdate) {
   const path = "/api/jobs/" + encodeURIComponent(jobId);
-  let marker, finalJob, progress = [];
+  let marker, finalJob, progress = [], progressEnd = 0;
   function accept(job) {
     if (!job || job.job_id !== jobId || (!active(job) && !terminal(job))) {
       throw new Error("Invalid job snapshot.");
@@ -14,12 +14,20 @@ export async function followJobStream(jobId, onUpdate) {
     if (finalJob) return;
     if (Array.isArray(job.progress_samples)) {
       const offset = job.progress_offset ?? 0;
-      if (offset === 0) progress = job.progress_samples.slice();
-      else if (offset === progress.length) progress = progress.concat(job.progress_samples);
-      else throw Error("Missing Workflow progress rows.");
-      job = { ...job, progress_samples: progress };
+      const end = offset + job.progress_samples.length;
+      if (offset <= progressEnd - progress.length || offset > progressEnd) {
+        // A fresh snapshot or a gap after old rows rolled out of retention.
+        progress = job.progress_samples;
+      } else {
+        progress = progress.concat(job.progress_samples.slice(progressEnd - offset));
+      }
+      if (job.progress_limit !== undefined && progress.length > job.progress_limit) {
+        progress = progress.slice(-job.progress_limit);
+      }
+      progressEnd = end;
+      job = { ...job, progress_offset: progressEnd - progress.length, progress_samples: progress };
     }
-    const next = job.status + ":" + Boolean(job.cancel_requested) + ":" + (job.progress_samples?.length ?? 0);
+    const next = job.status + ":" + Boolean(job.cancel_requested) + ":" + (job.progress_samples ? progressEnd : 0);
     if (next !== marker) {
       onUpdate(job);
       marker = next;

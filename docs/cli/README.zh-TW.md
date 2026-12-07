@@ -1065,13 +1065,14 @@ Worker 請求依 [Worker 合約](../contracts/electronicload-worker-contract.md#
 CLI 預設回傳一個 JSON 物件（`--text` 顯示終態量測表格）。按 Ctrl+C 中斷 CLI 執行。
 另行授權執行時，Standalone CLI 可以 `--hardware-validation workflow` 與明確 System VISA Resource
 執行 `measure-log` 及 `measure-until`。兩者預設在同一 Session 核對儀器身分並在唯讀取樣前確認 Input OFF。明確選項 `--input-control maintain` 允許既有 ON 狀態且不發送負載指令；Product LIVE 此情況須省略 CSV。
+Contributor 試驗使用指定筆數、時間或逾時。
 參閱 [Contributor 擴充選擇](#contributor-extension-selection)。
 模擬器使用固定 12 V Source，因此 3 V 截止的放電模擬會於逾時、容量截止或樣本上限結束。
 
 | 指令 | 必填選項 | 選用選項 |
 | --- | --- | --- |
-| `measure-log` | `--interval-s`，恰好一項 `--count` 或 `--duration-s` | `--input-control` (`maintain` / `automatic`), `--confirm`, `--csv` |
-| `measure-until` | `--interval-s`, `--metric`, `--operator`, `--threshold`, `--timeout-s` | `--input-control` (`maintain` / `automatic`), `--confirm`, `--csv` |
+| `measure-log` | `--interval-s`，恰好一項 `--count`、`--duration-s` 或 `--manual-stop` | `--input-control` (`maintain` / `automatic`), `--confirm`, `--csv` |
+| `measure-until` | `--interval-s`, `--metric`, `--operator`, `--threshold` | `--window-size`, `--match-ratio`, `--timeout-s`, `--input-control` (`maintain` / `automatic`), `--confirm`, `--csv` |
 | `cc-timed-load` | `--current`, `--duration-s`，執行時 `--confirm` | `--range`, `--interval-s`, `--csv`（LIVE CSV 須明確指定 Interval） |
 | `cc-discharge` | `--current`, `--cutoff-voltage`, `--timeout-s`，執行時 `--confirm` | `--interval-s`（預設 1 s）, `--cutoff-capacity-ah`, `--range`, `--csv` |
 
@@ -1086,13 +1087,23 @@ CLI 預設回傳一個 JSON 物件（`--text` 顯示終態量測表格）。按 
 - 量測指令預設保留 Input 狀態。Simulate 與 LIVE 的 `--input-control automatic --confirm` 核對既有 Fixed 設定（LIVE 限 Fixed CC）、開啟 Input 並執行 OFF 清理。LIVE Automatic 量測不支援 CSV。`measure-log` 讀取電壓、電流及功率。
   `measure-until` 讀取一個 Metric（`voltage`、`current` 或 `power`），以 `lt`、`le`、`gt` 或 `ge` 比較。
   門檻依所選 Metric 使用 V、A 或 W。滿足條件時結束。
-- 取樣立即開始，略過錯過的 Tick。Interval 接受 0.001 至 3600 秒。
-  Duration 與 Timeout 接受正有限秒數，無固定最大值。
-  `measure-log --count` 接受 1 至 10,000，在請求數量時回傳 `completed`。
-  Duration 模式嚴格於期限前取樣，若期限先到回傳 `duration_elapsed`。
-  監控逾時回傳 `workflow_timeout` 與可用摘要。
-  取樣工作流程若在其他停止條件之前達到 10,000 實際樣本，以 `sample_limit_reached` 成功結束。
-  Discharge 在樣本上限仍執行 Input OFF 清理。Timed Load 在 Simulate 取樣 V/A/W（預設 1 秒），達上限後仍等待指定時間。
+- 取樣立即開始並略過錯過的週期。Interval 為 0.001 至 3600 秒。
+  時間和逾時均為正有限秒數。指定筆數完成回報 `completed`，時間到期回報
+  `duration_elapsed`，逾時則回報 `workflow_timeout` 及部分結果。
+- `--window-size` 為 1 至 1,000 的整數，預設 1。以 `--match-ratio`
+  設定 1 至 100 的整數百分比，預設 100。收滿視窗後，每取得一筆有效樣本便檢查
+  最近視窗是否有足夠樣本達標，所需筆數為視窗大小乘以比例後向上取整。
+  最後一筆可以未達標。100% 要求每筆都達標。只有 `condition_met` 表示條件成立。
+- 量測記錄及條件量測一般最多取樣 1,000,000 筆。LIVE 有載量測，以及
+  Simulate Automatic 搭配 CSV，最多取樣 10,000 筆。LIVE 有載時須選擇
+  指定筆數或時間，或為條件量測設定逾時。LIVE Maintain 依實際初始 Input
+  狀態套用限制。達取樣上限回報 `sample_limit_reached`。
+  Timed Load 與 Discharge 最多取樣 10,000 筆。Simulate Timed Load 達上限後仍等待
+  指定時間，Discharge 達上限後執行 Input OFF 清理。
+- 量測記錄及條件量測的 `sample_count` 為實際總筆數，`retained_sample_count`
+  為保留筆數，`samples_truncated` 標示是否截斷。終態及部分結果最多保留最近
+  10,000 筆及原始索引。成功匯出的 CSV 包含全部有效樣本。長時間量測前請確認
+  磁碟空間充足。
 - CC 執行要求初始 Input OFF，在啟用 Input 前核對 Fixed CC 設定。
   電流須為正且符合選定 Range（預設 `auto`，或 `low` 或 `high`）。
   LIVE 有載執行使用請求設定，須確認適合的電源、DUT 及獨立硬體截止。固定 10 秒試驗界線僅適用 Contributor。LIVE Timed Load 自 Input ON 寫入起排定 OFF，Simulate 則在確認 ON 後等待請求時間。Discharge 在 Input OFF 時讀取初始電壓；
@@ -1250,7 +1261,7 @@ Discharge 在容量取樣期間檢查電流。Timed Load 使用有界功能證�
 有效排程及有界樣本通過功能驗證，而非連續負載校正。
 觀察到提前失載或涵蓋不足時失敗；不要求人工觀察。
 除安全需要外，預期觀察期間不要人工介入或讓獨立截止觸發。
-CC 試驗保留 Fixed CC 0.1 A、Input OFF。Workflow 選擇亦驗證使用上述既有設定的有界自動量測記錄／條件量測，以及定時負載 V/A/W 與放電 CSV 匯出。CSV 與終態樣本比對後移除，除非要求除錯產物。Contributor 觀察本身不代表 Product LIVE 授權。
+CC 試驗保留 Fixed CC 0.1 A、Input OFF。Workflow 選擇亦驗證使用上述既有設定的有界自動量測記錄／條件量測，以及定時負載 V/A/W 與放電 CSV 匯出。Input OFF 與 Automatic 的條件量測案例均檢查三筆連續達標，Maintain-ON 保持單筆判定。腳本以實際樣本獨立計算達標筆數並核對終態摘要。CSV 與終態樣本比對後移除，除非要求除錯產物。Contributor 觀察本身不代表 Product LIVE 授權。
 
 `measurement-extensions` 查詢原生 Min/Max 與 Discharge 值，並核對 Average 設為 8。
 Average 案例在操作人員確認後保留該設定。

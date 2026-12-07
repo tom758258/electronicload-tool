@@ -80,7 +80,7 @@ def _script_runner(tmp_path):
                 "'Assert-ReadbackFields','Fail-Case','Invoke-TimerExpiry','Invoke-LiveCommand','Get-WorkflowFailureEvidence',"
                 "'Get-SettingsFailureEvidence',"
                 "'Get-TimerMonotonicNs','Get-TimerRemainingMs','Get-TimerObservationDeadlineNs',"
-                "'Confirm-TimerExpiry','Confirm-WorkflowLoad','Assert-Runtime','Save-Report',"
+                "'Confirm-TimerExpiry','Confirm-WorkflowLoad','Confirm-WorkflowMeasurement','Assert-Runtime','Save-Report',"
                 "'New-CliProcessInfo','New-LiveCliProcess','Invoke-SelectedPreflight',"
                 "'Test-SourceConnectedTrials','Confirm-OperatorStart','Confirm-IsolatedBatch',"
                 "'Confirm-ProtectionOperator','Invoke-PoweredProtectionTrial','Restore-Protection',"
@@ -333,6 +333,7 @@ def test_default_offline_preflight(run_script):
     result = run_script([], preflight=True, windows_powershell=True)
     assert result.returncode == 0, result.stdout + result.stderr
     for marker in (
+        'PASS: Basic Workflow offline preflight',
         'PASS: Software Sequence offline preflight',
         'PASS: Readback preflight',
         'PASS: Input Timer preflight',
@@ -1294,6 +1295,48 @@ ConvertTo-Json -InputObject $outcomes -Compress
 
 
 @pytest.mark.validation_safety
+@pytest.mark.validation_safety
+def test_workflow_validation_recomputes_condition_from_samples(run_script):
+    outcomes = run_script([], batch=["accepted", "below_ratio", "short_window", "incorrect_retention",
+                                     "invalid_sample", "incorrect_summary"], harness="""
+$name = 'workflow-measure-until'
+$entry = [ordered]@{name=$name;status='PASS'}
+$script:report = [ordered]@{results=@($entry)}
+$values = switch ($Scenario) {
+    'below_ratio' { @(5, 4, 4) }
+    'short_window' { @(5, 5) }
+    'invalid_sample' { @(5, 5, '4') }
+    default { @(5, 5, 4) }
+}
+$index = 0
+$rows = @($values | ForEach-Object { $index++; [pscustomobject]@{sample_index=$index;voltage_v=$_} })
+$result = @{
+    samples=$rows; sample_count=$rows.Count; retained_sample_count=$rows.Count; samples_truncated=$false;
+    stop_reason='condition_met'; condition_evaluation=@{
+        window_size=3; window_sample_count=3; matched_sample_count=2; required_match_count=2;
+        match_ratio=66; observed_match_ratio=(200/3)
+    }
+}
+if ($Scenario -eq 'incorrect_retention') { $result.retained_sample_count = 1 }
+if ($Scenario -eq 'incorrect_summary') { $result.condition_evaluation.matched_sample_count = 3 }
+try {
+    Confirm-WorkflowMeasurement $name $result @('--metric','voltage','--operator','ge','--threshold','5',
+        '--window-size','3','--match-ratio','66','--timeout-s','2')
+} catch {
+    if (-not $entry.error_code) { throw }
+}
+$result = @{status=$entry.status;code=$entry.error_code}
+ConvertTo-Json -InputObject $result -Compress
+""")
+    expected = [None, "workflow_condition_unconfirmed", "workflow_condition_unconfirmed",
+                "workflow_samples_mismatch", "workflow_condition_unconfirmed", "workflow_condition_unconfirmed"]
+    for outcome, code in zip(outcomes, expected, strict=True):
+        assert outcome.returncode == 0, outcome.stdout + outcome.stderr
+        assert json.loads(outcome.stdout.splitlines()[-1]) == {
+            "status": "PASS" if code is None else "FAIL", "code": code,
+        }
+
+
 def test_workflow_csv_finalizer_preserves_reporting(run_script, tmp_path):
     # Reuse the parsed real finally block, with independent files and report state.
     scenarios = ('minimal', 'debug', 'debug-failure')
@@ -3292,6 +3335,14 @@ def assert_selected_modes_plan(result, mode, connection, resource, plan_only, sl
     if 'workflow' in selected:
         assert cases['workflow-measure-log']['queries'][:2] == ['*IDN?', 'INP:STAT?']
         assert cases['workflow-measure-until']['queries'] == ['*IDN?', 'INP:STAT?', 'MEAS:VOLT?']
+        for name, timeout in [('workflow-measure-until', '2'), ('workflow-measure-until-automatic', '5')]:
+            args = cases[name]['arguments']
+            assert args[args.index('--window-size') + 1] == '3'
+            assert args[args.index('--match-ratio') + 1] == '100'
+            assert args[args.index('--timeout-s') + 1] == timeout
+        maintained = cases['workflow-measure-until-maintain-on']['arguments']
+        assert '--window-size' not in maintained and '--match-ratio' not in maintained
+        assert maintained[maintained.index('--timeout-s') + 1] == '2'
         for name in ('workflow-cc-timed-load', 'workflow-cc-discharge',
                      'workflow-measure-log-maintain-on', 'workflow-measure-until-maintain-on'):
             assert {'INP ON', 'INP OFF'} <= set(cases[name]['planned_writes'])

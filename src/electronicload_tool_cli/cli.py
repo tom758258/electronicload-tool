@@ -36,7 +36,9 @@ from electronicload_tool_core.trigger import TRIGGER_SOURCES
 from electronicload_tool_core.visa import SERIAL_CHOICES, SerialOptions, product_serial_options
 from electronicload_tool_core.workflows import (ARGUMENTS as WORKFLOW_ARGUMENTS,
                                                 COMMANDS as WORKFLOW_COMMANDS, CONTRIBUTOR_SCOPE,
-                                                MAX_INTERVAL, MAX_SAMPLES,
+                                                MAX_INTERVAL, MAX_SAMPLES, MAX_MEASUREMENT_SAMPLES,
+                                                MAX_WINDOW_SIZE, MAX_MATCH_RATIO,
+                                                MAX_RETAINED_MEASUREMENT_SAMPLES, MEASUREMENT_COMMANDS,
                                                 MIN_INTERVAL, OPERATORS, INPUT_CONTROLS,
                                                 execute as workflow_execute)
 from .json_input import decode_decimal_json
@@ -93,10 +95,10 @@ def _workflow_number(value: str) -> Decimal:
 
 
 class _TextSampleOutput:
-    """Decouple terminal I/O from instrument timing; at most MAX_SAMPLES rows."""
+    """Keep terminal I/O asynchronous with a bounded queue of pending rows."""
 
     def __init__(self, command, arguments, mode):
-        from queue import SimpleQueue
+        from queue import Queue
         from threading import Thread
 
         quantities = (arguments["metric"],) if command == "measure-until" else tuple(BASIC_MEASUREMENTS)
@@ -105,21 +107,24 @@ class _TextSampleOutput:
         self.fields = ("sample_index", "elapsed_s", *(BASIC_MEASUREMENTS[item][0] for item in quantities))
         if command == "cc-discharge":
             self.fields += ("capacity_ah",)
-        self.queue = SimpleQueue()
+        self.queue = Queue(maxsize=MAX_SAMPLES)
         self.written = False
         self.thread = Thread(target=self._run, daemon=True)
         self.thread.start()
 
     def _run(self):
+        failed = False
         while (row := self.queue.get()) is not None:
+            if failed:
+                continue
             try:
                 if not self.written:
                     print("\t".join(self.fields), flush=True)
                     self.written = True
                 print("\t".join(str(row.get(key, "")) for key in self.fields), flush=True)
-            except OSError:
-                # Never propagate a terminal sink failure into instrument I/O.
-                return
+            except (OSError, ValueError):
+                # Drain pending rows so a failed terminal never blocks sampling.
+                failed = True
 
     def publish(self, row):
         self.queue.put(row)
@@ -161,8 +166,9 @@ def main(argv: list[str] | None = None, *, timer_on_write_started: Callable[[int
         if name in WORKFLOW_COMMANDS:
             description = "Use --simulate to run or --dry-run to preview. Results are JSON by default; use --text for a table."
             if name == "measure-log":
-                description += " Use exactly one of --count and --duration-s."
-            description += f" At most {MAX_SAMPLES:,} measurement samples are retained."
+                description += " Use exactly one of --count, --duration-s or --manual-stop."
+            retained = MAX_RETAINED_MEASUREMENT_SAMPLES if name in MEASUREMENT_COMMANDS else MAX_SAMPLES
+            description += f" At most {retained:,} measurement samples are retained."
         sub = subparsers.add_parser(name, allow_abbrev=False, description=description)
         sub.json_errors = json_output
         if name == "list-resources":
@@ -220,17 +226,27 @@ def main(argv: list[str] | None = None, *, timer_on_write_started: Callable[[int
             required, optional = WORKFLOW_ARGUMENTS[name]
             choices = {"metric": tuple(BASIC_MEASUREMENTS), "operator": tuple(OPERATORS),
                        "range": FIXED_RANGE_CHOICES, "input_control": INPUT_CONTROLS}
-            types = {"count": int, "csv": str, **dict.fromkeys(choices, str)}
+            types = {"count": int, "window_size": int, "match_ratio": int, "csv": str,
+                     **dict.fromkeys(choices, str)}
             workflow_help = {
-                "count": f"Number of samples (1 to {MAX_SAMPLES:,}).",
+                "count": f"Number of samples (1 to {MAX_MEASUREMENT_SAMPLES:,}; "
+                         f"up to {MAX_SAMPLES:,} for powered LIVE or simulated Automatic with CSV).",
+                "window_size": f"Number of recent samples evaluated together (1 to {MAX_WINDOW_SIZE:,}; default 1).",
+                "match_ratio": f"Minimum percentage of a full window meeting the threshold (1 to {MAX_MATCH_RATIO}; default 100).",
                 "interval_s": f"Sampling interval in seconds ({MIN_INTERVAL} to {MAX_INTERVAL}).",
                 "duration_s": "Duration in seconds (positive and finite, with no fixed maximum).",
-                "timeout_s": "Timeout in seconds (positive and finite, with no fixed maximum).",
+                "timeout_s": ("Timeout in seconds (positive and finite). Required with Input ON in LIVE."
+                              if name == "measure-until" else
+                              "Timeout in seconds (positive and finite, with no fixed maximum)."),
             }
             for field in (*required, *optional):
                 if field == "confirm_input_on":
                     sub.add_argument("--confirm", dest=field, action="store_true",
                                      help="Confirm Input ON and, for LIVE, suitable source, DUT and independent hardware cutoff.")
+                elif field == "manual_stop":
+                    sub.add_argument("--manual-stop", action="store_true", default=argparse.SUPPRESS,
+                                     help="Measure until stopped, an error occurs or the sample limit is reached. "
+                                          "Requires Input OFF in LIVE.")
                 else:
                     sub.add_argument("--" + field.replace("_", "-"), required=field in required,
                                      default=argparse.SUPPRESS, choices=choices.get(field),

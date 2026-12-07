@@ -1159,13 +1159,14 @@ the standalone CLI can execute `measure-log` and `measure-until` with
 Both verify the instrument identity and confirm Input OFF in the same session
 before read-only sampling by default. Explicit `--input-control maintain` permits an already-ON state without issuing load commands; Product LIVE requires CSV to be omitted for this case. See the
 [contributor extension selection](#contributor-extension-selection).
+Contributor measurement trials use a count, duration or timeout.
 The simulator uses a fixed 12 V source, so a discharge simulation with a
 3 V cutoff ends at the timeout, capacity cutoff, or sample limit.
 
 | Command | Required options | Optional options |
 | --- | --- | --- |
-| `measure-log` | `--interval-s`, exactly one of `--count` or `--duration-s` | `--input-control` (`maintain` / `automatic`), `--confirm`, `--csv` |
-| `measure-until` | `--interval-s`, `--metric`, `--operator`, `--threshold`, `--timeout-s` | `--input-control` (`maintain` / `automatic`), `--confirm`, `--csv` |
+| `measure-log` | `--interval-s`, exactly one of `--count`, `--duration-s`, or `--manual-stop` | `--input-control` (`maintain` / `automatic`), `--confirm`, `--csv` |
+| `measure-until` | `--interval-s`, `--metric`, `--operator`, `--threshold` | `--window-size`, `--match-ratio`, `--timeout-s`, `--input-control` (`maintain` / `automatic`), `--confirm`, `--csv` |
 | `cc-timed-load` | `--current`, `--duration-s`, `--confirm` for execution | `--range`, `--interval-s`, `--csv` (LIVE CSV requires explicit interval) |
 | `cc-discharge` | `--current`, `--cutoff-voltage`, `--timeout-s`, `--confirm` for execution | `--interval-s` (defaults to 1 s), `--cutoff-capacity-ah`, `--range`, `--csv` |
 
@@ -1182,15 +1183,28 @@ The simulator uses a fixed 12 V source, so a discharge simulation with a
   or `power`) using `lt`, `le`, `gt` or `ge`. The threshold uses V, A or W
   for the selected metric. The run ends when the condition is met.
 - Sampling starts immediately and skips missed ticks. Intervals accept
-  0.001 to 3600 seconds. Durations and timeouts accept positive, finite
-  seconds with no fixed maximum. `measure-log --count` accepts 1 to 10,000
-  and returns `completed` at the requested count. In duration mode it samples
-  strictly before the deadline and returns `duration_elapsed` if the deadline
-  comes first. A monitoring timeout returns `workflow_timeout` with the
-  available summary. If a sampling workflow reaches 10,000 actual samples
-  before another stop condition, it succeeds with `sample_limit_reached`.
-  Discharge still runs Input OFF cleanup at the sample limit. Timed load in Simulate
-  samples V/A/W (default 1 s) and waits for the requested duration even after the sample limit.
+  0.001 to 3600 seconds. Durations and timeouts are positive and finite.
+  Reaching the requested count returns `completed`, and reaching a duration
+  returns `duration_elapsed`. A timeout returns `workflow_timeout` with partial results.
+- `--window-size` takes an integer from 1 to 1,000 and defaults to 1.
+  `--match-ratio` takes an integer percentage from 1 to 100 and defaults to
+  100. After the window fills, each valid sample updates the window. The required
+  match count is the window size multiplied by the ratio, rounded up. The last
+  sample can miss. A ratio of 100% requires every sample to match.
+  Only `condition_met` means the condition was reached.
+- Measure Log and Measure Until generally collect up to 1,000,000 samples.
+  LIVE measurement with Input ON and simulated Automatic with CSV have a
+  10,000-sample limit. LIVE with Input ON requires a count or duration for Log
+  and a timeout for Until. LIVE Maintain applies the limit using the actual
+  initial Input state. At the execution limit, sampling returns
+  `sample_limit_reached`. Timed Load and Discharge have a 10,000-sample limit.
+  Simulated Timed Load still waits for the requested duration, and Discharge
+  still runs Input OFF cleanup at its limit.
+- For Measure Log and Measure Until, `sample_count` is the total taken,
+  `retained_sample_count` is the number returned and `samples_truncated` marks
+  truncation. Terminal and partial results retain up to the last 10,000 rows
+  with their original indices. A complete CSV includes every valid sample.
+  Check available disk space before long runs.
 - CC runs require initial Input OFF and verify Fixed CC settings before
   enabling Input. Current must be positive and valid for the selected range
   (`auto` by default, or `low` or `high`). LIVE powered execution uses the requested settings; confirm a suitable source, DUT and independent hardware cutoff. The fixed 10-second trial envelope applies only to Contributor trials. LIVE Timed Load schedules OFF from the Input ON write; Simulate waits the requested duration after ON confirmation. Discharge reads the initial voltage with
@@ -1368,7 +1382,7 @@ not continuous loading calibration. Observed early loss or insufficient
 coverage fails; no manual observation is requested.
 Do not manually intervene or allow the independent cutoff to fire during
 the expected observation except for safety. The CC trials leave Fixed CC at 0.1 A with
-Input OFF. The Workflow selection also checks bounded automatic Measure Log and Measure Until using those existing settings, and the Timed Load V/A/W and Discharge CSV exports. CSV is compared against terminal samples and removed unless debug artifacts are requested. These contributor observations do not by themselves authorize Product LIVE.
+Input OFF. The Workflow selection also checks bounded automatic Measure Log and Measure Until using those existing settings, and the Timed Load V/A/W and Discharge CSV exports. The Input OFF and Automatic condition trials require three consecutive matches. Maintain-ON uses the one-sample default. The script independently computes matches from the collected samples and compares them with the terminal summary. CSV is compared against terminal samples and removed unless debug artifacts are requested. These contributor observations do not by themselves authorize Product LIVE.
 
 `measurement-extensions` queries native Min/Max and Discharge values and
 verifies Average set to 8. The Average case leaves that setting after operator

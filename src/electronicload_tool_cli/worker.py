@@ -33,8 +33,9 @@ from electronicload_tool_core.trace import (CONFIG_FIELDS, CSV_FIELDS, TRACE_COM
 from electronicload_tool_core.trigger import validate_setup as validate_trigger_setup
 from electronicload_tool_core.visa import (TraceSessionLost, mark_session_untrusted, product_serial_options,
                                            validate_connection)
-from electronicload_tool_core.workflows import (COMMANDS as WORKFLOW_COMMANDS, requires_input_on as workflow_requires_on,
-                                                execute as workflow_execute,
+from electronicload_tool_core.workflows import (COMMANDS as WORKFLOW_COMMANDS, MEASUREMENT_COMMANDS,
+                                                requires_input_on as workflow_requires_on,
+                                                execute as workflow_execute, measurement_options,
                                                 validate_arguments as validate_workflow_arguments)
 from .json_input import decode_decimal_json
 
@@ -62,7 +63,9 @@ def manifest(version: str) -> dict:
             "features": FEATURES,
             "commands": {command: {"kind": "async_job",
                                    **({"range_options": list(FIXED_RANGE_CHOICES)}
-                                      if command in FIXED_RANGE_COMMANDS else {})}
+                                      if command in FIXED_RANGE_COMMANDS else {}),
+                                   **({"measurement": measurement_options(command)}
+                                      if command in MEASUREMENT_COMMANDS else {})}
                          for command in COMMANDS}}
 
 

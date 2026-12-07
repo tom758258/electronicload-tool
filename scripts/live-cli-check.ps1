@@ -1110,6 +1110,50 @@ raise SystemExit(main(contributor_stop=stop, settings_on_baseline=handoff))
     }
 }
 
+function Confirm-WorkflowMeasurement([string]$CaseName, $Result, [string[]]$Arguments) {
+    $samples = @($Result.samples)
+    if ($samples.Count -lt 1 -or $Result.sample_count -ne $samples.Count -or
+        $Result.retained_sample_count -ne $samples.Count -or $Result.samples_truncated -ne $false) {
+        Fail-Case $CaseName 'workflow_samples_mismatch' 'Measurement sample totals or retention do not match.'
+    }
+    for ($i = 0; $i -lt $samples.Count; $i++) {
+        if ($samples[$i].sample_index -ne ($i + 1)) {
+            Fail-Case $CaseName 'workflow_samples_mismatch' 'Measurement sample index does not match.'
+        }
+    }
+    $metricIndex = [Array]::IndexOf($Arguments, '--metric')
+    if ($metricIndex -lt 0) { return }
+    $metric = $Arguments[$metricIndex + 1]
+    $field = @{voltage='voltage_v';current='current_a'}[$metric]
+    $threshold = [decimal]$Arguments[([Array]::IndexOf($Arguments, '--threshold') + 1)]
+    $sizeIndex = [Array]::IndexOf($Arguments, '--window-size')
+    $ratioIndex = [Array]::IndexOf($Arguments, '--match-ratio')
+    $size = if ($sizeIndex -lt 0) { 1 } else { [int]$Arguments[$sizeIndex + 1] }
+    $ratio = if ($ratioIndex -lt 0) { 100 } else { [int]$Arguments[$ratioIndex + 1] }
+    if ($samples.Count -lt $size) {
+        Fail-Case $CaseName 'workflow_condition_unconfirmed' 'The accepted condition requires a full measurement window.'
+    }
+    # These trials use >=. Compute acceptance independently from the actual samples.
+    $matchedCount = 0
+    foreach ($sample in ($samples | Select-Object -Last $size)) {
+        $value = $sample.$field
+        if ($null -eq $value -or $value -is [string] -or $value -is [bool] -or
+            [double]::IsNaN($value) -or [double]::IsInfinity($value)) {
+            Fail-Case $CaseName 'workflow_condition_unconfirmed' 'A condition sample is missing or invalid.'
+        }
+        if ([decimal]$value -ge $threshold) { $matchedCount++ }
+    }
+    $required = [Math]::Ceiling($size * $ratio / 100)
+    $condition = $Result.condition_evaluation
+    if ($matchedCount -lt $required -or $Result.stop_reason -cne 'condition_met' -or
+        $condition.window_size -ne $size -or $condition.window_sample_count -ne $size -or
+        $condition.matched_sample_count -ne $matchedCount -or $condition.required_match_count -ne $required -or
+        $condition.match_ratio -ne $ratio -or $null -eq $condition.observed_match_ratio -or
+        [Math]::Abs($condition.observed_match_ratio - (100 * $matchedCount / $size)) -gt 0.000001) {
+        Fail-Case $CaseName 'workflow_condition_unconfirmed' 'The terminal condition evidence does not match the samples.'
+    }
+}
+
 function Confirm-WorkflowLoad([string]$CaseName) {
     $entry = $script:report.results | Where-Object { $_.name -ceq $CaseName }
     $result = $entry.response.result
@@ -2614,9 +2658,9 @@ try {
             @{name='workflow-measure-log';command='measure-log';args=$scope + @('--interval-s','0.1','--count','2');
               expected=@{stop_reason='completed';sample_count=2;input_state='OFF'};execution='live'},
             @{name='workflow-measure-until';command='measure-until';args=$scope + @('--interval-s','0.1',
-              '--metric','voltage','--operator','ge','--threshold','1','--timeout-s','2');
+              '--metric','voltage','--operator','ge','--threshold','1','--window-size','3','--match-ratio','100','--timeout-s','2');
               expected=@{stop_reason='condition_met';input_state='OFF'};execution='live';
-              condition='Observed voltage at least 1 V with Input OFF'}
+              condition='Three consecutive voltage samples at least 1 V with Input OFF'}
         )
         $ccArgs = $scope + @('--current','0.1','--range','low','--confirm')
         $planned += @(
@@ -2633,9 +2677,9 @@ try {
               condition='Use existing verified Fixed CC Low 0.1 A without changing settings; independent cutoff within 10 s'},
             @{name='workflow-measure-until-automatic';command='measure-until';
               args=$scope + @('--input-control','automatic','--confirm','--interval-s','0.5','--metric','current',
-                '--operator','ge','--threshold','0.09','--timeout-s','5');
+                '--operator','ge','--threshold','0.09','--window-size','3','--match-ratio','100','--timeout-s','5');
               execution='live';workflow_load=$true;expected=@{stop_reason='condition_met';input_state='OFF'};
-              condition='Use existing verified Fixed CC Low 0.1 A; stop when measured current reaches the condition; independent cutoff within 10 s'},
+              condition='Use existing verified Fixed CC Low 0.1 A; three consecutive current samples at least 0.09 A; independent cutoff within 10 s'},
             @{name='workflow-measure-log-maintain-on';command='measure-log';
               args=$scope + @('--input-control','maintain','--confirm','--interval-s','0.5','--count','2');
               execution='live';workflow_load=$true;maintain_on_trial=$true;expected=@{stop_reason='completed';sample_count=2;input_state='OFF'};
@@ -3266,6 +3310,9 @@ try {
             if ($step.ContainsKey('expected')) {
                 Assert-ReadbackFields $result.result $step.expected $step.name
             }
+        }
+        if ($step.name -clike 'workflow-measure-*') {
+            Confirm-WorkflowMeasurement $step.name $result.result $step.args
         }
         if ($step.average_snapshot) {
             $count = $result.result.average_count

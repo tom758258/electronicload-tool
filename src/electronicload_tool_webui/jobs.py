@@ -1,11 +1,12 @@
 """Single foreground job, immutable admission snapshot and bounded results."""
 
-from collections import OrderedDict
+from collections import OrderedDict, deque
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 from datetime import datetime, timezone
 from decimal import DecimalException
 import json
+from itertools import islice
 import logging
 from pathlib import Path
 from threading import Condition, Event
@@ -17,7 +18,8 @@ from electronicload_tool_core.identity import MODEL_ID
 from electronicload_tool_core.simulator import ControlSimulator, Simulator
 from electronicload_tool_core.control import list_repeat_is_infinite
 from electronicload_tool_core.visa import resource_identity
-from electronicload_tool_core.workflows import requires_input_on
+from electronicload_tool_core.workflows import (MAX_RETAINED_MEASUREMENT_SAMPLES, MAX_SAMPLES,
+                                                MEASUREMENT_COMMANDS, requires_input_on)
 
 from . import commands
 from .monitor import Monitor
@@ -453,7 +455,13 @@ class JobManager:
                 and self._monitor.failed_resource_identity == resource_identity(job["context"]["resource"])
             )
         result = error = None
-        progress_rows = []
+        limit = MAX_RETAINED_MEASUREMENT_SAMPLES if job["command"] in MEASUREMENT_COMMANDS else MAX_SAMPLES
+        progress_rows = deque(maxlen=limit)
+
+        def record_progress(row):
+            with self._cv:
+                progress_rows.append(row)
+
         if job["command"] in commands.WORKFLOW_CSV_COMMANDS:
             with self._cv:
                 job["progress_samples"] = progress_rows
@@ -476,7 +484,7 @@ class JobManager:
                 dispatched = True
                 result = commands.execute(*args, parameters, long_args=trace_args, cancel=cancel,
                                           execution_evidence=execution_evidence,
-                                          **({"on_sample": progress_rows.append}
+                                          **({"on_sample": record_progress}
                                              if job["command"] in commands.WORKFLOW_CSV_COMMANDS else {}))
             elif job["command"] in commands.SYSTEM_QUERY_JOBS:
                 result = commands.execute(*args, parameters,
@@ -603,17 +611,18 @@ class JobManager:
 
     def stream_snapshot(self, job, previous):
         with self._cv:
-            count = len(job.get("progress_samples", ()))
-            marker = (job["status"], job.get("cancel_requested"), count)
+            rows = job.get("progress_samples")
+            last_index = rows[-1]["sample_index"] if rows else 0
+            marker = (job["status"], job.get("cancel_requested"), last_index)
             if marker == previous:
                 return marker, None
             snapshot = {key: deepcopy(value) for key, value in job.items() if key != "progress_samples"}
-            if "progress_samples" in job:
-                # First snapshot/reconnect starts at zero. Subsequent frames carry
-                # only the new rows; the status GET remains a full recovery snapshot.
-                offset = previous[2] if previous and previous[0] == job["status"] else 0
-                snapshot.update(progress_offset=offset,
-                                progress_samples=deepcopy(job["progress_samples"][offset:count]))
+            if rows is not None:
+                # Offsets are absolute, including rows evicted during a slow connection.
+                first_offset = last_index - len(rows)
+                offset = max(first_offset, previous[2]) if previous and previous[0] == job["status"] else first_offset
+                snapshot.update(progress_offset=offset, progress_limit=rows.maxlen,
+                                progress_samples=deepcopy(list(islice(rows, offset - first_offset, None))))
             return marker, snapshot
 
     def get(self, job_id, *, include_samples=True):
@@ -629,6 +638,10 @@ class JobManager:
                 if isinstance(job.get("error"), dict) and isinstance(job["error"].get("details"), dict):
                     job["error"] = {**job["error"], "details": {
                         k: v for k, v in job["error"]["details"].items() if k != "samples"}}
+            if "progress_samples" in job:
+                rows = job["progress_samples"]
+                job = {**job, "progress_samples": list(rows), "progress_limit": rows.maxlen,
+                       "progress_offset": rows[0]["sample_index"] - 1 if rows else 0}
             return deepcopy(job)
 
     def history(self):

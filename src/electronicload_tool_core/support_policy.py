@@ -94,7 +94,8 @@ def validate_powered_maintain(command, settings, *, contributor, mode):
     # Only the two fixed, short script cases may use the powered envelope.
     expected = ({"interval_s": Decimal("0.5"), "count": 2} if command == "measure-log"
                 else {"interval_s": Decimal("0.5"), "metric": "current", "operator": "ge",
-                      "threshold": Decimal("0.09"), "timeout_s": Decimal(2)})
+                      "threshold": Decimal("0.09"), "timeout_s": Decimal(2),
+                      "window_size": 1, "match_ratio": 100})
     if {key: value for key, value in settings.items()
             if key not in {"input_control", "confirm_input_on"}} != expected:
         raise LoadError("unsupported_live_scope", "Maintain-ON trial requires the exact bounded settings.")
