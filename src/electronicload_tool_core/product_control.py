@@ -2,8 +2,8 @@
 
 from decimal import Decimal
 
-from . import control as c, hardware_validation as native, readback
-from .contributor_settings import _guard, _list_settings, _slew, _slew_writes, _von, _von_writes
+from . import control as c, native_control as native, readback
+from .native_control import _guard_settings, _list_settings, _slew, _slew_writes, _von, _von_writes
 from .errors import LoadError
 from .identity import parse_identity
 from .simulator import transient_settings
@@ -112,7 +112,7 @@ def _input_on(session, confirmed, stop, *, expected_scope=None, expected=None):
         _timer_off(session)
         settings, trigger = _dynamic(session, selection)
         if selection["active_mode"] == "list":
-            return native._validation_list(session, "input-on", settings, trigger, [], stop)
+            return native._execute_list(session, "input-on", settings, trigger, [], stop)
         scope = "transient-" + selection["function"].lower()
         result = native._perform(session, "input-on", scope, settings, [], stop, trigger=trigger,
                                  trigger_scope=True, identified=True)
@@ -161,12 +161,12 @@ def _auxiliary(session, command, voltage, latch, stop):
     if command in {"short-on", "short-off"}:
         enable = command == "short-on"
         def guard():
-            _guard(session, short_trial=True)
+            _guard_settings(session, short_trial=True)
             c._mutation_off(session, stop)
         guard()
         c._write(session, "SYST:REM")
         guard()
-        c._write(session, f"INP:SHOR {int(enable)}")
+        c._write(session, native.short_write(enable))
         c._input_off(session)
         observed = c._flag(session, readback.SHORT_QUERY)
         if observed != ("ON" if enable else "OFF"):
@@ -175,7 +175,7 @@ def _auxiliary(session, command, voltage, latch, stop):
         return {"short_state": observed, "input_state": "OFF"}
     expected = (c.validate_von(voltage, latch), latch)
     def guard():
-        _guard(session)
+        _guard_settings(session)
         c._mutation_off(session, stop)
     completed = []
     pending = None
@@ -219,14 +219,14 @@ def _set_slew(session, range_name, rise_slew, fall_slew, stop):
     phase = "execution"
     verified = None
     try:
-        _guard(session)
+        _guard_settings(session)
         c._mutation_off(session, stop)
         pending = "SYST:REM"
         c._write(session, pending)
         completed.append(pending)
         pending = None
         for write in _slew_writes(expected):
-            _guard(session)
+            _guard_settings(session)
             if readback._range(session, "CC")[0] != range_name:
                 raise LoadError("unsafe_mode", "CC range changed before Slew write.")
             c._mutation_off(session, stop)
@@ -252,10 +252,10 @@ def _set_slew(session, range_name, rise_slew, fall_slew, stop):
 
 
 def _list_slot(session, command, slot, stop):
-    c.validate_list_slot(slot)
+    write = native.list_slot_write(command, slot)
 
     def guard(modes):
-        _guard(session, modes=modes)
+        _guard_settings(session, modes=modes)
         if c._check_mode_change(session):
             raise LoadError("unsafe_mode", "Disable CR-LED before LIST operations.")
         c._mutation_off(session, stop)
@@ -269,7 +269,7 @@ def _list_slot(session, command, slot, stop):
         if _list_settings(session) != expected:
             raise LoadError("readback_mismatch", "LIST buffer changed before Save.", 3)
         c._mutation_off(session, stop)
-        c._write(session, f"LIST:SAV {slot}")
+        c._write(session, write)
         guard({"LIST"})
         if _list_settings(session) != expected:
             raise LoadError("readback_mismatch", "LIST buffer changed during Save.", 3)
@@ -282,7 +282,7 @@ def _list_slot(session, command, slot, stop):
     if mode == "LIST":
         c._write(session, "FUNC:MODE FIX")
     guard({"FIX", "FIXED"})
-    c._write(session, f"LIST:RCL {slot}")
+    c._write(session, write)
     guard({"FIX", "FIXED"})
     observed = native._finite_list(_list_settings(session))
     c._write(session, "CURR 0")
@@ -445,9 +445,9 @@ def _dispatch(session, command, *, stop, current, voltage, resistance, power, ra
         return _transient_result(selection["function"], result)
     if command == "set-list-cc":
         settings = native._finite_list(list_configuration)
-        return native._validation_list(session, command, settings, None, native._list_writes(settings), stop)
+        return native._execute_list(session, command, settings, None, native._list_writes(settings), stop)
     if command == "list-exit":
-        return native._validation_list(session, command, None, None, [], stop)
+        return native._execute_list(session, command, None, None, [], stop)
     if command in {"list-save", "list-recall"}:
         return _list_slot(session, command, slot, stop)
     if command == "list-trigger":
@@ -456,5 +456,5 @@ def _dispatch(session, command, *, stop, current, voltage, resistance, power, ra
             raise LoadError("list_not_selected", "Select CC LIST first.")
         settings, trigger = _dynamic(session, selection)
         software_trigger(trigger["source"])
-        return native._validation_list(session, command, settings, trigger, [], stop)
+        return native._execute_list(session, command, settings, trigger, [], stop)
     raise LoadError("unsupported_live_scope", "Product LIVE command is not implemented.")

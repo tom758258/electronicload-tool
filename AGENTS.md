@@ -79,6 +79,10 @@ future components as already implemented.
   identity, connection, parsing and cleanup checks still apply. This exception
   does not extend to Worker LIVE, functional measurement extensions, settings
   or load control, and permission is not evidence of physical validation.
+- Product LIVE and Contributor validation share Core implementations for
+  equivalent instrument operations. Support policies may admit different exact
+  scopes. Both paths enforce parameter validation, identity, confirmation, and
+  safety controls.
 - These rules constrain future changes. Do not pre-build abstractions for an
   unsupported second vendor or refactor reasonable current model-specific code
   without a concrete requirement.
@@ -149,6 +153,12 @@ future components as already implemented.
   protection/restore safety, completion pulses (if applicable), or
   stop/release/local/cleanup behavior. Documentation-only and
   hardware-independent refactors do not normally require a hardware rerun.
+- Keep validation-specific cases, fixtures, sampling schedules, acceptance
+  checks, and report generation in `scripts/`, including Python helpers.
+  Product runtime must work independently of these optional tools. Scripts use
+  normal CLI commands or shared Core operations within the authorized safety
+  envelope. Core owns parameter validation, setting readback, and required
+  runtime monitoring.
 - Use `.tmp_tests/` for intentional test and validation artifacts.
 - Real-instrument validation must be explicit, opt-in, bounded, and use a VISA
   resource supplied by the user. Never infer, scan for, or guess a resource for

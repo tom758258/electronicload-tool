@@ -58,7 +58,8 @@ both to succeed. Full USB/ASRL and fake-response safety/report harnesses are in
 the marked group. Related pure fake-response scenarios may share a PowerShell
 process using separate script scopes, checking every scenario's result;
 real subprocess/deadline, full plan and entry-point checks remain isolated.
-Code quality also collects the PowerShell test module with strict markers
+Code quality runs Ruff over the validation helpers and also collects the PowerShell
+test module with strict markers
 without executing PowerShell or accessing hardware. This checks import-time
 parametrization and marker registration before relying on Windows execution.
 All groups use the child-process VISA blocker. Default and Trigger preflight retain the
@@ -446,7 +447,9 @@ restore behavior at the owning Core/CLI boundary; uncertain communication
 requires manual action rather than blind VISA writes.
 
 Use recording Fake VISA for Input OFF guards, exact Source and Timer readback,
-HOLD/BUS dispatch, finite LIST and communication failures. Script tests cover
+HOLD/BUS dispatch, finite LIST and communication failures. Run the Trigger
+observation tests through the validation helper and exercise the LIST sampling
+schedule on both USB and ASRL. Script tests cover
 PlanOnly and noninteractive refusal without simulating operator keystrokes.
 Physical Trigger validation requires separate approval, the operator-supplied
 resource and settings, automatic sampled observation of HOLD, TIMER, BUS and

@@ -3,13 +3,16 @@
 from decimal import Decimal
 from time import monotonic_ns
 
-from . import control as c
-from . import readback
-from .errors import LoadError
-from .hardware_validation import _stopping, _trigger_snapshot, list_program_writes
-from .trigger import SOURCE_TOKENS
-from .identity import MODEL_ID, parse_identity
-from .visa import VALIDATION_QUERY_BUDGET_S, open_request_session, validate_request_connection
+from electronicload_tool_core import control as c, readback
+from electronicload_tool_core.errors import LoadError
+from electronicload_tool_core.native_control import (
+    _guard_settings as _guard, _list_settings, _require_restorable_list_fixed, _restore_list_fixed,
+    _select_fixed, _selection_guard, _slew, _slew_writes, _stopping, _trigger_snapshot,
+    _von, _von_writes, list_program_writes, list_slot_write, list_width_write, short_write,
+)
+from electronicload_tool_core.trigger import SOURCE_TOKENS
+from electronicload_tool_core.identity import MODEL_ID, parse_identity
+from electronicload_tool_core.visa import VALIDATION_QUERY_BUDGET_S, open_request_session, validate_request_connection
 
 
 COMMAND = "contributor-settings"
@@ -19,21 +22,6 @@ HANDOFF_TRIAL = "fixed-cc-handoff"
 TRIALS = ("von", "slew", "short", "list-cc", *READBACK_TRIALS, HANDOFF_TRIAL)
 _FIXED = {"FIX", "FIXED"}
 _CURRENT = {"CURR", "CURRENT"}
-
-
-def _guard(session, *, modes=_FIXED, short_trial=False):
-    try:
-        c._input_off(session)
-    except LoadError as exc:
-        exc.details["manual_action_required"] = True
-        raise
-    mode, function = c._load_mode(session)
-    if mode not in modes or function not in _CURRENT or c._flag(session, "TRAN?") != "OFF":
-        raise LoadError("unsafe_mode", "The isolated settings trial requires CC and Transient OFF.")
-    if c._flag(session, "INP:TIM?") != "OFF":
-        raise LoadError("input_timer_enabled", "Disable Input Timer before the isolated settings trial.")
-    if not short_trial and c._flag(session, readback.SHORT_QUERY) != "OFF":
-        raise LoadError("unsafe_mode", "Short must be OFF for the isolated settings trial.")
 
 
 def _mismatch(message):
@@ -83,30 +71,6 @@ def _restore_error(failure, cleanup=None):
                      3, manual_action_required=True, input_state="UNKNOWN",
                      original_error=failure.as_dict() if failure else None,
                      restoration_error=cleanup.as_dict() if isinstance(cleanup, LoadError) else None)
-
-
-def _von(session):
-    values = readback.von_status(session)
-    return c.validate_von(values["threshold_v"], values["latch"]), values["latch"]
-
-
-def _von_writes(settings):
-    voltage, latch = settings
-    return (f"VOLT:ON {voltage:f}", f"VOLT:LATC {int(latch == 'on')}")
-
-
-def _slew(session, range_name):
-    if readback._range(session, "CC")[0] != range_name:
-        raise LoadError("unsafe_mode", "The CC Range changed during the same-range Slew trial.", 3)
-    values = readback.fixed_slew_status(session)
-    rise, fall = (Decimal(values[field + "_a_per_us"]) for field in readback.SLEW_QUERIES)
-    # Readback is validated against the instrument limits by fixed_slew_status.
-    # The smaller user-programmable limits still apply to every trial write.
-    return rise, fall
-
-
-def _slew_writes(settings):
-    return tuple(f"{stem} {value:f}" for stem, value in zip(readback.SLEW_QUERIES.values(), settings))
 
 
 def _round_trip(session, trial):
@@ -168,7 +132,7 @@ def _short_trial(session):
     def exercise(write):
         if c._flag(session, readback.SHORT_QUERY) != "OFF":
             raise LoadError("unsafe_mode", "Short must start OFF for the isolated trial.")
-        write("INP:SHOR 1")
+        write(short_write(True))
         c._input_off(session)
         if c._flag(session, readback.SHORT_QUERY) != "ON":
             raise _mismatch("Short ON with Input OFF was not confirmed.")
@@ -179,43 +143,11 @@ def _short_trial(session):
             # An unexpected Input ON is a failure even with the terminals isolated.
             c._turn_input_off(session)
         _guard(session, short_trial=True)
-        c._write(session, "INP:SHOR 0")
+        c._write(session, short_write(False))
         if c._flag(session, readback.SHORT_QUERY) != "OFF":
             raise _mismatch("Short OFF was not confirmed.")
 
     return exercise, restore, {"input_state": "OFF", "short_state": "OFF"}
-
-
-def _list_settings(session, *, expected_count=None):
-    raw = readback._list_configuration(session, expected_count=expected_count)
-    if raw["range"] is None:
-        raise LoadError("list_baseline_unrestorable", "The original LIST current range cannot be restored.", 3,
-                        query="LIST:RANG?", observed=str(raw["range_readback_a"]))
-    return c.validate_list_cc({key: raw[key] for key in c.LIST_FIELDS})
-
-
-def _require_restorable_list_fixed(fixed, baseline):
-    if (Decimal(str(fixed["range_readback_a"])) < Decimal(str(fixed["current_a"]))
-            or Decimal(str(fixed["current_a"])) > c.RANGE_LIMITS[baseline["range"]]):
-        raise LoadError("list_baseline_unrestorable",
-                        "Fixed CC settings cannot safely survive the LIST range selection.", 3,
-                        query="CURR:RANG?")
-
-
-def _restore_list_fixed(session, fixed):
-    # Entering LIST selects its current range, which persists after FIX.
-    # Restore the original numeric selector only with a confirmed Fixed CC
-    # selection and unchanged setpoint; do not mask an unrelated mismatch.
-    _guard(session)
-    actual = readback._fixed(session, "CC")
-    if actual["current_a"] != fixed["current_a"]:
-        raise _mismatch("Original Fixed CC setpoint was not restored.")
-    if actual["range_readback_a"] != fixed["range_readback_a"]:
-        c._input_off(session)
-        c._write(session, f"CURR:RANG {Decimal(str(fixed['range_readback_a'])):f}")
-        actual = readback._fixed(session, "CC")
-    if actual != fixed:
-        raise _mismatch("Original Fixed CC settings were not restored.")
 
 
 def _list_trial(session, slot, previous_slot_width, budget, *, fixed=None):
@@ -271,28 +203,28 @@ def _list_trial(session, slot, previous_slot_width, budget, *, fixed=None):
         if c._check_mode_change(session) or budget.snapshot(lambda: _list_settings(session, expected_count=budget.count)) != baseline:
             raise _mismatch("The original LIST or its mode interlocks changed before the trial.")
         # Establish a known slot baseline before testing a different Save.
-        write(f"LIST:WID 1,{second:f}")
+        write(list_width_write(1, second))
         write("FUNC:MODE LIST")
         require_list(b, "B baseline")
-        write(f"LIST:SAV {slot}")
+        write(list_slot_write("list-save", slot))
         # IT8812C permits Save in LIST, but Width edits and Recall only
         # take effect in FIX. Confirm each mode before mutating the buffer.
         write("FUNC:MODE FIX")
         _guard(session)
-        write(f"LIST:WID 1,{first:f}")
+        write(list_width_write(1, first))
         require_list(a, "A before baseline Recall", modes=_FIXED)
-        write(f"LIST:RCL {slot}")
+        write(list_slot_write("list-recall", slot))
         require_list(b, "Baseline Recall", modes=_FIXED)
 
-        write(f"LIST:WID 1,{first:f}")
+        write(list_width_write(1, first))
         write("FUNC:MODE LIST")
         require_list(a, "A")
-        write(f"LIST:SAV {slot}")
+        write(list_slot_write("list-save", slot))
         write("FUNC:MODE FIX")
         _guard(session)
-        write(f"LIST:WID 1,{second:f}")
+        write(list_width_write(1, second))
         require_list(b, "B before final Recall", modes=_FIXED)
-        write(f"LIST:RCL {slot}")
+        write(list_slot_write("list-recall", slot))
         require_list(a, "Final Recall", modes=_FIXED)
         return {"a_width_s": str(first), "b_width_s": str(second),
                 "save_confirmed": True, "recall_confirmed": True,
@@ -318,39 +250,6 @@ def _list_trial(session, slot, previous_slot_width, budget, *, fixed=None):
 
     return exercise, restore, {"mode": "fixed", "function": "CC", "fixed_cc": fixed, "working_list": baseline}
 
-
-
-def _selection_guard(session, *, allow_transient=False):
-    """Only switch a known, unloaded mode with all relevant interlocks OFF."""
-    c._input_off(session)
-    original = readback._selection(session)
-    modes = {"fixed", "list", "transient"} if allow_transient else {"fixed", "list"}
-    if (original["active_mode"] not in modes or (original["transient_enabled"] and not allow_transient)
-            or c._flag(session, readback.SHORT_QUERY) != "OFF"
-            or c._flag(session, "INP:TIM?") != "OFF"
-            or c._flag(session, c.SLOW_RISE_QUERY) != "OFF"
-            or c._check_mode_change(session)):
-        raise LoadError("unsafe_mode", "Settings mode changes require Input, Short, Timer, Transient and Slow Rise OFF.")
-    if original["active_mode"] == "list" and (original["function"] != "CC" or original["transient_enabled"]):
-        raise LoadError("unsafe_mode", "Only CC LIST with Transient OFF can be restored.")
-    return original
-
-
-def _select_fixed(session, function, write, *, allow_transient=False):
-    state = _selection_guard(session, allow_transient=allow_transient)
-    if function == "CR" and c._flag(session, c.LED_QUERY) != "OFF":
-        raise LoadError("unsafe_mode", "Plain CR settings require LED OFF.")
-    if state["transient_enabled"]:
-        write("TRAN OFF")
-        state = _selection_guard(session)
-    if state["active_mode"] == "list":
-        write("FUNC:MODE FIX")
-        state = _selection_guard(session)
-    if state["function"] != function:
-        write(f"FUNC {c.TRANSIENT_FUNCTIONS[function]}")
-    state = _selection_guard(session)
-    if state["active_mode"] != "fixed" or state["function"] != function:
-        raise _mismatch("Fixed mode selection did not match the settings trial.")
 
 
 def _with_selection(session, original, function, exercise, restore, baseline):
@@ -604,7 +503,7 @@ def _list_readback_trial(session, budget, *, fixed=None):
         _guard(session)
         if budget.snapshot(lambda: _list_settings(session, expected_count=budget.count)) != baseline:
             raise _mismatch("Original LIST buffer changed before testing.")
-        write(f"LIST:WID 1,{candidate:f}")
+        write(list_width_write(1, candidate))
         write("FUNC:MODE LIST")
         observed = budget.snapshot(
             lambda: readback.snapshot(session, "list-status", expected_list_count=budget.count), extra_queries=4)
@@ -645,7 +544,7 @@ def _list_readback_trial(session, budget, *, fixed=None):
         if c._load_mode(session)[0] == "LIST":
             c._write(session, "FUNC:MODE FIX")
         _guard(session)
-        c._write(session, f"LIST:WID 1,{original:f}")
+        c._write(session, list_width_write(1, original))
         if _list_settings(session, expected_count=len(baseline["steps"])) != baseline:
             raise _mismatch("Original LIST buffer was not restored.")
         _restore_list_fixed(session, fixed)
@@ -914,7 +813,7 @@ def execute(trial, *, mode, resource, backend, model_id, confirmed, slot=None, p
         writes = {
             "von": ["VOLT:ON <test/original>", "VOLT:LATC <test/original>"],
             "slew": [f"{stem} <test/original>" for stem in readback.SLEW_QUERIES.values()],
-            "short": ["INP:SHOR 1", "INP:SHOR 0"],
+            "short": [short_write(True), short_write(False)],
             "list-cc": ["LIST:WID 1,<B>", "FUNC:MODE LIST", f"LIST:SAV {slot}", "FUNC:MODE FIX",
                         "LIST:WID 1,<A>", f"LIST:RCL {slot}", "LIST:WID 1,<A>",
                         "FUNC:MODE LIST", f"LIST:SAV {slot}", "FUNC:MODE FIX",

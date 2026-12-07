@@ -62,7 +62,10 @@ The following are additional CLI surfaces, not Worker domain commands:
 | `list-resources --json` | Ordinary success/error envelope; result includes `backend`, `live_only`, `count`, `resources` and `probe_errors`. Existing resource and IDN fields are retained. |
 | `worker` | Common v3 JSONL runtime, not a one-shot result. |
 | `send-command`, `status`, `stop`, `wait-ready` | One HTTP response or CLI-owned error object; see Worker client JSON. |
-| `contributor-settings`, `trigger-observe` | Standalone contributor-only interfaces; see the [controlled validation procedure](../cli/README.md#controlled-instrument-validation). Not integration commands. |
+
+The repository's [controlled validation procedure](../cli/README.md#controlled-instrument-validation)
+uses private script entry points for Trigger observation and isolated settings
+trials. Their results belong to the validation runner.
 
 Discovery is an explicit separate operation, not a fallback from a failed LIVE
 request. Passive discovery never opens resources. Live-only discovery queries

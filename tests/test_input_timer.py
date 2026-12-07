@@ -6,7 +6,7 @@ from threading import Event
 import pytest
 
 from electronicload_tool_cli.cli import main
-from electronicload_tool_core import control, hardware_validation
+from electronicload_tool_core import control, native_control
 from electronicload_tool_core.errors import LoadError
 from electronicload_tool_core.simulator import ControlSimulator
 from test_control_core import RESOURCE, session
@@ -225,8 +225,8 @@ def test_input_timer_observation_uses_one_session_and_preserves_first_off(monkey
         return response
 
     monkeypatch.setattr(fake, "query", timed_query)
-    monkeypatch.setattr(hardware_validation, "monotonic_ns", lambda: now)
-    monkeypatch.setattr(hardware_validation, "sleep", advance)
+    monkeypatch.setattr(native_control, "monotonic_ns", lambda: now)
+    monkeypatch.setattr(native_control, "sleep", advance)
     session(fake, monkeypatch)
     settings = {"seconds": 5, "on_write_started_ns": start,
                 "on_confirmed_ns": start + 500_000_000}

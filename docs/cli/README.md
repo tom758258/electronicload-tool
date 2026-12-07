@@ -132,7 +132,6 @@ lists the implemented CLI surface, not a LIVE allowlist. See
 | Protection | `protection-status`, `protection-set`, `protection-clear` | [Protection](#protection) |
 | Sequence and workflows | `sequence`, `measure-log`, `measure-until`, `cc-timed-load`, `cc-discharge` | [Software Sequence](#software-sequence), [Basic Workflows](#basic-workflows) |
 | Worker and clients | `worker`, `send-command`, `status`, `stop`, `wait-ready` | [Worker and Automation](#worker-and-automation) |
-| Contributor only | `contributor-settings`, `trigger-observe` | [Controlled instrument validation](#controlled-instrument-validation) |
 
 ## Resource Discovery and Live Connection
 
@@ -1268,8 +1267,9 @@ physical validation.
 
 ## CLI Validation Scripts
 
-Run these PowerShell scripts from the repository root. Offline validation
-does not authorize physical instrument operation.
+Run these PowerShell scripts from the repository root. The live validation
+runner uses its Python helpers for Trigger observation and isolated settings
+trials. Offline validation does not authorize physical instrument operation.
 
 | Script | Purpose | Real hardware |
 | --- | --- | --- |
@@ -2005,8 +2005,9 @@ compare the expected function, full dynamic configuration and Trigger Setup
 with physical readback. Input ON also requires `--confirm`. When restoring a
 snapshot, contributor `trigger-configure` can supply both Source and interval
 for any source. Ordinary Product and Worker Trigger Setup use the shared Core policy.
-The CLI-only `trigger-observe` command accepts the exact validation
-configuration and a bounded observation deadline. It does not enable Input.
+The validation runner captures the Trigger waveform in one identified VISA
+session using the authorized settings and observation deadline. Input switching
+uses the separate, explicitly confirmed control path.
 
 ### Reports
 

@@ -11,6 +11,8 @@ import re
 from threading import Event
 from time import monotonic, sleep
 
+from . import support_policy
+from .support_policy import PRODUCT_LIVE_COMMANDS as PRODUCT_LIVE_COMMANDS
 from .errors import LoadError, WorkflowDeadlineExceeded, communication_error
 from .identity import MODEL_ID, parse_identity
 from .visa import (open_request_session, open_session, require_trusted_session,
@@ -59,18 +61,6 @@ SLEW_READBACK_LIMITS = {"low": (Decimal("0.0001"), Decimal("0.5")),
                         "high": (Decimal("0.001"), Decimal("5"))}
 # IT8811/12/12B/12C User Manual V2.7, section 3.18.
 LIST_WIDTH_LIMITS = (Decimal("0.00002"), Decimal("3600"))
-# Exact IT8812C Product LIVE commands on USB and ASRL System VISA.
-PRODUCT_LIVE_COMMANDS = frozenset({
-    "set-cc", "set-cv", "set-cr", "set-cw", "input-on", "input-off",
-    "set-transient-cc", "set-transient-cv", "set-transient-cr", "set-transient-cw",
-    "transient-enable", "transient-disable", "transient-trigger", "transient-status",
-    "set-list-cc", "list-save", "list-recall", "list-trigger", "list-status", "list-exit",
-    "set-von", "von-status", "short-on", "short-off", "short-status",
-    "set-input-timer", "input-timer-enable", "input-timer-disable", "input-timer-status",
-    "set-average", "average-status", "set-cr-led", "cr-led-status",
-    "current-slow-rise-enable", "current-slow-rise-disable", "current-slow-rise-status",
-    "trigger-configure", "trigger-status",
-})
 RANGE_LIMITS = {"low": 6.0, "high": 60.0}
 RANGE_RESOLUTION = {"low": Decimal("0.0001"), "high": Decimal("0.001")}
 CV_RANGE_LIMITS = {"low": Decimal("18"), "high": Decimal("120")}
@@ -1334,7 +1324,7 @@ def execute(command: str, *, mode: str = "live", resource: str | None = None,
         raise LoadError("argument_error", "Unknown control command or mode.")
     if model_id != MODEL_ID:
         raise LoadError("unsupported_model", "The requested profile is not registered.")
-    product = hardware_validation is None and asrl is None and command in PRODUCT_LIVE_COMMANDS
+    product = support_policy.use_product_control(command, hardware_validation, asrl)
     if product:
         asrl = product_serial_options(resource, mode)
     validate_request_connection(resource, backend, mode=mode, asrl=asrl,
@@ -1371,7 +1361,7 @@ def execute(command: str, *, mode: str = "live", resource: str | None = None,
                 transient, list_configuration, slot, rise_slew, fall_slew, latch, seconds,
                 count, vdrop, trigger_source, trigger_interval)):
             raise LoadError("argument_error", "Unexpected Trigger Fixed CC arguments.")
-        from .hardware_validation import execute_trigger_fixed_cc
+        from .contributor_control import execute_trigger_fixed_cc
 
         return execute_trigger_fixed_cc(
             mode=mode, resource=resource, current=current, range_name=range_name,
@@ -1385,7 +1375,7 @@ def execute(command: str, *, mode: str = "live", resource: str | None = None,
         if command != "trigger-configure" and (trigger_source is not None or trigger_interval is not None):
             raise LoadError("argument_error", "Trigger Source and Interval require trigger-configure.")
         if hardware_validation == "trigger":
-            from .hardware_validation import execute_trigger
+            from .contributor_control import execute_trigger
 
             return execute_trigger(command, mode=mode, resource=resource, source=trigger_source,
                                    interval=trigger_interval, transient=transient,
@@ -1475,7 +1465,7 @@ def execute(command: str, *, mode: str = "live", resource: str | None = None,
         if any(value is not None for value in (voltage, resistance, power, transient,
                                                list_configuration, slot, rise_slew, fall_slew, latch)):
             raise LoadError("argument_error", "Unexpected Timer validation arguments.")
-        from .hardware_validation import execute_input_timer
+        from .native_control import execute_input_timer
 
         return execute_input_timer(command, mode=mode, resource=resource, seconds=seconds,
                                    current=current, range_name=range_name, expected=validation_settings,
@@ -1555,7 +1545,7 @@ def execute(command: str, *, mode: str = "live", resource: str | None = None,
     if list_configuration is not None or slot is not None:
         raise LoadError("argument_error", "LIST arguments require a LIST command.")
     if hardware_validation is not None:
-        from .hardware_validation import execute as validate_hardware
+        from .contributor_control import execute as validate_hardware
 
         return validate_hardware(command, scope=hardware_validation, mode=mode,
                                  resource=resource, current=current, voltage=voltage,

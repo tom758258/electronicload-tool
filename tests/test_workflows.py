@@ -13,6 +13,7 @@ from electronicload_tool_core import control, workflows
 from electronicload_tool_core.errors import LoadError
 from electronicload_tool_core.simulator import ControlSimulator
 from test_control_core import RESOURCE
+from scripts.workflow_validation import main as maintain_main
 from test_hardware_validation import ValidationFake
 
 
@@ -727,11 +728,11 @@ def test_contributor_cc_owns_bounded_on_and_cleanup(clock, monkeypatch, capsys, 
                       "0.19" if product else "0.09", "--timeout-s", "4" if product else "2"])
     args = [command, "--resource", RESOURCE, *([] if product else ["--hardware-validation", "workflow"]),
             *settings, "--json"]
-    assert main(args, workflow_maintain_on_trial=maintain) == 2
+    run = maintain_main if maintain else main
+    assert run(args) == 2
     assert json.loads(capsys.readouterr().out)["error"]["code"] == "confirmation_required"
     assert not opened
-    status = main([*args, "--confirm"], contributor_stop=clock, workflow_on_write_started=reported_start.append,
-                  workflow_maintain_on_trial=maintain)
+    status = run([*args, "--confirm"], contributor_stop=clock, workflow_on_write_started=reported_start.append)
     outcome = json.loads(capsys.readouterr().out)
     assert opened == [RESOURCE]
     if scenario == "cr_origin":

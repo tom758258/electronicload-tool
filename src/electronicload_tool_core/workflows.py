@@ -11,10 +11,14 @@ from time import monotonic, monotonic_ns, sleep
 
 from . import control
 from .errors import LoadError, WorkflowDeadlineExceeded
-from .hardware_validation import sequence_fixed_setup, sequence_input_on
+from .native_control import sequence_fixed_setup, sequence_input_on
 from .identity import MODEL_ID, parse_identity
 from .readonly import BASIC_MEASUREMENTS, QUERIES, read_measurement
 from .simulator import ControlSimulator
+from .support_policy import (
+    CONTRIBUTOR_CURRENT, CONTRIBUTOR_MAX_ON_SECONDS, CONTRIBUTOR_TIMED_SECONDS,
+    validate_contributor_automatic_workflow, validate_contributor_cc_workflow, validate_powered_maintain,
+)
 from .visa import (open_request_session, open_session, product_serial_options, require_trusted_session,
                    validate_request_connection)
 
@@ -38,15 +42,6 @@ MIN_INTERVAL = Decimal("0.001")
 MAX_SAMPLES = 10000
 UNTRUSTED = {"query_failed", "write_failed", "invalid_response", "invalid_range_readback",
              "invalid_identity", "identity_mismatch", "trace_session_untrusted"}
-CONTRIBUTOR_CURRENT = Decimal("0.1")
-CONTRIBUTOR_CAPACITY = Decimal("0.00010")
-CONTRIBUTOR_VOLTAGE = Decimal("4.5")
-CONTRIBUTOR_INTERVAL = Decimal("0.5")
-CONTRIBUTOR_TIMED_SECONDS = 5
-CONTRIBUTOR_DISCHARGE_SECONDS = 6
-CONTRIBUTOR_MAX_ON_SECONDS = 10
-CONTRIBUTOR_SOURCE_VOLTAGE_V = 5
-CONTRIBUTOR_SOURCE_CURRENT_LIMIT_A = Decimal("0.8")
 WORKFLOW_IO_TIMEOUT_MS = 500
 CURRENT_EVIDENCE_INTERVAL_S = Decimal("0.5")
 # The contributor accepts sampled current evidence, not a continuous external trace.
@@ -111,17 +106,6 @@ class _BoundedCCSession:
         return self.session.write(command)
 
 
-def _contributor_cc_settings(command):
-    """Return the exact settings of the existing CC validation trials."""
-    expected = {"current": CONTRIBUTOR_CURRENT, "range": "low"}
-    if command == "cc-timed-load":
-        expected["duration_s"] = CONTRIBUTOR_TIMED_SECONDS
-    else:
-        expected.update(cutoff_voltage=CONTRIBUTOR_VOLTAGE, cutoff_capacity_ah=CONTRIBUTOR_CAPACITY,
-                        interval_s=CONTRIBUTOR_INTERVAL, timeout_s=CONTRIBUTOR_DISCHARGE_SECONDS)
-    return expected
-
-
 def product_workflow_confirmation():
     """Require operator confirmation of suitable conditions, not fixture values."""
     return {"source_voltage_v": None, "source_current_limit_a": None, "independent_cutoff_s": None}
@@ -129,32 +113,6 @@ def product_workflow_confirmation():
 
 def requires_input_on(command, settings):
     return command in CC_COMMANDS or settings.get("input_control") == "automatic"
-
-
-def _validate_contributor_cc(command, settings, mode):
-    expected = _contributor_cc_settings(command)
-    if ((command == "cc-timed-load" and
-         (settings.get("interval_s", Decimal(1)) != Decimal(1)
-          or ("csv" in settings and "interval_s" not in settings)))
-            or any(settings.get(key) != value for key, value in expected.items())):
-        raise LoadError("unsupported_live_scope", "Use the physically validated bounded CC settings.")
-    if mode == "live" and not settings.get("confirm_input_on"):
-        raise LoadError("confirmation_required",
-                        f"Confirm the {CONTRIBUTOR_SOURCE_VOLTAGE_V} V, "
-                        f"{CONTRIBUTOR_SOURCE_CURRENT_LIMIT_A} A limited source and independent "
-                        f"{CONTRIBUTOR_MAX_ON_SECONDS} s cutoff.")
-
-
-def _validate_automatic_candidate(command, settings, mode):
-    # The contributor uses the existing 5 V / 0.8 A source and 10 s independent
-    # cutoff. The requested observation must fit within a five-second ON window.
-    window = settings.get("duration_s", settings.get("timeout_s"))
-    if window is None:
-        window = settings["interval_s"] * settings["count"]
-    if window > CONTRIBUTOR_TIMED_SECONDS or settings["interval_s"] < CONTRIBUTOR_INTERVAL:
-        raise LoadError("unsupported_live_scope", "Automatic validation requires a bounded five-second observation.")
-    if mode == "live" and not settings.get("confirm_input_on"):
-        raise LoadError("confirmation_required", "Confirm the limited source and independent hardware cutoff.")
 
 
 def _number(value, field):
@@ -660,7 +618,8 @@ def _run(session, command, settings, stop, result, quantities, record_row, *, re
 
 def execute(command, *, mode="live", arguments, model_id=MODEL_ID, backend="system",
             resource=None, simulator=None, stop=None, hardware_validation=None, asrl=None,
-            on_write_started=None, execution_evidence=None, on_sample=None, maintain_on_trial=False):
+            on_write_started=None, execution_evidence=None, on_sample=None, powered_observation=None):
+    maintain_on_trial = powered_observation is not None
     contributor = hardware_validation == CONTRIBUTOR_SCOPE
     settings = (validate_arguments(command, arguments, mode=mode) if contributor
                 else validate_product_arguments(command, arguments, mode=mode))
@@ -676,21 +635,11 @@ def execute(command, *, mode="live", arguments, model_id=MODEL_ID, backend="syst
     physical_cc = (contributor or mode == "live") and command in CC_COMMANDS
     automatic = settings.get("input_control") == "automatic"
     if maintain_on_trial:
-        if (not contributor or command not in MEASUREMENT_COMMANDS
-                or settings.get("input_control") != "maintain" or "csv" in settings):
-            raise LoadError("unsupported_live_scope", "Maintain-ON trial is contributor-only.")
-        # Only the two fixed, short script cases may use the powered envelope.
-        expected = ({"interval_s": Decimal("0.5"), "count": 2} if command == "measure-log"
-                    else {"interval_s": Decimal("0.5"), "metric": "current", "operator": "ge",
-                          "threshold": Decimal("0.09"), "timeout_s": Decimal(2)})
-        if {key: value for key, value in settings.items()
-                if key not in {"input_control", "confirm_input_on"}} != expected:
-            raise LoadError("unsupported_live_scope", "Maintain-ON trial requires the exact bounded settings.")
-        _validate_automatic_candidate(command, settings, mode)
+        validate_powered_maintain(command, settings, contributor=contributor, mode=mode)
     if contributor and physical_cc:
-        _validate_contributor_cc(command, settings, mode)
+        validate_contributor_cc_workflow(command, settings, mode)
     if contributor and automatic:
-        _validate_automatic_candidate(command, settings, mode)
+        validate_contributor_automatic_workflow(settings, mode)
     contributor_cc = contributor and command in CC_COMMANDS
     quantities = tuple(BASIC_MEASUREMENTS)
     if command == "measure-until":
@@ -722,7 +671,7 @@ def execute(command, *, mode="live", arguments, model_id=MODEL_ID, backend="syst
                    if contributor and (automatic or maintain_on_trial) else {}),
                 **({"operator_current_trace_required": False,
                     "load_evidence_source": "instrument_current_samples",
-                    "sample_interval_s": float(CONTRIBUTOR_INTERVAL)}
+                    "sample_interval_s": float(CURRENT_EVIDENCE_INTERVAL_S)}
                    if contributor_cc and command == "cc-timed-load" else {})}
 
     if simulator is not None and not isinstance(simulator, ControlSimulator):
@@ -767,29 +716,8 @@ def execute(command, *, mode="live", arguments, model_id=MODEL_ID, backend="syst
             return
         with open_request_session(resource, asrl, open_session, model_id=model_id) as (session, runtime):
             if maintain_on_trial:
-                bounded = _BoundedCCSession(session, trial=True)
-
-                def observe_maintain():
-                    # The inner call is the real Maintain read-only path. The
-                    # outer validation fixture owns the only ON/OFF writes.
-                    inner = {"stop_reason": None, "sample_count": 0, "last_measurement": None}
-                    bounded.sample_deadline = result["on_write_started_ns"] / 1e9 + CONTRIBUTOR_TIMED_SECONDS
-                    try:
-                        _run(bounded, command, settings, stop, inner, quantities, record_row,
-                             require_input_off=True, allow_existing_on=True)
-                        before = inner["input_state"]
-                        after = read_measurement(bounded, "input-state")["input_state"]
-                        result["maintain_evidence"] = {"initial_input_state": before, "final_input_state": after}
-                        if before != "ON" or after != "ON":
-                            raise LoadError("workflow_load_unconfirmed", "Maintain trial did not retain Input ON.", 3)
-                        return inner["stop_reason"]
-                    finally:
-                        result.update(sample_count=inner["sample_count"], last_measurement=inner["last_measurement"])
-                        bounded.sample_deadline = None
-
-                _run_cc(bounded, {**settings, "input_control": "automatic"}, stop, result,
-                        observe_maintain, on_write_started=on_write_started,
-                        execution_evidence=execution_evidence)
+                powered_observation(session, command, settings, stop, result, quantities, record_row,
+                                    on_write_started=on_write_started, execution_evidence=execution_evidence)
             else:
                 _run(session, command, settings, stop, result, quantities, record_row, require_input_off=True,
                      on_write_started=on_write_started, trial=contributor,

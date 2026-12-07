@@ -135,7 +135,6 @@ PowerShell 會在明確傳入 `--resource`（CLI）或 `-Resource`（驗證腳�
 | Protection | `protection-status`, `protection-set`, `protection-clear` | [Protection](#protection) |
 | Sequence 與工作流程 | `sequence`, `measure-log`, `measure-until`, `cc-timed-load`, `cc-discharge` | [Software Sequence](#software-sequence)、[基本工作流程](#basic-workflows) |
 | Worker 與用戶端 | `worker`, `send-command`, `status`, `stop`, `wait-ready` | [Worker 與自動化](#worker-and-automation) |
-| 僅 Contributor | `contributor-settings`, `trigger-observe` | [受控儀器驗證](#controlled-instrument-validation) |
 
 <a id="resource-discovery-and-live-connection"></a>
 
@@ -1163,6 +1162,8 @@ ASRL 請參閱 [Contributor 連線與預覽](#asrl-contributor-validation)。
 
 ## CLI 驗證腳本
 
+實機驗證腳本使用 Python 輔助程式執行 Trigger 觀測及隔離設定試驗。
+
 從儲存庫根目錄執行這些 PowerShell 腳本。離線驗證不構成實體儀器操作授權。
 
 | 腳本 | 用途 | 實體硬體 |
@@ -1803,7 +1804,8 @@ Standalone Contributor 範圍 `--hardware-validation trigger` 限 IT8812C USB/AS
 與實體讀回。Input ON 另須 `--confirm`。
 還原快照時 Contributor `trigger-configure` 可對任意 Source 同時提供 Source 與 Interval。
 一般 Product 與 Worker Trigger Setup 使用共用 Core 政策。
-僅 CLI 的 `trigger-observe` 指令接受精確驗證設定及有界觀察期限。不啟用 Input。
+驗證腳本依已授權的設定與觀察期限，在單一已識別的 VISA Session 中擷取 Trigger 波形。
+Input 切換由獨立且明確確認的控制流程執行。
 
 <a id="reports"></a>
 

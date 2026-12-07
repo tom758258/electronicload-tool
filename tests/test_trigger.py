@@ -7,10 +7,11 @@ from threading import Event
 import pytest
 
 from electronicload_tool_cli import cli
-from electronicload_tool_core import contributor_settings, control, hardware_validation
+from electronicload_tool_core import control
 from electronicload_tool_core.errors import LoadError
-from electronicload_tool_core.trigger import sampled_waveform_evidence
 from electronicload_tool_core.simulator import ControlSimulator
+from scripts import contributor_settings, trigger_observation, validation_cli
+from scripts.trigger_observation import sampled_waveform_evidence
 from test_control_core import RESOURCE, session
 from test_hardware_validation import ValidationFake, transient
 from test_list_core import configuration as list_configuration
@@ -104,9 +105,9 @@ def test_contributor_list_requires_independent_recall_then_restores_working_buff
     args = ["contributor-settings", "--trial", "list-cc", "--slot", "1", "--resource", RESOURCE, "--json"]
     if scenario not in {"unknown_slot", "unknown_stale_slot"}:
         args += ["--previous-slot-width", "1"]
-    assert cli.main(args) == 2 and not fake.calls
+    assert validation_cli.main(args) == 2 and not fake.calls
     capsys.readouterr()
-    status = cli.main([*args, "--confirm-isolated"])
+    status = validation_cli.main([*args, "--confirm-isolated"])
     output = capsys.readouterr()
     result = json.loads(output.out)
     if scenario in {"transient_enabled", "fixed_cv", "selected_list"}:
@@ -202,9 +203,9 @@ def test_empty_working_list_is_initialized_and_retained_after_authorized_trial(
         args.append("--readback-trial")
     else:
         args.extend(["--slot", "1"])
-    assert cli.main(args) == 2 and not fake.calls
+    assert validation_cli.main(args) == 2 and not fake.calls
     capsys.readouterr()
-    status = cli.main([*args, "--confirm-isolated"])
+    status = validation_cli.main([*args, "--confirm-isolated"])
     payload = json.loads(capsys.readouterr().out)
     assert status == 0, payload
     result = payload["result"]
@@ -232,7 +233,7 @@ def test_blank_list_partial_header_is_rejected_before_any_write(monkeypatch, cap
     fake = TriggerFake()
     fake.values.update({"LIST:RANG": "0", "LIST:STEP": "0", "LIST:COUN": "1"})
     session(fake, monkeypatch)
-    status = cli.main([
+    status = validation_cli.main([
         "contributor-settings", "--trial", "list", "--readback-trial",
         "--resource", RESOURCE, "--json", "--confirm-isolated",
     ])
@@ -247,7 +248,7 @@ def test_blank_list_uncertain_initialization_write_never_blindly_restores(monkey
     fake.values.update({"LIST:RANG": "0", "LIST:STEP": "0", "LIST:COUN": "0"})
     fake.write_fail = "LIST:STEP 2"
     session(fake, monkeypatch)
-    status = cli.main([
+    status = validation_cli.main([
         "contributor-settings", "--trial", "list", "--readback-trial",
         "--resource", RESOURCE, "--json", "--confirm-isolated",
     ])
@@ -302,7 +303,7 @@ def test_readback_list_buffer_without_slot_or_trigger(
     session(fake, monkeypatch)
     args = ["contributor-settings", "--trial", "list", "--resource", RESOURCE, "--json", "--confirm-isolated",
             "--deadline-ns", str(now + remaining_s * 10**9)]
-    status = cli.main(args)
+    status = validation_cli.main(args)
     outcome = json.loads(capsys.readouterr().out)
     if count > 2 or remaining_s < 30 or delay_case == "slow_baseline":
         assert status == 3 and outcome["error"]["code"] == "settings_budget_insufficient"
@@ -590,8 +591,8 @@ def test_hold_observation_dispatches_one_trigger_after_zero_fixed_baseline(
 
     monkeypatch.setattr(fake, "query", live_query)
     monkeypatch.setattr(fake, "write", live_write)
-    monkeypatch.setattr(hardware_validation, "monotonic_ns", lambda: now)
-    monkeypatch.setattr(hardware_validation, "sleep", live_sleep)
+    monkeypatch.setattr(trigger_observation, "monotonic_ns", lambda: now)
+    monkeypatch.setattr(trigger_observation, "sleep", live_sleep)
     session(fake, monkeypatch)
     expected = {"function": "CC", "trigger": {"source": "HOLD"}, "fixed_cc_baseline_a": 0,
                 "configuration": {**transient("pulse", "low"), "pulse_width": "2"}}
@@ -599,12 +600,12 @@ def test_hold_observation_dispatches_one_trigger_after_zero_fixed_baseline(
                    expected=expected, seconds=15, confirmed=True, deadline_ns=now + 15 * 10**9)
     if baseline:
         with pytest.raises(LoadError) as error:
-            hardware_validation.execute_trigger_observation(**options)
+            trigger_observation.execute_trigger_observation(**options)
         assert error.value.code == "trigger_observation_unconfirmed"
         assert error.value.details["fixed_baseline_class"] == ("level_a" if baseline == 0.1 else "level_b")
         assert "TRIG:IMM" not in fake.calls and "INP ON" not in fake.calls
         return
-    result = hardware_validation.execute_trigger_observation(**options)
+    result = trigger_observation.execute_trigger_observation(**options)
     assert result["observation"]["events_confirmed"] == 1
     assert result["observation"]["fixed_baseline_class"] == "zero"
     assert result["trigger_source"] == "HOLD"
@@ -750,8 +751,8 @@ def test_timer_observation_reserves_capture_after_guards(monkeypatch, query_ms, 
         now += int(duration * 1e9)
 
     monkeypatch.setattr(fake, "query", live_query)
-    monkeypatch.setattr(hardware_validation, "monotonic_ns", lambda: now)
-    monkeypatch.setattr(hardware_validation, "sleep", live_sleep)
+    monkeypatch.setattr(trigger_observation, "monotonic_ns", lambda: now)
+    monkeypatch.setattr(trigger_observation, "sleep", live_sleep)
     session(fake, monkeypatch)
     expected = {"function": "CC", "trigger": {"source": "TIMER", "interval_s": "5"},
                 "configuration": {**transient("pulse", "low"), "pulse_width": "2"}}
@@ -759,12 +760,12 @@ def test_timer_observation_reserves_capture_after_guards(monkeypatch, query_ms, 
                    expected=expected, seconds=15, confirmed=True,
                    deadline_ns=now + command_seconds * 10**9 - 500_000_000)
     if complete:
-        result = hardware_validation.execute_trigger_observation(**options)
+        result = trigger_observation.execute_trigger_observation(**options)
         assert result["observation"]["events_confirmed"] >= 2
         assert result["samples"][-1]["completed_s"] <= 15
     else:
         with pytest.raises(LoadError) as error:
-            hardware_validation.execute_trigger_observation(**options)
+            trigger_observation.execute_trigger_observation(**options)
         assert error.value.code == "trigger_observation_unconfirmed"
     assert "TRIG:IMM" not in fake.calls and "*TRG" not in fake.calls
     assert "INP ON" not in fake.calls and "INP OFF" not in fake.calls
@@ -773,24 +774,29 @@ def test_timer_observation_reserves_capture_after_guards(monkeypatch, query_ms, 
 def test_contributor_trigger_observation_plan_and_refusal_before_visa(monkeypatch, capsys):
     fake = TriggerFake()
     session(fake, monkeypatch)
+    for command in ("trigger-observe", "contributor-settings"):
+        assert cli.main([command, "--json"]) == 2
+        outcome = json.loads(capsys.readouterr().out)
+        assert outcome["command"] is None and outcome["error"]["code"] == "argument_error"
+        assert not fake.calls
     expected = {"function": "CC", "trigger": {"source": "HOLD"},
                 "configuration": {**transient("pulse", "low"), "pulse_width": "2"}}
     args = ["trigger-observe", "--hardware-validation", "trigger",
             "--validation-settings-json", json.dumps(expected), "--observation-seconds", "15",
             "--resource", RESOURCE, "--json"]
-    assert cli.main(args) == 2 and not fake.calls
+    assert validation_cli.main(args) == 2 and not fake.calls
     capsys.readouterr()
-    assert cli.main([*args, "--confirm", "--dry-run"]) == 0
+    assert validation_cli.main([*args, "--confirm", "--dry-run"]) == 0
     plan = json.loads(capsys.readouterr().out)["result"]
     assert not plan["hardware_access"] and plan["planned_writes"] == ["SYST:REM", "TRIG:IMM"]
     assert "MEAS:CURR?" in plan["queries"] and not fake.calls
-    assert cli.main([*args, "--confirm"]) == 2 and not fake.calls
+    assert validation_cli.main([*args, "--confirm"]) == 2 and not fake.calls
     capsys.readouterr()
     # Faster USB pacing must not relax the existing conservative observation budget.
     for width in ("0.001", "1"):
         expected["configuration"]["pulse_width"] = width
         args[args.index("--validation-settings-json") + 1] = json.dumps(expected)
-        assert cli.main([*args, "--confirm", "--dry-run"]) == 2 and not fake.calls
+        assert validation_cli.main([*args, "--confirm", "--dry-run"]) == 2 and not fake.calls
         assert "too short" in json.loads(capsys.readouterr().out)["error"]["message"]
     args[args.index("--observation-seconds") + 1] = "40"
     expected = {"function": "LIST", "trigger": {"source": "BUS"}, "configuration": {
@@ -798,7 +804,7 @@ def test_contributor_trigger_observation_plan_and_refusal_before_visa(monkeypatc
             {"current_a": 0.1, "slew_a_per_us": 0.1, "width_s": 20},
             {"current_a": 0.2, "slew_a_per_us": 0.1, "width_s": 20}]}}
     args[args.index("--validation-settings-json") + 1] = json.dumps(expected)
-    assert cli.main([*args, "--confirm", "--dry-run"]) == 2 and not fake.calls
+    assert validation_cli.main([*args, "--confirm", "--dry-run"]) == 2 and not fake.calls
     assert "capture deadline" in json.loads(capsys.readouterr().out)["error"]["message"]
 
 
@@ -917,10 +923,10 @@ def test_automatic_list_observation_requires_input_and_run_completion(
         waits.append(duration_ns)
         now = deadline_ns if scenario == "oversleep" else now + duration_ns + wake_lag_ms * 1_000_000
 
-    monkeypatch.setattr(hardware_validation, "sleep", advance_time)
+    monkeypatch.setattr(trigger_observation, "sleep", advance_time)
     monkeypatch.setattr(fake, "query", observe_query)
     monkeypatch.setattr(fake, "write", observe_write)
-    monkeypatch.setattr(hardware_validation, "monotonic_ns", lambda: now)
+    monkeypatch.setattr(trigger_observation, "monotonic_ns", lambda: now)
     session(fake, monkeypatch)
     if scenario == "open_failure":
         def refuse_open(_resource, *, query_delay_s):
@@ -933,7 +939,7 @@ def test_automatic_list_observation_requires_input_and_run_completion(
             "--validation-settings-json", json.dumps(expected), "--observation-seconds", str(observation_seconds),
             "--deadline-ns", str(deadline_ns), "--confirm",
             "--resource", RESOURCE, "--json"]
-    code = cli.main(args)
+    code = validation_cli.main(args)
     result = json.loads(capsys.readouterr().out)
     if scenario in {"identity", "open_failure", "range_mismatch", "step_mismatch"}:
         assert code != 0
