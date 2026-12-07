@@ -1062,7 +1062,7 @@ Worker 請求依 [Worker 合約](../contracts/electronicload-worker-contract.md#
 
 各指令在 CLI 中獨立執行，或作為一個 Worker Job。
 使用 `--simulate` 執行或 `--dry-run` 預覽驗證參數，不等待、讀取模擬器或建立檔案。
-CLI 預設回傳一個 JSON 物件（`--text` 顯示終態量測表格）。按 Ctrl+C 中斷 CLI 執行。
+CLI 預設回傳一個 JSON 物件（`--text` 顯示即時量測表格及終態摘要）。按 Ctrl+C 中斷 CLI 執行。
 另行授權執行時，Standalone CLI 可以 `--hardware-validation workflow` 與明確 System VISA Resource
 執行 `measure-log` 及 `measure-until`。兩者預設在同一 Session 核對儀器身分並在唯讀取樣前確認 Input OFF。明確選項 `--input-control maintain` 允許既有 ON 狀態且不發送負載指令；Product LIVE 此情況須省略 CSV。
 Contributor 試驗使用指定筆數、時間或逾時。

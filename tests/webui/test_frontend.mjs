@@ -3510,6 +3510,23 @@ async function verifySequenceWorkflows(tempDir) {
   assert.equal(submissions.at(-1)[1].match_ratio, 80);
   assert.ok(!Object.hasOwn(submissions.at(-1)[1], "timeout_s"));
   assert.ok(submissions.at(-1)[1].csv_output);
+  const runningUntil = { job_id: "until", command: "measure-until", status: "running", cancel_requested: false,
+    context: state.context, progress_condition: { window_size: 6, window_sample_count: 2, matched_sample_count: 1,
+      required_match_count: 5, observed_match_ratio: 50, match_ratio: 80 } };
+  state.history = [runningUntil]; state.activeWorkflow = runningUntil;
+  wf.sync();
+  const conditionProgress = el("wf-condition-progress");
+  assert.equal(conditionProgress.hidden, false);
+  assert.match(conditionProgress.textContent,
+    /Window Samples: 2 \/ 6.*Matched Samples: 1 \/ 2.*Required Matches: 5.*Match Ratio: 50% \/ 80%/);
+  runningUntil.progress_condition = { ...runningUntil.progress_condition, window_sample_count: 3, observed_match_ratio: 100 / 3 };
+  setLocale("zh-TW"); wf.sync();
+  assert.match(conditionProgress.textContent, /3 \/ 6.*1 \/ 3.*33.33% \/ 80%/);
+  runningUntil.status = "cancelled";
+  wf.sync();
+  assert.equal(conditionProgress.hidden, true);
+  assert.equal(conditionProgress.textContent, "");
+  setLocale("en"); state.history = []; state.activeWorkflow = null;
   const { renderWorkflowSamples, resultText } = await import(pathToFileURL(join(tempDir, "presentation.js")).href);
   const table = new Element(), clipboard = [];
   Object.defineProperty(globalThis, "navigator", {

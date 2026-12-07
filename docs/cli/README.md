@@ -1153,7 +1153,7 @@ See [Software Sequence contributor validation](#contributor-software-sequence-va
 Each command runs independently in the CLI or as one Worker job. Use
 `--simulate` to run or `--dry-run` to preview validated arguments without
 waiting, reading the simulator, or creating files. CLI runs return one JSON
-object by default (`--text` prints a terminal measurement table). Press Ctrl+C to interrupt a CLI run. For a separately authorized run,
+object by default (`--text` streams a measurement table and prints a summary). Press Ctrl+C to interrupt a CLI run. For a separately authorized run,
 the standalone CLI can execute `measure-log` and `measure-until` with
 `--hardware-validation workflow` and an explicit System VISA resource.
 Both verify the instrument identity and confirm Input OFF in the same session

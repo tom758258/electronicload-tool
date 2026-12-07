@@ -457,12 +457,12 @@ def test_workflow_running_samples_are_incremental(manager, monkeypatch):
     entered, advance, second, release = Event(), Event(), Event(), Event()
     rows = [{"sample_index": index, "voltage_v": 5.0} for index in range(1, 10_003)]
 
-    def execute(command, snapshot, simulator, parameters, *, on_sample, **kwargs):
-        on_sample(rows[0])
+    def execute(command, snapshot, simulator, parameters, *, on_progress, **kwargs):
+        on_progress(rows[0], None)
         entered.set()
         assert advance.wait(3)
         for row in rows[1:]:
-            on_sample(row)
+            on_progress(row, None)
         second.set()
         assert release.wait(3)
         return {"samples": rows[2:], "sample_count": len(rows),
@@ -497,6 +497,57 @@ def test_workflow_running_samples_are_incremental(manager, monkeypatch):
     final = finish(manager, job_id)
     assert final["status"] == "completed" and final["result"]["samples"] == rows[2:]
     assert "progress_samples" not in final
+
+
+def test_measure_until_reports_core_condition_progress_until_stop(manager, monkeypatch):
+    from electronicload_tool_core import workflows
+
+    current = context(manager, "simulate")
+    waits = [(Event(), Event()), (Event(), Event())]
+    now = 0
+    original_wait = workflows._wait
+
+    def controlled_wait(stop, duration):
+        nonlocal now
+        if duration:
+            ready, resume = waits[now]
+            ready.set()
+            assert resume.wait(3)
+            now += 1
+        original_wait(stop, 0)
+
+    monkeypatch.setattr(workflows, "monotonic", lambda: now)
+    monkeypatch.setattr(workflows, "_wait", controlled_wait)
+    job_id = manager.submit({
+        "command": "measure-until", "parameters": {"interval_s": 1, "metric": "voltage", "operator": "ge",
+                                                   "threshold": 10, "window_size": 3, "match_ratio": 66},
+        "runtime": {"mode": "simulate", "backend": "system", "planning_model_id": current["planning_model_id"],
+                    "context_generation": current["context_generation"]},
+    })["job_id"]
+    marker = None
+    try:
+        ref = manager.subscribe_job(job_id)
+        for count, (ready, resume) in enumerate(waits, start=1):
+            assert ready.wait(2)
+            marker, snapshot = manager.stream_snapshot(ref, marker)
+            assert snapshot["status"] == "running"
+            assert snapshot["progress_samples"][0]["sample_index"] == count
+            assert snapshot["progress_condition"] == {
+                "window_size": 3, "window_sample_count": count, "matched_sample_count": count,
+                "required_match_count": 2, "match_ratio": 66, "observed_match_ratio": 100.0,
+            }
+            assert manager.get(job_id)["progress_condition"] == snapshot["progress_condition"]
+            assert "progress_condition" not in manager.history()[0]
+            if count == len(waits):
+                manager.cancel(job_id, {"context_generation": current["context_generation"]})
+            resume.set()
+    finally:
+        for _, resume in waits:
+            resume.set()
+    final = finish(manager, job_id)
+    assert final["status"] == "cancelled"
+    assert "progress_condition" not in final
+    assert final["error"]["details"]["condition_evaluation"] == snapshot["progress_condition"]
 
 
 @pytest.mark.parametrize("csv_close_error", [False, True])

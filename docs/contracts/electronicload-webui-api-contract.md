@@ -352,6 +352,11 @@ is older than retention, the snapshot starts at the oldest available row.
 Status GET returns the retained active `progress_samples` and their offset.
 Discard rows outside the retention limit when accumulating incremental
 updates. Active sample publication performs no additional instrument reads.
+Measure Until snapshots include `progress_condition` after the first valid
+sample. It has the same fields as the terminal `condition_evaluation` and
+describes the window through the newest sample in the snapshot, including
+partially filled windows. This field is present only in active GET and SSE
+snapshots. The terminal result or partial error carries `condition_evaluation`.
 The terminal `result.samples` or `error.details.samples` is authoritative
 and no progress array is retained after completion. History summaries exclude
 active progress rows. Existing subscribers retain their bounded reference

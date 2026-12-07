@@ -418,7 +418,7 @@ def _verify_csv_target(filename, *, workflow):
 
 def execute(command: str, context: dict, simulator, parameters=None, *,
             system_query_simulator=None, trace_args=None, cancel=None, long_args=None,
-            execution_evidence=None, on_sample=None) -> dict:
+            execution_evidence=None, on_progress=None) -> dict:
     """Call Core directly with the immutable admitted context."""
     mode = context["mode"]
     if command not in COMMANDS or mode not in MODES or (
@@ -446,7 +446,7 @@ def execute(command: str, context: dict, simulator, parameters=None, *,
         if args["arguments"].get("csv"):
             _verify_csv_target(args["arguments"]["csv"], workflow=True)
         return workflows.execute(command, **common, **args, stop=cancel, execution_evidence=execution_evidence,
-                                 **({"on_sample": on_sample} if on_sample is not None else {}))
+                                 on_progress=on_progress)
     if command in trace.TRACE_COMMANDS:
         if command == "trace-start" and args["arguments"].get("csv"):
             _verify_csv_target(args["arguments"]["csv"], workflow=False)

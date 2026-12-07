@@ -2,6 +2,8 @@
 
 import csv
 import json
+import subprocess
+import sys
 from contextlib import contextmanager
 from pathlib import Path
 from threading import TIMEOUT_MAX, Event
@@ -1026,6 +1028,37 @@ def test_workflow_text_output_without_csv(capsys):
     output = capsys.readouterr().out
     assert "sample_index" in output and "voltage_v" in output and "sample_count" in output
     assert output.count("sample_index") == 1
+
+
+def test_workflow_completes_csv_with_blocked_text_output(tmp_path):
+    path = tmp_path / "measurements.csv"
+    count = 25_000
+    # Use a simulated clock and deliberately leave the child's stdout pipe unread until exit.
+    code = """
+from electronicload_tool_cli.cli import main
+from electronicload_tool_core import workflows
+now = 0.0
+def advance(seconds):
+    global now
+    now += seconds
+workflows.monotonic = lambda: now
+workflows.sleep = advance
+raise SystemExit(main())
+"""
+    with subprocess.Popen([sys.executable, "-c", code, "measure-log", "--simulate", "--text",
+                           "--interval-s", "0.001", "--count", str(count), "--csv", str(path)],
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as process:
+        try:
+            assert process.wait(timeout=20) == 0
+        finally:
+            if process.poll() is None:
+                process.kill()
+            stdout, stderr = process.communicate()
+    assert "sample_index" in stdout
+    assert "terminal output is incomplete" in stderr
+    assert f"sample_count: {count}" in stderr
+    with path.open(encoding="utf-8", newline="") as file:
+        assert [int(row["sample_index"]) for row in csv.DictReader(file)] == list(range(1, count + 1))
 
 
 def test_workflow_sample_callback_matches_final_result(clock):

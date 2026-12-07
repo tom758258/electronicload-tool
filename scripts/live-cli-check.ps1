@@ -1133,17 +1133,24 @@ function Confirm-WorkflowMeasurement([string]$CaseName, $Result, [string[]]$Argu
     if ($samples.Count -lt $size) {
         Fail-Case $CaseName 'workflow_condition_unconfirmed' 'The accepted condition requires a full measurement window.'
     }
-    # These trials use >=. Compute acceptance independently from the actual samples.
+    # These trials use >=. Prefix counts let each full window be checked from the actual samples.
+    $required = [Math]::Ceiling($size * $ratio / 100)
+    $cumulativeMatches = [int[]]::new($samples.Count + 1)
     $matchedCount = 0
-    foreach ($sample in ($samples | Select-Object -Last $size)) {
-        $value = $sample.$field
+    for ($end = 1; $end -le $samples.Count; $end++) {
+        $value = $samples[$end - 1].$field
         if ($null -eq $value -or $value -is [string] -or $value -is [bool] -or
             [double]::IsNaN($value) -or [double]::IsInfinity($value)) {
             Fail-Case $CaseName 'workflow_condition_unconfirmed' 'A condition sample is missing or invalid.'
         }
-        if ([decimal]$value -ge $threshold) { $matchedCount++ }
+        $cumulativeMatches[$end] = $cumulativeMatches[$end - 1] + [int]([decimal]$value -ge $threshold)
+        if ($end -ge $size) {
+            $matchedCount = $cumulativeMatches[$end] - $cumulativeMatches[$end - $size]
+            if ($matchedCount -ge $required -and $end -lt $samples.Count) {
+                Fail-Case $CaseName 'workflow_condition_unconfirmed' 'Sampling continued after the first matching window.'
+            }
+        }
     }
-    $required = [Math]::Ceiling($size * $ratio / 100)
     $condition = $Result.condition_evaluation
     if ($matchedCount -lt $required -or $Result.stop_reason -cne 'condition_met' -or
         $condition.window_size -ne $size -or $condition.window_sample_count -ne $size -or

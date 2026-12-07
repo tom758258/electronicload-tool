@@ -1295,10 +1295,12 @@ ConvertTo-Json -InputObject $outcomes -Compress
 
 
 @pytest.mark.validation_safety
-@pytest.mark.validation_safety
 def test_workflow_validation_recomputes_condition_from_samples(run_script):
-    outcomes = run_script([], batch=["accepted", "below_ratio", "short_window", "incorrect_retention",
-                                     "invalid_sample", "incorrect_summary"], harness="""
+    scenarios = {"accepted": None, "sliding": None, "incorrect_retention": "workflow_samples_mismatch"}
+    scenarios.update(dict.fromkeys(("below_ratio", "short_window", "invalid_sample", "invalid_earlier_sample",
+                                    "incorrect_summary", "late_stop", "late_stop_single"),
+                                   "workflow_condition_unconfirmed"))
+    outcomes = run_script([], batch=list(scenarios), harness="""
 $name = 'workflow-measure-until'
 $entry = [ordered]@{name=$name;status='PASS'}
 $script:report = [ordered]@{results=@($entry)}
@@ -1306,6 +1308,10 @@ $values = switch ($Scenario) {
     'below_ratio' { @(5, 4, 4) }
     'short_window' { @(5, 5) }
     'invalid_sample' { @(5, 5, '4') }
+    'invalid_earlier_sample' { @('4', 4, 5, 5) }
+    'sliding' { @(4, 4, 5, 5) }
+    'late_stop' { @(5, 5, 4, 5) }
+    'late_stop_single' { @(5, 5) }
     default { @(5, 5, 4) }
 }
 $index = 0
@@ -1319,18 +1325,22 @@ $result = @{
 }
 if ($Scenario -eq 'incorrect_retention') { $result.retained_sample_count = 1 }
 if ($Scenario -eq 'incorrect_summary') { $result.condition_evaluation.matched_sample_count = 3 }
+$arguments = @('--metric','voltage','--operator','ge','--threshold','5','--timeout-s','2')
+if ($Scenario -eq 'late_stop_single') {
+    $result.condition_evaluation = @{
+        window_size=1; window_sample_count=1; matched_sample_count=1; required_match_count=1;
+        match_ratio=100; observed_match_ratio=100
+    }
+} else { $arguments += @('--window-size','3','--match-ratio','66') }
 try {
-    Confirm-WorkflowMeasurement $name $result @('--metric','voltage','--operator','ge','--threshold','5',
-        '--window-size','3','--match-ratio','66','--timeout-s','2')
+    Confirm-WorkflowMeasurement $name $result $arguments
 } catch {
     if (-not $entry.error_code) { throw }
 }
 $result = @{status=$entry.status;code=$entry.error_code}
 ConvertTo-Json -InputObject $result -Compress
 """)
-    expected = [None, "workflow_condition_unconfirmed", "workflow_condition_unconfirmed",
-                "workflow_samples_mismatch", "workflow_condition_unconfirmed", "workflow_condition_unconfirmed"]
-    for outcome, code in zip(outcomes, expected, strict=True):
+    for outcome, code in zip(outcomes, scenarios.values(), strict=True):
         assert outcome.returncode == 0, outcome.stdout + outcome.stderr
         assert json.loads(outcome.stdout.splitlines()[-1]) == {
             "status": "PASS" if code is None else "FAIL", "code": code,

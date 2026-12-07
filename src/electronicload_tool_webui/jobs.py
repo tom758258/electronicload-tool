@@ -458,9 +458,11 @@ class JobManager:
         limit = MAX_RETAINED_MEASUREMENT_SAMPLES if job["command"] in MEASUREMENT_COMMANDS else MAX_SAMPLES
         progress_rows = deque(maxlen=limit)
 
-        def record_progress(row):
+        def record_progress(row, condition):
             with self._cv:
                 progress_rows.append(row)
+                if condition is not None:
+                    job["progress_condition"] = condition
 
         if job["command"] in commands.WORKFLOW_CSV_COMMANDS:
             with self._cv:
@@ -484,7 +486,7 @@ class JobManager:
                 dispatched = True
                 result = commands.execute(*args, parameters, long_args=trace_args, cancel=cancel,
                                           execution_evidence=execution_evidence,
-                                          **({"on_sample": record_progress}
+                                          **({"on_progress": record_progress}
                                              if job["command"] in commands.WORKFLOW_CSV_COMMANDS else {}))
             elif job["command"] in commands.SYSTEM_QUERY_JOBS:
                 result = commands.execute(*args, parameters,
@@ -521,6 +523,7 @@ class JobManager:
         finally:
             with self._cv:
                 job.pop("progress_samples", None)
+                job.pop("progress_condition", None)
                 job.update(status=status, result=result, error=error, finished_at=timestamp(),
                            live_trust_lost=(status == "failed" and job["context"]["mode"] == "live"
                                             and (self._monitor.unsafe_live_error(error)
@@ -646,7 +649,8 @@ class JobManager:
 
     def history(self):
         with self._cv:
-            return [{k: deepcopy(v) for k, v in job.items() if k not in {"result", "error", "progress_samples"}}
+            return [{k: deepcopy(v) for k, v in job.items()
+                     if k not in {"result", "error", "progress_samples", "progress_condition"}}
                     for job in reversed(self._jobs.values())]
 
     def clear(self):

@@ -701,7 +701,8 @@ def _run(session, command, settings, stop, result, quantities, record_row, *, re
 
 def execute(command, *, mode="live", arguments, model_id=MODEL_ID, backend="system",
             resource=None, simulator=None, stop=None, hardware_validation=None, asrl=None,
-            on_write_started=None, execution_evidence=None, on_sample=None, powered_observation=None):
+            on_write_started=None, execution_evidence=None, on_sample=None, on_progress=None,
+            powered_observation=None):
     maintain_on_trial = powered_observation is not None
     contributor = hardware_validation == CONTRIBUTOR_SCOPE
     settings = (validate_arguments(command, arguments, mode=mode) if contributor
@@ -804,6 +805,9 @@ def execute(command, *, mode="live", arguments, model_id=MODEL_ID, backend="syst
             retained.append(row)
             if on_sample is not None:
                 on_sample(row)
+            if on_progress is not None:
+                condition = result.get("condition_evaluation")
+                on_progress(row, condition.copy() if condition is not None else None)
             if output_row is not None:
                 output_row(row)
 

@@ -1,6 +1,7 @@
 import { decimalToken, request, jobBodyFits } from "./api.js";
 import { integerToken, checkNumericFields } from "./dynamic-settings.js";
 import { active } from "./jobs.js";
+import { resultText } from "./presentation.js";
 import { resultKey, activeLongJob } from "./state.js";
 
 const commands = { "measure-log": "measure-log", "measure-until": "measure-until",
@@ -181,6 +182,12 @@ export function createWorkflowControls({ state, el, t, submit, available, notify
     el("wf-stop").textContent = t(el("wf-stop").dataset.i18n);
     el("wf-job-status").textContent = job ? t(job.cancel_requested ? "cancelRequested" : job.status) +
       " · " + t("generation") + " " + job.context.context_generation : "";
+    const progress = state.activeWorkflow;
+    const condition = job && progress?.job_id === job.job_id && progress.context.context_generation === generation
+      ? progress.progress_condition : null;
+    el("wf-condition-progress").hidden = !condition;
+    el("wf-condition-progress").textContent = condition
+      ? resultText(condition, "condition_evaluation", t).replaceAll("\n", " · ") : "";
     const entry = state.results.get(resultKey(generation, command));
     const artifact = item => item?.csv_artifact ? item.csv_artifact.filename + " · " + t("csv_" + item.csv_artifact.status) : "";
     el("wf-artifact").textContent = context() && entry?.success ? artifact(entry.success) : "";

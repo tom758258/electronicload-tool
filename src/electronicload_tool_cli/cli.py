@@ -2,12 +2,16 @@
 
 import argparse
 import json
+import os
 import sys
 import webbrowser
 from collections.abc import Callable
 from decimal import Decimal, InvalidOperation
 from importlib.metadata import version
+from io import StringIO
 from pathlib import Path
+from queue import Queue
+from threading import Event, Thread
 
 from electronicload_tool_core.capabilities import capabilities
 from electronicload_tool_core.discovery import discover_resources
@@ -46,6 +50,10 @@ from .worker import manifest, run_worker
 from .worker_client import request as worker_request, wait_ready
 
 
+_TEXT_DRAIN_SECONDS = 1.0
+_TEXT_INCOMPLETE = "Warning: terminal output is incomplete. A successfully written CSV contains all samples.\n"
+
+
 class _Parser(argparse.ArgumentParser):
     def error(self, message: str) -> None:
         if self.json_errors:
@@ -65,16 +73,20 @@ def _print_workflow_samples(result, *, stream=None, include_samples=True):
             print(f"{key}: {json.dumps(value) if isinstance(value, (list, dict)) else value}", file=stream)
 
 
-def _emit_error(error: LoadError, command: str | None, mode: str, json_output: bool, *, streamed=False) -> int:
+def _emit_error(error: LoadError, command: str | None, mode: str, json_output: bool, *, text_samples=None) -> int:
     if json_output:
         print(json.dumps({"ok": False, "command": command, "mode": mode, "error": error.as_dict()}))
     else:
-        print(f"{error.code}: {error}", file=sys.stderr)
+        stream = StringIO() if text_samples is not None else sys.stderr
+        print(f"{error.code}: {error}", file=stream)
         if error.details:
             if command in WORKFLOW_COMMANDS and "samples" in error.details:
-                _print_workflow_samples(error.details, stream=sys.stderr, include_samples=not streamed)
+                _print_workflow_samples(error.details, stream=stream, include_samples=text_samples is None)
             else:
-                print(json.dumps(error.details), file=sys.stderr)
+                print(json.dumps(error.details), file=stream)
+        if text_samples is not None:
+            warning = _TEXT_INCOMPLETE if text_samples.dropped or text_samples.unavailable else ""
+            _write_workflow_text(sys.stderr, warning + stream.getvalue())
     return error.exit_code
 
 
@@ -94,44 +106,83 @@ def _workflow_number(value: str) -> Decimal:
         raise argparse.ArgumentTypeError("Expected a number.") from exc
 
 
+def _write_text(stream, text):
+    if (stream is sys.__stdout__ or stream is sys.__stderr__) and hasattr(stream, "buffer"):
+        # A stalled writer must not hold the buffered stream lock during interpreter shutdown.
+        raw = getattr(stream.buffer, "raw", stream.buffer)
+        remaining = memoryview(text.replace("\n", os.linesep).encode(stream.encoding, stream.errors))
+        while remaining:
+            written = raw.write(remaining)
+            if not written:
+                raise BlockingIOError("Terminal output could not be written.")
+            remaining = remaining[written:]
+    else:
+        stream.write(text)
+        stream.flush()
+
+
+def _write_workflow_text(stream, text):
+    written = Event()
+
+    def write():
+        try:
+            _write_text(stream, text)
+        except (OSError, ValueError):
+            return
+        written.set()
+
+    writer = Thread(target=write, daemon=True)
+    writer.start()
+    writer.join(_TEXT_DRAIN_SECONDS)
+    return written.is_set()
+
+
 class _TextSampleOutput:
-    """Keep terminal I/O asynchronous with a bounded queue of pending rows."""
+    """Keep a slow terminal off the sampling and CSV paths."""
 
     def __init__(self, command, arguments, mode):
-        from queue import Queue
-        from threading import Thread
-
         quantities = (arguments["metric"],) if command == "measure-until" else tuple(BASIC_MEASUREMENTS)
         if command == "cc-timed-load" and mode == "live" and "interval_s" not in arguments:
             quantities = ("current",)
         self.fields = ("sample_index", "elapsed_s", *(BASIC_MEASUREMENTS[item][0] for item in quantities))
         if command == "cc-discharge":
             self.fields += ("capacity_ah",)
-        self.queue = Queue(maxsize=MAX_SAMPLES)
-        self.written = False
+        self.stream = sys.stdout
+        self.queue = Queue(maxsize=MAX_SAMPLES + 1)  # Reserve one slot for the close sentinel.
+        self.abort = Event()
+        self.dropped = self.unavailable = False
         self.thread = Thread(target=self._run, daemon=True)
         self.thread.start()
 
     def _run(self):
-        failed = False
-        while (row := self.queue.get()) is not None:
-            if failed:
-                continue
+        header = "\t".join(self.fields) + "\n"
+        while not self.abort.is_set() and (row := self.queue.get()) is not None:
             try:
-                if not self.written:
-                    print("\t".join(self.fields), flush=True)
-                    self.written = True
-                print("\t".join(str(row.get(key, "")) for key in self.fields), flush=True)
+                _write_text(self.stream, header + "\t".join(str(row.get(key, "")) for key in self.fields) + "\n")
+                header = ""
             except (OSError, ValueError):
-                # Drain pending rows so a failed terminal never blocks sampling.
-                failed = True
+                self.unavailable = True
+                return
 
     def publish(self, row):
-        self.queue.put(row)
+        if self.unavailable:
+            return
+        # There is one publisher. The writer can only free slots between these calls.
+        if self.queue.qsize() >= MAX_SAMPLES:
+            self.dropped = True
+        else:
+            self.queue.put_nowait(row)
 
     def close(self):
-        self.queue.put(None)
-        self.thread.join()
+        self.queue.put_nowait(None)
+        drained = False
+        try:
+            self.thread.join(_TEXT_DRAIN_SECONDS)
+            drained = not self.thread.is_alive()
+        finally:
+            if not drained:
+                self.unavailable = True
+                self.abort.set()
 
 
 def main(argv: list[str] | None = None, *, timer_on_write_started: Callable[[int], None] | None = None,
@@ -550,10 +601,10 @@ def main(argv: list[str] | None = None, *, timer_on_write_started: Callable[[int
                                   serial_options=SerialOptions(**serial) if serial and asrl is None else None,
                                   asrl=asrl, standalone_cli=True)
     except LoadError as exc:
-        return _emit_error(exc, command, mode, json_output, streamed=text_samples is not None)
+        return _emit_error(exc, command, mode, json_output, text_samples=text_samples)
     except KeyboardInterrupt:
         return _emit_error(LoadError("interrupted", "Request interrupted.", 3),
-                           command, mode, json_output)
+                           command, mode, json_output, text_samples=text_samples)
     if asrl is not None:
         result = {**result, "transport": "asrl", "validation_only": True}
     elif scope is None and product_serial_options(getattr(args, "resource", None), mode) is not None:
@@ -562,7 +613,16 @@ def main(argv: list[str] | None = None, *, timer_on_write_started: Callable[[int
             and result.get("transport") == "asrl"):
         # USB resource names can embed the serial number omitted by Identify.
         result["resource"] = args.resource
-    if args.json:
+    if text_samples is not None:
+        summary = StringIO()
+        print(f"{args.command} ({mode})", file=summary)
+        _print_workflow_samples(result, stream=summary, include_samples=False)
+        output = summary.getvalue()
+        if text_samples.unavailable or not _write_workflow_text(sys.stdout, output):
+            _write_workflow_text(sys.stderr, _TEXT_INCOMPLETE + output)
+        elif text_samples.dropped:
+            _write_workflow_text(sys.stderr, _TEXT_INCOMPLETE)
+    elif args.json:
         payload = {"ok": True, "command": args.command, "mode": mode, "result": result}
         if args.command != "list-resources":
             payload["model_id"] = args.model
@@ -582,7 +642,7 @@ def main(argv: list[str] | None = None, *, timer_on_write_started: Callable[[int
             print(f"Current: {result['current_a']:g} A")
             print(f"Power: {result['power_w']:g} W")
         elif args.command in WORKFLOW_COMMANDS:
-            _print_workflow_samples(result, include_samples=text_samples is None)
+            _print_workflow_samples(result)
         else:
             for key, value in result.items():
                 print(f"{key}: {json.dumps(value) if isinstance(value, (list, dict)) else value}")
