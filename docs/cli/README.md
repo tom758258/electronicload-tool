@@ -1968,6 +1968,9 @@ result and requests manual recovery using the private snapshot.
 TIMER uses periodic Transient CC pulses from B to A and back to B; an
 incomplete initial pulse does not count toward the two complete pulses.
 BUS and EXTERNAL use a two-step LIST CC with a zero fixed-current baseline.
+USB and ASRL use the same 250 ms target sampling cycle. When query latency
+exceeds a slot, sampling resumes from the current time. Acceptance uses the
+actual query timestamps and the existing observation deadline.
 Current and RUN are separate observations: only one first-A sample may
 precede the adjacent RUN assertion, with subsequent confirmed A samples and
 a bounded common start/end reporting offset consistent with the finite LIST

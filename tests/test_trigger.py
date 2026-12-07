@@ -1,13 +1,14 @@
 """Trigger Source behavior, physical command routing with recording fakes and CLI JSON."""
 
 import json
+from contextlib import contextmanager
 from decimal import Decimal
 from threading import Event
 
 import pytest
 
 from electronicload_tool_cli import cli
-from electronicload_tool_core import control
+from electronicload_tool_core import control, visa
 from electronicload_tool_core.errors import LoadError
 from electronicload_tool_core.simulator import ControlSimulator
 from scripts import contributor_settings, trigger_observation, validation_cli
@@ -808,6 +809,7 @@ def test_contributor_trigger_observation_plan_and_refusal_before_visa(monkeypatc
     assert "capture deadline" in json.loads(capsys.readouterr().out)["error"]["message"]
 
 
+@pytest.mark.parametrize("connection", ["usb", "asrl"])
 @pytest.mark.parametrize("source,scenario,query_ms,phase_ms,wake_lag_ms,width_a_ms,repeats", [
     ("BUS", "input_drop", 150, 0, 0, 2000, 1), ("BUS", "completed", 150, 0, 0, 2000, 1),
     ("BUS", "stuck", 150, 0, 0, 2000, 1), ("EXTERNAL", "completed", 150, 0, 0, 2000, 1),
@@ -835,7 +837,7 @@ def test_contributor_trigger_observation_plan_and_refusal_before_visa(monkeypatc
     ("EXTERNAL", "completed", 20, 249, 6, 2000, 2),
 ])
 def test_automatic_list_observation_requires_input_and_run_completion(
-        monkeypatch, capsys, source, scenario, query_ms, phase_ms, wake_lag_ms, width_a_ms, repeats):
+        monkeypatch, capsys, connection, source, scenario, query_ms, phase_ms, wake_lag_ms, width_a_ms, repeats):
     fake = TriggerFake()
     fake.range = 6
     fake.mode = "LIST"
@@ -927,20 +929,41 @@ def test_automatic_list_observation_requires_input_and_run_completion(
     monkeypatch.setattr(fake, "query", observe_query)
     monkeypatch.setattr(fake, "write", observe_write)
     monkeypatch.setattr(trigger_observation, "monotonic_ns", lambda: now)
-    session(fake, monkeypatch)
-    if scenario == "open_failure":
-        def refuse_open(_resource, *, query_delay_s):
-            raise LoadError("visa_open_failed", "Synthetic open failure.", 3)
+    resource = RESOURCE
+    connection_args = []
+    opened_asrl = []
+    if connection == "asrl":
+        resource = "ASRL999::INSTR"
+        connection_args = ["--validation-connection", "asrl", "--serial-baud-rate", "9600"]
 
-        monkeypatch.setattr(control, "open_session", refuse_open)
+        @contextmanager
+        def open_fake_asrl(address, overrides, *, contributor):
+            opened_asrl.append((address, overrides, contributor))
+            if scenario == "open_failure":
+                raise LoadError("visa_open_failed", "Synthetic open failure.", 3)
+            yield fake, {"manufacturer": "FAKE", "library": "FAKE"}
+
+        monkeypatch.setattr(visa, "open_asrl_session", open_fake_asrl)
+        monkeypatch.setattr(control, "open_session", lambda *_, **__: pytest.fail("Used USB for ASRL"))
+    else:
+        session(fake, monkeypatch)
+        if scenario == "open_failure":
+            def refuse_open(_resource, *, query_delay_s):
+                raise LoadError("visa_open_failed", "Synthetic open failure.", 3)
+
+            monkeypatch.setattr(control, "open_session", refuse_open)
     expected = {"function": "LIST", "trigger": {"source": source},
                 "configuration": {"range": "low", "repeat_count": repeats, "steps": steps}}
     args = ["trigger-observe", "--hardware-validation", "trigger",
             "--validation-settings-json", json.dumps(expected), "--observation-seconds", str(observation_seconds),
             "--deadline-ns", str(deadline_ns), "--confirm",
-            "--resource", RESOURCE, "--json"]
+            "--resource", resource, "--json", *connection_args]
     code = validation_cli.main(args)
     result = json.loads(capsys.readouterr().out)
+    if connection == "asrl":
+        assert opened_asrl == [(resource, {"baud_rate": 9600}, True)]
+        if code == 0:
+            assert result["result"]["transport"] == "asrl"
     if scenario in {"identity", "open_failure", "range_mismatch", "step_mismatch"}:
         assert code != 0
         error = result["error"]
@@ -980,7 +1003,14 @@ def test_automatic_list_observation_requires_input_and_run_completion(
                 assert row["list_status_started_s"] == pytest.approx(
                     scheduled + cycle_s - 0.05 + wake_s, abs=1e-9)
         else:
-            assert not waits  # Slow exchanges must not incur extra pacing delay.
+            assert not waits  # An overrun re-anchors without extra waits or expired queries.
+            samples = result["result"]["samples"][1:]
+            for index, row in enumerate(samples):
+                assert row["completed_s"] - row["started_s"] == pytest.approx(0.15)
+                assert row["list_status_started_s"] == pytest.approx(row["completed_s"])
+                assert row["list_status_completed_s"] - row["list_status_started_s"] == pytest.approx(0.15)
+                if index:
+                    assert row["started_s"] == pytest.approx(samples[index - 1]["list_status_completed_s"])
     else:
         assert code != 0
         assert result["error"]["code"] == ("input_not_on" if scenario == "input_drop"

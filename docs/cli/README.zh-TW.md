@@ -1776,6 +1776,8 @@ Runner 在啟用 Transient 前、Input ON 及派送前再核對零基準。
 TIMER 使用從 B 到 A 再返回 B 的週期性 Transient CC Pulse；
 不完整初始 Pulse 不計入兩個完整 Pulse。
 BUS 與 EXTERNAL 使用零 Fixed Current 基準的兩 Step LIST CC。
+USB 與 ASRL 使用相同的 250 ms 目標取樣週期。查詢超過取樣時段時，從當下時間恢復取樣。
+驗收採用實際查詢時間戳及既有觀察期限。
 Current 與 RUN 為獨立觀察：僅一個首 A 樣本可先於相鄰 RUN Assertion，
 其後須有已確認 A 樣本，以及符合有限 LIST 持續時間的有界共用起／終點回報偏移。
 缺少、遲到、提前 Clear 或卡住 RUN 證據仍失敗。

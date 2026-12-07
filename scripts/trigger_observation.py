@@ -231,7 +231,7 @@ def execute_trigger_observation(*, mode, resource, backend, model_id, expected, 
             phase = "waveform"
             reserve_ns = 300_000_000 + (int(VALIDATION_QUERY_BUDGET_S * 10**9) if is_list else 0)
             saw_list_running = False
-            paced_list = is_list and asrl is None
+            paced_list = is_list
             if paced_list:
                 # Fit whole slots into the configured finite LIST duration so
                 # non-default widths do not shift the RUN completion phase.
