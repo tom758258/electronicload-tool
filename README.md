@@ -263,12 +263,19 @@ requires separate approval and must not expose private instrument information.
 ## License and Disclaimer
 
 This project is licensed under the MIT License. See [LICENSE](LICENSE).
-Third-party notices for bundled distributions are in [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt).
+Third-party notices for bundled distributions are in
+[THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt).
 
-Application icon: The Electronic Load Tool application icon was supplied by the project maintainer; the source icon assets are in [desktop/assets](desktop/assets).
+Application icon: The Electronic Load Tool application icon was generated with OpenAI
+image generation in ChatGPT, then reviewed and selected by the project maintainer.
 
-This project is independent and unofficial. It is not affiliated with, endorsed by, or sponsored by supported instrument manufacturers or vendors.
+This project is independent and unofficial. It is not affiliated with,
+endorsed by, or sponsored by supported instrument manufacturers or vendors.
 
-All manufacturer names, product names, model names, and trademarks remain the property of their respective owners. Users are responsible for complying with applicable vendor software, driver, instrument, and documentation license terms.
+All manufacturer names, product names, model names, and trademarks referenced
+by Electronic Load Tool remain the property of their respective owners.
+
+Users are responsible for complying with applicable software, driver,
+instrument, and documentation license terms from those vendors.
 
 Hardware operation requires appropriate instrument and source/DUT safety precautions and explicit authorization. Offline results do not prove physical hardware support.
