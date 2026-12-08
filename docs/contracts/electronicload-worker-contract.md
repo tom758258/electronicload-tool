@@ -291,12 +291,16 @@ available only for `trace-start`.
 The shared Core also supports streaming CSV for powered LIVE measurements
 where separately authorized, such as the bounded Contributor Automatic cases.
 Rows may be visible before cleanup. Export is confirmed only after a successful
-measurement, any required cleanup, and confirmed file close. On write failure
-or a full writer queue, sampling ends and any existing file is incomplete.
+measurement, any required cleanup, and confirmed file close. Sampling ends
+on a write failure, a full writer queue, or two seconds with pending rows
+and no completed row write, including a single blocked write. An idle writer
+with no pending rows does not time out. Any file already created is incomplete.
 Automatic attempts the usual OFF cleanup before waiting for file close.
 Maintain retains the existing Input ownership. If the writer does not close
 within the bounded wait, `csv_close_error` reports the timeout and the process
-permits no second powered CSV writer until the original writer exits.
+permits no second powered CSV writer until the original writer exits. An open
+that outlasts preparation may create an empty file after the failure is
+reported. The exclusive open preserves existing files.
 
 ## Configuration readback
 

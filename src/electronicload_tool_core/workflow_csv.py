@@ -3,6 +3,7 @@
 import csv
 from queue import Queue
 from threading import Event, Lock, Thread
+from time import monotonic
 
 from .errors import LoadError
 
@@ -22,6 +23,7 @@ def _csv_failure(**details):
 class PoweredMeasurementCsv:
     _capacity = 1024
     _wait_seconds = 2
+    _stall_seconds = 2
     # A blocked filesystem call can outlive its job. Allow only one such
     # writer per process. The exclusive open also protects other processes.
     _active = Lock()
@@ -33,6 +35,9 @@ class PoweredMeasurementCsv:
         self.ready = Event()
         self.abandoned = Event()
         self.rows = Queue(maxsize=self._capacity + 1)
+        self._progress_lock = Lock()
+        self._pending_rows = 0
+        self._progress_at = None
         self.error = None
         self.close_error = None
         self.thread = Thread(target=self._write_file, name="workflow-csv", daemon=True)
@@ -54,13 +59,21 @@ class PoweredMeasurementCsv:
     def check(self):
         if self.error is not None:
             raise self.error
+        with self._progress_lock:
+            progress_at = self._progress_at
+            if progress_at is not None and monotonic() - progress_at >= self._stall_seconds:
+                raise _csv_failure(exception_type="TimeoutError")
 
     def write(self, row):
         self.check()
         # Only this producer can add rows. Keep a slot free for the closing signal.
         if self.rows.qsize() >= self._capacity:
             raise _csv_failure(exception_type="Full")
-        self.rows.put_nowait(row)
+        with self._progress_lock:
+            if not self._pending_rows:
+                self._progress_at = monotonic()
+            self._pending_rows += 1
+            self.rows.put_nowait(row)
 
     def __exit__(self, exc_type, original, traceback):
         self.rows.put_nowait(None)
@@ -113,6 +126,10 @@ class PoweredMeasurementCsv:
                         if row is None or self.abandoned.is_set():
                             break
                         writer.writerow(row)
+                        # Count a row as pending until its write returns, even with an empty queue.
+                        with self._progress_lock:
+                            self._pending_rows -= 1
+                            self._progress_at = monotonic() if self._pending_rows else None
                 except (Exception, KeyboardInterrupt) as exc:
                     self.error = _csv_failure(exception_type=type(exc).__name__)
         except LoadError as exc:

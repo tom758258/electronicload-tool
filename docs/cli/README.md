@@ -1233,6 +1233,10 @@ The simulator uses a fixed 12 V source, so a discharge simulation with a
   only the header. Simulate Measure Log and Measure Until write rows as they
   are collected, including Automatic. Failures after file creation retain
   the file and report `csv_incomplete`.
+- For separately authorized powered LIVE measurement CSV, sampling stops if a
+  write fails, the writer queue fills, or pending rows make no write progress
+  for two seconds. Automatic follows its usual OFF cleanup before waiting for
+  file close. If file preparation times out, an empty file may appear later.
 
 For Worker argument names, results and Stop behavior, see the
 [Worker contract](../contracts/electronicload-worker-contract.md#basic-workflows).

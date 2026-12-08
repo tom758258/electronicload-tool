@@ -258,6 +258,7 @@ def test_measurement_csv_writes_all_samples_beyond_retention(
 
 @pytest.mark.parametrize(("input_control", "fault"), [
     ("automatic", "queue_full"), ("maintain", "queue_full"), ("automatic", "stop_blocked"),
+    ("automatic", "write_blocked"), ("maintain", "write_blocked"),
     ("automatic", "close_blocked"), ("automatic", "write"), ("automatic", "close"),
     ("automatic", "untrusted_and_close"), ("automatic", "off_failure_and_close"),
 ])
@@ -272,7 +273,7 @@ def test_powered_measurement_csv_failure_preserves_stop_and_cleanup(
             load.write_fail = "INP OFF"
         else:
             load.response_errors["MEAS:VOLT?"] = TimeoutError()
-    blocked = fault in {"queue_full", "stop_blocked", "close_blocked"}
+    blocked = fault in {"queue_full", "stop_blocked", "write_blocked", "close_blocked"}
     path = tmp_path / "samples.csv"
     real_open = workflow_csv.open_csv
 
@@ -286,7 +287,7 @@ def test_powered_measurement_csv_failure_preserves_stop_and_cleanup(
                     if not text.startswith("sample_index"):
                         if fault == "write":
                             raise OSError("private device path")
-                        if fault in {"queue_full", "stop_blocked"}:
+                        if fault in {"queue_full", "stop_blocked", "write_blocked"}:
                             entered.set()
                             assert release.wait(5)
                     return output.write(text)
@@ -305,7 +306,19 @@ def test_powered_measurement_csv_failure_preserves_stop_and_cleanup(
         if fault == "stop_blocked" and row["sample_index"] == 2:
             assert entered.wait(3)
             clock.set()
+        if fault == "write_blocked":
+            assert row["sample_index"] == 1, "Sampling continued while the only CSV write was blocked"
 
+    if fault == "write_blocked":
+        wait = clock.wait
+
+        def wait_for_writer(timeout):
+            if timeout > 0:
+                assert entered.wait(3)
+            return wait(timeout)
+
+        monkeypatch.setattr(clock, "wait", wait_for_writer)
+        monkeypatch.setattr(workflow_csv, "monotonic", lambda: clock.now)
     monkeypatch.setattr(workflow_csv, "open_csv", open_file)
     monkeypatch.setattr(workflow_csv.PoweredMeasurementCsv, "_capacity", 4)
     monkeypatch.setattr(workflow_csv.PoweredMeasurementCsv, "_wait_seconds", 0.5)
@@ -316,6 +329,8 @@ def test_powered_measurement_csv_failure_preserves_stop_and_cleanup(
     else:
         command = "measure-until"
         args.update(metric="voltage", operator="ge", threshold=12)
+    if fault == "write_blocked":
+        args.update(interval_s=30, threshold=13)
     try:
         with pytest.raises(LoadError) as failed:
             workflows.execute(command, resource=RESOURCE, stop=clock, on_sample=progress, arguments=args)
@@ -346,6 +361,9 @@ def test_powered_measurement_csv_failure_preserves_stop_and_cleanup(
             assert entered.is_set() and details["csv_close_error"] == "TimeoutError"
             if fault == "queue_full":
                 assert details["exception_type"] == "Full" and details["sample_count"] == 6
+            if fault == "write_blocked":
+                assert details["exception_type"] == "TimeoutError" and details["sample_count"] == 1
+                assert 2 <= clock.now <= 2.1 and not clock.is_set()
             previous_calls = list(load.calls)
             for target in (path, tmp_path / "another.csv"):
                 with pytest.raises(LoadError) as busy:

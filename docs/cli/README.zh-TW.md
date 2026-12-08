@@ -1122,6 +1122,9 @@ Contributor 試驗使用指定筆數、時間或逾時。
   定時負載與放電在 OFF 清理完成後匯出樣本，OFF 清理未確認時檔案僅保留標頭。
   Simulate 量測記錄及條件量測逐筆寫入，Automatic 亦適用。
   建檔後發生失敗會保留檔案並回報 `csv_incomplete`。
+- 在另經授權的有載 LIVE 量測 CSV 中，寫入失敗、寫入佇列已滿，
+  或有待寫入資料且連續兩秒未完成任何一筆寫入時，量測會停止取樣。
+  Automatic 依原有流程清理 Input OFF，再等待關檔。若開檔準備逾時，之後可能出現空檔。
 
 Worker 參數名稱、結果與 Stop 行為請參閱
 [Worker 合約](../contracts/electronicload-worker-contract.md#basic-workflows)。
