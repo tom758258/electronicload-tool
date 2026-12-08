@@ -120,7 +120,7 @@ export function createWorkflowControls({ state, el, t, submit, available, notify
     if (liveIssue) return t(liveIssue).replace("{limit}", format(limits.restricted_max_samples));
     const liveAutomatic = mode === "live" && automatic(draft);
     const bounded = limits.live_input_on?.requires_end !== false;
-    const key = mode === "live" && !liveAutomatic
+    const key = mode === "live" && !liveAutomatic && (bounded || limits.max_samples !== limits.restricted_max_samples)
       ? (bounded ? "wfLiveSampleLimit" : "wfLiveUnboundedSampleLimit") : "wfSampleLimit";
     let hint = t(key)
       .replace("{limit}", format(liveAutomatic ? limits.restricted_max_samples : limits.max_samples))
