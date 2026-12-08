@@ -1834,6 +1834,8 @@ Input 切換由獨立且明確確認的控制流程執行。
 | `shareable/summary.md` | 案例狀態與總數 |
 | `private/` | 原始紀錄／Resource，僅搭配 `-DebugArtifacts`；分享前檢查 |
 
+兩份可分享報告都記錄執行開始時的 checkout Git HEAD 與 `pyproject.toml` 套件版本。無法取得的資訊在 JSON 記為 `null`、摘要顯示 `N/A`，不阻斷驗證。Git HEAD 不代表未提交的變更。
+
 報告保留於忽略的 `.tmp_tests/readonly-live-*/` 目錄。
 PlanOnly 實體案例維持 **NOT RUN**，絕非 PASS。
 一般執行不保留原始紀錄。不要提交私有儀器 ID、Resource 或實驗室詳細資訊。
