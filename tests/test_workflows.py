@@ -7,7 +7,6 @@ import sys
 from contextlib import contextmanager
 from pathlib import Path
 from threading import TIMEOUT_MAX, Event
-from time import sleep
 
 import pytest
 
@@ -186,7 +185,7 @@ def physical_measurement(monkeypatch):
 ])
 @pytest.mark.parametrize("command", ["measure-log", "measure-until"])
 def test_measurement_csv_writes_all_samples_beyond_retention(
-        clock, tmp_path, physical_measurement, mode, input_control, initial_on, command):
+        clock, tmp_path, physical_measurement, monkeypatch, mode, input_control, initial_on, command):
     automatic = input_control == "automatic"
     fake = physical_measurement
     fake.input = initial_on
@@ -200,13 +199,31 @@ def test_measurement_csv_writes_all_samples_beyond_retention(
 
     simulator.query = sample_voltage
     path = tmp_path / "all-samples.csv"
+    batch_written = Event()
+    batch_size = 64
+    if mode == "live":
+        # Virtual time produces rows without real VISA delays. Let the real CSV
+        # writer finish each batch before producing the next one, independently
+        # of host scheduling. Queue-full and stalled writes have separate tests.
+        original_write = csv.DictWriter.writerow
+
+        def observe_write(writer, row):
+            written = original_write(writer, row)
+            index = row["sample_index"]
+            if isinstance(index, int) and index % batch_size == 0:
+                batch_written.set()
+            return written
+
+        monkeypatch.setattr(csv.DictWriter, "writerow", observe_write)
 
     def progress(row):
         nonlocal voltage
-        if row["sample_index"] == 10_000 and command == "measure-until":
+        index = row["sample_index"]
+        if index == 10_000 and command == "measure-until":
             voltage = fake.voltage = "13"
-        if row["sample_index"] % 64 == 0 and mode == "live" and (automatic or initial_on):
-            sleep(0.002)  # Keep the virtual producer faster than VISA without starving the writer.
+        if mode == "live" and index > 1 and (index - 1) % batch_size == 0:
+            assert batch_written.wait(5), "CSV writer did not finish the previous batch"
+            batch_written.clear()
 
     args = ({"count": 10_003} if command == "measure-log" else
             {"metric": "voltage", "operator": "ge", "threshold": 13, "window_size": 3})

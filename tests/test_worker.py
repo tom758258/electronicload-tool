@@ -2141,14 +2141,15 @@ def test_workflow_worker_valid_live_jobs_fail_before_fake_visa(capsys, fake_visa
 
     runtime = Runtime(mode="live", resource="TCPIP0::unsupported.invalid::INSTR",
                       allow_input_on=True)
+    # Open-ended measurement is supported, but must not bypass resource validation.
     for command, arguments, expected in (
         ("measure-log", {"interval_s": 1, "count": 1}, "invalid_resource"),
         ("cc-discharge", {"current": 0.5, "cutoff_voltage": 3, "timeout_s": 5,
                           "confirm_input_on": True}, "invalid_resource"),
         ("measure-log", {"interval_s": 1, "manual_stop": True, "input_control": "automatic",
-                         "confirm_input_on": True}, "unsupported_live_scope"),
+                         "confirm_input_on": True}, "invalid_resource"),
         ("measure-until", {"interval_s": 1, "metric": "voltage", "operator": "ge", "threshold": 5,
-                           "input_control": "automatic", "confirm_input_on": True}, "unsupported_live_scope"),
+                           "input_control": "automatic", "confirm_input_on": True}, "invalid_resource"),
     ):
         job = {"command": command, "worker_job_id": command, "job_id": None}
         runtime.run_job(job, arguments, {"mode": "live"})
