@@ -1,6 +1,9 @@
-import { fillResultValue, resultLabel, renderResultPairs, renderWorkflowSamples, resultText, errorText, commandLabel, fieldErrorText } from "./presentation.js";
+import { errorText, fieldErrorText, node as make } from "./presentation.js";
+import { initializeAppearance, renderAppearance } from "./appearance.js";
+import { createHistoryView } from "./history-view.js";
+import { hideRepeatedResult as hideRepeatedWorkspaceResult, renderWorkspaceResult } from "./result-view.js";
 import { request, jobPayload, configureRequestLimit } from "./api.js";
-import { t, localized, setLocale, translationVariants } from "./i18n.js";
+import { t, localized } from "./i18n.js";
 import { active, followJobStream } from "./jobs.js";
 import { compareJobs, createState, recordResult, pruneResults, resultKey, retainHistory } from "./state.js";
 import { createBasicControls } from "./basic.js";
@@ -12,8 +15,7 @@ import { createTraceControls } from "./trace.js";
 import { createProtectionControls } from "./protection.js";
 import { createSequenceControls } from "./sequence.js";
 import { createWorkflowControls, createLongStop } from "./workflows.js";
-import { getSetting, setSetting } from "./preferences.js";
-import { longCommands, pendingLoadMutation, pendingLongSubmission, beginLongSubmission, acceptLongSubmission,
+import { longCommands, pendingLongSubmission, beginLongSubmission, acceptLongSubmission,
   rejectLongSubmission, reconcileLongHistory, acceptLongSnapshot, pendingBusyRecovery, historyEvidenceScopes } from "./state.js";
 
 const el = id => document.getElementById(id);
@@ -52,7 +54,6 @@ const live = createLiveData({ state, el, t, notify,
   },
 });
 initializePcOutput(el, notify, () => { trace.sync(selected()); workflows.sync(selected()); live.sync(); });
-function make(tag, value) { const node = document.createElement(tag); node.textContent = value; return node; }
 function selected() { return state.groups.find(g => g.id === state.category)?.workspaces.find(w => w.id === state.workspace); }
 function errorNotice(error) { return error?.code ? { translationKey: "err." + error.code } : error.message; }
 function admissionErrorNotice(error, parameters) {
@@ -193,214 +194,11 @@ function renderWorkspace() {
   text("workspace-reason", description === "desc." + workspace.id ? t("workspaceDescription") : description);
   const long = longCommands.has(workspace.command);
   el("read").hidden = !workspace.implemented || long;
-  el("long-result-detail").hidden = true;
-  el("long-result-detail").replaceChildren();
-  el("workspace-error-detail").hidden = true;
-  delete el("workspace-error-detail").dataset.jobId;
-  const sampling = ["measure-log", "measure-until", "cc-timed-load", "cc-discharge", "trace-start"].includes(workspace.command);
-  const capture = workspace.id === "trace-capture";
-  const clearResult = el("workspace-clear-result");
-  clearResult.hidden = !sampling && !capture;
-  clearResult.dataset.hasResult = "false";
-  clearResult.disabled = true;
-  const running = state.activeWorkflow;
-  renderWorkflowSamples(el("workflow-running-samples"), running?.command === workspace.command &&
-    running.context.context_generation === state.context?.context_generation ? running.progress_samples : null,
-    running?.job_id, "wfRunningSamples", notify);
-  if (!state.context) {
-    renderWorkflowSamples(el("workflow-samples"), null);
-    renderWorkflowSamples(el("workflow-later-samples"), null);
-    text("workspace-availability", t(workspace.implemented ? "contextUnavailable" : "notImplemented"));
-    text("workspace-update", t("workspaceUpdated") + ": —");
-    text("workspace-message", t("noResult"));
-    el("result-fields").replaceChildren();
-    text("workspace-error", "");
-    syncControls();
-    return;
-  }
-  const reason = !workspace.implemented ? "notImplemented" : state.busy ? "busy" : state.context.mode === "live" && !state.context.resource ? "selectResource" : null;
-  text("workspace-availability", reason ? t(reason) : "");
-  const entries = (workspace.commands || [workspace.command]).map(command =>
-    state.results.get(resultKey(state.context.context_generation, command)) || {});
-  const latest = key => entries.map(item => item[key]).filter(Boolean)
-    .sort((a, b) => compareJobs(state.history, b, a))[0];
-  const entry = { success: latest("success"), error: latest("error") };
-  // Preserve the last explicit input operation result; current Input evidence is shown separately.
-  if (workspace.id === "input-control") {
-    const actions = entries.map(item => item.success).filter(job => ["input-on", "input-off"].includes(job?.command));
-    actions.sort((a,b) => compareJobs(state.history, b, a));
-    if (actions.length) entry.success = actions[0];
-  }
-  const updated = [latest("success"), latest("error")].filter(Boolean).sort((a,b) => compareJobs(state.history, b, a))[0];
-  text("workspace-update", t("workspaceUpdated") + ": " + (updated ? new Date(updated.finished_at).toLocaleString() : "—"));
-  if (latest("success") && entry.error && compareJobs(state.history, latest("success"), entry.error) > 0) entry.error = null;
-  const partial = long ? entry.error?.error?.details : entry.error?.error?.details?.partial;
-  const result = entry.success?.result || (partial && Object.keys(partial).length ? partial : null);
-  const workflow = ["measure-log", "measure-until", "cc-timed-load", "cc-discharge"].includes(workspace.command);
-  clearResult.dataset.hasResult = String(!!(entry.success || entry.error || (capture && trace.hasCapture())));
-  renderWorkflowSamples(el("workflow-samples"), workflow ? result?.samples : null,
-    (entry.success || entry.error)?.job_id, "wfMeasurementResults", notify);
-  renderWorkflowSamples(el("workflow-later-samples"), workflow && entry.success ? partial?.samples : null,
-    entry.error?.job_id, "wfLaterSamples", notify);
-  const resultMode = (entry.success || entry.error)?.context.mode;
-  text("workspace-message", !result ? t("noResult") : !entry.success ? t("partialResult")
-    : t(resultMode === "dry-run" ? "plan" : resultMode === "live" ? "physicalResult" : "simulated") + (workspace.id === "input-control" && ["input-on","input-off"].includes(entry.success?.command) ? " · " + t("lastInputAction") + ": " + t(entry.success.command === "input-on" ? "inputOn" : "inputOff") : ""));
-  el("result-fields").replaceChildren();
-  if (result) {
-    for (const [key, value] of Object.entries(result)) {
-      if (((workspace.id === "trace-capture" || workflow) && key === "samples") || ["timestamp","read_timestamp_utc_plus_8","created_at","started_at","finished_at"].includes(key)) continue;
-      const label = ["measure-log", "measure-until"].includes(workspace.command) && result.input_control !== "automatic" && key === "input_state"
-        ? t("initialInputState") : resultLabel(key);
-      const dd = make("dd", "");
-      dd.dataset.resultKey = key;
-      dd.resultValue = value;
-      dd.resultCommand = (entry.success || entry.error)?.command;
-      fillResultValue(dd, value, key);
-      el("result-fields").append(make("dt", label), dd);
-    }
-  }
-  text("workspace-error", entry.error ? `${t(entry.error.status)}: ${entry.error.status === "cancelled" && entry.error.error?.code === "stopping" ? t("workflowStopped") : errorText(entry.error.error, t)}` : "");
-  el("workspace-error").className = entry.error?.status === "cancelled" ? "muted" : "error";
-  if (entry.error && state.history.some(job => job.job_id === entry.error.job_id)) {
-    el("workspace-error-detail").hidden = false;
-    el("workspace-error-detail").dataset.jobId = entry.error.job_id;
-  }
-  if (long && entry.success && entry.error?.error?.details) {
-    const panel = el("long-result-detail"), details = make("details", "");
-    const evidence = make("dl", ""); evidence.className = "result-pairs";
-    const { samples, ...summary } = entry.error.error.details;
-    renderResultPairs(evidence, workflow ? summary : entry.error.error.details);
-    details.append(make("summary", t("longLaterResult")), evidence);
-    panel.append(details); panel.hidden = false;
-  }
+  renderWorkspaceResult({ el, workspace, state, notify, hasCapture: trace.hasCapture });
   syncControls();
 }
 function hideRepeatedResult() {
-  const workspace = selected()?.id;
-  // Only compare the same named fields in their owning workspace. Never
-  // deduplicate raw Job details, partial failures, or unrelated nested data.
-  const owners = {
-    "fixed-mode": ["fixed-current-fields", "fixed-applied-fields"],
-    "transient-setup": ["dyn-current", "dyn-readback", "dyn-applied"],
-    "list-editor": ["dyn-current", "dyn-readback", "dyn-applied"],
-    "trigger-setup": ["dyn-current", "dyn-readback", "dyn-applied"],
-    "trace-capture": ["trace-current"],
-    "protection-setup": ["protection-current"],
-    "clear-protection": [],
-    "system-information": ["phase-current-fields"],
-    "configuration-readback": ["phase-current-fields"],
-    "von-setup": ["phase-current-fields", "phase-applied-fields"],
-    "short-control": ["phase-current-fields"],
-    "cr-led-setup": ["phase-current-fields", "phase-applied-fields"],
-    "current-slow-rise": ["phase-current-fields"],
-    "input-timer": ["phase-current-fields", "phase-applied-fields"],
-    "average-setup": ["phase-current-fields", "phase-applied-fields"],
-  };
-  const content = node => node.children.length ? Array.from(node.children).map(content).join("\u0000") : node.textContent;
-  const valid = value => value !== "" && value !== "—" && value !== t("unknown") &&
-    value !== t("dynUnknown") && value !== "UNKNOWN";
-  const signature = (label, value) => label.textContent + "\u0001" + content(value);
-  const seen = new Set();
-  function hidePairs(target, compare = true) {
-    const nodes = Array.from(target.children);
-    for (let i = 0; i + 1 < nodes.length; i += 2) {
-      const label = nodes[i], value = nodes[i+1];
-      const key = signature(label, value);
-      const duplicate = compare && valid(content(value)) && seen.has(key);
-      label.hidden = value.hidden = duplicate;
-      if (valid(content(value))) seen.add(key);
-    }
-  }
-  for (const id of owners[workspace] || []) hidePairs(el(id));
-  const hasVisiblePairs = id => Array.from(el(id).children).some(child => !child.hidden);
-  if (workspace === "fixed-mode") el("fixed-applied-panel").hidden ||= !hasVisiblePairs("fixed-applied-fields");
-  if (["von-setup","cr-led-setup","input-timer","average-setup"].includes(workspace)) {
-    el("phase-applied-panel").hidden ||= !hasVisiblePairs("phase-applied-fields");
-  }
-  if (["transient-setup","list-editor","trigger-setup"].includes(workspace)) {
-    el("dyn-readback-panel").hidden = !hasVisiblePairs("dyn-readback");
-    el("dyn-applied-panel").hidden = !hasVisiblePairs("dyn-applied");
-  }
-  const metrics = workspace === "measurement" ? { voltage_v: "measure-voltage", current_a: "measure-current", power_w: "measure-power" } : {};
-  const currentInput = workspace === "input-control" ? "workspace-input-current" :
-    ["transient-setup","list-editor","trigger-setup"].includes(workspace) ? "dyn-input" :
-    ["protection-setup","clear-protection"].includes(workspace) ? "protection-input" : null;
-  const fields = Array.from(el("result-fields").children);
-  for (let i = 0; i + 1 < fields.length; i += 2) {
-    const label = fields[i], value = fields[i+1], key = value.dataset.resultKey, raw = value.resultValue;
-    let duplicate = valid(content(value)) && (seen.has(signature(label, value)) ||
-      (raw != null && typeof raw === "object" && seen.has(label.textContent + "\u0001" + resultText(raw, key, t))));
-    // Fixed evidence is formatted as Setpoint + unit, not the raw protocol field.
-    if (workspace === "fixed-mode" && basic.currentFixed()?.value && !pendingLoadMutation(state)) {
-      const fixed = basic.currentFixed().value;
-      if (["current_a","voltage_v","resistance_ohm","power_w"].includes(key) && raw != null &&
-          fixed[key] != null && String(fixed[key]) === String(raw)) duplicate = true;
-      if (key === "function" && ({CURR:"CC",VOLT:"CV",RES:"CR",POW:"CW"}[raw] || raw) === fixed.function) duplicate = true;
-    }
-    if (workspace === "trace-capture" && key === "sample_count" && value.resultCommand === "trace-start") {
-      duplicate ||= el("trace-capture-summary").textContent === t("sample_count") + ": " + raw;
-    }
-    if (workspace === "scpi-error-queue") {
-      const rows = Array.from(el("phase-queue-rows").children);
-      if (key === "error_code" && rows.length === 1) duplicate ||= rows[0].children[0]?.textContent === String(raw);
-      if (key === "message" && rows.length === 1) duplicate ||= rows[0].children[1]?.textContent === String(raw);
-      if (key === "read_count" && raw != null) duplicate ||= el("phase-queue-state").textContent.includes(t("read_count") + ": " + raw);
-      if (key === "empty_confirmed" && raw === true) duplicate ||= el("phase-queue-state").textContent.includes(t("queueEmpty"));
-      if (key === "limit_reached" && raw === true) duplicate ||= el("phase-queue-state").textContent.includes(t("queueLimit"));
-      if (key === "errors" && Array.isArray(raw) && raw.length === rows.length) duplicate ||= raw.every((item, n) =>
-        Object.keys(item).every(field => ["error_code","message"].includes(field)) &&
-        rows[n].children[0]?.textContent === String(item.error_code) && rows[n].children[1]?.textContent === String(item.message));
-    }
-    if (metrics[key]) duplicate ||= el(metrics[key]).textContent.startsWith(content(value) + " ");
-    if (["min-max","discharge-measurement"].includes(workspace)) duplicate ||= Array.from(el("phase-metrics").children).some(card =>
-      card.children[0]?.textContent === label.textContent && card.children[1]?.textContent.startsWith(content(value) + " "));
-    if (key === "input_state" && currentInput && ["ON","OFF"].includes(raw)) duplicate ||= el(currentInput).textContent === raw;
-    if (["protection-setup","clear-protection"].includes(workspace) && ["condition","events"].includes(key) && raw) {
-      duplicate ||= el(key === "condition" ? "protection-condition" : "protection-event-value").textContent === resultText(raw, "", t);
-    }
-    // Compare only the known configuration wrappers against their individual
-    // current/applied fields; keep any differing or unconfirmed nested field.
-    if ((workspace === "protection-setup" && ["settings","applied"].includes(key)) ||
-        (workspace === "configuration-readback" && key === "configuration")) {
-      const nested = value.children[0];
-      if (nested && nested.children.length) {
-        const children = Array.from(nested.children);
-        for (let j = 0; j + 1 < children.length; j += 2) {
-          children[j].hidden = children[j+1].hidden = valid(content(children[j+1])) &&
-            seen.has(signature(children[j], children[j+1]));
-        }
-        duplicate ||= children.every(child => child.hidden);
-      }
-    }
-    label.hidden = value.hidden = !!duplicate;
-  }
-}
-function renderHistory() {
-  const rows = state.history.map(job => {
-    const row = document.createElement("tr");
-    const end = job.finished_at && job.started_at ? (Date.parse(job.finished_at) - Date.parse(job.started_at)) / 1000 : null;
-    const contextLabel = [job.context.resource ?? job.context.planning_model_id,
-      `${t("generation")} ${job.context.context_generation}`].filter(Boolean).join(" · ");
-    row.append(make("td", commandLabel(job.command, t)));
-    const status = job.cancel_requested && active(job) ? "cancelRequested" : job.status;
-    const badge = make("span", t(status));
-    badge.className = "history-badge badge-" + (status === "cancelRequested" ? "cancelled" : status);
-    const statusCell = make("td", ""); statusCell.append(badge); row.append(statusCell);
-    for (const value of [job.context.mode, contextLabel, new Date(job.created_at).toLocaleString(), end === null ? "—" : `${end.toFixed(3)} s`]) row.append(make("td", value));
-    const cell = make("td", "");
-    const button = make("button", t("detail"));
-    button.className = "secondary";
-    button.addEventListener("click", () => selectDetail(job.job_id));
-    cell.append(button); row.append(cell); return row;
-  });
-  el("history-rows").replaceChildren(...rows);
-  el("history-empty").hidden = rows.length !== 0;
-}
-function renderDetail() {
-  text("raw-result", state.detail ? JSON.stringify(state.detail, null, 2) : "");
-  el("copy").disabled = !state.detail;
-  el("detail-empty").hidden = !!state.detail;
-  if (!state.detail) text("detail-empty", t("noResult"));
+  hideRepeatedWorkspaceResult(el, selected()?.id, state, basic.currentFixed);
 }
 function invalidateDetail() {
   // A refresh may discover a newer state or a removed job. Do not expose the
@@ -429,12 +227,7 @@ async function loadDetail(id) {
     }
   }
 }
-el("workspace-error-detail").addEventListener("click", async () => {
-  const id = el("workspace-error-detail").dataset.jobId;
-  if (!id || !state.history.some(job => job.job_id === id)) return;
-  await selectDetail(id);
-  el("detail-panel").scrollIntoView?.({ block: "nearest" });
-});
+const { renderHistory, renderDetail } = createHistoryView({ el, state, selectDetail, notify });
 async function selectDetail(id) {
   state.detailId = id;
   el("detail-panel").open = true;
@@ -900,89 +693,13 @@ function renderSupported() {
   el("supported-content").replaceChildren(...rows);
   el("supported-empty").hidden = rows.length !== 0;
 }
-function renderAll() { renderContext(false); renderResourceOptions(); renderCatalog(); renderHistory(); renderDetail(); renderSupported(); renderNotice(); basic.renderValues(); live.render(); renderPresentation(); hideRepeatedResult(); }
-function theme(value) { document.documentElement.dataset.theme = ["system", "light", "dark"].includes(value) ? value : "system"; }
-function updateHelpLink() {
-  const page = el("locale").value === "zh-TW" ? "webui.zh-TW.html" : "webui.html";
-  el("help-link").href = `/static/help/${page}?theme=${document.documentElement.dataset.theme}`;
-}
-function renderPresentation() {
-  text("locale-label", el("locale").value === "zh-TW" ? "繁體中文" : "English");
-  text("theme-label", t(el("theme").value));
-  text("theme-icon", ({ system: "◐", light: "☀", dark: "☾" })[el("theme").value]);
-  const nextTheme = ({ system: "light", light: "dark", dark: "system" })[el("theme").value];
-  for (const [id, label] of [["theme", t("switchTheme") + " " + t(nextTheme)], ["locale", t("switchLanguage") + " " + (el("locale").value === "zh-TW" ? "English" : "繁體中文")]]) {
-    el(id).setAttribute("aria-label", label); el(id).title = label;
-  }
-  for (const id of ["device", "live", "basic"]) {
-    const expanded = !el(id + "-body").hidden;
-    text(id + "-toggle", expanded ? "−" : "+");
-    el(id + "-toggle").setAttribute("aria-expanded", String(expanded));
-    el(id + "-toggle").setAttribute("aria-label", t(expanded ? "collapsePanel" : "expandPanel"));
-  }
-  const expanded = el("advanced-command-toggle").dataset.expanded === "true";
-  el("advanced-commands").hidden = !expanded;
-  text("advanced-command-toggle", t(expanded ? "hideMore" : "showMore"));
-  el("advanced-command-toggle").setAttribute("aria-expanded", String(expanded));
-  el("device-options").setAttribute("aria-label", t("deviceOptions"));
-}
-el("locale").value = getSetting("eload-locale", "en") === "zh-TW" ? "zh-TW" : "en";
-el("theme").value = getSetting("eload-theme", "system");
-if (!["system","light","dark"].includes(el("theme").value)) el("theme").value = "system";
-for (const id of ["device", "live", "basic"]) el(id + "-body").hidden = false;
-function changeLocale() {
-  setLocale(el("locale").value); setSetting("eload-locale", el("locale").value); updateHelpLink(); renderAll();
-}
-function changeTheme() {
-  theme(el("theme").value); setSetting("eload-theme", el("theme").value); updateHelpLink(); renderPresentation();
-}
-el("locale").addEventListener("click", () => { el("locale").value = el("locale").value === "en" ? "zh-TW" : "en"; changeLocale(); });
-el("theme").addEventListener("click", () => {
-  const values = ["system","light","dark"];
-  el("theme").value = values[(values.indexOf(el("theme").value) + 1) % values.length]; changeTheme();
-});
-for (const id of ["device", "live", "basic"]) {
-  el(id + "-toggle").addEventListener("click", () => { el(id + "-body").hidden = !el(id + "-body").hidden; renderPresentation(); });
-}
-el("advanced-command-toggle").addEventListener("click", () => {
-  el("advanced-command-toggle").dataset.expanded = String(el("advanced-command-toggle").dataset.expanded !== "true");
-  renderPresentation();
-});
+function renderAll() { renderContext(false); renderResourceOptions(); renderCatalog(); renderHistory(); renderDetail(); renderSupported(); renderNotice(); basic.renderValues(); live.render(); renderAppearance(el); hideRepeatedResult(); }
 for (const type of ["input", "change"]) document.addEventListener?.(type, event => {
   if (state.notice?.detail?.fieldIssues && (el("basic-body").contains(event.target) ||
       event.target.closest?.(".workspace-editor"))) notify(null);
 });
-const panels = [["supported","supported-panel"],["device-options","device-options-panel"],
-  ["monitor-output-options","monitor-output-panel"]];
-// Both language variants size the panel, independent of the selected locale.
-el("monitor-width-filename").textContent = translationVariants("field.filename").join("\n");
-el("monitor-width-hint").textContent = translationVariants("monitorCsvHint").join("\n");
-function showDevicePanel(id = null) {
-  for (const [button, panel] of panels) {
-    el(panel).hidden = panel !== id;
-    el(button).setAttribute("aria-expanded", String(panel === id));
-  }
-}
-showDevicePanel();
-for (const [button, panel] of panels) el(button).addEventListener("click", () => {
-  if (!el(button).disabled) showDevicePanel(el(panel).hidden ? panel : null);
-});
-document.addEventListener?.("keydown", event => {
-  if (event.key === "Escape") {
-    const opened = panels.find(([, panel]) => !el(panel).hidden);
-    showDevicePanel();
-    if (opened) el(opened[0]).focus?.();
-  }
-});
-document.addEventListener?.("click", event => {
-  if (!panels.some(([button, panel]) => el(button).contains(event.target) || el(panel).contains(event.target))) showDevicePanel();
-});
-if (typeof ResizeObserver !== "undefined") {
-  const header = el("page-header");
-  const updateHeaderHeight = () => document.documentElement.style.setProperty("--header-height", (header.getBoundingClientRect().height + 4) + "px");
-  new ResizeObserver(updateHeaderHeight).observe(header); updateHeaderHeight();
-}
-setLocale(el("locale").value); theme(el("theme").value); updateHelpLink(); renderPresentation(); renderResourceOptions();
+initializeAppearance(el, renderAll);
+renderResourceOptions();
 el("mode").addEventListener("change", () => changeContext());
 el("resource").addEventListener("keydown", event => {
   if (event.key !== "Enter" || event.isComposing || event.keyCode === 229 || el("resource").disabled) return;
@@ -1068,11 +785,6 @@ el("clear").addEventListener("click", async () => {
   }
   catch (err) { notify("requestError", errorNotice(err)); }
   finally { state.refreshing = false; syncControls(); }
-});
-el("copy").addEventListener("click", async () => {
-  if (!state.detail) return;
-  try { await navigator.clipboard.writeText(JSON.stringify(state.detail, null, 2)); notify("copied"); }
-  catch (_) { notify("copyFailed"); }
 });
 async function initialize() {
   state.refreshing = true; syncControls(); notify(null);
