@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Electronic Load Tool — 使用者指南</title>
+  <title>Electronic Load Tool WebUI / Desktop 使用者指南</title>
   <link rel="stylesheet" href="help.css">
   <script defer src="help.js"></script>
 </head>
@@ -12,9 +12,12 @@
     <div class="help-sidebar-title" id="toc-title">章節導覽</div>
     <nav id="toc" aria-labelledby="toc-title">
       <a href="supported-models.zh-TW.html">支援型號</a>
-      <a href="#安裝與啟動">安裝與啟動</a>
+      <a href="#選擇操作介面choose-your-interface">選擇操作介面（Choose Your Interface）</a>
+      <a href="#啟動-desktop-或-browser-webui">啟動 Desktop 或 Browser WebUI</a>
+      <a href="#畫面概覽">畫面概覽</a>
       <a href="#介面與說明">介面與說明</a>
       <a href="#device-resource-與執行模式">Device / Resource 與執行模式</a>
+      <a href="#第一次操作與連線確認">第一次操作與連線確認</a>
       <a href="#basic-commands-基本控制">Basic Commands 基本控制</a>
       <a href="#live-data-即時資料">Live Data 即時資料</a>
       <a href="#command-workbench-命令工作區">Command Workbench 命令工作區</a>
@@ -46,25 +49,45 @@
       <a href="#工作流程操作範例" class="level-3">工作流程操作範例</a>
       <a href="#job-history-與-result-detail">Job History 與 Result Detail</a>
       <a href="#停止關閉與安全">停止、關閉與安全</a>
+      <a href="#desktop-復原" class="level-3">Desktop 復原</a>
       <a href="#支援裝置">支援裝置</a>
       <a href="#疑難排解">疑難排解</a>
     </nav>
   </aside>
   <main class="help-content" id="help-content">
-<h1 id="electronic-load-tool-使用者指南">Electronic Load Tool — 使用者指南</h1>
-<p>Electronic Load Tool WebUI 是本機瀏覽器操作介面，包含 6 個指令分類、25 個工作區。以下說明適用目前已實作的功能；LIVE 仍須符合 Core 的精確支援政策。</p>
-<h2 id="安裝與啟動">安裝與啟動</h2>
-<p>請使用已向專案維護者取得的 wheel，於檔案所在資料夾執行以下指令（必要時替換檔名）；不假設套件已在 PyPI 發布。</p>
-<pre><code>python -m pip install &quot;./electronicload_tool-0.1.0-py3-none-any.whl[webui]&quot;
-electronicload-tool-webui-launcher
-</code></pre>
+<h1 id="electronic-load-tool-webui-desktop-使用者指南">Electronic Load Tool WebUI / Desktop 使用者指南</h1>
+<p>本指南適用第一次透過 Browser WebUI 或 Desktop 操作電子負載的使用者。兩者使用相同圖形介面，提供六個指令分類及 25 個工作區。LIVE 須符合 <a href="supported-models.zh-TW.html">支援型號</a> 的精確支援條件。</p>
+<h2 id="選擇操作介面choose-your-interface">選擇操作介面（Choose Your Interface）</h2>
+<p>Windows 發行版提供三種使用者介面，皆共用相同儀器控制 Core；Browser WebUI 與 Desktop 使用相同圖形操作介面。</p>
+<table><thead><tr><th>執行檔</th><th>介面</th><th>適合用途</th></tr></thead><tbody><tr><td><code>electronicload-tool.exe</code></td><td>CLI</td><td>終端機、腳本及自動化</td></tr>
+<tr><td><code>electronicload-tool-webui-launcher.exe</code></td><td>Browser WebUI</td><td>在本機瀏覽器以圖形介面操作</td></tr>
+<tr><td><code>Electronic Load Tool.exe</code></td><td>Desktop</td><td>在獨立應用程式視窗以圖形介面操作</td></tr></tbody></table>
+<p>本指南適用 Browser WebUI 與 Desktop。若需 CLI 指南，在完整解壓資料夾內開啟 PowerShell，執行 <code>.\electronicload-tool.exe user-guide --lang zh-TW</code>。 私有 <code>electronicload-tool-webui-host.exe</code> 由 Desktop 管理，不是第四種使用者介面。不同程序不可同時控制同一台實體儀器。</p>
+<h2 id="啟動-desktop-或-browser-webui">啟動 Desktop 或 Browser WebUI</h2>
+<p>完整解壓 Windows 發行 ZIP，保留所有檔案與共用 <code>_internal</code>，不需另裝 Python 或 uv。正式 LIVE 仍需 System VISA。</p>
+<table><thead><tr><th>介面</th><th>啟動方式</th></tr></thead><tbody><tr><td>Desktop</td><td>雙擊 <code>Electronic Load Tool.exe</code>，等待應用程式視窗就緒</td></tr>
+<tr><td>Browser WebUI</td><td>雙擊 <code>electronicload-tool-webui-launcher.exe</code>，等待瀏覽器開啟</td></tr>
+<tr><td>已安裝 Python 套件</td><td>執行 <code>electronicload-tool-webui-launcher</code>；安裝方式見 <a href="https://github.com/tom758258/electronicload-tool/blob/main/README.zh-TW.md">專案 README</a></td></tr></tbody></table>
 <p>也可以執行 <code>electronicload-tool-webui</code>，開啟 <code>http://127.0.0.1:8450</code>。兩個入口都支援 <code>--port</code> 與 <code>--version</code>。 Launcher 需要具有圖形介面的 Python/Tk 環境。它會自動啟動 Server， 確認自身 Server 就緒後開啟瀏覽器，並保留執行視窗供 Quit 使用。 未明確指定 Port 時，Launcher 從 8450 開始最多嘗試 100 個本機 Port（8450–8549）， 請使用畫面所顯示的網址。若全部無法使用，會顯示已嘗試的範圍並開放手動輸入。 明確指定的 Port 被占用時會提示錯誤，不會任意更換。待自身 Server 停止後， 可輸入其他 Port 並按 Start，僅嘗試選定的 Port。WebUI 僅綁定數字 IPv4 loopback， 不支援遠端主機服務。</p>
 <p>使用 Windows Desktop Bundle 時，保留完整應用程式目錄並開啟 <code>Electronic Load Tool.exe</code>。它會啟動自己的本機 Server，在獨立視窗呈現相同 WebUI。 也可開啟 <code>electronicload-tool-webui-launcher.exe</code> 於瀏覽器操作。Desktop 重啟後 保留外觀與語言偏好，與系統瀏覽器的設定分離。不同程序不應同時控制同一台儀器。</p>
+<h2 id="畫面概覽">畫面概覽</h2>
+<table><thead><tr><th>區域</th><th>用途</th></tr></thead><tbody><tr><td>Device / Resource</td><td>選擇執行模式、規劃型號或實機資源</td></tr>
+<tr><td>Basic Commands</td><td>固定模式、平均設定、輸入控制</td></tr>
+<tr><td>Live Data</td><td>最新讀值、趨勢、統計及取樣</td></tr>
+<tr><td>Command Workbench</td><td>顯示更多指令後選擇分類及工作區</td></tr>
+<tr><td>Job History / Result Detail</td><td>查看工作狀態及結果，不重送命令</td></tr></tbody></table>
 <h2 id="介面與說明">介面與說明</h2>
 <p>Header 的外觀（系統／淺色／深色）、語言與說明可在操作時使用。Help 依目前語言及 Theme 開啟獨立本機分頁；Server 須維持運作，不需要外部網路。收合區塊不清除資料或停止工作。</p>
 <h2 id="device-resource-與執行模式">Device / Resource 與執行模式</h2>
+<table><thead><tr><th>執行模式</th><th>用途</th></tr></thead><tbody><tr><td>Simulate</td><td>不使用硬體，學習及操作模擬器</td></tr>
+<tr><td>Dry-run</td><td>預覽命令，不取得實際讀值</td></tr>
+<tr><td>Live</td><td>明確選擇資源並通過 Core 的支援及安全檢查</td></tr></tbody></table>
 <p>Dry-run 回傳命令計畫而非讀值；Simulate 於同一 Server 生命週期內使用共用模擬器， 模擬 Input 初始為 OFF。初始模式為 Live，尚未選擇 Resource，Hardware Writes 維持鎖定。 每次 LIVE 請求由 Core 核對精確身分及安全條件；提供 Resource 後的 Core Checked 狀態不代表任意寫入授權。Scan Device 明確使用 <code>*IDN?</code> 探測 USB／ASRL INSTR，只列出有效回應的資源，並顯示 VISA Resource、製造商及型號。其他有回應的型號也可能列出；掃描結果不代表 Product LIVE 授權。明確掃描成功後自動選第一筆並在允許時執行 Identify。也可選其他資源或手動輸入後於非組字狀態按 Enter 識別。按 Tab 或點擊別處不會提交手動位址。實際識別型號與預期或規劃型號分開顯示；Input ON 需要操作員確認。</p>
-<p>第一次操作建議先開啟裝置設定齒輪、選擇 Simulate 與已註冊的 Planning Model，再按「顯示更多指令」，於 Measurement 按 Read 查看模擬結果。Dry-run 僅預演，Live 須使用明確 Resource、System VISA 及適用的身分與安全檢查。</p>
+<h2 id="第一次操作與連線確認">第一次操作與連線確認</h2>
+<ul><li>先開啟 Device Options 齒輪，選擇 Simulate 及已註冊的 Planning Model。</li>
+<li>按顯示更多指令，選擇 Measurement，按 Read。</li>
+<li>檢查電壓、電流、功率及工作結果；模擬結果不代表實機證據。</li>
+<li>若要使用實機，先確認實體 Input OFF、System VISA、已確認的資源及安全條件，再選 Live 並識別儀器。首次只進行唯讀確認，核對實際型號及 Input 狀態。</li></ul>
 <h2 id="basic-commands-基本控制">Basic Commands 基本控制</h2>
 <p>選擇 Live 並指定明確 USB INSTR 或 ASRL INSTR Resource，或選擇 Simulate／Dry-run 及已註冊的規劃型號。可讀取 System Information、 Fixed Mode、Input Control 或 Measurement。Basic Controls 與 Fixed Mode 工作區 共用功能、設定值及量程草稿，支援 CC、CV、CR、CW，其中 CW 的量程欄位反灰。 僅 Fixed Mode 工作區可套用選填的成對 CC Slew 設定。Read 不覆寫草稿； Use Readback 可明確複製最近讀回值。Apply 不會開啟 Input，Input ON 與 OFF 為獨立的明確操作。</p>
 <p>PC 輸出資料夾為瀏覽器 Session 設定，留白使用 <code>data</code>。可手動輸入路徑， 或在 Windows 使用 Select Folder，取消選擇保留原設定。明確按下 Open Folder 會建立尚不存在的資料夾並於 Windows 檔案總管開啟。此設定本身不建立檔案。</p>
@@ -152,7 +175,7 @@ electronicload-tool-webui-launcher
 <tr><td>條件量測</td><td>間隔、voltage/current/power、lt/le/gt/ge、門檻 V/A/W、最近取樣筆數、最低達標比例、選用逾時與 CSV</td><td>條件成立、逾時或樣本上限結束</td></tr>
 <tr><td>定時負載</td><td>正電流 A、量程、正時間、確認，間隔及 CSV</td><td>建立 CC、開啟 Input、取樣並確認 OFF</td></tr>
 <tr><td>放電測試</td><td>正電流 A、量程、正截止電壓 V、逾時、間隔（預設 1 秒）、選用正容量 Ah、確認及適用 CSV</td><td>截止、逾時、容量或樣本上限後確認 OFF</td></tr></tbody></table>
-<p>從顯示更多指令／工作流程選擇工作區，輸入設定、選用 CSV、確認共用資料夾與檔名，核對適用條件後開始。Stop 是合作式停止，不是獨立截止。無論是否勾選 CSV，本次執行樣本均在執行期間更新。查看終態原因、最近量測及清理證據。「清除結果」清除工作區畫面結果，CSV 及工作歷程中的工作詳細資料仍保留。全域清除工作歷程才釋放伺服器已完成的工作記錄。TRACE 採儀器批次擷取，清除結果也會清除擷取圖與樣本。取樣立即開始並跳過錯過的週期。Measure Until 的 lt/le 為小於／小於等於，gt/ge 為大於／大於等於，門檻單位依量測項目。量測記錄與條件量測維持 Input 狀態；LIVE 預設需初始 OFF，明確 Maintain 可維持既有 ON，並可選用 CSV。Automatic 在 Simulate 沿用既有 Fixed 設定，在 LIVE 沿用既有 Fixed CC，須確認，結束嘗試並確認 OFF；Product LIVE Automatic 亦可選用 CSV。定時負載在 Simulate 依間隔量測 V/A/W，預設 1 秒，最多保留 10000 筆但仍等到指定時間；LIVE 定時負載省略 Interval 時回傳電流樣本，明確指定 Interval 時取樣 V/A/W 並支援 CSV；LIVE 放電亦支援 CSV。放電依相鄰電流及時間計算 Ah，初始 0 Ah，可能於下次電流或功率查詢前結束。上述 LIVE 有載限制與獨立截止措施仍強制適用。固定模擬電源可能永遠不達低電壓截止。</p>
+<p>從顯示更多指令／工作流程選擇工作區，輸入設定、選用 CSV、確認共用資料夾與檔名，核對適用條件後開始。Stop 是合作式停止，不是獨立截止。無論是否勾選 CSV，本次執行樣本均在執行期間更新。查看終態原因、最近量測及清理證據。「清除結果」清除工作區畫面結果，CSV 及工作歷程中的工作詳細資料仍保留。全域清除工作歷程才釋放伺服器已完成的工作記錄。TRACE 採儀器批次擷取，清除結果也會清除擷取圖與樣本。取樣立即開始並跳過錯過的週期。Measure Until 的 lt/le 為小於／小於等於，gt/ge 為大於／大於等於，門檻單位依量測項目。Maintain 模式下，量測記錄與條件量測維持 Input 狀態；LIVE 預設需初始 OFF，明確 Maintain 可維持既有 ON，並可選用 CSV。Automatic 在 Simulate 沿用既有 Fixed 設定，在 LIVE 沿用既有 Fixed CC，須確認，結束嘗試並確認 OFF；Product LIVE Automatic 亦可選用 CSV。定時負載在 Simulate 依間隔量測 V/A/W，預設 1 秒，最多保留 10000 筆但仍等到指定時間；LIVE 定時負載省略 Interval 時回傳電流樣本，明確指定 Interval 時取樣 V/A/W 並支援 CSV；LIVE 放電亦支援 CSV。放電依相鄰電流及時間計算 Ah，初始 0 Ah，可能於下次電流或功率查詢前結束。上述 LIVE 有載限制與獨立截止措施仍強制適用。固定模擬電源可能永遠不達低電壓截止。</p>
 <p>量測記錄可選指定筆數、指定時間或手動停止。選擇手動停止時，持續量測直到手動停止、達到取樣上限或發生錯誤。條件量測收滿最近取樣視窗後才判定門檻。最近取樣筆數為 1–1,000，最低達標比例為 1–100 的整數百分比。預設為 1 筆及 100%，單筆達標即完成。比例為 100% 時，視窗內每筆都須達標。條件成立或達到逾時時間，以先發生者為準結束量測。逾時欄位留空表示不限制等待時間。手動停止、取樣上限或錯誤仍會結束取樣。只有 <code>condition_met</code> 表示條件成立。</p>
 <p>條件量測執行期間，進度區會顯示目前視窗的樣本數、達標筆數、最低達標筆數，以及實際與要求的達標比例。取樣會持續到完整視窗達標，或達到其他停止條件。</p>
 <p>量測記錄及條件量測在 Simulate 與 Product LIVE 的 Maintain 或 Automatic 皆可取樣至 1,000,000 筆，並可選用 CSV。量測記錄可選指定筆數、指定時間或手動停止，條件量測的逾時為選填。終態及部分結果最多保留最近 10,000 筆及原始索引，請查看實際總筆數及保留筆數。成功匯出的 CSV 包含全部樣本，長時間量測前請確認磁碟空間充足，並預留開啟或處理大型檔案的時間。未啟用 CSV 時，超出保留範圍的樣本將不再保存。</p>
@@ -166,11 +189,13 @@ electronicload-tool-webui-launcher
 <h3 id="清除保護">清除保護</h3>
 <p>Protection Setup 設定保護限制及恢復預設。獨立 Clear Protection 工作區讀取 Condition、消耗式讀取 Events 及清除保護。先排除故障並確認 Input OFF，再明確確認清除；無事件不等於無現行故障，清除不開啟負載。</p>
 <h3 id="工作流程操作範例">工作流程操作範例</h3>
-<p>先使用 Simulate。量測記錄：間隔 1 秒、5 筆，Run 後取得 5 筆，選用 CSV。條件量測：Voltage、小於等於 12.5 V、間隔 1 秒、逾時 6 秒，固定 12 V 模擬源可立即成立；4.5 V 則預期逾時。Maintain 不控制 Input；明確 LIVE Maintain 可在 Input OFF 或 ON 時選用 CSV。定時負載：設定 CC 電流與持續時間，確認 Run 後自動 Input ON，Simulate 依間隔取樣，可選 CSV，結束嘗試並確認 OFF。放電測試：設定 CC、截止電壓、逾時、間隔與選用容量，確認 Run 後自動 Input ON；達截止條件後執行 OFF 清理。模擬源可能不達低電壓截止。兩個有載流程仍受既有精確 LIVE 界線與獨立截止條件限制；Stop 受理不代表 OFF。</p>
+<p>先使用 Simulate。量測記錄：間隔 1 秒、5 筆，按 Start（開始）後取得 5 筆，選用 CSV。條件量測：Voltage、小於等於 12.5 V、間隔 1 秒、逾時 6 秒，按 Start（開始），固定 12 V 模擬源可立即成立；4.5 V 則預期逾時。Maintain 不控制 Input；明確 LIVE Maintain 可在 Input OFF 或 ON 時選用 CSV。定時負載：設定 CC 電流與持續時間，按 Start（開始）並確認後自動 Input ON，Simulate 依間隔取樣，可選 CSV，結束嘗試並確認 OFF。放電測試：設定 CC、截止電壓、逾時、間隔與選用容量，按 Start（開始）並確認後自動 Input ON；達截止條件後執行 OFF 清理。模擬源可能不達低電壓截止。兩個有載流程仍受既有精確 LIVE 界線與獨立截止條件限制；Stop 受理不代表 OFF。</p>
 <h2 id="job-history-與-result-detail">Job History 與 Result Detail</h2>
 <p>Job History 於記憶體內保留最近 100 筆已結束工作及活動工作。選擇 Result Detail 可檢視及複製結構化結果。切換工作區、語言與佈景主題不會操作儀器。 SSE 連線中斷時可透過狀態查詢及重新訂閱復原，亦可使用 Refresh 同步，不重送命令。前景工作使用受 Session 保護的 SSE 快照，Live Data 維持獨立 SSE 串流。 Clear History 只清除已結束的工作。重新啟動 Server 將清除工作歷程與模擬狀態。 沒有持久化歷程或隱式檔案輸出。</p>
 <h2 id="停止關閉與安全">停止、關閉與安全</h2>
 <p>關閉 Desktop 視窗或使用 Launcher 的 Quit 停止監控、等待活動工作結束後停止 Server。關閉逾時會顯示錯誤， 而不是強制中止 Core 呼叫。TRACE、Sequence 或 Workflow 清理未確認，或 Quit 等待的工作 發生 VISA 清理失敗或 CSV 關檔失敗，會顯示 Shutdown incomplete；Server 仍運作時保留 Desktop 或 Launcher 與 Server 供復原。 依適用復原步驟成功復原後再按 Quit；若僅 CSV 關檔或 VISA 關閉失敗，檢查錯誤並視需要 獨立確保 DUT 安全後可重試。通訊失信須人工獨立處置安全， 不提供復原 override。已進入退出流程的獨立 Server 會回報清理失敗，不宣稱成功關閉。 關閉瀏覽器頁籤不會停止 Server，也不代表儀器 Input OFF。關閉 Desktop 或程序異常退出也不是 Input OFF 證據。</p>
+<h3 id="desktop-復原">Desktop 復原</h3>
+<p>若 Desktop 視窗無法使用，可從復原對話框或通知區控制開啟現有 WebUI，或明確重試 Quit。通知區不可用時，使用原生 Recovery 視窗選單；Dismiss／Esc 不要求關閉。不要以強制終止代替安全清理。GUI 相對輸出路徑以程序工作目錄為準，必要時明確選擇資料夾。</p>
 <h2 id="支援裝置">支援裝置</h2>
 <p>目前支援 ITECH IT8812C（<code>itech-it8812c</code>），使用明確 USB INSTR 或 ASRL INSTR（RS-232）Resource 與 System VISA。能力或模擬支援不等於任意 LIVE 組合的授權。請參閱 <a href="supported-models.zh-TW.html">支援型號</a> 及畫面 Supported Devices。</p>
 <h2 id="疑難排解">疑難排解</h2>

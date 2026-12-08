@@ -1,4 +1,4 @@
-"""Fixed CC, offline CV/CR/CW/Transient/LIST and deliberate Input switching for IT8812C.
+"""Fixed, Transient, LIST CC and deliberate Input switching for IT8812C.
 
 No hidden write retry, automatic input OFF or VISA connection selection.
 """

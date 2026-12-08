@@ -7,7 +7,7 @@ import { t, localized } from "./i18n.js";
 import { active, followJobStream } from "./jobs.js";
 import { compareJobs, createState, recordResult, pruneResults, resultKey, retainHistory } from "./state.js";
 import { createBasicControls } from "./basic.js";
-import { createPhase3Controls } from "./phase3.js";
+import { createInstrumentControls } from "./instrument-controls.js";
 import { createDynamicControls } from "./dynamic.js";
 import { createLiveData } from "./live-data.js";
 import { initializePcOutput } from "./pc-output.js";
@@ -22,7 +22,7 @@ const el = id => document.getElementById(id);
 const state = createState();
 const text = (id, value) => { el(id).textContent = value; };
 const basic = createBasicControls({ state, el, t, submit, available, notify });
-const phase3 = createPhase3Controls({ state, el, t, submit, available, notify });
+const instrumentControls = createInstrumentControls({ state, el, t, submit, available, notify });
 const capabilities = id => state.groups.flatMap(group => group.workspaces).find(w => w.id === id)?.capabilities;
 const dynamic = createDynamicControls({ state, el, t, submit, available, notify, capabilities, onEvidenceRendered: hideRepeatedResult, goTrigger: () => {
   state.category = state.groups.find(group => group.workspaces.some(w => w.id === "trigger-setup"))?.id ?? state.category; state.workspace = "trigger-setup"; renderCatalog();
@@ -46,7 +46,7 @@ const live = createLiveData({ state, el, t, notify,
     basic.recordMonitor(sample); dynamic.syncEvidence(); protection.syncInput(); hideRepeatedResult();
   },
   onTrustLoss: time => {
-    basic.recordTrustLoss(time); phase3.recordTrustLoss(time); dynamic.recordTrustLoss(time);
+    basic.recordTrustLoss(time); instrumentControls.recordTrustLoss(time); dynamic.recordTrustLoss(time);
     trace.recordTrustLoss(time); protection.recordTrustLoss(time);
     syncControls();
     // This is a server-context GET, not a VISA Identify or foreground job.
@@ -117,7 +117,7 @@ function syncControls() {
   el("clear").disabled = !context || contextLocked || state.polling || !!pendingBusyRecovery(state);
   const clearResult = el("workspace-clear-result");
   clearResult.disabled = !context || contextLocked || state.busy || state.polling || clearResult.dataset.hasResult !== "true";
-  basic.sync(selected()); phase3.sync(selected()); dynamic.sync(selected());
+  basic.sync(selected()); instrumentControls.sync(selected()); dynamic.sync(selected());
   trace.sync(selected()); protection.sync(selected()); sequence.sync(selected()); workflows.sync(selected()); live.sync(); hideRepeatedResult();
 }
 function renderContext(resetResource = true) {
@@ -128,7 +128,7 @@ function renderContext(resetResource = true) {
     }
     renderResourceOptions();
   }
-  basic.contextChanged(); phase3.contextChanged(); dynamic.contextChanged();
+  basic.contextChanged(); instrumentControls.contextChanged(); dynamic.contextChanged();
   trace.contextChanged(); protection.contextChanged(); sequence.contextChanged(); workflows.contextChanged(); live.setContext();
   const loadSafety = state.context?.load_safety ?? latestAvailability?.load_safety;
   text("load-safety-warning", loadSafety?.state ? t(loadSafety.state === "session_untrusted" ?
@@ -298,7 +298,7 @@ function updateJob(job) {
   }
   recordResult(state, job);
   basic.recordJob(job);
-  phase3.recordJob(job);
+  instrumentControls.recordJob(job);
   dynamic.recordJob(job);
   trace.recordJob(job); protection.recordJob(job);
   if (!active(job)) {
@@ -520,7 +520,7 @@ async function recoverHistoryViews(history, resume) {
       }
       acceptLongSnapshot(state, result);
       basic.recordJob(result);
-      phase3.recordJob(result);
+      instrumentControls.recordJob(result);
       dynamic.recordJob(result);
       trace.recordJob(result); protection.recordJob(result);
     }
@@ -711,7 +711,7 @@ el("resource-options").addEventListener("change", () => {
   el("resource").value = el("resource-options").value;
   return changeContext(true);
 });
-el("read").addEventListener("click", () => phase3.read(selected()));
+el("read").addEventListener("click", () => instrumentControls.read(selected()));
 el("scan-device").addEventListener("click", async () => {
   if (!available("list-resources")) return;
   const generation = state.context.context_generation;

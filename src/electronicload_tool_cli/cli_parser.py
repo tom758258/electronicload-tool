@@ -64,8 +64,8 @@ def _workflow_number(value: str) -> Decimal:
 def build_parser(*, json_errors):
     parser = _Parser(
         prog="electronicload-tool",
-        description=("Electronic Load Tool with fixed CC, offline CV/CR/CW/Transient/LIST CC, "
-                     "Software Sequence, basic workflows and Worker v3."),
+        description=("Electronic Load Tool with Fixed, Transient, LIST CC, Software Sequence, "
+                     "measurement workflows and Worker v3. LIVE support depends on exact Core scope."),
         allow_abbrev=False,
     )
     parser.json_errors = json_errors
@@ -147,7 +147,7 @@ def build_parser(*, json_errors):
                 "match_ratio": f"Minimum percentage of a full window meeting the threshold (1 to {MAX_MATCH_RATIO}; default 100).",
                 "interval_s": f"Sampling interval in seconds ({MIN_INTERVAL} to {MAX_INTERVAL}).",
                 "duration_s": "Duration in seconds (positive and finite, with no fixed maximum).",
-                "timeout_s": ("Timeout in seconds (positive and finite). Required with Input ON in LIVE."
+                "timeout_s": ("Timeout in seconds (positive and finite); optional in Product LIVE within the exact Core scope."
                               if name == "measure-until" else
                               "Timeout in seconds (positive and finite, with no fixed maximum)."),
             }
@@ -158,7 +158,7 @@ def build_parser(*, json_errors):
                 elif field == "manual_stop":
                     sub.add_argument("--manual-stop", action="store_true", default=argparse.SUPPRESS,
                                      help="Measure until stopped, an error occurs or the sample limit is reached. "
-                                          "Requires Input OFF in LIVE.")
+                                          "Product LIVE support depends on exact Core scope and applicable Input control checks.")
                 else:
                     sub.add_argument("--" + field.replace("_", "-"), required=field in required,
                                      default=argparse.SUPPRESS, choices=choices.get(field),
@@ -240,20 +240,20 @@ def build_parser(*, json_errors):
         elif name == "set-cc":
             sub.add_argument("--current", required=True, type=_current_token)
             sub.add_argument("--range", required=True, choices=FIXED_RANGE_CHOICES)
-            sub.add_argument("--rise-slew", help="Rising slew in A/us; pair with --fall-slew (offline only).")
-            sub.add_argument("--fall-slew", help="Falling slew in A/us; pair with --rise-slew (offline only).")
+            sub.add_argument("--rise-slew", help="Rising slew in A/us; pair with --fall-slew. LIVE requires supported Fixed CC setup.")
+            sub.add_argument("--fall-slew", help="Falling slew in A/us; pair with --rise-slew. LIVE requires supported Fixed CC setup.")
         elif name == "set-cv":
             sub.add_argument("--voltage", required=True)
             sub.add_argument("--range", required=True, choices=FIXED_RANGE_CHOICES)
         elif name in CR_COMMANDS:
-            sub.add_argument("--resistance", required=True, help="Resistance in ohms (offline only).")
+            sub.add_argument("--resistance", required=True, help="Resistance in ohms; applicable range and mode limits apply.")
             sub.add_argument("--range", required=True, choices=FIXED_RANGE_CHOICES)
             if name == "set-cr-led":
-                sub.add_argument("--vdrop", required=True, help="LED voltage drop in volts (offline only).")
+                sub.add_argument("--vdrop", required=True, help="LED voltage drop in volts; LIVE CR-LED setup requires Input OFF.")
         elif name == "set-cw":
-            sub.add_argument("--power", required=True, help="Power in watts (offline only).")
+            sub.add_argument("--power", required=True, help="Power in watts; applicable Fixed CW limits apply.")
         elif name == "set-von":
-            sub.add_argument("--voltage", required=True, help="VON threshold in volts (offline only).")
+            sub.add_argument("--voltage", required=True, help="VON threshold in volts; applicable LIVE setup conditions apply.")
             sub.add_argument("--latch", required=True, choices=("on", "off"))
         elif name in TRANSIENT_SETUP_COMMANDS:
             sub.add_argument("--transient-mode", required=True,

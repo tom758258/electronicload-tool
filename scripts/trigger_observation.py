@@ -27,6 +27,7 @@ TRIGGER_OBSERVATION_COMMAND = "trigger-observe"
 TIMER_GUARD_ALLOWANCE_S = 5
 # USB LIST observation cadence is independent of VISA's write-to-read delay.
 # Eight current slots per default 2 s dwell; reserve a nominal 50 ms RUN tail.
+# These are contributor observation budgets, not product VISA pacing or waveform timing.
 LIST_OBSERVATION_CYCLE_NS = 250_000_000
 LIST_RUN_TAIL_NS = 50_000_000
 

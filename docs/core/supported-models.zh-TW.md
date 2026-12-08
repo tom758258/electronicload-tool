@@ -100,7 +100,7 @@ Sequence Slew 混合仍不支援。
 Configuration Readback、SCPI Error Queue、Input Control、Fixed Mode、VON、Short、
 CR-LED、Current Slow Rise、Input Timer、Measurement、Min/Max、Discharge Readback、
 Average、Transient Setup、LIST Editor、Trigger Setup、TRACE Capture、Protection Setup、Clear Protection、
-Sequence Editor、Measure Log、Measure Until、Timed Load、Discharge Test 及 Live Data。Desktop 尚未實作。不要求各入口分別實機驗證。
+Sequence Editor、Measure Log、Measure Until、Timed Load、Discharge Test 及 Live Data。Desktop 使用相同 WebUI 與 Core 支援政策。不要求各入口分別實機驗證。
 
 <a id="current-implementation"></a>
 <a id="multi-model-architecture"></a>

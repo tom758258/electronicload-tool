@@ -35,7 +35,7 @@ const workspaceFor = command => Object.keys(specs).find(id => {
 const newer = (time, entry) => !entry || compareTimestamps(time, entry.time) > 0;
 const timeText = time => time ? new Date(time).toLocaleString() : "—";
 
-export function phase3Parameters(spec, readValue) {
+export function instrumentControlParameters(spec, readValue) {
   checkNumericFields((spec.inputs || []).filter(([, , , kind]) => kind !== "enum").map(([id, , label, kind]) => [readValue(id), label, kind === "integer"]));
   const parameters = {}, numeric = [];
   for (const [id, param, , kind] of spec.inputs || []) {
@@ -51,7 +51,7 @@ export function phase3Parameters(spec, readValue) {
   return { parameters, numeric };
 }
 
-export function createPhase3Controls({ state, el, t, submit, available, notify }) {
+export function createInstrumentControls({ state, el, t, submit, available, notify }) {
   let generation = null, entries = {};
   let selectedId = null;
   const text = (id, value) => { el(id).textContent = value; };
@@ -256,7 +256,7 @@ export function createPhase3Controls({ state, el, t, submit, available, notify }
   });
   el("basic-average-apply").addEventListener("click", () => {
     if (el("basic-average-apply").disabled) return;
-    const req = phase3Parameters(specs["average-setup"], id => el(id).value);
+    const req = instrumentControlParameters(specs["average-setup"], id => el(id).value);
     return submit("set-average", req.parameters, req.numeric);
   });
   function toggleValue(id) {
@@ -360,7 +360,7 @@ export function createPhase3Controls({ state, el, t, submit, available, notify }
     const spec = specs[selectedId];
     if (!spec?.apply || !available(spec.apply) || (selectedId === "average-setup" && el("basic-average-apply").disabled)) return;
     let request;
-    try { request = phase3Parameters(spec, id => el(id).value); }
+    try { request = instrumentControlParameters(spec, id => el(id).value); }
     catch (error) { notify("invalidAuxDraft", error.fieldIssues ? error : ""); return; }
     return submit(spec.apply, request.parameters, request.numeric);
   });

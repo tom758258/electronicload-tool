@@ -23,13 +23,13 @@ RANGE_RESOLUTION = {"low": Decimal("0.0001"), "high": Decimal("0.001")}
 CV_RANGE_LIMITS = {"low": Decimal("18"), "high": Decimal("120")}
 CV_RESOLUTION = {"low": Decimal("0.001"), "high": Decimal("0.01")}
 CV_MIN_VOLTAGE = Decimal("0.1")
-# Offline VON bound: IT8800 VOLT:ON 0..MAX and IT8812C rated input voltage.
+# VON bound: IT8800 VOLT:ON 0..MAX and IT8812C rated input voltage.
 VON_MAX_VOLTAGE = Decimal("120")
 CR_RANGE_LIMITS = {
     "low": (Decimal("0.05"), Decimal("10")),
     "high": (Decimal("10"), Decimal("7500")),
 }
-# Approved offline CW limits; not evidence of physical programming support.
+# CW validation bounds; actual LIVE permission is determined by the exact support policy.
 CW_MAX_POWER = Decimal("250")
 CW_RESOLUTION = Decimal("0.01")
 AVERAGE_LIMITS = (2, 16)

@@ -11,6 +11,7 @@
 
 ## 文件組合
 
+- [CLI 使用者指南](USER_GUIDE.zh-TW.md) — Windows 發行版與日常操作。
 - [專案 README](../../README.zh-TW.md) — 專案概覽、安裝及建置。
 - [Core README](../core/README.zh-TW.md) — 核心權責、架構與擴充。
 - [支援型號](../core/supported-models.zh-TW.md) — 精確 LIVE 支援範圍。

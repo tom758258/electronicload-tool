@@ -2,12 +2,14 @@
 
 # Electronic Load Tool
 
-[CLI User Guide](docs/cli/USER_GUIDE.md) · [WebUI User Guide](docs/webui/USER_GUIDE.md)
+[CLI User Guide](docs/cli/USER_GUIDE.md) · [WebUI / Desktop User Guide](docs/webui/USER_GUIDE.md)
 
 Electronic Load Tool is an instrument-control and automation tool for electronic
 loads. It provides identification, diagnostics, measurements, load configuration
-and workflows through a shared Core, standalone CLI and bundled Common v3
-Worker, and a local WebUI for implemented Live and offline operations. The initial supported model is ITECH IT8812C (`itech-it8812c`).
+and workflows through a shared Core, standalone CLI, bundled Common v3
+Worker, local Browser WebUI and Windows Desktop application for implemented
+LIVE and offline operations. Desktop reuses the WebUI. The initial supported
+model is ITECH IT8812C (`itech-it8812c`).
 
 Product LIVE is limited to the IT8812C scope listed in
 [Product LIVE Support](docs/core/supported-models.md#product-live-support).
@@ -19,18 +21,17 @@ Simulation and dry-run never grant hardware authorization.
 
 - VISA resource discovery, identity, Input state and V/I/P measurement.
 - USB/ASRL system diagnostics: SCPI version, display mode and Error Queue.
-- [RS-232 contributor validation](docs/cli/README.md#asrl-contributor-validation) for the shared IT8812C validation matrix over an explicit ASRL INSTR resource.
 - Fixed CC and deliberate Input ON/OFF with the existing hardware safety gates.
 - Fixed CV/CR/CW and software Auto Range for Fixed CC/CV/CR.
 - Fixed CC paired optional Slew, standalone VON setup/status, and Input-OFF-only LIVE Short ON/OFF/status.
 - Fixed Input Timer setup/enable/disable/status, with Short and dynamic-mode exclusions.
 - Transient CC/CV/CR/CW (Continuous, Pulse, Toggle) and native LIST CC.
-- Protection status, settings and clear, with separately approved contributor validation.
+- Protection status, settings and clear within the exact Core support policy.
 - [Configuration readback](docs/cli/README.md#configuration-readback) for the active mode and dedicated status commands.
 - Hardware-free simulation and dry-run; Common v3 Worker with JSON/JSONL for automation.
 - Fail-closed model, command, transport and backend permissions; no implicit Input ON.
 - Software Sequence with JSON preview, simulator and one Worker job per run. See the [CLI guide](docs/cli/README.md#software-sequence).
-- [Workflows](docs/cli/README.md#basic-workflows) for periodic or conditional measurement, timed CC load and CC discharge through the CLI or Worker.
+- [Workflows](docs/cli/README.md#basic-workflows) for periodic or conditional measurement, timed CC load and CC discharge through CLI, Worker, Browser WebUI or Desktop.
 
 ## Project Structure
 
@@ -38,6 +39,7 @@ Simulation and dry-run never grant hardware authorization.
 - `src/electronicload_tool_core/` owns Core functionality.
 - `src/electronicload_tool_cli/` owns the CLI entry point and bundled Worker.
 - `src/electronicload_tool_webui/` owns the local WebUI server, launcher and browser assets.
+- `desktop/` owns the Electron shell and assets that reuse the local WebUI.
 - `scripts/` contains offline preflight and controlled instrument validation.
 - `tests/` contains hardware-free automated checks.
 - `docs/` contains the Core, CLI and WebUI references, supported models and integration contracts.
@@ -62,6 +64,8 @@ applies when a second physical model is selected. See the
 | [uv](https://docs.astral.sh/uv/) | Locked local development environment |
 | FastAPI / Uvicorn | Optional local WebUI runtime (`webui` extra) |
 | pytest / Ruff / build | Optional development tools declared in `pyproject.toml` |
+| PyInstaller / Tcl/Tk | Windows onedir build and Launcher |
+| Node.js 22.12+ / npm / Electron | Desktop build and runtime |
 
 The single Python distribution and its dependencies are defined in
 [pyproject.toml](pyproject.toml) and [uv.lock](uv.lock).
@@ -115,6 +119,16 @@ activation.
 
 ## Quick Start
 
+Extract the complete Windows release ZIP, keeping all files including `_internal`. Choose the interface for your workflow.
+
+| Executable | Interface | Best for |
+| --- | --- | --- |
+| `electronicload-tool.exe` | CLI | Commands, scripts and automation |
+| `electronicload-tool-webui-launcher.exe` | Browser WebUI | Local browser operation |
+| `Electronic Load Tool.exe` | Desktop | Operation in an application window |
+
+See the [CLI User Guide](docs/cli/USER_GUIDE.md) or [WebUI / Desktop User Guide](docs/webui/USER_GUIDE.md). Do not control the same physical instrument from separate processes.
+
 From the repository root, run safe no-hardware commands:
 
 ```powershell
@@ -136,7 +150,7 @@ Start the local WebUI launcher after installing the WebUI dependencies:
 ```
 
 See the [WebUI README](docs/webui/README.md) for startup options and the
-[WebUI User Guide](docs/webui/USER_GUIDE.md) for operation.
+[WebUI / Desktop User Guide](docs/webui/USER_GUIDE.md) for operation.
 
 ## Build
 
@@ -161,7 +175,20 @@ with one shared `_internal`. Keep the complete directory together. The
 Python-only bundle is available via `scripts/build_windows_bundle.ps1`.
 System VISA is still required for supported LIVE operations. For source mode
 run `npm ci --prefix desktop` and `npm start --prefix desktop`.
-See [Desktop build and verification](docs/desktop.md).
+See [Desktop integration](docs/webui/README.md#windows-desktop) and
+[Desktop verification](docs/testing-guidelines.md#desktop-and-windows-onedir-checks).
+
+Build output (keep the entire directory):
+
+```text
+dist/desktop/win-unpacked/
+  Electronic Load Tool.exe
+  electronicload-tool.exe
+  electronicload-tool-webui-launcher.exe
+  electronicload-tool-webui-host.exe
+  _internal/
+  resources/
+```
 
 ### Versioned Windows release
 
@@ -185,7 +212,7 @@ and `summary.md`. It never connects to an instrument or publishes a release.
 The manual Build Windows workflow supports `bundle`, `desktop`, `release`
 (default) and `release-acceptance`. Only a successful acceptance on `main`
 with `create_draft` explicitly enabled can create a GitHub Draft Release.
-Publishing remains manual. See [Desktop verification](docs/desktop.md) and
+Publishing remains manual. See [Formal release acceptance](docs/testing-guidelines.md#formal-release-acceptance) and
 [CHANGELOG.md](CHANGELOG.md).
 
 ## Test
@@ -203,13 +230,18 @@ The focused CLI preflight is available as
 `scripts/preflight-cli.ps1 -FixedSlewVonShortOnly`. It does not authorize
 LIVE operation. See [CLI validation scripts](docs/cli/README.md#cli-validation-scripts)
 and [controlled instrument validation](docs/cli/README.md#controlled-instrument-validation)
-for procedures and limitations. No routine full local suite or real-device test
+for procedures and limitations, including [RS-232 contributor validation](docs/cli/README.md#asrl-contributor-validation). No routine full local suite or real-device test
 is implied by a documentation change.
 
 ## Documentation
 
+- [Changelog](CHANGELOG.md)
+- [CLI User Guide](docs/cli/USER_GUIDE.md)
+- [WebUI / Desktop User Guide](docs/webui/USER_GUIDE.md)
+- [WebUI Change Rules](docs/webui/web-ui-change-rules.md)
+- [Help Maintenance](docs/help/README.md)
 - [CLI README — detailed commands and validation](docs/cli/README.md)
-- [WebUI README — local browser interface](docs/webui/README.md)
+- [WebUI README — Browser WebUI / Desktop technical reference](docs/webui/README.md)
 - [WebUI HTTP Contract](docs/contracts/electronicload-webui-api-contract.md)
 - [Core README — architecture and ownership](docs/core/README.md)
 - [Supported Models](docs/core/supported-models.md)
@@ -230,7 +262,13 @@ requires separate approval and must not expose private instrument information.
 
 ## License and Disclaimer
 
-MIT. See [LICENSE](LICENSE). This is an independent, unofficial software tool
-and is not affiliated with or endorsed by ITECH. Hardware operation requires
-appropriate instrument, source/DUT safety precautions and explicit authorization.
-Offline results do not prove physical hardware support.
+This project is licensed under the MIT License. See [LICENSE](LICENSE).
+Third-party notices for bundled distributions are in [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt).
+
+Application icon: The Electronic Load Tool application icon was supplied by the project maintainer; the source icon assets are in [desktop/assets](desktop/assets).
+
+This project is independent and unofficial. It is not affiliated with, endorsed by, or sponsored by supported instrument manufacturers or vendors.
+
+All manufacturer names, product names, model names, and trademarks remain the property of their respective owners. Users are responsible for complying with applicable vendor software, driver, instrument, and documentation license terms.
+
+Hardware operation requires appropriate instrument and source/DUT safety precautions and explicit authorization. Offline results do not prove physical hardware support.

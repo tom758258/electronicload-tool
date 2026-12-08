@@ -15,7 +15,8 @@ from scripts import release_tool as release
 VERSION = '0.1.0'
 COMMIT = 'a' * 40
 METADATA = (b'Name: electronicload-tool\nVersion: 0.1.0\nRequires-Python: >=3.10\n'
-            b'License-Expression: MIT\nLicense-File: LICENSE\nRequires-Dist: pyvisa>=1.14\n'
+            b'License-Expression: MIT\nLicense-File: LICENSE\n'
+            b'License-File: THIRD_PARTY_NOTICES.txt\nRequires-Dist: pyvisa>=1.14\n'
             b'Provides-Extra: webui\nProvides-Extra: all\nProvides-Extra: dev\n')
 
 
@@ -23,6 +24,8 @@ METADATA = (b'Name: electronicload-tool\nVersion: 0.1.0\nRequires-Python: >=3.10
 def project(tmp_path, monkeypatch):
     root = tmp_path / 'repo'
     root.mkdir()
+    for name in ('LICENSE', 'THIRD_PARTY_NOTICES.txt'):
+        (root / name).write_bytes(name.encode())
     monkeypatch.setattr(release, 'ROOT', root)
     for owner in ('electronicload_tool_cli/help', 'electronicload_tool_webui/static'):
         path = root / 'src' / owner
@@ -36,6 +39,9 @@ def fake_build(root, directory):
     _, wheel, sdist = release.names(VERSION)
     with zipfile.ZipFile(directory / wheel, 'w') as archive:
         archive.writestr(f'electronicload_tool-{VERSION}.dist-info/METADATA', METADATA)
+        for name in ('LICENSE', 'THIRD_PARTY_NOTICES.txt'):
+            archive.writestr(f'electronicload_tool-{VERSION}.dist-info/licenses/{name}',
+                             (root / name).read_bytes())
         archive.writestr(f'electronicload_tool-{VERSION}.dist-info/entry_points.txt',
                          '[console_scripts]\n'
                          'electronicload-tool = electronicload_tool_cli.cli:main\n'
@@ -47,14 +53,21 @@ def fake_build(root, directory):
         entry = tarfile.TarInfo(f'electronicload_tool-{VERSION}/PKG-INFO')
         entry.size = len(METADATA)
         archive.addfile(entry, io.BytesIO(METADATA))
+        for name in ('LICENSE', 'THIRD_PARTY_NOTICES.txt'):
+            data = (root / name).read_bytes()
+            entry = tarfile.TarInfo(f'electronicload_tool-{VERSION}/{name}')
+            entry.size = len(data)
+            archive.addfile(entry, io.BytesIO(data))
     desktop = root / 'dist/desktop/win-unpacked'
-    for name in (*release.EXES, 'LICENSE', 'resources/app.asar', '_internal/python313.dll',
+    for name in (*release.EXES, 'LICENSE', 'THIRD_PARTY_NOTICES.txt', 'LICENSE.electron.txt',
+                 'LICENSES.chromium.html', 'resources/app.asar', '_internal/python313.dll',
                  f'_internal/electronicload_tool-{VERSION}.dist-info/METADATA', '.hidden',
                  '_internal/electronicload_tool_cli/help/guide.html',
                  '_internal/electronicload_tool_webui/static/guide.html'):
         path = desktop / name
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(METADATA if name.endswith('METADATA') else
+        path.write_bytes((root / name).read_bytes() if name in ('LICENSE', 'THIRD_PARTY_NOTICES.txt')
+                         else METADATA if name.endswith('METADATA') else
                          b'guide' if name.endswith('guide.html') else b'fixture')
 
 
@@ -73,6 +86,12 @@ def test_release_zip_preserves_layout_and_all_files(project):
     release.check_layout(target, VERSION)
     assert release.file_manifest(target) == release.file_manifest(project / 'dist/desktop/win-unpacked')
     assert (target / '.hidden').is_file()
+    notice = target / 'THIRD_PARTY_NOTICES.txt'
+    assert notice.read_bytes() == (project / notice.name).read_bytes()
+    notice.unlink()
+    with pytest.raises(ValueError, match='Missing THIRD_PARTY_NOTICES.txt'):
+        release.check_layout(target, VERSION)
+    notice.write_bytes((project / notice.name).read_bytes())
     assert len(release.check_files(directory, VERSION)) == 3
     release.check_distributions(directory, VERSION)
     with pytest.raises(FileExistsError):

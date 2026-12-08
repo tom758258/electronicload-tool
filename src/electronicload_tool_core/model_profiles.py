@@ -3,6 +3,8 @@
 from .errors import LoadError
 from .identity import MODEL_ID
 
+# Model-specific USB query pacing; do not substitute discovery or validation timing.
+# Preserve the established IT8812C communication behavior unless explicitly revalidated.
 MODEL_USB_QUERY_DELAYS_S = {MODEL_ID: 0.020}
 
 

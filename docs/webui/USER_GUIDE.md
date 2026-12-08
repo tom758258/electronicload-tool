@@ -1,15 +1,28 @@
-# Electronic Load Tool — User Guide
+# Electronic Load Tool WebUI / Desktop User Guide
 
-Electronic Load Tool WebUI is a local browser interface with six command categories and 25 workspaces. This guide describes implemented operations; LIVE remains subject to the exact Core support policy.
+This guide is for operators using Browser WebUI or Desktop for the first time. Both provide the same graphical interface with six command categories and 25 workspaces. LIVE operation is limited to the exact scope in [Supported Models](../core/supported-models.md).
 
-## Install and start
+## Choose Your Interface
 
-Use the wheel obtained from the project maintainer; run the command in the directory containing it (replace the filename if necessary). The package is not assumed to be available on PyPI.
+The Windows release offers three operator-facing executables. All share the same instrument-control Core; Browser WebUI and Desktop present the same graphical workflow.
 
-```text
-python -m pip install "./electronicload_tool-0.1.0-py3-none-any.whl[webui]"
-electronicload-tool-webui-launcher
-```
+| Executable | Interface | Best for |
+| --- | --- | --- |
+| `electronicload-tool.exe` | CLI commands | Terminal use, scripts, and automation |
+| `electronicload-tool-webui-launcher.exe` | Browser WebUI | Graphical operation in a local browser |
+| `Electronic Load Tool.exe` | Desktop | Graphical operation in an application window |
+
+This guide covers Browser WebUI and Desktop. For the CLI guide, open PowerShell in the extracted application folder and run `.\electronicload-tool.exe user-guide --lang en`. The private `electronicload-tool-webui-host.exe` is managed by Desktop, not a fourth operator entry point. Do not control the same physical instrument from separate processes at once.
+
+## Start Desktop Or Browser WebUI
+
+Extract the complete Windows release ZIP and keep all files with the shared `_internal` directory. No separate Python or uv installation is needed. Supported LIVE operation still requires System VISA.
+
+| Interface | How to start |
+| --- | --- |
+| Desktop | Double-click `Electronic Load Tool.exe` and wait for its application window |
+| Browser WebUI | Double-click `electronicload-tool-webui-launcher.exe` and wait for the browser |
+| Installed Python package | Run `electronicload-tool-webui-launcher`; see the [project README](../../README.md) for installation |
 
 Alternatively run `electronicload-tool-webui` and open
 `http://127.0.0.1:8450`. Both entry points accept `--port` and `--version`.
@@ -31,18 +44,39 @@ remembers its appearance and language across restarts; its settings are
 separate from the system browser. Do not control the same instrument from
 multiple processes at once.
 
+## Screen Overview
+
+| Area | Purpose |
+| --- | --- |
+| Device / Resource | Select execution mode, planning model or physical resource |
+| Basic Commands | Fixed Mode, Average Setup and Input Control |
+| Live Data | Latest readings, trends, statistics and samples |
+| Command Workbench | Show more commands, then select a category and workspace |
+| Job History / Result Detail | Inspect job status and results without resubmitting |
+
 ## Interface and Help
 
 Use Appearance (System / Light / Dark), Language and Help in the header. Help opens a separate local tab in the selected language and theme; the server must remain running, but no external network is required. Collapsing panels does not clear data or stop work.
 
 ## Device / Resource and execution modes
 
+| Execution mode | Purpose |
+| --- | --- |
+| Simulate | Learn and operate the simulator without hardware |
+| Dry-run | Preview commands without actual readings |
+| Live | Explicit resource and applicable Core support and safety checks |
+
 Dry-run returns a command plan, not a reading. Simulate uses a shared simulator
 for the lifetime of the server; its Input starts OFF. Live mode is the initial
 mode; no resource is selected and Hardware Writes remain locked until one is supplied.
 Each LIVE request checks exact identity and safety in Core; Core Checked after supplying a resource is not blanket permission to write. Scan Device explicitly probes USB/ASRL INSTR resources with `*IDN?` and lists only valid responders, showing the VISA resource, manufacturer and model. Other responding models may appear; a scan result is not Product LIVE authorization. An explicitly requested successful scan selects the first result and requests Identify when permitted. Select another resource or type a resource and press Enter outside IME composition to request Identify. Tabbing or clicking elsewhere does not submit the typed address. The detected identity is shown separately from the expected or planning model; Input ON requires operator confirmation.
 
-For a first session, open the Device Options gear, select Simulate with the registered planning model, then choose Show more commands and select Measurement and Read to see simulated results. Dry-run only previews the plan. Live requires an explicit resource, System VISA, and applicable identity and safety checks.
+## First Run And Connection Check
+
+- Open the Device Options gear, select Simulate and the registered planning model.
+- Choose Show more commands, select Measurement, and press Read.
+- Inspect voltage, current, power and the job result. Simulated values are not physical evidence.
+- For a physical instrument, confirm physical Input OFF, System VISA, the known resource and safety conditions before selecting Live and identifying the instrument. Begin with read-only checks of the actual identity and Input state.
 
 ## Basic Commands
 
@@ -308,7 +342,7 @@ Set loop count 1–255, 1–255 steps and no more than 10000 expanded steps. Sup
 | Timed Load | positive current A, range, positive duration s, confirmation, interval and CSV | Establish CC, enable Input, sample, then verify OFF |
 | Discharge Test | positive current A, range, positive cutoff voltage V, timeout s, interval (default 1 s), optional positive capacity Ah, confirmation, applicable CSV | Stop on cutoff, timeout, capacity or sample limit and verify OFF |
 
-Choose the workflow in Show more commands / Workflows; enter settings, optionally enable CSV, select the shared folder and filename, validate applicable conditions, then Start. Stop requests cooperative termination; it is not an independent cutoff. Current Run Samples updates during execution regardless of CSV. Read the final reason, latest measurement and cleanup. Clear Result removes the workspace display and keeps the CSV and Job Detail. Clear History releases the server’s completed-job records. TRACE is a native batch capture. Clear Result also clears its displayed capture graph and rows. Sampling begins immediately and skips missed ticks. In Measure Until, lt/le mean less than/less than or equal, gt/ge greater than/greater than or equal; the threshold unit follows the quantity. Measure Log and Measure Until preserve Input. LIVE defaults to initial OFF; explicit Maintain permits existing ON with or without CSV. Automatic uses existing Fixed settings in Simulate and existing Fixed CC in LIVE, with confirmation and verified OFF cleanup. Product LIVE Automatic supports optional CSV. In Simulate, Timed Load samples V/A/W at the selected interval (default 1 s); after 10000 samples it still waits until the requested duration. LIVE Timed Load without an interval returns current samples; with an explicit interval it collects V/A/W and supports CSV. LIVE Discharge also supports CSV. Discharge calculates Ah from consecutive current readings and their times, starts at 0 Ah, and may stop before the next current or power query. The powered LIVE scope and independent cutoff described above remain mandatory. Simulation's fixed source may never reach a low-voltage cutoff.
+Choose the workflow in Show more commands / Workflows; enter settings, optionally enable CSV, select the shared folder and filename, validate applicable conditions, then Start. Stop requests cooperative termination; it is not an independent cutoff. Current Run Samples updates during execution regardless of CSV. Read the final reason, latest measurement and cleanup. Clear Result removes the workspace display and keeps the CSV and Job Detail. Clear History releases the server’s completed-job records. TRACE is a native batch capture. Clear Result also clears its displayed capture graph and rows. Sampling begins immediately and skips missed ticks. In Measure Until, lt/le mean less than/less than or equal, gt/ge greater than/greater than or equal; the threshold unit follows the quantity. In Maintain mode, Measure Log and Measure Until preserve Input. LIVE defaults to initial OFF; explicit Maintain permits existing ON with or without CSV. Automatic uses existing Fixed settings in Simulate and existing Fixed CC in LIVE, with confirmation and verified OFF cleanup. Product LIVE Automatic supports optional CSV. In Simulate, Timed Load samples V/A/W at the selected interval (default 1 s); after 10000 samples it still waits until the requested duration. LIVE Timed Load without an interval returns current samples; with an explicit interval it collects V/A/W and supports CSV. LIVE Discharge also supports CSV. Discharge calculates Ah from consecutive current readings and their times, starts at 0 Ah, and may stop before the next current or power query. The powered LIVE scope and independent cutoff described above remain mandatory. Simulation's fixed source may never reach a low-voltage cutoff.
 
 Measure Log accepts a sample count, a duration or Manual Stop. Manual Stop samples until you stop it, a limit is reached or an error occurs. Measure Until evaluates the selected threshold once it has a full window of recent samples. Window Size is 1–1,000 and Required Match Ratio is a whole percentage from 1 to 100. The defaults are 1 and 100%, so one matching sample completes the condition. At 100%, every sample in the window must match. Measurement ends when the condition is met or the timeout is reached, whichever occurs first. Leave Timeout blank for no time limit. Stop, the sample limit and errors still end sampling. Only `condition_met` indicates that the threshold condition was reached.
 
@@ -336,7 +370,7 @@ Protection Setup configures limits and restores defaults. The separate Clear Pro
 
 ### Workflow operating examples
 
-Start in Simulate. Measure Log: interval 1 s, count 5, Run to collect five readings; optionally CSV. Measure Until: Voltage, less than or equal to 12.5 V, interval 1 s, timeout 6 s; the fixed 12 V simulated source meets the condition immediately, while 4.5 V demonstrates expected timeout. Neither switches Input in Maintain mode; explicit LIVE Maintain supports CSV with Input OFF or ON. Timed Load: choose CC and duration, confirm Run to enable Input automatically; in Simulate it samples at the selected interval with optional CSV and attempts and verifies OFF at completion. Discharge Test: set CC, voltage cutoff, timeout, interval and optional capacity, confirm Run to enable Input automatically; cutoff leads to OFF cleanup. A simulated source may never reach a low voltage threshold. Both powered workflows retain exact LIVE limits and independent cutoff requirements; acceptance of Stop is not proof of OFF.
+Start in Simulate. Measure Log: interval 1 s, count 5, select Start to collect five readings; optionally CSV. Measure Until: Voltage, less than or equal to 12.5 V, interval 1 s, timeout 6 s, then select Start; the fixed 12 V simulated source meets the condition immediately, while 4.5 V demonstrates expected timeout. Neither switches Input in Maintain mode; explicit LIVE Maintain supports CSV with Input OFF or ON. Timed Load: choose CC and duration, select Start and confirm to enable Input automatically; in Simulate it samples at the selected interval with optional CSV and attempts and verifies OFF at completion. Discharge Test: set CC, voltage cutoff, timeout, interval and optional capacity, select Start and confirm to enable Input automatically; cutoff leads to OFF cleanup. A simulated source may never reach a low voltage threshold. Both powered workflows retain exact LIVE limits and independent cutoff requirements; acceptance of Stop is not proof of OFF.
 
 ## Job History and Result Detail
 
@@ -361,6 +395,10 @@ safety action; no recovery override is provided. An already-exiting
 standalone server reports cleanup failure rather than claiming successful
 shutdown. Closing the browser tab does not stop the server or turn an
 instrument OFF. A Desktop close or unexpected process exit is not Input OFF evidence.
+
+### Desktop Recovery
+
+If the Desktop window is unavailable, use the recovery dialog or notification-area controls to open the existing WebUI or explicitly retry Quit. If the notification area is unavailable, use the native Recovery window menu. Dismiss/Esc does not request shutdown. Do not substitute force termination for safe cleanup. Relative GUI output paths resolve against the process working directory; explicitly select a folder when needed.
 
 ## Supported devices
 

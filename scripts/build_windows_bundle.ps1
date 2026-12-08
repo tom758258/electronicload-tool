@@ -32,7 +32,7 @@ if ($LASTEXITCODE -ne 0) {
     throw "The WebUI Launcher requires a working Tkinter / Tcl/Tk runtime."
 }
 
-$NoticeFiles = @("LICENSE")
+$NoticeFiles = @("LICENSE", "THIRD_PARTY_NOTICES.txt")
 $RepoPrefix = $RepoRoot.TrimEnd([System.IO.Path]::DirectorySeparatorChar) + [System.IO.Path]::DirectorySeparatorChar
 if (-not $BundlePath.StartsWith($RepoPrefix, [System.StringComparison]::OrdinalIgnoreCase)) {
     throw "Bundle path must stay under the repository: $BundlePath"

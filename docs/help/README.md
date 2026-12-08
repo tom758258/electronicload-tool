@@ -1,6 +1,6 @@
 # Offline Help maintenance
 
-The CLI Help sources are [English CLI User Guide](../cli/USER_GUIDE.md) and [Traditional Chinese CLI User Guide](../cli/USER_GUIDE.zh-TW.md). The WebUI Help sources are [English User Guide](../webui/USER_GUIDE.md),
+The CLI Help sources are [English CLI User Guide](../cli/USER_GUIDE.md) and [Traditional Chinese CLI User Guide](../cli/USER_GUIDE.zh-TW.md). The WebUI Help sources are [English WebUI / Desktop User Guide](../webui/USER_GUIDE.md),
 [Traditional Chinese User Guide](../webui/USER_GUIDE.zh-TW.md),
 [Supported Models](../core/supported-models.md) and
 [Traditional Chinese Supported Models](../core/supported-models.zh-TW.md).

@@ -102,7 +102,8 @@ def check_package_metadata(data, version):
     check_metadata(data, version)
     metadata = BytesParser().parsebytes(data)
     if (metadata['Requires-Python'] != '>=3.10' or metadata['License-Expression'] != 'MIT'
-            or 'LICENSE' not in metadata.get_all('License-File', [])):
+            or not {'LICENSE', 'THIRD_PARTY_NOTICES.txt'}.issubset(
+                metadata.get_all('License-File', []))):
         raise ValueError('Unexpected Python requirement or license metadata')
     requirements = metadata.get_all('Requires-Dist', [])
     runtime = [r for r in requirements if ';' not in r]
@@ -119,6 +120,9 @@ def check_distributions(directory, version):
         if [n for n in archive.namelist() if n.endswith('.dist-info/METADATA')] != [metadata]:
             raise ValueError('Unexpected wheel metadata layout')
         check_package_metadata(archive.read(metadata), version)
+        for name in ('LICENSE', 'THIRD_PARTY_NOTICES.txt'):
+            if archive.read(f'{DIST}-{version}.dist-info/licenses/{name}') != (ROOT / name).read_bytes():
+                raise ValueError(f'Missing or different wheel license: {name}')
         config = configparser.ConfigParser()
         config.read_string(archive.read(f'{DIST}-{version}.dist-info/entry_points.txt').decode('utf-8'))
         expected = {TOOL: f'{DIST}_cli.cli:main',
@@ -135,6 +139,10 @@ def check_distributions(directory, version):
             raise ValueError('Unexpected sdist root')
         with archive.extractfile(f'{root}/PKG-INFO') as stream:
             check_package_metadata(stream.read(), version)
+        for name in ('LICENSE', 'THIRD_PARTY_NOTICES.txt'):
+            with archive.extractfile(f'{root}/{name}') as stream:
+                if stream.read() != (ROOT / name).read_bytes():
+                    raise ValueError(f'Missing or different sdist license: {name}')
 
 
 def file_manifest(directory):
@@ -182,9 +190,13 @@ def check_layout(target, version):
             or (target / 'resources/backend').exists()
             or any('portable' in p.name.lower() for p in target.rglob('*.exe'))):
         raise ValueError('Unexpected runtime layout')
-    for relative in ('LICENSE', 'resources/app.asar'):
+    for relative in ('LICENSE', 'THIRD_PARTY_NOTICES.txt', 'LICENSE.electron.txt',
+                     'LICENSES.chromium.html', 'resources/app.asar'):
         if not (target / relative).is_file():
             raise ValueError(f'Missing {relative}')
+    for name in ('LICENSE', 'THIRD_PARTY_NOTICES.txt'):
+        if (target / name).read_bytes() != (ROOT / name).read_bytes():
+            raise ValueError(f'Different packaged license: {name}')
     for owner in (f'{DIST}_cli/help', f'{DIST}_webui/static'):
         source = ROOT / 'src' / owner
         expected = file_manifest(source)
