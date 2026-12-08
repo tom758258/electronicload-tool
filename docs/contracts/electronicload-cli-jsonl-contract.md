@@ -18,7 +18,7 @@ second independent schema.
 ## Single-response JSON
 
 Use `--json` for a standalone instrument or discovery command. Sequence
-and the four basic workflows produce JSON results without requiring that flag. Basic workflows additionally accept explicit `--text` for human-readable terminal tables; it is mutually exclusive with `--json`. Text mode prints accepted samples during execution, independent of CSV, then the final summary; machine-mode output remains unchanged.
+and the four basic workflows produce JSON results without requiring that flag. Basic workflows additionally accept explicit `--text` for human-readable terminal tables; it is mutually exclusive with `--json`. Text mode prints accepted samples during execution, then the final summary. If the terminal falls behind or stops accepting output, the CLI may omit text rows and reports incomplete text on stderr. When stdout cannot accept the summary, stderr also carries the summary. Sampling and CSV writes proceed independently of terminal output.
 Request help/version separately. Standalone JSON emits one object, not a stream.
 
 ```json
@@ -412,5 +412,12 @@ working directory. Existing files are preserved. Incomplete files are not
 successful results; consult `error.details.csv_incomplete` and the
 domain-specific cleanup rules. TRACE returns the full sample batch even when
 no CSV is requested; workflows return bounded `samples` arrays as well as summaries. Powered CSV remains subject to the exact Product LIVE policy.
+For Measure Log and Measure Until, `sample_count` is the total taken.
+`retained_sample_count` is the number of rows returned and `samples_truncated`
+indicates whether earlier rows have been discarded. The most recent 10,000
+rows keep their original one-based indices. This applies to standalone JSON,
+Worker terminal JSONL and the partial result in `error.details`. A confirmed
+complete CSV contains every valid sample. `--text` continues to print samples
+as they are collected. See the [Workflow result fields and condition evaluation](electronicload-worker-contract.md#basic-workflows).
 Consumers should retain the results needed for the current operation without
 requiring a database, implicit job history or a new artifact system.

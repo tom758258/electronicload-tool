@@ -2,14 +2,17 @@
 
 import csv
 import json
+import subprocess
+import sys
 from contextlib import contextmanager
 from pathlib import Path
 from threading import TIMEOUT_MAX, Event
+from time import sleep
 
 import pytest
 
 from electronicload_tool_cli.cli import main
-from electronicload_tool_core import control, workflows
+from electronicload_tool_core import control, support_policy, workflow_csv, workflows
 from electronicload_tool_core.errors import LoadError
 from electronicload_tool_core.simulator import ControlSimulator
 from test_control_core import RESOURCE
@@ -74,6 +77,7 @@ def test_measure_log_cadence_and_csv_never_change_existing_input(clock, tmp_path
     assert len(result["samples"]) == 3
     assert {key: value for key, value in result.items() if key != "samples"} == {
         "stop_reason": "completed", "sample_count": 3, "elapsed_s": 1,
+        "retained_sample_count": 3, "samples_truncated": False,
         "last_measurement": {"voltage_v": 12, "current_a": 0.5, "power_w": 6},
         "csv_written": True,
     }
@@ -128,36 +132,299 @@ def test_measure_log_duration_ends_without_sampling_at_deadline(clock, duration,
     assert load.input_on and all(query.endswith("?") for query in load.io)
 
 
-@pytest.mark.parametrize(
-    ("command", "arguments", "reason", "last_sample_s"),
-    [
-        ("measure-log", {"interval_s": 3600, "count": 10_000}, "completed", 9999 * 3600),
-        ("measure-log", {"interval_s": 1, "duration_s": 604801}, "sample_limit_reached", 20_000),
-        ("measure-until", {"interval_s": 1, "timeout_s": 604801, "metric": "voltage",
-                           "operator": "lt", "threshold": 4.5}, "sample_limit_reached", 9999),
-        ("cc-discharge", {"interval_s": 1, "timeout_s": 604801, "current": 0.5,
-                          "cutoff_voltage": 3, "confirm_input_on": True}, "sample_limit_reached", 9999),
-    ],
-)
-def test_sampling_stops_at_10000_actual_samples(clock, command, arguments, reason, last_sample_s):
-    class SlowFirstReading(RecordingLoad):
-        def query(self, command):
-            if command == "MEAS:VOLT?" and command not in self.io:
-                clock.now += 10_001
-            return super().query(command)
+@pytest.mark.parametrize("csv_enabled", [False, True])
+def test_extended_measure_log_retains_tail_and_exports_every_sample(clock, tmp_path, csv_enabled):
+    path = tmp_path / "long.csv"
+    arguments = {"csv": str(path)} if csv_enabled else {}
+    load = ControlSimulator()
+    result = run("measure-log", load, clock, interval_s=1, count=10_003, **arguments)
+    assert result["stop_reason"] == "completed" and result["elapsed_s"] == 10_002
+    assert result["sample_count"] == 10_003
+    assert result["retained_sample_count"] == 10_000 and result["samples_truncated"]
+    assert [row["sample_index"] for row in result["samples"]] == list(range(4, 10_004))
+    if csv_enabled:
+        assert result["csv_written"]
+        with path.open(encoding="utf-8", newline="") as file:
+            assert [int(row["sample_index"]) for row in csv.DictReader(file)] == list(range(1, 10_004))
 
-    # Duration mode must count actual samples even when many scheduled ticks are missed.
-    load = SlowFirstReading() if "duration_s" in arguments else RecordingLoad()
-    result = run(command, load, clock, **arguments)
-    assert result["stop_reason"] == reason and result["elapsed_s"] == last_sample_s
-    assert result["sample_count"] == 10_000
-    assert result["last_measurement"]["voltage_v"] == 12
-    if command == "cc-discharge":
-        assert load.io.count("MEAS:VOLT?") == 10_001  # Includes the initial Input-OFF reading.
-        assert load.io[-2:] == ["INP OFF", "INP:STAT?"]
-        assert result["input_state"] == "OFF" and result["cleanup"]["off_confirmed"] and not load.input_on
+
+class PhysicalMeasurementLoad(ValidationFake):
+    query_delay = 0
+
+    def __init__(self):
+        super().__init__()
+        self.range, self.current = 0.1, 0.1
+        self.voltage = "12"
+
+    def query(self, command):
+        values = {"MEAS:VOLT?": self.voltage, "MEAS:CURR?": str(self.current if self.input else 0),
+                  "FETC:POW?": "1.2" if self.input else "0"}
+        if command in values:
+            self.calls.append(command)
+            if command in self.response_errors:
+                raise self.response_errors[command]
+            return values[command]
+        return super().query(command)
+
+
+@pytest.fixture
+def physical_measurement(monkeypatch):
+    load = PhysicalMeasurementLoad()
+
+    @contextmanager
+    def opener(resource, *, query_delay_s):
+        assert resource == RESOURCE
+        yield load, {"manufacturer": "FAKE", "library": "FAKE"}
+
+    monkeypatch.setattr(workflows, "open_session", opener)
+    return load
+
+
+@pytest.fixture
+def powered_measurement_policy(monkeypatch, physical_measurement):
+    # Exercise the shared capability only with the recording fake. Product
+    # refusal is tested separately with the shipping policy.
+    monkeypatch.setattr(support_policy, "PRODUCT_POWERED_MEASUREMENT_CSV", frozenset({"maintain", "automatic"}))
+    monkeypatch.setattr(support_policy, "PRODUCT_POWERED_MEASUREMENT_MAX_SAMPLES", workflows.MAX_MEASUREMENT_SAMPLES)
+    monkeypatch.setattr(support_policy, "PRODUCT_POWERED_MEASUREMENT_REQUIRES_END", False)
+
+
+@pytest.mark.parametrize(("mode", "input_control", "initial_on"), [
+    ("simulate", "maintain", False), ("simulate", "automatic", False),
+    ("live", "maintain", False), ("live", "maintain", True), ("live", "automatic", False),
+])
+@pytest.mark.parametrize("command", ["measure-log", "measure-until"])
+def test_measurement_csv_writes_all_samples_beyond_retention(
+        clock, tmp_path, physical_measurement, request, mode, input_control, initial_on, command):
+    automatic = input_control == "automatic"
+    if mode == "live" and (initial_on or automatic):
+        request.getfixturevalue("powered_measurement_policy")
+    fake = physical_measurement
+    fake.input = initial_on
+    simulator = ControlSimulator()
+    simulator.current_a = 0.1
+    query = simulator.query
+    voltage = "12"
+
+    def sample_voltage(text):
+        return voltage if text == "MEAS:VOLT?" else query(text)
+
+    simulator.query = sample_voltage
+    path = tmp_path / "all-samples.csv"
+
+    def progress(row):
+        nonlocal voltage
+        if row["sample_index"] == 10_000 and command == "measure-until":
+            voltage = fake.voltage = "13"
+        if row["sample_index"] % 64 == 0 and mode == "live" and (automatic or initial_on):
+            sleep(0.002)  # Keep the virtual producer faster than VISA without starving the writer.
+
+    args = ({"count": 10_003} if command == "measure-log" else
+            {"metric": "voltage", "operator": "ge", "threshold": 13, "window_size": 3})
+    result = workflows.execute(command, mode=mode, stop=clock, on_sample=progress,
+                               **({"simulator": simulator} if mode == "simulate" else {"resource": RESOURCE}),
+                               arguments={**args, "interval_s": 0.01, "input_control": input_control,
+                                          "confirm_input_on": automatic, "csv": str(path)})
+    assert result["stop_reason"] == ("completed" if command == "measure-log" else "condition_met")
+    assert result["sample_count"] == 10_003 and result["retained_sample_count"] == 10_000
+    assert result["samples_truncated"] and result["csv_written"]
+    assert [row["sample_index"] for row in result["samples"]] == list(range(4, 10_004))
+    with path.open(encoding="utf-8", newline="") as file:
+        rows = list(csv.DictReader(file))
+    assert [int(row["sample_index"]) for row in rows] == list(range(1, 10_004))
+    assert [float(row["voltage_v"]) for row in rows] == (
+        [12] * 10_003 if command == "measure-log" else [12] * 10_000 + [13] * 3)
+    if command == "measure-log":
+        current = 0.1 if automatic or initial_on else 0
+        assert all(float(row["current_a"]) == current for row in rows)
+        assert all(float(row["power_w"]) == pytest.approx(12 * current) for row in rows)
+    if automatic:
+        assert result["cleanup"]["off_confirmed"]
+        if mode == "live":
+            assert fake.calls[-2:] == ["INP OFF", "INP:STAT?"]
     else:
-        assert load.io.count("MEAS:VOLT?") == 10_000
+        assert all(call.endswith("?") for call in fake.calls)
+    assert not simulator.input_on and fake.input == initial_on
+    if mode == "live" and automatic:
+        previous_calls = list(fake.calls)
+        with pytest.raises(LoadError) as existing:
+            workflows.execute(command, resource=RESOURCE, arguments={
+                **args, "interval_s": 0.01, "input_control": "automatic",
+                "confirm_input_on": True, "csv": str(path),
+            })
+        assert existing.value.code == "workflow_csv_exists"
+        assert existing.value.details["workflow_execution_started"] is False and fake.calls == previous_calls
+
+
+@pytest.mark.parametrize(("input_control", "fault"), [
+    ("automatic", "queue_full"), ("maintain", "queue_full"), ("automatic", "stop_blocked"),
+    ("automatic", "write_blocked"), ("maintain", "write_blocked"),
+    ("automatic", "close_blocked"), ("automatic", "write"), ("automatic", "close"),
+    ("automatic", "untrusted_and_close"), ("automatic", "off_failure_and_close"),
+])
+def test_powered_measurement_csv_failure_preserves_stop_and_cleanup(
+        clock, monkeypatch, tmp_path, physical_measurement, powered_measurement_policy, input_control, fault):
+    load = physical_measurement
+    automatic = input_control == "automatic"
+    load.input = not automatic
+    entered, release = Event(), Event()
+    if fault in {"untrusted_and_close", "off_failure_and_close"}:
+        if fault == "off_failure_and_close":
+            load.write_fail = "INP OFF"
+        else:
+            load.response_errors["MEAS:VOLT?"] = TimeoutError()
+    blocked = fault in {"queue_full", "stop_blocked", "write_blocked", "close_blocked"}
+    path = tmp_path / "samples.csv"
+    real_open = workflow_csv.open_csv
+
+    @contextmanager
+    def open_file(target):
+        with real_open(target) as output:
+            class FaultyOutput:
+                flush = output.flush
+
+                def write(self, text):
+                    if not text.startswith("sample_index"):
+                        if fault == "write":
+                            raise OSError("private device path")
+                        if fault in {"queue_full", "stop_blocked", "write_blocked"}:
+                            entered.set()
+                            assert release.wait(5)
+                    return output.write(text)
+
+            yield FaultyOutput()
+            if fault == "close_blocked":
+                assert not load.input and load.calls[-2:] == ["INP OFF", "INP:STAT?"]
+                entered.set()
+                assert release.wait(5)
+            elif fault in {"close", "untrusted_and_close", "off_failure_and_close"}:
+                raise OSError("private device path")
+
+    def progress(row):
+        if fault == "queue_full" and row["sample_index"] == 2:
+            assert entered.wait(3)
+        if fault == "stop_blocked" and row["sample_index"] == 2:
+            assert entered.wait(3)
+            clock.set()
+        if fault == "write_blocked":
+            assert row["sample_index"] == 1, "Sampling continued while the only CSV write was blocked"
+
+    if fault == "write_blocked":
+        wait = clock.wait
+
+        def wait_for_writer(timeout):
+            if timeout > 0:
+                assert entered.wait(3)
+            return wait(timeout)
+
+        monkeypatch.setattr(clock, "wait", wait_for_writer)
+        monkeypatch.setattr(workflow_csv, "monotonic", lambda: clock.now)
+    monkeypatch.setattr(workflow_csv, "open_csv", open_file)
+    monkeypatch.setattr(workflow_csv.PoweredMeasurementCsv, "_capacity", 4)
+    monkeypatch.setattr(workflow_csv.PoweredMeasurementCsv, "_wait_seconds", 0.5)
+    args = {"interval_s": 0.01, "input_control": input_control, "confirm_input_on": automatic, "csv": str(path)}
+    if fault in {"queue_full", "stop_blocked"}:
+        command = "measure-log"
+        args["manual_stop"] = True
+    else:
+        command = "measure-until"
+        args.update(metric="voltage", operator="ge", threshold=12)
+    if fault == "write_blocked":
+        args.update(interval_s=30, threshold=13)
+    try:
+        with pytest.raises(LoadError) as failed:
+            workflows.execute(command, resource=RESOURCE, stop=clock, on_sample=progress, arguments=args)
+        error = failed.value
+        details = error.details
+        assert details["csv_incomplete"] and "csv_written" not in details
+        assert "private" not in str(error)
+        assert details["stop_reason"] != "condition_met"
+        if fault in {"untrusted_and_close", "off_failure_and_close"}:
+            assert error.code == "workflow_cleanup_unconfirmed"
+            assert not details["cleanup"]["off_confirmed"] and details["manual_action_required"]
+            assert details["csv_close_error"] == "OSError"
+            if fault == "untrusted_and_close":
+                assert details["original_error"]["code"] == "query_failed"
+                assert "INP OFF" not in load.calls
+            else:
+                assert details["cleanup"]["error"]["code"] == "write_failed"
+        elif automatic:
+            assert details["cleanup"]["off_confirmed"] and not load.input
+            assert load.calls[-2:] == ["INP OFF", "INP:STAT?"]
+        else:
+            assert load.input and all(call.endswith("?") for call in load.calls)
+        if fault == "stop_blocked":
+            assert error.code == "stopping" and details["stop_reason"] == "stopped"
+        elif fault not in {"untrusted_and_close", "off_failure_and_close"}:
+            assert error.code == "workflow_csv_failed"
+        if blocked:
+            assert entered.is_set() and details["csv_close_error"] == "TimeoutError"
+            if fault == "queue_full":
+                assert details["exception_type"] == "Full" and details["sample_count"] == 6
+            if fault == "write_blocked":
+                assert details["exception_type"] == "TimeoutError" and details["sample_count"] == 1
+                assert 2 <= clock.now <= 2.1 and not clock.is_set()
+            previous_calls = list(load.calls)
+            for target in (path, tmp_path / "another.csv"):
+                with pytest.raises(LoadError) as busy:
+                    workflows.execute(command, resource=RESOURCE, arguments={**args, "csv": str(target)})
+                assert busy.value.details["exception_type"] == "WriterBusy"
+                assert busy.value.details["workflow_execution_started"] is False
+            assert load.calls == previous_calls and not (tmp_path / "another.csv").exists()
+    finally:
+        release.set()
+        # Wait for the injected I/O to exit before restoring its patches.
+        assert workflow_csv.PoweredMeasurementCsv._active.acquire(timeout=3)
+        workflow_csv.PoweredMeasurementCsv._active.release()
+
+
+def test_discharge_stops_at_original_sample_limit_and_confirms_off(clock):
+    load = RecordingLoad()
+    result = run("cc-discharge", load, clock, interval_s=1, timeout_s=604801, current=0.5,
+                 cutoff_voltage=3, confirm_input_on=True)
+    assert result["stop_reason"] == "sample_limit_reached" and result["elapsed_s"] == 9999
+    assert result["sample_count"] == 10_000 and result["last_measurement"]["voltage_v"] == 12
+    assert load.io.count("MEAS:VOLT?") == 10_001  # Includes the initial Input-OFF reading.
+    assert load.io[-2:] == ["INP OFF", "INP:STAT?"]
+    assert result["input_state"] == "OFF" and result["cleanup"]["off_confirmed"] and not load.input_on
+
+
+@pytest.mark.parametrize("values, size, ratio, timeout, reason, matched, count", [
+    ([5, 5, 4], 3, 66, None, "condition_met", 2, 3),  # The last sample can miss.
+    ([5, 5, 4, 5], 3, 67, None, "sample_limit_reached", 2, 4),  # Round up.
+    ([4, 5, 4, 5], 3, 66, None, "condition_met", 2, 4),  # Condition wins at the sample limit.
+    ([5, 4, 5, 5], 2, 100, None, "condition_met", 2, 4),
+    ([5, 5], 3, 1, 2, "timeout", 2, 2),
+])
+def test_measure_until_evaluates_full_sliding_windows(clock, monkeypatch, values, size, ratio,
+                                                     timeout, reason, matched, count):
+    monkeypatch.setattr(workflows, "MAX_MEASUREMENT_SAMPLES", 4)
+    load = RecordingLoad({"MEAS:VOLT?": list(map(str, values))})
+    parameters = dict(interval_s=1, metric="voltage", operator="ge", threshold=5,
+                      window_size=size, match_ratio=ratio)
+    if timeout is None:
+        result = run("measure-until", load, clock, **parameters)
+    else:
+        with pytest.raises(LoadError, match="time limit") as failed:
+            run("measure-until", load, clock, timeout_s=timeout, **parameters)
+        assert failed.value.code == "workflow_timeout"
+        result = failed.value.details
+    assert result["stop_reason"] == reason and result["sample_count"] == count
+    assert result["condition_evaluation"] == {
+        "window_size": size, "window_sample_count": min(count, size), "matched_sample_count": matched,
+        "required_match_count": (size * ratio + 99) // 100, "match_ratio": ratio,
+        "observed_match_ratio": 100 * matched / min(count, size),
+    }
+
+
+def test_measure_until_invalid_read_is_not_a_window_sample(clock):
+    load = RecordingLoad({"MEAS:VOLT?": ["5", "malformed", "5"]})
+    with pytest.raises(LoadError) as failed:
+        run("measure-until", load, clock, interval_s=1, metric="voltage", operator="ge", threshold=5,
+            window_size=2)
+    assert failed.value.code == "invalid_response" and load.io.count("MEAS:VOLT?") == 2
+    assert failed.value.details["sample_count"] == 1
+    assert failed.value.details["condition_evaluation"]["window_sample_count"] == 1
 
 
 @pytest.mark.parametrize("duration", [30, 604801, TIMEOUT_MAX * 2])
@@ -514,9 +781,10 @@ def test_measure_stop_keeps_partial_results_and_does_not_write_input(clock, tmp_
     if scenario != "stop":
         csv_fault(path, row=True, close=scenario == "write_close_failed")
     with pytest.raises(LoadError) as failed:
-        run("measure-log", load, clock, interval_s=1, count=5, csv=str(path))
+        run("measure-log", load, clock, interval_s=1, manual_stop=True, csv=str(path))
     error = failed.value
-    assert error.details["sample_count"] == 1
+    assert error.details["sample_count"] == error.details["retained_sample_count"] == 1
+    assert error.details["samples_truncated"] is False
     assert error.details["last_measurement"] is not None
     assert error.details["csv_incomplete"] and load.input_on
     assert all(command.endswith("?") for command in load.io)
@@ -608,7 +876,7 @@ def test_contributor_cc_owns_bounded_on_and_cleanup(clock, monkeypatch, capsys, 
     maintain = scenario.startswith("maintain_")
     automatic = scenario.startswith("automatic_") or maintain
     full = scenario.startswith("full_")
-    csv_requested = full or scenario == "capacity"
+    csv_requested = full or scenario == "capacity" or (not product and scenario in {"automatic_log", "automatic_until"})
     current = 0.2 if product else 0.1
     duration = 12 if product else 5
 
@@ -714,8 +982,6 @@ def test_contributor_cc_owns_bounded_on_and_cleanup(clock, monkeypatch, capsys, 
     csv_path = tmp_path / "physical.csv"
     if full:
         settings += ["--interval-s", "2" if product else "1"]
-    if csv_requested:
-        settings += ["--csv", str(csv_path)]
     if automatic:
         command = ("measure-log" if scenario in {"automatic_log", "maintain_log", "automatic_deadline"}
                    else "measure-until")
@@ -726,6 +992,11 @@ def test_contributor_cc_owns_bounded_on_and_cleanup(clock, monkeypatch, capsys, 
                      ["--metric", "current", "--operator", "ge", "--threshold",
                       "0.2" if scenario in {"automatic_stop", "automatic_timeout"} else
                       "0.19" if product else "0.09", "--timeout-s", "4" if product else "2"])
+    if scenario == "automatic_until" and not product:
+        settings[settings.index("--timeout-s") + 1] = "5"
+        settings += ["--window-size", "3", "--match-ratio", "100"]
+    if csv_requested:
+        settings += ["--csv", str(csv_path)]
     args = [command, "--resource", RESOURCE, *([] if product else ["--hardware-validation", "workflow"]),
             *settings, "--json"]
     run = maintain_main if maintain else main
@@ -815,6 +1086,12 @@ def test_contributor_cc_owns_bounded_on_and_cleanup(clock, monkeypatch, capsys, 
         assert elapsed_on <= 10**10
     elif not discharge and (not automatic or command == "measure-log"):
         assert elapsed_on > 10**10
+    if csv_requested:
+        with csv_path.open(encoding="utf-8", newline="") as file:
+            rows = list(csv.DictReader(file))
+        assert result["csv_written"] and len(rows) == result["sample_count"] == len(result["samples"])
+        assert result["samples"] == [{key: float(value) for key, value in row.items() if value != ""}
+                                     for row in rows]
     if automatic:
         assert result["input_control"] == ("maintain" if maintain else "automatic")
         if maintain:
@@ -822,15 +1099,14 @@ def test_contributor_cc_owns_bounded_on_and_cleanup(clock, monkeypatch, capsys, 
             on, off = fake.calls.index("INP ON"), fake.calls.index("INP OFF")
             assert all(call.endswith("?") or call == "SYST:REM" for call in fake.calls[on + 1:off])
         assert result["stop_reason"] == ("completed" if command == "measure-log" else "condition_met")
-        assert result["sample_count"] == len(result["samples"]) == (2 if command == "measure-log" else 1)
+        expected_count = 2 if command == "measure-log" else 3 if "--window-size" in settings else 1
+        assert result["sample_count"] == result["retained_sample_count"] == len(result["samples"]) == expected_count
+        assert not result["samples_truncated"]
+        if command == "measure-until":
+            assert result["condition_evaluation"]["matched_sample_count"] == expected_count
         assert all(row["current_a"] == current for row in result["samples"])
         return
     if csv_requested:
-        with csv_path.open(encoding="utf-8", newline="") as file:
-            rows = list(csv.DictReader(file))
-        assert result["csv_written"] and len(rows) == result["sample_count"] == len(result["samples"])
-        assert result["samples"] == [{key: float(value) for key, value in row.items() if value != ""}
-                                     for row in rows]
         if full:
             assert all({"voltage_v", "current_a", "power_w"} <= row.keys() for row in result["samples"])
         else:
@@ -857,7 +1133,8 @@ def test_contributor_cc_owns_bounded_on_and_cleanup(clock, monkeypatch, capsys, 
         assert result["stop_reason"] == "capacity_cutoff" and result["capacity_ah"] >= 0.00010
 
 
-@pytest.mark.parametrize("flags", [[], ["--count", "1", "--duration-s", "1"]])
+@pytest.mark.parametrize("flags", [[], ["--count", "1", "--duration-s", "1"],
+                                   ["--manual-stop", "--count", "1"]])
 def test_cli_measure_log_requires_one_stop_option(flags, capsys):
     assert main(["measure-log", "--dry-run", "--interval-s", "1", *flags]) == 2
     assert json.loads(capsys.readouterr().out)["error"]["code"] == "argument_error"
@@ -877,13 +1154,38 @@ def test_dry_run_previews_without_simulator_io_or_csv_creation(capsys, tmp_path,
     assert plan["arguments"]["current"] == "0.5000" and plan["arguments"]["range"] == "low"
     assert plan["arguments"]["timeout_s"] == "604801"
     assert str(path) not in json.dumps(plan) and not path.parent.exists()
+    assert main(["measure-log", "--dry-run", "--interval-s", "1", "--manual-stop", "--csv", str(path)]) == 0
+    plan = json.loads(capsys.readouterr().out)["result"]
+    assert plan["arguments"] == {"interval_s": "1", "manual_stop": True}
+    assert plan["measurement"]["max_samples"] == 1_000_000
+    assert plan["measurement"]["max_retained_samples"] == 10_000 and not path.parent.exists()
+    assert main(["measure-log", "--dry-run", "--interval-s", "1", "--count", "1000000"]) == 0
+    assert json.loads(capsys.readouterr().out)["result"]["arguments"]["count"] == 1_000_000
+    assert main(["measure-log", "--dry-run", "--interval-s", "1", "--count", "1000000",
+                 "--input-control", "automatic", "--csv", str(path)]) == 0
+    plan = json.loads(capsys.readouterr().out)["result"]
+    assert plan["arguments"]["count"] == 1_000_000 and plan["csv_requested"]
+    assert plan["measurement"]["live_input_on"] == {"requires_end": True, "csv_input_controls": []}
+    assert not path.parent.exists()
+    assert main(["measure-until", "--dry-run", "--interval-s", "1", "--metric", "voltage",
+                 "--operator", "ge", "--threshold", "4.2", "--window-size", "3", "--match-ratio", "80"]) == 0
+    plan = json.loads(capsys.readouterr().out)["result"]
+    assert plan["arguments"]["window_size"] == 3 and plan["arguments"]["match_ratio"] == 80
+    assert "timeout_s" not in plan["arguments"]
 
 
 @pytest.mark.parametrize(
     ("command", "arguments", "code"),
     [
         ("measure-log", {"interval_s": 1, "count": True}, "argument_error"),
-        ("measure-log", {"interval_s": 1, "count": 10001}, "argument_error"),
+        ("measure-log", {"interval_s": 1, "count": 1_000_001}, "argument_error"),
+        ("measure-log", {"interval_s": 1, "manual_stop": 1}, "argument_error"),
+        ("measure-until", {"interval_s": 1, "metric": "voltage", "operator": "ge",
+                           "threshold": 4.5, "window_size": 1001}, "argument_error"),
+        ("measure-until", {"interval_s": 1, "metric": "voltage", "operator": "ge",
+                           "threshold": 4.5, "match_ratio": 0}, "argument_error"),
+        ("measure-until", {"interval_s": 1, "metric": "voltage", "operator": "ge",
+                           "threshold": 4.5, "match_ratio": 99.5}, "argument_error"),
         ("measure-log", {"interval_s": 0.0009, "count": 1}, "argument_error"),
         ("measure-log", {"interval_s": 3600.001, "count": 1}, "argument_error"),
         ("measure-log", {"interval_s": 1, "duration_s": 0}, "argument_error"),
@@ -936,6 +1238,37 @@ def test_workflow_text_output_without_csv(capsys):
     output = capsys.readouterr().out
     assert "sample_index" in output and "voltage_v" in output and "sample_count" in output
     assert output.count("sample_index") == 1
+
+
+def test_workflow_completes_csv_with_blocked_text_output(tmp_path):
+    path = tmp_path / "measurements.csv"
+    count = 25_000
+    # Use a simulated clock and deliberately leave the child's stdout pipe unread until exit.
+    code = """
+from electronicload_tool_cli.cli import main
+from electronicload_tool_core import workflows
+now = 0.0
+def advance(seconds):
+    global now
+    now += seconds
+workflows.monotonic = lambda: now
+workflows.sleep = advance
+raise SystemExit(main())
+"""
+    with subprocess.Popen([sys.executable, "-c", code, "measure-log", "--simulate", "--text",
+                           "--interval-s", "0.001", "--count", str(count), "--csv", str(path)],
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as process:
+        try:
+            assert process.wait(timeout=20) == 0
+        finally:
+            if process.poll() is None:
+                process.kill()
+            stdout, stderr = process.communicate()
+    assert "sample_index" in stdout
+    assert "terminal output is incomplete" in stderr
+    assert f"sample_count: {count}" in stderr
+    with path.open(encoding="utf-8", newline="") as file:
+        assert [int(row["sample_index"]) for row in csv.DictReader(file)] == list(range(1, count + 1))
 
 
 def test_workflow_sample_callback_matches_final_result(clock):

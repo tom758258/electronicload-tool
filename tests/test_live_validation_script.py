@@ -80,7 +80,7 @@ def _script_runner(tmp_path):
                 "'Assert-ReadbackFields','Fail-Case','Invoke-TimerExpiry','Invoke-LiveCommand','Get-WorkflowFailureEvidence',"
                 "'Get-SettingsFailureEvidence',"
                 "'Get-TimerMonotonicNs','Get-TimerRemainingMs','Get-TimerObservationDeadlineNs',"
-                "'Confirm-TimerExpiry','Confirm-WorkflowLoad','Assert-Runtime','Save-Report',"
+                "'Confirm-TimerExpiry','Confirm-WorkflowLoad','Confirm-WorkflowMeasurement','Assert-Runtime','Save-Report',"
                 "'New-CliProcessInfo','New-LiveCliProcess','Invoke-SelectedPreflight',"
                 "'Test-SourceConnectedTrials','Confirm-OperatorStart','Confirm-IsolatedBatch',"
                 "'Confirm-ProtectionOperator','Invoke-PoweredProtectionTrial','Restore-Protection',"
@@ -333,6 +333,7 @@ def test_default_offline_preflight(run_script):
     result = run_script([], preflight=True, windows_powershell=True)
     assert result.returncode == 0, result.stdout + result.stderr
     for marker in (
+        'PASS: Basic Workflow offline preflight',
         'PASS: Software Sequence offline preflight',
         'PASS: Readback preflight',
         'PASS: Input Timer preflight',
@@ -1212,9 +1213,16 @@ def test_workflow_csv_evidence_requires_valid_samples(run_script, tmp_path):
         ('discharge-nonfinite', True, (), False),
         ('timed-invalid-number', False, (), False),
         ('timed-empty-number', False, (), False),
+        ('automatic-log', False, (), False),
+        ('automatic-until', False, (), False),
+        ('automatic-until-mismatch', False, (), False),
     ):
         columns = fields + (['capacity_ah'] if discharge else [])
         row = dict(sample_index=1, elapsed_s=0.5, voltage_v=5, current_a=0.1, power_w=0.5)
+        if scenario.startswith('automatic-until'):
+            columns = ['sample_index', 'elapsed_s', 'current_a']
+            row.pop('voltage_v')
+            row.pop('power_w')
         samples = [row]
         if discharge:
             row['capacity_ah'] = 0
@@ -1233,6 +1241,8 @@ def test_workflow_csv_evidence_requires_valid_samples(run_script, tmp_path):
             csv_samples[-1]['capacity_ah'] = 0.000100000000000001
         elif scenario == 'discharge-nonfinite':
             csv_samples[-1]['capacity_ah'] = 'NaN'
+        elif scenario == 'automatic-until-mismatch':
+            csv_samples[0]['current_a'] = 0
         elif scenario == 'timed-invalid-number':
             csv_samples[0]['elapsed_s'] = '0.5x'
         elif scenario == 'timed-empty-number':
@@ -1245,9 +1255,14 @@ def test_workflow_csv_evidence_requires_valid_samples(run_script, tmp_path):
 
     harness = """
 $outcomes = @(foreach ($trial in (ConvertFrom-Json $env:WORKFLOW_CASES)) {
-    $name = if ($trial.discharge) { 'workflow-cc-discharge' } else { 'workflow-cc-timed-load' }
+    $name = switch -Wildcard ($trial.scenario) {
+        'discharge-*' { 'workflow-cc-discharge' }
+        'automatic-log' { 'workflow-measure-log-automatic' }
+        'automatic-until*' { 'workflow-measure-until-automatic' }
+        default { 'workflow-cc-timed-load' }
+    }
     $entry = [ordered]@{name=$name;status='NOT RUN';arguments=@('--csv',$trial.path);
-        response=@{result=@{input_state='OFF';cleanup=@{off_confirmed=$true};sample_count=@($trial.samples).Count;
+        response=@{result=@{input_control='automatic';input_state='OFF';cleanup=@{off_confirmed=$true};sample_count=@($trial.samples).Count;
             samples=@($trial.samples);csv_written=$true;load_duration_confirmed=$true;
             load_evidence_source='instrument_current_samples';load_evidence_tail_ns=0L;
             load_evidence_resolution_ns=1000000000L;current_samples=@(1,2);
@@ -1263,7 +1278,8 @@ $outcomes = @(foreach ($trial in (ConvertFrom-Json $env:WORKFLOW_CASES)) {
 })
 ConvertTo-Json -InputObject $outcomes -Compress
 """
-    accepted_cases = {'timed-full', 'discharge-partial', 'timed-precision', 'discharge-precision'}
+    accepted_cases = {'timed-full', 'discharge-partial', 'timed-precision', 'discharge-precision',
+                      'automatic-log', 'automatic-until'}
     locations = {'timed-missing': 'row 1, field power_w',
                  'discharge-missing-voltage': 'row 2, field voltage_v',
                  'discharge-missing-current': 'row 2, field current_a',
@@ -1272,7 +1288,8 @@ ConvertTo-Json -InputObject $outcomes -Compress
                  'discharge-value-mismatch': 'row 2, field capacity_ah',
                  'discharge-nonfinite': 'row 2, field capacity_ah',
                  'timed-invalid-number': 'row 1, field elapsed_s',
-                 'timed-empty-number': 'row 1, field elapsed_s'}
+                 'timed-empty-number': 'row 1, field elapsed_s',
+                 'automatic-until-mismatch': 'row 1, field current_a'}
     # The two numeric parsing engines must each exercise the same acceptance
     # and rejection cases. On non-Windows only the available engine is used.
     for windows_powershell in ((False, True) if os.name == 'nt' else (False,)):
@@ -1294,13 +1311,67 @@ ConvertTo-Json -InputObject $outcomes -Compress
 
 
 @pytest.mark.validation_safety
+def test_workflow_validation_recomputes_condition_from_samples(run_script):
+    scenarios = {"accepted": None, "sliding": None, "incorrect_retention": "workflow_samples_mismatch"}
+    scenarios.update(dict.fromkeys(("below_ratio", "short_window", "invalid_sample", "invalid_earlier_sample",
+                                    "incorrect_summary", "late_stop", "late_stop_single"),
+                                   "workflow_condition_unconfirmed"))
+    outcomes = run_script([], batch=list(scenarios), harness="""
+$name = 'workflow-measure-until'
+$entry = [ordered]@{name=$name;status='PASS'}
+$script:report = [ordered]@{results=@($entry)}
+$values = switch ($Scenario) {
+    'below_ratio' { @(5, 4, 4) }
+    'short_window' { @(5, 5) }
+    'invalid_sample' { @(5, 5, '4') }
+    'invalid_earlier_sample' { @('4', 4, 5, 5) }
+    'sliding' { @(4, 4, 5, 5) }
+    'late_stop' { @(5, 5, 4, 5) }
+    'late_stop_single' { @(5, 5) }
+    default { @(5, 5, 4) }
+}
+$index = 0
+$rows = @($values | ForEach-Object { $index++; [pscustomobject]@{sample_index=$index;voltage_v=$_} })
+$result = @{
+    samples=$rows; sample_count=$rows.Count; retained_sample_count=$rows.Count; samples_truncated=$false;
+    stop_reason='condition_met'; condition_evaluation=@{
+        window_size=3; window_sample_count=3; matched_sample_count=2; required_match_count=2;
+        match_ratio=66; observed_match_ratio=(200/3)
+    }
+}
+if ($Scenario -eq 'incorrect_retention') { $result.retained_sample_count = 1 }
+if ($Scenario -eq 'incorrect_summary') { $result.condition_evaluation.matched_sample_count = 3 }
+$arguments = @('--metric','voltage','--operator','ge','--threshold','5','--timeout-s','2')
+if ($Scenario -eq 'late_stop_single') {
+    $result.condition_evaluation = @{
+        window_size=1; window_sample_count=1; matched_sample_count=1; required_match_count=1;
+        match_ratio=100; observed_match_ratio=100
+    }
+} else { $arguments += @('--window-size','3','--match-ratio','66') }
+try {
+    Confirm-WorkflowMeasurement $name $result $arguments
+} catch {
+    if (-not $entry.error_code) { throw }
+}
+$result = @{status=$entry.status;code=$entry.error_code}
+ConvertTo-Json -InputObject $result -Compress
+""")
+    for outcome, code in zip(outcomes, scenarios.values(), strict=True):
+        assert outcome.returncode == 0, outcome.stdout + outcome.stderr
+        assert json.loads(outcome.stdout.splitlines()[-1]) == {
+            "status": "PASS" if code is None else "FAIL", "code": code,
+        }
+
+
 def test_workflow_csv_finalizer_preserves_reporting(run_script, tmp_path):
     # Reuse the parsed real finally block, with independent files and report state.
     scenarios = ('minimal', 'debug', 'debug-failure')
+    filenames = ('workflow-timed.csv', 'workflow-discharge.csv',
+                 'workflow-automatic-log.csv', 'workflow-automatic-until.csv')
     for scenario in scenarios:
         root = tmp_path / scenario
         root.mkdir()
-        for name in ('workflow-timed.csv', 'workflow-discharge.csv'):
+        for name in filenames:
             (root / name).write_text('sample_index,current_a\n1,0.1\n', encoding='utf-8')
         report_dir = root / 'report'
         report_dir.mkdir()
@@ -1319,6 +1390,8 @@ $outcomes = @(foreach ($trial in @('minimal','debug','debug-failure')) {
         $script:reportDirectory = Join-Path $root 'report'
         $workflowTimedCsvPath = Join-Path $root 'workflow-timed.csv'
         $workflowDischargeCsvPath = Join-Path $root 'workflow-discharge.csv'
+        $workflowAutomaticLogCsvPath = Join-Path $root 'workflow-automatic-log.csv'
+        $workflowAutomaticUntilCsvPath = Join-Path $root 'workflow-automatic-until.csv'
         $DebugArtifacts = $trial -ne 'minimal'
         $script:reportsSaved = 0
         . $finalizer
@@ -1336,7 +1409,7 @@ ConvertTo-Json -InputObject $outcomes -Compress
     ]
     for scenario in scenarios:
         root = tmp_path / scenario
-        for name in ('workflow-timed.csv', 'workflow-discharge.csv'):
+        for name in filenames:
             path = root / name
             if scenario == 'debug-failure':
                 assert path.is_file()
@@ -1348,7 +1421,7 @@ ConvertTo-Json -InputObject $outcomes -Compress
                 else:
                     assert not saved.exists()
     warnings = [line for line in result.stdout.splitlines() if 'Workflow CSV artifact cleanup failed' in line]
-    assert len(warnings) == 2 and all(str(tmp_path) not in line for line in warnings)
+    assert len(warnings) == len(filenames) and all(str(tmp_path) not in line for line in warnings)
 
 
 @pytest.mark.validation_safety
@@ -3292,6 +3365,18 @@ def assert_selected_modes_plan(result, mode, connection, resource, plan_only, sl
     if 'workflow' in selected:
         assert cases['workflow-measure-log']['queries'][:2] == ['*IDN?', 'INP:STAT?']
         assert cases['workflow-measure-until']['queries'] == ['*IDN?', 'INP:STAT?', 'MEAS:VOLT?']
+        for name, timeout in [('workflow-measure-until', '2'), ('workflow-measure-until-automatic', '5')]:
+            args = cases[name]['arguments']
+            assert args[args.index('--window-size') + 1] == '3'
+            assert args[args.index('--match-ratio') + 1] == '100'
+            assert args[args.index('--timeout-s') + 1] == timeout
+        for kind in ('log', 'until'):
+            requested = cases[f'workflow-measure-{kind}-automatic']['arguments']
+            assert requested[requested.index('--csv') + 1] == '<redacted>'
+            assert '--csv' not in cases[f'workflow-measure-{kind}-maintain-on']['arguments']
+        maintained = cases['workflow-measure-until-maintain-on']['arguments']
+        assert '--window-size' not in maintained and '--match-ratio' not in maintained
+        assert maintained[maintained.index('--timeout-s') + 1] == '2'
         for name in ('workflow-cc-timed-load', 'workflow-cc-discharge',
                      'workflow-measure-log-maintain-on', 'workflow-measure-until-maintain-on'):
             assert {'INP ON', 'INP OFF'} <= set(cases[name]['planned_writes'])

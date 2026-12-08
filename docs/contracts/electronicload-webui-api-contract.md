@@ -111,8 +111,8 @@ for the browser to use the same HTTP and retention limits as the server.
 | `set-cw` | `power` |
 | `input-on` | `{"confirmed": true}` |
 | `sequence` | `document` (version 1), optional boolean `confirm_input_on` |
-| `measure-log` | `interval_s`, exactly one of `count` or `duration_s`, optional `input_control`, `confirm_input_on`, `csv_output` |
-| `measure-until` | `interval_s`, `metric`, `operator`, `threshold`, `timeout_s`, optional `input_control`, `confirm_input_on`, `csv_output` |
+| `measure-log` | `interval_s`, exactly one of `count`, `duration_s`, or `manual_stop: true`, optional `input_control`, `confirm_input_on`, `csv_output` |
+| `measure-until` | `interval_s`, `metric`, `operator`, `threshold`, optional `timeout_s`, `window_size`, `match_ratio`, `input_control`, `confirm_input_on`, `csv_output` |
 | `cc-timed-load` | `current`, `duration_s`, optional `range`, `interval_s`, `confirm_input_on`, `csv_output` |
 | `cc-discharge` | `current`, `cutoff_voltage`, `timeout_s`, optional `range`, `interval_s`, `cutoff_capacity_ah`, `confirm_input_on`, `csv_output` |
 | `system-information`, `scpi-version`, `display-mode`, `readback` | `{}` |
@@ -260,9 +260,19 @@ confirmation is HTTP 409. Dry-run only returns a plan. LIVE rejects unsupported
 categorical combinations (403) before admission;
 Core still checks actual identity, interlocks and instrument state.
 
+Measure Log accepts `manual_stop: true` as an alternative to `count` or
+`duration_s`. Measure Until accepts integer `window_size` and `match_ratio`
+and may omit `timeout_s` when the underlying execution scope permits it.
+LIVE Automatic rejects indefinite measurement configurations before admission.
+LIVE Maintain checks the actual initial Input state before sampling. The
+catalog's measurement workspaces expose `capabilities.measurement` with the
+same limits, `live_input_on` policy and parameter metadata as the Worker Manifest. Measure Log and
+Measure Until terminal results and partial errors carry total and retained
+sample counts and the truncation flag. Measure Until also carries the final
+condition evaluation.
 Sampling workflows accept optional `csv_output` with exactly `pc_output_dir`
 and `filename`; arbitrary `csv` paths and TRACE format/time options are rejected.
-All four workflows support CSV in Simulate. LIVE Timed Load with explicit interval and Discharge support CSV; automatic LIVE measurement does not. Explicit Maintain may sample existing Input ON without CSV. Admission
+All four workflows support CSV in Simulate, including Automatic measurements. Product LIVE permits CSV for Timed Load with explicit interval, Discharge, and Maintain measurements with initial Input OFF. Explicit Maintain may sample existing Input ON without CSV. Admission
 fixes the path using the existing root and filename safeguards; Core owns
 exclusive creation and partial export. Artifact status is complete only for
 confirmed export, incomplete when Core reports it, otherwise not_confirmed.
@@ -334,15 +344,23 @@ The foreground SSE route uses the same local Host/Origin/session boundary as
 status reads. It starts with the current retained snapshot, sends snapshots
 when status or cancellation request changes or new valid Workflow rows arrive, and ends after terminal status;
 heartbeat comments may appear. A late subscription receives the retained
-terminal. An active sampling Workflow includes `progress_samples` (bounded by
-its 10000-sample limit). The first SSE snapshot includes the retained rows with
-`progress_offset: 0`; subsequent snapshots include only the new rows and their
-zero-based offset. A reconnect begins again at offset zero, and status GET
-returns the entire active `progress_samples` array for recovery. Active sample
-publication performs no additional instrument reads. The terminal `result.samples`
-or `error.details.samples` is authoritative and unchanged; no progress array
-is retained after completion. History summaries exclude active progress rows. Existing subscribers retain their bounded reference until disconnect,
-including if another client clears completed history. At most four Job and
+terminal. An active sampling Workflow retains up to `progress_limit` rows
+(10,000). `progress_offset` is the zero-based offset since the first sample,
+so an initial or reconnected SSE snapshot can have a nonzero offset.
+Subsequent snapshots include only newer retained rows. If the previous offset
+is older than retention, the snapshot starts at the oldest available row.
+Status GET returns the retained active `progress_samples` and their offset.
+Discard rows outside the retention limit when accumulating incremental
+updates. Active sample publication performs no additional instrument reads.
+Measure Until snapshots include `progress_condition` after the first valid
+sample. It has the same fields as the terminal `condition_evaluation` and
+describes the window through the newest sample in the snapshot, including
+partially filled windows. This field is present only in active GET and SSE
+snapshots. The terminal result or partial error carries `condition_evaluation`.
+The terminal `result.samples` or `error.details.samples` is authoritative
+and no progress array is retained after completion. History summaries exclude
+active progress rows. Existing subscribers retain their bounded reference
+until disconnect, including if another client clears completed history. At most four Job and
 Monitor SSE responses may be concurrent; excess subscriptions return 503.
 A client reconciles an interrupted stream with the status GET and retries
 subscription with a bounded delay. Neither GET nor subscribing or disconnecting

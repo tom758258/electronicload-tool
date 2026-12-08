@@ -130,7 +130,9 @@ def workspace_capabilities(workspace):
         return {"hardware_power_write_max": str(protection.LIMITS["hardware_power_limit"]),
                 "hardware_power_readback_max": str(protection.HARDWARE_POWER_READBACK_MAX)}
     if workspace in {"measure-log", "measure-until", "timed-load", "discharge-test"}:
-        return {"live_confirmation": workflows.product_workflow_confirmation()}
+        return {"live_confirmation": workflows.product_workflow_confirmation(),
+                **({"measurement": workflows.measurement_options(workspace)}
+                   if workspace in workflows.MEASUREMENT_COMMANDS else {})}
     return {}
 
 
@@ -416,7 +418,7 @@ def _verify_csv_target(filename, *, workflow):
 
 def execute(command: str, context: dict, simulator, parameters=None, *,
             system_query_simulator=None, trace_args=None, cancel=None, long_args=None,
-            execution_evidence=None, on_sample=None) -> dict:
+            execution_evidence=None, on_progress=None) -> dict:
     """Call Core directly with the immutable admitted context."""
     mode = context["mode"]
     if command not in COMMANDS or mode not in MODES or (
@@ -444,7 +446,7 @@ def execute(command: str, context: dict, simulator, parameters=None, *,
         if args["arguments"].get("csv"):
             _verify_csv_target(args["arguments"]["csv"], workflow=True)
         return workflows.execute(command, **common, **args, stop=cancel, execution_evidence=execution_evidence,
-                                 **({"on_sample": on_sample} if on_sample is not None else {}))
+                                 on_progress=on_progress)
     if command in trace.TRACE_COMMANDS:
         if command == "trace-start" and args["arguments"].get("csv"):
             _verify_csv_target(args["arguments"]["csv"], workflow=False)

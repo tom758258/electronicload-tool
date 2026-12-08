@@ -53,6 +53,20 @@ try {
         Write-Host 'PASS: System Query and ASRL offline preflight'
         exit 0
     }
+    if (-not ($TransientOnly -or $FixedAutoOnly -or $FixedSlewVonShortOnly -or $InputTimerOnly -or
+        $TraceOnly -or $CrLedSlowRiseOnly -or $TriggerOnly -or $ProtectionOnly -or $ReadbackOnly -or
+        $SequenceOnly -or $BaseOnly)) {
+        $log = Invoke-PreflightCli @('measure-log','--dry-run','--interval-s','1','--manual-stop')
+        $until = Invoke-PreflightCli @('measure-until','--simulate','--interval-s','0.01',
+            '--metric','voltage','--operator','ge','--threshold','1','--window-size','3','--match-ratio','80')
+        if ($log.result.hardware_access -ne $false -or $log.result.arguments.manual_stop -ne $true -or
+            $log.result.measurement.max_samples -ne 1000000 -or $until.result.stop_reason -cne 'condition_met' -or
+            $until.result.sample_count -ne 3 -or $until.result.retained_sample_count -ne 3 -or
+            $until.result.samples_truncated -ne $false -or $until.result.condition_evaluation.matched_sample_count -ne 3) {
+            throw 'Basic Workflow preflight failed.'
+        }
+        Write-Host 'PASS: Basic Workflow offline preflight'
+    }
     if ($SequenceOnly -or -not ($TransientOnly -or $FixedAutoOnly -or $FixedSlewVonShortOnly -or
         $InputTimerOnly -or $TraceOnly -or $CrLedSlowRiseOnly -or $TriggerOnly -or
         $ProtectionOnly -or $ReadbackOnly -or $BaseOnly)) {

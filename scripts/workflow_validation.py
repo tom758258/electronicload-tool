@@ -8,7 +8,7 @@ from electronicload_tool_core.workflows import _BoundedCCSession, _run, _run_cc
 
 
 def observe_powered_maintain(session, command, settings, stop, result, quantities, record_row, *,
-                            on_write_started, execution_evidence):
+                            on_write_started, execution_evidence, check_output):
     bounded = _BoundedCCSession(session, trial=True)
 
     def observe_maintain():
@@ -18,7 +18,7 @@ def observe_powered_maintain(session, command, settings, stop, result, quantitie
         bounded.sample_deadline = result["on_write_started_ns"] / 1e9 + CONTRIBUTOR_TIMED_SECONDS
         try:
             _run(bounded, command, settings, stop, inner, quantities, record_row,
-                 require_input_off=True, allow_existing_on=True)
+                 require_input_off=True, allow_existing_on=True, trial=True, check_output=check_output)
             before = inner["input_state"]
             after = read_measurement(bounded, "input-state")["input_state"]
             result["maintain_evidence"] = {"initial_input_state": before, "final_input_state": after}
@@ -27,6 +27,8 @@ def observe_powered_maintain(session, command, settings, stop, result, quantitie
             return inner["stop_reason"]
         finally:
             result.update(sample_count=inner["sample_count"], last_measurement=inner["last_measurement"])
+            if "condition_evaluation" in inner:
+                result["condition_evaluation"] = inner["condition_evaluation"]
             bounded.sample_deadline = None
 
     _run_cc(bounded, {**settings, "input_control": "automatic"}, stop, result,

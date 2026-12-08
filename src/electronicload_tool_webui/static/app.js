@@ -489,7 +489,7 @@ function updateJob(job) {
     job = { ...job, cancel_requested: true };
   }
   acceptLongSnapshot(state, job);
-  const { result, error, progress_samples, progress_offset, ...summary } = job;
+  const { result, error, progress_samples, progress_offset, progress_limit, progress_condition, ...summary } = job;
   if (active(job) && Array.isArray(progress_samples)) state.activeWorkflow = job;
   else if (state.activeWorkflow?.job_id === job.job_id) state.activeWorkflow = null;
   // Enforce the local bound even if the following server history GET fails.

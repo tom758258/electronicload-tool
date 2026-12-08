@@ -176,16 +176,22 @@ and creates no Sequence artifacts.
 
 The four commands are independent Common v3 async jobs. The command table
 shows example arguments. `measure-log` requires `interval_s` and exactly one
-of `count` or `duration_s`. All four commands accept an
-optional local `csv` path, subject to the exact Product LIVE policy.
+of `count`, `duration_s`, or `manual_stop: true`. `manual_stop` must be
+a JSON boolean when supplied. `measure-until` requires `interval_s`, `metric`,
+`operator` and `threshold`. Optional `window_size` and `match_ratio` are
+JSON integers (1–1,000 samples and 1–100 percent) with defaults of 1 and 100.
+The condition requires a full window and at least
+`ceil(window_size × match_ratio / 100)` matching valid samples in that window.
+`timeout_s` may be omitted where permitted by the LIVE policy below.
+All four commands accept an optional local `csv` path, subject to the exact Product LIVE policy.
 Measurement commands accept `input_control` (`maintain`, default, or `automatic`) and
-`confirm_input_on`. Automatic control uses existing Fixed settings in Simulate and existing Fixed CC in LIVE. LIVE automatic measurement does not support CSV. Both CC commands accept optional `range`, with
+`confirm_input_on`. Automatic control uses existing Fixed settings in Simulate and existing Fixed CC in LIVE. Product LIVE Automatic runs without CSV. Both CC commands accept optional `range`, with
 `auto` as the default. Both CC commands accept `interval_s` (defaults to
 1 second for discharge and Simulate Timed Load); discharge also accepts `cutoff_capacity_ah`. LIVE Timed Load without an interval retains its validated current-observation cadence; an explicit interval enables V/A/W sampling and optional CSV. The [CLI guide](../cli/README.md#basic-workflows)
 defines the bounds, units, operators, and CSV columns.
 
-Worker arguments use finite JSON numbers, integer `count` (1 to 10,000),
-and boolean `confirm_input_on`. `duration_s` and `timeout_s` must be positive
+Worker arguments use finite JSON numbers, integer `count` (1 to 1,000,000
+subject to the applicable sample limit), and boolean `confirm_input_on`. `duration_s` and `timeout_s` must be positive
 and have no fixed maximum. `interval_s` accepts 0.001 to 3600 seconds.
 Malformed arguments, duplicate JSON fields, and unknown
 fields fail before admission with HTTP 400. The simulated CC commands and automatic measurement commands require
@@ -193,19 +199,47 @@ fields fail before admission with HTTP 400. The simulated CC commands and automa
 return `hardware_access: false`, `input_on_requires_confirmation`,
 `csv_requested`, and the resolved `arguments` with decimal numbers as
 strings. Dry-run omits the confirmation flag and local CSV path from the plan
-and performs no simulator I/O or file creation.
+and performs no simulator I/O or file creation. The plans and Manifest
+command entries for both measurement commands expose a `measurement` object
+with `max_samples`, `restricted_max_samples` and `max_retained_samples`.
+`max_samples` is the measurement capability, and the existing
+`restricted_max_samples` gives the Product LIVE Input ON policy limit.
+`live_input_on.requires_end` indicates whether this policy requires a count,
+duration or timeout. `live_input_on.csv_input_controls` lists Input control
+values authorized for CSV while LIVE Input is ON. An empty list indicates no
+authorized powered measurement CSV combinations. For Log it lists
+`end_conditions`. For Until it exposes `timeout_optional` and the minimum,
+maximum and default for `window_size` and `match_ratio`.
+A plan cannot determine the initial LIVE Input state.
 
 Simulated jobs share the Worker's existing simulator. A successful result
 has `elapsed_s` and `stop_reason` (`completed`, `condition_met`,
 `duration_elapsed`, `voltage_cutoff`, `capacity_cutoff`, or
 `sample_limit_reached`). Sampling results also include `sample_count`, bounded `samples` with sample index,
-elapsed seconds and collected quantities, and `last_measurement` (null before the first sample). Sampling stops after at
-most 10,000 actual samples. `measure-log` with `count` returns `completed`
-at the requested count. If the sample limit is reached before another stop
-condition, the job returns `sample_limit_reached`; CC discharge runs its
-Input OFF cleanup before reporting the result. CC results include
-`current_a`, resolved `range`, `input_state`,
-and `cleanup` with `required`, `attempted`, and `off_confirmed`.
+elapsed seconds and collected quantities, and `last_measurement` (null
+before the first sample). Measure Log and Measure Until can collect up to
+1,000,000 samples in Simulate (including Automatic with CSV) and Product LIVE
+Maintain with initial Input OFF. Product LIVE policy limits measurements with
+Input ON to 10,000 samples and requires a count or duration for Log and a
+timeout for Until. LIVE Maintain evaluates the actual initial Input state
+before sampling. Both CC workflows have a separate 10,000-sample limit.
+
+For Log and Until, `sample_count` counts all valid observations.
+`retained_sample_count` is the length of `samples`, which contains the latest
+10,000 samples at most, with original one-based indices. `samples_truncated`
+reports whether earlier samples were discarded. These fields also appear in
+partial execution errors. Successful requested CSV export contains every valid
+sample. Until returns `condition_evaluation` with `window_size`,
+`window_sample_count`, `matched_sample_count`, `required_match_count`,
+`match_ratio` (requested percent) and `observed_match_ratio` (percent, null
+before the first sample). Invalid readings fail without contributing to the
+window. `completed` at the requested count and `condition_met` on a full
+matching window take precedence over the sample limit on the same sample.
+`sample_limit_reached` is an ordinary successful terminal reason and does not
+indicate that the Until condition was met. Timeout still returns
+`workflow_timeout`. CC discharge runs Input OFF cleanup before reporting its
+sample limit result. CC results include `current_a`, resolved `range`,
+`input_state`, and `cleanup` with `required`, `attempted`, and `off_confirmed`.
 Timed load includes `duration_s`, samples V/A/W in Simulate and, at the
 10,000 sample limit, continues waiting without collecting more rows. LIVE Timed Load returns its validated current observations and, with an explicit interval, V/A/W samples. Discharge samples `voltage_v`, `current_a`
 and `power_w` in sequence. It checks voltage before querying current and
@@ -243,14 +277,30 @@ timeout produces a failed terminal (normally `stopping` or
 `error.details` and `result: null`. After CSV creation, an execution or
 export failure retains the file with `csv_incomplete: true`. The CSV is
 created exclusively before sampling or enabling Input, following the
-existing local-path rules. Powered workflows buffer the bounded sample rows and
-exports them once the OFF cleanup path has finished, including after Stop or
-timeout. Unmeasured fields in a partial sample are blank in the CSV. A
-`workflow_cleanup_unconfirmed` failure skips row export and leaves the
-header-only CSV marked incomplete. A second failure exporting the rows
-preserves the original execution error and adds
-`error.details.csv_export_error`. The TRACE recovery restrictions also
-apply to these commands. Cancel is available only for `trace-start`.
+existing local-path rules. Timed Load and Discharge export their buffered
+rows after the OFF cleanup path finishes, including after Stop or timeout.
+Unmeasured fields in a partial sample are blank. For these two workflows,
+`workflow_cleanup_unconfirmed` skips row export and leaves an incomplete,
+header-only file. Measure Log and Measure Until write CSV rows as they are
+collected in Simulate and with initial Input OFF in Product LIVE.
+A second export failure preserves the original execution error and can add
+`error.details.csv_export_error` or `error.details.csv_close_error`.
+The TRACE recovery restrictions also apply to these commands. Cancel is
+available only for `trace-start`.
+
+The shared Core also supports streaming CSV for powered LIVE measurements
+where separately authorized, such as the bounded Contributor Automatic cases.
+Rows may be visible before cleanup. Export is confirmed only after a successful
+measurement, any required cleanup, and confirmed file close. Sampling ends
+on a write failure, a full writer queue, or two seconds with pending rows
+and no completed row write, including a single blocked write. An idle writer
+with no pending rows does not time out. Any file already created is incomplete.
+Automatic attempts the usual OFF cleanup before waiting for file close.
+Maintain retains the existing Input ownership. If the writer does not close
+within the bounded wait, `csv_close_error` reports the timeout and the process
+permits no second powered CSV writer until the original writer exits. An open
+that outlasts preparation may create an empty file after the failure is
+reported. The exclusive open preserves existing files.
 
 ## Configuration readback
 

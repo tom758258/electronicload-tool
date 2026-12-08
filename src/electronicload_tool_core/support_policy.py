@@ -18,6 +18,28 @@ PRODUCT_LIVE_COMMANDS = frozenset({
 })
 
 
+PRODUCT_POWERED_MEASUREMENT_MAX_SAMPLES = 10_000
+PRODUCT_POWERED_MEASUREMENT_REQUIRES_END = True
+PRODUCT_POWERED_MEASUREMENT_CSV = frozenset()
+
+
+def validate_measurement_end(command, settings, max_samples, *, requires_end=True):
+    if "count" in settings and settings["count"] > max_samples:
+        raise LoadError("argument_error", f"count must be an integer from 1 to {max_samples}.")
+    if requires_end and (settings.get("manual_stop") or
+                         (command == "measure-until" and "timeout_s" not in settings)):
+        raise LoadError("unsupported_live_scope", "LIVE measurement with Input ON requires a count, duration or timeout.",
+                        reason="measurement_end_required")
+
+
+def validate_product_powered_measurement(command, settings):
+    input_control = settings.get("input_control", "maintain")
+    if "csv" in settings and input_control not in PRODUCT_POWERED_MEASUREMENT_CSV:
+        raise LoadError("unsupported_live_scope", "Automatic LIVE measurement does not support CSV.")
+    validate_measurement_end(command, settings, PRODUCT_POWERED_MEASUREMENT_MAX_SAMPLES,
+                             requires_end=PRODUCT_POWERED_MEASUREMENT_REQUIRES_END)
+
+
 CONTRIBUTOR_CURRENT = Decimal("0.1")
 CONTRIBUTOR_CAPACITY = Decimal("0.00010")
 CONTRIBUTOR_VOLTAGE = Decimal("4.5")
@@ -94,7 +116,8 @@ def validate_powered_maintain(command, settings, *, contributor, mode):
     # Only the two fixed, short script cases may use the powered envelope.
     expected = ({"interval_s": Decimal("0.5"), "count": 2} if command == "measure-log"
                 else {"interval_s": Decimal("0.5"), "metric": "current", "operator": "ge",
-                      "threshold": Decimal("0.09"), "timeout_s": Decimal(2)})
+                      "threshold": Decimal("0.09"), "timeout_s": Decimal(2),
+                      "window_size": 1, "match_ratio": 100})
     if {key: value for key, value in settings.items()
             if key not in {"input_control", "confirm_input_on"}} != expected:
         raise LoadError("unsupported_live_scope", "Maintain-ON trial requires the exact bounded settings.")

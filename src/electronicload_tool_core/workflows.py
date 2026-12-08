@@ -3,13 +3,14 @@
 import csv
 import math
 import operator
+from collections import deque
 from datetime import datetime, timezone
 from decimal import Decimal
 from pathlib import Path
 from threading import TIMEOUT_MAX
 from time import monotonic, monotonic_ns, sleep
 
-from . import control
+from . import control, support_policy
 from .errors import LoadError, WorkflowDeadlineExceeded
 from .native_control import sequence_fixed_setup, sequence_input_on
 from .identity import MODEL_ID, parse_identity
@@ -19,6 +20,7 @@ from .support_policy import (
     CONTRIBUTOR_CURRENT, CONTRIBUTOR_MAX_ON_SECONDS, CONTRIBUTOR_TIMED_SECONDS,
     validate_contributor_automatic_workflow, validate_contributor_cc_workflow, validate_powered_maintain,
 )
+from .workflow_csv import PoweredMeasurementCsv, open_csv
 from .visa import (open_request_session, open_session, product_serial_options, require_trusted_session,
                    validate_request_connection)
 
@@ -29,8 +31,9 @@ CC_OPTIONS = ("range", "confirm_input_on")
 INPUT_CONTROLS = ("maintain", "automatic")
 MEASUREMENT_OPTIONS = ("input_control", "confirm_input_on", "csv")
 ARGUMENTS = {
-    "measure-log": (("interval_s",), ("count", "duration_s", *MEASUREMENT_OPTIONS)),
-    "measure-until": (("interval_s", "metric", "operator", "threshold", "timeout_s"), MEASUREMENT_OPTIONS),
+    "measure-log": (("interval_s",), ("count", "duration_s", "manual_stop", *MEASUREMENT_OPTIONS)),
+    "measure-until": (("interval_s", "metric", "operator", "threshold"),
+                      ("timeout_s", "window_size", "match_ratio", *MEASUREMENT_OPTIONS)),
     "cc-timed-load": (("current", "duration_s"), (*CC_OPTIONS, "interval_s", "csv")),
     "cc-discharge": (("current", "cutoff_voltage", "timeout_s"),
                      (*CC_OPTIONS, "interval_s", "cutoff_capacity_ah", "csv")),
@@ -39,7 +42,13 @@ COMMANDS = tuple(ARGUMENTS)
 OPERATORS = {"lt": operator.lt, "le": operator.le, "gt": operator.gt, "ge": operator.ge}
 MAX_INTERVAL = 3600
 MIN_INTERVAL = Decimal("0.001")
-MAX_SAMPLES = 10000
+MAX_SAMPLES = 10_000
+MAX_MEASUREMENT_SAMPLES = 1_000_000
+MAX_RETAINED_MEASUREMENT_SAMPLES = 10_000
+MAX_WINDOW_SIZE = 1_000
+MAX_MATCH_RATIO = 100
+DEFAULT_WINDOW_SIZE = 1
+DEFAULT_MATCH_RATIO = 100
 UNTRUSTED = {"query_failed", "write_failed", "invalid_response", "invalid_range_readback",
              "invalid_identity", "identity_mismatch", "trace_session_untrusted"}
 WORKFLOW_IO_TIMEOUT_MS = 500
@@ -111,6 +120,41 @@ def product_workflow_confirmation():
     return {"source_voltage_v": None, "source_current_limit_a": None, "independent_cutoff_s": None}
 
 
+def measurement_options(command):
+    """Measurement parameters and limits shared by plans and adapter capabilities."""
+    if command not in MEASUREMENT_COMMANDS:
+        return {}
+    options = {
+        "max_samples": MAX_MEASUREMENT_SAMPLES,
+        "restricted_max_samples": support_policy.PRODUCT_POWERED_MEASUREMENT_MAX_SAMPLES,
+        "live_input_on": {
+            "requires_end": support_policy.PRODUCT_POWERED_MEASUREMENT_REQUIRES_END,
+            "csv_input_controls": sorted(support_policy.PRODUCT_POWERED_MEASUREMENT_CSV),
+        },
+        "max_retained_samples": MAX_RETAINED_MEASUREMENT_SAMPLES,
+    }
+    if command == "measure-log":
+        options["end_conditions"] = ["count", "duration_s", "manual_stop"]
+    else:
+        options.update(timeout_optional=True,
+                       window_size={"min": 1, "max": MAX_WINDOW_SIZE, "default": DEFAULT_WINDOW_SIZE},
+                       match_ratio={"min": 1, "max": MAX_MATCH_RATIO, "default": DEFAULT_MATCH_RATIO})
+    return options
+
+
+def _validate_integer(settings, field, maximum):
+    value = settings[field]
+    if type(value) is not int or not 1 <= value <= maximum:
+        raise LoadError("argument_error", f"{field} must be an integer from 1 to {maximum}.")
+
+
+def _condition_summary(settings):
+    size, ratio = settings["window_size"], settings["match_ratio"]
+    return {"window_size": size, "window_sample_count": 0, "matched_sample_count": 0,
+            "required_match_count": (size * ratio + 99) // 100, "match_ratio": ratio,
+            "observed_match_ratio": None}
+
+
 def requires_input_on(command, settings):
     return command in CC_COMMANDS or settings.get("input_control") == "automatic"
 
@@ -150,6 +194,10 @@ def validate_arguments(command, arguments, *, mode):
         for field, choices in (("metric", BASIC_MEASUREMENTS), ("operator", OPERATORS)):
             if not isinstance(settings[field], str) or settings[field] not in choices:
                 raise LoadError("argument_error", f"{field} must be one of {', '.join(choices)}.")
+        settings.setdefault("window_size", DEFAULT_WINDOW_SIZE)
+        settings.setdefault("match_ratio", DEFAULT_MATCH_RATIO)
+        _validate_integer(settings, "window_size", MAX_WINDOW_SIZE)
+        _validate_integer(settings, "match_ratio", MAX_MATCH_RATIO)
     for field in ("timeout_s", "duration_s"):
         if field in settings and settings[field] <= 0:
             raise LoadError("argument_error", f"{field} must be positive.")
@@ -158,12 +206,13 @@ def validate_arguments(command, arguments, *, mode):
         if not MIN_INTERVAL <= interval <= MAX_INTERVAL:
             raise LoadError("argument_error", f"interval_s must be from {MIN_INTERVAL} to {MAX_INTERVAL} seconds.")
     if command == "measure-log":
-        if ("count" in settings) == ("duration_s" in settings):
-            raise LoadError("argument_error", "Supply exactly one of count or duration_s.")
+        manual = settings.get("manual_stop", False)
+        if type(manual) is not bool:
+            raise LoadError("argument_error", "manual_stop must be a boolean.")
+        if sum(("count" in settings, "duration_s" in settings, manual)) != 1:
+            raise LoadError("argument_error", "Supply exactly one of count, duration_s or manual_stop.")
         if "count" in settings:
-            count = settings["count"]
-            if type(count) is not int or not 1 <= count <= MAX_SAMPLES:
-                raise LoadError("argument_error", f"count must be an integer from 1 to {MAX_SAMPLES}.")
+            _validate_integer(settings, "count", MAX_MEASUREMENT_SAMPLES)
     if command in MEASUREMENT_COMMANDS:
         input_control = settings.get("input_control", "maintain")
         if input_control not in INPUT_CONTROLS:
@@ -192,8 +241,8 @@ def validate_product_arguments(command, arguments, *, mode):
     if mode == "live" and requires_input_on(command, settings):
         if not settings.get("confirm_input_on"):
             raise LoadError("confirmation_required", "Confirm the source, DUT and independent hardware cutoff.")
-        if command in MEASUREMENT_COMMANDS and "csv" in settings:
-            raise LoadError("unsupported_live_scope", "Automatic LIVE measurement does not support CSV.")
+        if command in MEASUREMENT_COMMANDS:
+            support_policy.validate_product_powered_measurement(command, settings)
         if command == "cc-timed-load" and "csv" in settings and "interval_s" not in settings:
             raise LoadError("argument_error", "Timed Load CSV requires an explicit sampling interval.")
     return settings
@@ -221,7 +270,8 @@ def _sample(session, quantities):
                         communication_untrusted=True) from exc
 
 
-def _measure(session, command, settings, quantities, stop, result, record_row, *, load_started=None):
+def _measure(session, command, settings, quantities, stop, result, record_row, *,
+             load_started=None, sample_limit=MAX_SAMPLES, check_output=None):
     started = monotonic()
     time_limit = settings.get("duration_s", settings.get("timeout_s"))
     time_origin = started if load_started is None else load_started
@@ -236,9 +286,24 @@ def _measure(session, command, settings, quantities, stop, result, record_row, *
     cutoff_ah = settings.get("cutoff_capacity_ah")
     cutoff_ampere_seconds = cutoff_ah * 3600 if cutoff_ah is not None else None
     previous_time = previous_current = None
+    if command == "measure-until":
+        condition = result.get("condition_evaluation")
+        if condition is None:
+            condition = result["condition_evaluation"] = _condition_summary(settings)
+        window = deque(maxlen=settings["window_size"])
+        matches = 0
+        compare = OPERATORS[settings["operator"]]
+        field = BASIC_MEASUREMENTS[settings["metric"]][0]
     while True:
         due = started + tick * interval
-        _wait(stop, max(0, min(due, deadline) - monotonic()))
+        wake = min(due, deadline)
+        if check_output is not None:
+            # Check the writer during long intervals without changing sample due times.
+            while wake - monotonic() > 0.1:
+                check_output()
+                _wait(stop, 0.1)
+            check_output()
+        _wait(stop, max(0, wake - monotonic()))
         if monotonic() >= deadline:
             break
         cutoff_reason = None
@@ -292,6 +357,14 @@ def _measure(session, command, settings, quantities, stop, result, record_row, *
             result["capacity_ah"] = capacity_ah
         result["sample_count"] += 1
         result["last_measurement"] = reading
+        if command == "measure-until":
+            if len(window) == window.maxlen:
+                matches -= window[0]
+            matched = compare(Decimal(str(reading[field])), settings["threshold"])
+            window.append(matched)
+            matches += matched
+            condition.update(window_sample_count=len(window), matched_sample_count=matches,
+                             observed_match_ratio=100 * matches / len(window))
         if record_row is not None:
             record_row({"sample_index": result["sample_count"], "elapsed_s": sampled - started,
                         **reading, **({"capacity_ah": result["capacity_ah"]} if discharge else {})})
@@ -301,16 +374,15 @@ def _measure(session, command, settings, quantities, stop, result, record_row, *
         if not discharge:
             if command == "measure-log" and result["sample_count"] == settings.get("count"):
                 return "completed"
-            if command == "measure-until":
-                field = BASIC_MEASUREMENTS[settings["metric"]][0]
-                if OPERATORS[settings["operator"]](Decimal(str(reading[field])), settings["threshold"]):
-                    return "condition_met"
-            if result["sample_count"] == MAX_SAMPLES:
+            if (command == "measure-until" and len(window) == window.maxlen
+                    and matches >= condition["required_match_count"]):
+                return "condition_met"
+            if result["sample_count"] == sample_limit:
                 return "sample_limit_reached"
         _check_stop(stop)
         if cutoff_reason is not None:
             return cutoff_reason
-        if result["sample_count"] == MAX_SAMPLES:
+        if discharge and result["sample_count"] == MAX_SAMPLES:
             return "sample_limit_reached"
         # Missed intervals are skipped to keep the sampling cadence without catch-up bursts.
         tick = max(tick + 1, math.floor((monotonic() - started) / interval) + 1)
@@ -554,7 +626,8 @@ def _timed_current_samples(session, stop, result, start_ns, settings, record_row
 
 
 def _run(session, command, settings, stop, result, quantities, record_row, *, require_input_off=False,
-         on_write_started=None, trial=False, execution_evidence=None, allow_existing_on=False):
+         on_write_started=None, trial=False, execution_evidence=None, allow_existing_on=False,
+         sample_limit=MAX_SAMPLES, check_output=None):
     if requires_input_on(command, settings):
         if require_input_off:
             session = _BoundedCCSession(session, trial=trial)
@@ -579,10 +652,11 @@ def _run(session, command, settings, stop, result, quantities, record_row, *, re
                 session.sample_deadline = start + float(limit) if limit is not None else None
                 try:
                     return _measure(session, command, settings, quantities, stop, result, record_row,
-                                    load_started=start)
+                                    load_started=start, sample_limit=sample_limit, check_output=check_output)
                 finally:
                     session.sample_deadline = None
-            return _measure(session, command, settings, quantities, stop, result, record_row, load_started=start)
+            return _measure(session, command, settings, quantities, stop, result, record_row,
+                            load_started=start, sample_limit=sample_limit, check_output=check_output)
 
         _run_cc(session, settings, stop, result, run_load, on_write_started=on_write_started,
                 execution_evidence=execution_evidence)
@@ -613,12 +687,17 @@ def _run(session, command, settings, stop, result, quantities, record_row, *, re
             result.update(read_measurement(session, "input-state"))
             if result["input_state"] != "OFF" and not allow_existing_on:
                 raise LoadError("input_not_off", "Input must be confirmed OFF before Workflow sampling.")
-        result["stop_reason"] = _measure(session, command, settings, quantities, stop, result, record_row)
+            if result["input_state"] == "ON" and not trial:
+                support_policy.validate_product_powered_measurement(command, settings)
+                sample_limit = min(sample_limit, support_policy.PRODUCT_POWERED_MEASUREMENT_MAX_SAMPLES)
+        result["stop_reason"] = _measure(session, command, settings, quantities, stop, result, record_row,
+                                         sample_limit=sample_limit, check_output=check_output)
 
 
 def execute(command, *, mode="live", arguments, model_id=MODEL_ID, backend="system",
             resource=None, simulator=None, stop=None, hardware_validation=None, asrl=None,
-            on_write_started=None, execution_evidence=None, on_sample=None, powered_observation=None):
+            on_write_started=None, execution_evidence=None, on_sample=None, on_progress=None,
+            powered_observation=None):
     maintain_on_trial = powered_observation is not None
     contributor = hardware_validation == CONTRIBUTOR_SCOPE
     settings = (validate_arguments(command, arguments, mode=mode) if contributor
@@ -638,8 +717,17 @@ def execute(command, *, mode="live", arguments, model_id=MODEL_ID, backend="syst
         validate_powered_maintain(command, settings, contributor=contributor, mode=mode)
     if contributor and physical_cc:
         validate_contributor_cc_workflow(command, settings, mode)
+    measurement = command in MEASUREMENT_COMMANDS
+    if contributor and measurement:
+        support_policy.validate_measurement_end(command, settings, MAX_SAMPLES)
     if contributor and automatic:
         validate_contributor_automatic_workflow(settings, mode)
+    sample_limit = MAX_MEASUREMENT_SAMPLES if measurement and not contributor else MAX_SAMPLES
+    if measurement and automatic and mode == "live" and not contributor:
+        sample_limit = min(sample_limit, support_policy.PRODUCT_POWERED_MEASUREMENT_MAX_SAMPLES)
+    allow_existing_on = settings.get("input_control") == "maintain" and (
+        contributor or "csv" not in settings or "maintain" in support_policy.PRODUCT_POWERED_MEASUREMENT_CSV
+    )
     contributor_cc = contributor and command in CC_COMMANDS
     quantities = tuple(BASIC_MEASUREMENTS)
     if command == "measure-until":
@@ -660,6 +748,7 @@ def execute(command, *, mode="live", arguments, model_id=MODEL_ID, backend="syst
             queries += ["INP:STAT?"]
         return {"arguments": {key: str(value) if isinstance(value, Decimal) else value
                               for key, value in settings.items() if key not in {"confirm_input_on", "csv"}},
+                **({"measurement": measurement_options(command)} if measurement else {}),
                 "csv_requested": "csv" in settings, "hardware_access": False,
                 "input_on_requires_confirmation": requires_input_on(command, settings) or maintain_on_trial, **marker,
                 **({"queries": queries} if contributor else {}),
@@ -676,7 +765,17 @@ def execute(command, *, mode="live", arguments, model_id=MODEL_ID, backend="syst
 
     if simulator is not None and not isinstance(simulator, ControlSimulator):
         raise LoadError("argument_error", "Workflow execution requires a ControlSimulator.")
-    result = {"stop_reason": None, "samples": [], "sample_count": 0, "last_measurement": None, **marker}
+    retained = deque(maxlen=MAX_RETAINED_MEASUREMENT_SAMPLES) if measurement else []
+    result = {"stop_reason": None, "sample_count": 0, "last_measurement": None, **marker}
+    if command == "measure-until":
+        result["condition_evaluation"] = _condition_summary(settings)
+
+    def finish_samples():
+        result["samples"] = list(retained) if measurement else retained
+        if measurement:
+            result.update(retained_sample_count=len(retained),
+                          samples_truncated=result["sample_count"] > len(retained))
+
     if command in CC_COMMANDS:
         result.update(current_a=float(settings["current"]), range=settings["range"])
     if requires_input_on(command, settings) or maintain_on_trial:
@@ -698,13 +797,16 @@ def execute(command, *, mode="live", arguments, model_id=MODEL_ID, backend="syst
     if execution_evidence is not None:
         execution_evidence["started"] = False
 
-    def run(output_row):
+    def run(output_row, check_output=None):
         nonlocal execution_started
 
         def record_row(row):
-            result["samples"].append(row)
+            retained.append(row)
             if on_sample is not None:
                 on_sample(row)
+            if on_progress is not None:
+                condition = result.get("condition_evaluation")
+                on_progress(row, condition.copy() if condition is not None else None)
             if output_row is not None:
                 output_row(row)
 
@@ -712,18 +814,18 @@ def execute(command, *, mode="live", arguments, model_id=MODEL_ID, backend="syst
         if mode == "simulate":
             session = simulator if simulator is not None else ControlSimulator()
             _run(session, command, settings, stop, result, quantities, record_row,
-                 execution_evidence=execution_evidence)
+                 execution_evidence=execution_evidence, sample_limit=sample_limit)
             return
         with open_request_session(resource, asrl, open_session, model_id=model_id) as (session, runtime):
             if maintain_on_trial:
                 powered_observation(session, command, settings, stop, result, quantities, record_row,
-                                    on_write_started=on_write_started, execution_evidence=execution_evidence)
+                                    on_write_started=on_write_started, execution_evidence=execution_evidence,
+                                    check_output=check_output)
             else:
                 _run(session, command, settings, stop, result, quantities, record_row, require_input_off=True,
                      on_write_started=on_write_started, trial=contributor,
-                     execution_evidence=execution_evidence,
-                     allow_existing_on=(settings.get("input_control") == "maintain"
-                                        and (contributor or "csv" not in settings)))
+                     execution_evidence=execution_evidence, sample_limit=sample_limit,
+                     allow_existing_on=allow_existing_on, check_output=check_output)
         result["visa"] = runtime
 
     started = monotonic()
@@ -734,45 +836,51 @@ def execute(command, *, mode="live", arguments, model_id=MODEL_ID, backend="syst
         _check_stop(stop)
         if "csv" in settings:
             path = Path(settings["csv"])
-            path.parent.mkdir(parents=True, exist_ok=True)
-            try:
-                file = path.open("x", encoding="utf-8", newline="")
-            except FileExistsError as exc:
-                raise LoadError("workflow_csv_exists", "Workflow CSV already exists.", 3) from exc
-            csv_created = True
-            with file:
+            fields = ["sample_index", "elapsed_s", *(BASIC_MEASUREMENTS[item][0] for item in quantities)]
+            if command == "cc-discharge":
+                fields.append("capacity_ah")
+            if measurement and mode == "live" and (automatic or allow_existing_on):
+                output = PoweredMeasurementCsv(path, fields)
                 try:
-                    fields = ["sample_index", "elapsed_s", *(BASIC_MEASUREMENTS[item][0] for item in quantities)]
-                    if command == "cc-discharge":
-                        fields.append("capacity_ah")
-                    writer = csv.DictWriter(file, fields)
-                    writer.writeheader()
-                    file.flush()
-                    if requires_input_on(command, settings):
-                        # Buffer samples once and export only after load cleanup.
-                        failure = None
-                        try:
-                            run(None)
-                        except LoadError as exc:
-                            if exc.code == "workflow_cleanup_unconfirmed":
-                                raise
-                            failure = exc
-                        try:
-                            writer.writerows(result["samples"])
-                        except (OSError, csv.Error, KeyboardInterrupt) as exc:
-                            if failure is None:
-                                raise
-                            failure.details["csv_export_error"] = type(exc).__name__
-                        if failure is not None:
-                            raise failure
-                    else:
-                        run(writer.writerow)
-                except (LoadError, OSError, csv.Error, KeyboardInterrupt) as exc:
-                    csv_body_error = exc
-                    raise
-                # An exception leaving a successfully completed body is a close/flush failure.
-                csv_body_completed = True
-            result["csv_written"] = True
+                    with output:
+                        # Return from run after the existing OFF and VISA cleanup.
+                        run(output.write, output.check)
+                finally:
+                    csv_created = output.created.is_set()
+                result["csv_written"] = True
+            else:
+                file = open_csv(path)
+                csv_created = True
+                with file:
+                    try:
+                        writer = csv.DictWriter(file, fields)
+                        writer.writeheader()
+                        file.flush()
+                        if command in CC_COMMANDS:
+                            # Buffer samples once and export only after load cleanup.
+                            failure = None
+                            try:
+                                run(None)
+                            except LoadError as exc:
+                                if exc.code == "workflow_cleanup_unconfirmed":
+                                    raise
+                                failure = exc
+                            try:
+                                writer.writerows(retained)
+                            except (OSError, csv.Error, KeyboardInterrupt) as exc:
+                                if failure is None:
+                                    raise
+                                failure.details["csv_export_error"] = type(exc).__name__
+                            if failure is not None:
+                                raise failure
+                        else:
+                            run(writer.writerow)
+                    except (LoadError, OSError, csv.Error, KeyboardInterrupt) as exc:
+                        csv_body_error = exc
+                        raise
+                    # An exception leaving a successfully completed body is a close/flush failure.
+                    csv_body_completed = True
+                result["csv_written"] = True
         else:
             run(None)
     except (LoadError, OSError, csv.Error, KeyboardInterrupt) as exc:
@@ -787,9 +895,12 @@ def execute(command, *, mode="live", arguments, model_id=MODEL_ID, backend="syst
                               exception_type=type(failure).__name__)
         if close_failed:
             error.details["csv_close_error"] = type(exc).__name__
+        if measurement and (error.code == "workflow_csv_failed" or result["stop_reason"] == "condition_met"):
+            result["stop_reason"] = None
         cause = error.details.get("original_error") or {}
         reason = {"workflow_timeout": "timeout", "stopping": "stopped", "interrupted": "interrupted"}
         result["stop_reason"] = result["stop_reason"] or reason.get(cause.get("code", error.code), "error")
+        finish_samples()
         error.details.update(result, elapsed_s=monotonic() - started)
         if not execution_started and error.code in {"workflow_csv_exists", "workflow_csv_failed"}:
             # The initial UNKNOWN placeholder is not a lost instrument observation.
@@ -799,4 +910,5 @@ def execute(command, *, mode="live", arguments, model_id=MODEL_ID, backend="syst
         if error is exc:
             raise
         raise error from exc
+    finish_samples()
     return {**result, "elapsed_s": monotonic() - started}

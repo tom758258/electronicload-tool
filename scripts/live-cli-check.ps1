@@ -122,6 +122,8 @@ $traceRunName = 'readonly-live-' + [DateTime]::UtcNow.ToString('yyyyMMddTHHmmssf
 $traceCsvPath = Join-Path $PSScriptRoot "../.tmp_tests/$traceRunName/trace-powered.csv"
 $workflowTimedCsvPath = Join-Path $PSScriptRoot "../.tmp_tests/$traceRunName/workflow-timed.csv"
 $workflowDischargeCsvPath = Join-Path $PSScriptRoot "../.tmp_tests/$traceRunName/workflow-discharge.csv"
+$workflowAutomaticLogCsvPath = Join-Path $PSScriptRoot "../.tmp_tests/$traceRunName/workflow-automatic-log.csv"
+$workflowAutomaticUntilCsvPath = Join-Path $PSScriptRoot "../.tmp_tests/$traceRunName/workflow-automatic-until.csv"
 $repo = Split-Path -Parent $PSScriptRoot
 $python = Join-Path $repo '.venv/Scripts/python.exe'
 $cli = Join-Path $repo '.venv/Scripts/electronicload-tool.exe'
@@ -1110,6 +1112,57 @@ raise SystemExit(main(contributor_stop=stop, settings_on_baseline=handoff))
     }
 }
 
+function Confirm-WorkflowMeasurement([string]$CaseName, $Result, [string[]]$Arguments) {
+    $samples = @($Result.samples)
+    if ($samples.Count -lt 1 -or $Result.sample_count -ne $samples.Count -or
+        $Result.retained_sample_count -ne $samples.Count -or $Result.samples_truncated -ne $false) {
+        Fail-Case $CaseName 'workflow_samples_mismatch' 'Measurement sample totals or retention do not match.'
+    }
+    for ($i = 0; $i -lt $samples.Count; $i++) {
+        if ($samples[$i].sample_index -ne ($i + 1)) {
+            Fail-Case $CaseName 'workflow_samples_mismatch' 'Measurement sample index does not match.'
+        }
+    }
+    $metricIndex = [Array]::IndexOf($Arguments, '--metric')
+    if ($metricIndex -lt 0) { return }
+    $metric = $Arguments[$metricIndex + 1]
+    $field = @{voltage='voltage_v';current='current_a'}[$metric]
+    $threshold = [decimal]$Arguments[([Array]::IndexOf($Arguments, '--threshold') + 1)]
+    $sizeIndex = [Array]::IndexOf($Arguments, '--window-size')
+    $ratioIndex = [Array]::IndexOf($Arguments, '--match-ratio')
+    $size = if ($sizeIndex -lt 0) { 1 } else { [int]$Arguments[$sizeIndex + 1] }
+    $ratio = if ($ratioIndex -lt 0) { 100 } else { [int]$Arguments[$ratioIndex + 1] }
+    if ($samples.Count -lt $size) {
+        Fail-Case $CaseName 'workflow_condition_unconfirmed' 'The accepted condition requires a full measurement window.'
+    }
+    # These trials use >=. Prefix counts let each full window be checked from the actual samples.
+    $required = [Math]::Ceiling($size * $ratio / 100)
+    $cumulativeMatches = [int[]]::new($samples.Count + 1)
+    $matchedCount = 0
+    for ($end = 1; $end -le $samples.Count; $end++) {
+        $value = $samples[$end - 1].$field
+        if ($null -eq $value -or $value -is [string] -or $value -is [bool] -or
+            [double]::IsNaN($value) -or [double]::IsInfinity($value)) {
+            Fail-Case $CaseName 'workflow_condition_unconfirmed' 'A condition sample is missing or invalid.'
+        }
+        $cumulativeMatches[$end] = $cumulativeMatches[$end - 1] + [int]([decimal]$value -ge $threshold)
+        if ($end -ge $size) {
+            $matchedCount = $cumulativeMatches[$end] - $cumulativeMatches[$end - $size]
+            if ($matchedCount -ge $required -and $end -lt $samples.Count) {
+                Fail-Case $CaseName 'workflow_condition_unconfirmed' 'Sampling continued after the first matching window.'
+            }
+        }
+    }
+    $condition = $Result.condition_evaluation
+    if ($matchedCount -lt $required -or $Result.stop_reason -cne 'condition_met' -or
+        $condition.window_size -ne $size -or $condition.window_sample_count -ne $size -or
+        $condition.matched_sample_count -ne $matchedCount -or $condition.required_match_count -ne $required -or
+        $condition.match_ratio -ne $ratio -or $null -eq $condition.observed_match_ratio -or
+        [Math]::Abs($condition.observed_match_ratio - (100 * $matchedCount / $size)) -gt 0.000001) {
+        Fail-Case $CaseName 'workflow_condition_unconfirmed' 'The terminal condition evidence does not match the samples.'
+    }
+}
+
 function Confirm-WorkflowLoad([string]$CaseName) {
     $entry = $script:report.results | Where-Object { $_.name -ceq $CaseName }
     $result = $entry.response.result
@@ -1154,6 +1207,9 @@ function Confirm-WorkflowLoad([string]$CaseName) {
         $samples = @($result.samples)
         $fields = @('sample_index','elapsed_s','voltage_v','current_a','power_w')
         if ($CaseName -ceq 'workflow-cc-discharge') { $fields += 'capacity_ah' }
+        if ($CaseName -ceq 'workflow-measure-until-automatic') {
+            $fields = @('sample_index','elapsed_s','current_a')
+        }
         $headers = @((Get-Content -LiteralPath $csvPath -TotalCount 1) -split ',')
         if ($rows.Count -lt 1 -or $rows.Count -ne $result.sample_count -or
             $samples.Count -ne $rows.Count -or ($headers -join ',') -cne ($fields -join ',')) {
@@ -2614,9 +2670,9 @@ try {
             @{name='workflow-measure-log';command='measure-log';args=$scope + @('--interval-s','0.1','--count','2');
               expected=@{stop_reason='completed';sample_count=2;input_state='OFF'};execution='live'},
             @{name='workflow-measure-until';command='measure-until';args=$scope + @('--interval-s','0.1',
-              '--metric','voltage','--operator','ge','--threshold','1','--timeout-s','2');
+              '--metric','voltage','--operator','ge','--threshold','1','--window-size','3','--match-ratio','100','--timeout-s','2');
               expected=@{stop_reason='condition_met';input_state='OFF'};execution='live';
-              condition='Observed voltage at least 1 V with Input OFF'}
+              condition='Three consecutive voltage samples at least 1 V with Input OFF'}
         )
         $ccArgs = $scope + @('--current','0.1','--range','low','--confirm')
         $planned += @(
@@ -2628,14 +2684,16 @@ try {
               execution='live';workflow_load=$true;expected=@{stop_reason='capacity_cutoff';input_state='OFF'};
               condition='Controlled 5 V / 0.8 A source, 0.1 A discharge, independent cutoff within 10 s including OFF confirmation'},
             @{name='workflow-measure-log-automatic';command='measure-log';
-              args=$scope + @('--input-control','automatic','--confirm','--interval-s','0.5','--count','2');
+              args=$scope + @('--input-control','automatic','--confirm','--interval-s','0.5','--count','2',
+                '--csv',$workflowAutomaticLogCsvPath);
               execution='live';workflow_load=$true;expected=@{stop_reason='completed';sample_count=2;input_state='OFF'};
               condition='Use existing verified Fixed CC Low 0.1 A without changing settings; independent cutoff within 10 s'},
             @{name='workflow-measure-until-automatic';command='measure-until';
               args=$scope + @('--input-control','automatic','--confirm','--interval-s','0.5','--metric','current',
-                '--operator','ge','--threshold','0.09','--timeout-s','5');
+                '--operator','ge','--threshold','0.09','--window-size','3','--match-ratio','100','--timeout-s','5',
+                '--csv',$workflowAutomaticUntilCsvPath);
               execution='live';workflow_load=$true;expected=@{stop_reason='condition_met';input_state='OFF'};
-              condition='Use existing verified Fixed CC Low 0.1 A; stop when measured current reaches the condition; independent cutoff within 10 s'},
+              condition='Use existing verified Fixed CC Low 0.1 A; three consecutive current samples at least 0.09 A; independent cutoff within 10 s'},
             @{name='workflow-measure-log-maintain-on';command='measure-log';
               args=$scope + @('--input-control','maintain','--confirm','--interval-s','0.5','--count','2');
               execution='live';workflow_load=$true;maintain_on_trial=$true;expected=@{stop_reason='completed';sample_count=2;input_state='OFF'};
@@ -3267,6 +3325,9 @@ try {
                 Assert-ReadbackFields $result.result $step.expected $step.name
             }
         }
+        if ($step.name -clike 'workflow-measure-*') {
+            Confirm-WorkflowMeasurement $step.name $result.result $step.args
+        }
         if ($step.average_snapshot) {
             $count = $result.result.average_count
             if (($count -isnot [int] -and $count -isnot [long]) -or $count -lt 2 -or $count -gt 16) {
@@ -3543,7 +3604,8 @@ try {
     if ($null -ne $sequenceDocuments) {
         Remove-Item -LiteralPath $sequenceDocuments -Recurse -Force -ErrorAction SilentlyContinue
     }
-    foreach ($workflowCsv in @($workflowTimedCsvPath, $workflowDischargeCsvPath)) {
+    foreach ($workflowCsv in @($workflowTimedCsvPath, $workflowDischargeCsvPath,
+                               $workflowAutomaticLogCsvPath, $workflowAutomaticUntilCsvPath)) {
         # The common finalizer also runs without Workflow CSV paths (including
         # isolated Timer/Workflow deadline checks). Do not probe an unset path.
         if ([string]::IsNullOrWhiteSpace($workflowCsv)) { continue }
