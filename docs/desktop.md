@@ -54,15 +54,25 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build_desktop.ps1
 ```
 
 The **Build Windows** workflow runs only by manual dispatch. Choose `bundle`
-(Python Onedir) or `desktop` (combined Electron directory, default). It stages
-one `electronicload-tool` root directory in a downloadable ZIP and smokes the
-actual archive after extraction to a path containing spaces and Unicode.
-The smoke checks the bundled CLI Help assets and executes the frozen
-`user-guide` in both languages from an unrelated working directory, verifying
-its file URI without opening a browser. Native browser opening is a manual check.
-The existing Tests workflow owns automatic source and Python packaging checks;
-Windows executable builds are not triggered by pull requests. Formal release
-modes are separate.
+(Python Onedir), `desktop` (combined Electron directory), `release` (default)
+or `release-acceptance`. The first two ZIPs keep one `electronicload-tool` root;
+the release ZIP has one `electronicload-tool-<version>` root and the complete
+Desktop output, alongside the wheel, sdist and SHA-256 checksums as separate
+release assets. All modes smoke the actual extracted archive in a path
+containing spaces and Unicode. CLI Help stays in
+`_internal/electronicload_tool_cli/help/`; WebUI Help stays in
+`_internal/electronicload_tool_webui/static/help/`. The smoke executes the
+frozen `user-guide` in both languages from an unrelated working directory
+and verifies its URI without opening a browser.
+
+Release acceptance checks a clean committed HEAD, tools, consistent versions,
+actual release layout, installed wheel/sdist, offline preflight and unchanged
+source. The report and command logs are separate evidence. `create_draft` is
+false by default; only accepted `main` artifacts with a matching commit and
+unused tag may be staged into a Draft Release. Publishing is manual.
+The Tests workflow keeps source and Python packaging checks; a targeted
+no-hardware Windows acceptance job runs on pull requests changing release
+build tooling, not unrelated PRs or main pushes.
 Manual Windows GUI verification covers the Desktop and Tk Launcher, native
 theme, both languages, DPI, clipboard, Help, Folder Picker/Open Folder, SIM
 Workflow/Monitor/CSV and cooperative close. Do not use real hardware for these

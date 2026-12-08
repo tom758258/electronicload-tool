@@ -548,10 +548,31 @@ assets, CLI/Worker JSON/JSONL, instance readiness, SIM jobs and cooperative
 Host exit. The Node harness tests window and process ownership without an
 instrument; Windows native GUI checks are distinct (see [Desktop](desktop.md)).
 Do not infer real GUI or LIVE validation from a successful build or smoke.
-The manual Build Windows workflow selects bundle or desktop, stages a ZIP with
-one application root and smokes the extracted archive. It is separate from
-PR/push Tests. Preserve the existing wheel/sdist packaging checks. No formal release or
-physical validation is implied by this work.
+The manual Build Windows workflow selects bundle, desktop, release or
+release-acceptance, stages a ZIP with one application root and smokes the
+extracted archive. Preserve existing wheel/sdist packaging checks and the
+unchanged bundle/desktop modes.
+
+## Formal release acceptance
+
+For changes to release build tooling and formal release candidates, run
+`scripts/release-acceptance.ps1` in the locked Windows x64 environment.
+Use a clean committed HEAD. The run builds a fresh versioned Desktop ZIP,
+wheel and sdist, validates exactly four assets and SHA-256 coverage, compares
+archive files with the Desktop output, checks both languages of CLI/WebUI Help,
+runs the frozen CLI/Worker/Host smoke, installs both Python distributions in
+independent environments, runs the existing installed smoke and offline CLI
+preflight, and verifies the source is unchanged. Report the nine acceptance
+steps and preserve failure evidence separately from release assets.
+The focused `tests/test_release_tool.py` protects archive, version, checksum
+and acceptance report refusal behavior using fixtures, not real product
+artifacts. A targeted Windows acceptance job in Tests runs only on pull
+requests changing the release build boundary, never on unrelated PRs or main
+pushes. It has read-only permissions and never creates a Draft Release.
+The manual Build Windows workflow permits draft creation only after verified
+acceptance on main with explicit opt-in; recheck assets and refuse an existing
+release or tag. Manual publication and native GUI/physical hardware validation
+remain separate.
 
 ## Reporting
 

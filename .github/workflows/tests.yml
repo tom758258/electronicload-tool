@@ -71,6 +71,7 @@ jobs:
         run: >-
           uv run --no-sync python -m pytest -q -rs
           tests/test_foundation.py
+          tests/test_release_tool.py
           tests/webui
           tests/test_readonly_core.py
           tests/test_readonly_cli.py
@@ -156,6 +157,7 @@ jobs:
         run: >-
           uv run --no-sync python -m pytest -q -rs
           tests/test_foundation.py
+          tests/test_release_tool.py
           tests/webui
           tests/test_readonly_core.py
           tests/test_readonly_cli.py
@@ -226,6 +228,7 @@ jobs:
       fast: ${{ steps.filter.outputs.fast }}
       validation: ${{ steps.filter.outputs.validation }}
       packaging: ${{ steps.filter.outputs.packaging }}
+      release_tooling: ${{ steps.filter.outputs.release_tooling }}
     steps:
       - uses: actions/checkout@v6
       - name: Select affected offline and validation boundaries
@@ -240,6 +243,7 @@ jobs:
               - 'scripts/trigger_observation.py'
               - 'scripts/workflow_validation.py'
               - 'scripts/powered_validation.py'
+              - 'scripts/release_tool.py'
               - 'tests/**'
               - 'pyproject.toml'
               - 'uv.lock'
@@ -287,6 +291,11 @@ jobs:
               - '.github/workflows/tests.yml'
             packaging:
               - 'README.md'
+              - 'scripts/release_tool.py'
+              - 'scripts/build_release.ps1'
+              - 'scripts/release-acceptance.ps1'
+              - '.github/workflows/build-windows.yml'
+              - 'tests/test_release_tool.py'
               - 'src/electronicload_tool_webui/**'
               - 'tests/webui/installed_smoke.py'
               - 'pyproject.toml'
@@ -295,6 +304,18 @@ jobs:
               - 'src/electronicload_tool_core/__init__.py'
               - 'src/electronicload_tool_cli/__init__.py'
               - '.github/workflows/tests.yml'
+
+            release_tooling:
+              - 'scripts/release_tool.py'
+              - 'scripts/build_release.ps1'
+              - 'scripts/release-acceptance.ps1'
+              - 'scripts/build_desktop.ps1'
+              - 'scripts/build_windows_bundle.ps1'
+              - 'scripts/electronicload-tool-windows.spec'
+              - 'scripts/desktop_bundle_smoke.py'
+              - 'desktop/package.json'
+              - 'desktop/package-lock.json'
+              - '.github/workflows/build-windows.yml'
 
   windows-validation:
     name: Windows PowerShell validation contracts
@@ -401,3 +422,50 @@ jobs:
             "$envdir/bin/electronicload-tool-webui-launcher" --version
             (cd "$RUNNER_TEMP" && "$envdir/bin/python" "$GITHUB_WORKSPACE/tests/webui/installed_smoke.py")
           done
+
+  windows-release-acceptance:
+    name: Windows release acceptance (release tooling only)
+    needs: detect-validation-changes
+    if: github.event_name == 'pull_request' && needs.detect-validation-changes.outputs.release_tooling == 'true'
+    runs-on: windows-2025
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    env:
+      ACCEPTANCE_OUTPUT_ROOT: .tmp_tests/ci-release-acceptance/${{ github.run_id }}-${{ github.run_attempt }}
+      ACCEPTED_COMMIT: ${{ github.event.pull_request.head.sha }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          architecture: x64
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+      - name: Install uv
+        run: python -m pip install --upgrade uv
+      - name: Install locked dependencies
+        run: uv sync --python 3.13 --all-extras --locked --link-mode=copy
+      - name: Run release acceptance and verify staged artifacts (no hardware)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (Test-Path -LiteralPath $env:ACCEPTANCE_OUTPUT_ROOT) { throw 'Acceptance output must be fresh' }
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/release-acceptance.ps1 -OutputRoot $env:ACCEPTANCE_OUTPUT_ROOT
+          if ($LASTEXITCODE -ne 0) { throw 'Release acceptance failed' }
+          & .\.venv\Scripts\python.exe scripts/release_tool.py stage --output-root $env:ACCEPTANCE_OUTPUT_ROOT --commit $env:ACCEPTED_COMMIT --destination .tmp_tests/ci-release-artifacts
+          if ($LASTEXITCODE -ne 0) { throw 'Acceptance artifact verification failed' }
+      - name: Upload acceptance evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: electronicload-tool-ci-release-acceptance-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ env.ACCEPTANCE_OUTPUT_ROOT }}/run-*/report.json
+            ${{ env.ACCEPTANCE_OUTPUT_ROOT }}/run-*/summary.md
+            ${{ env.ACCEPTANCE_OUTPUT_ROOT }}/run-*/command-*.txt
+          if-no-files-found: warn
+          retention-days: 30

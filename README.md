@@ -163,6 +163,31 @@ System VISA is still required for supported LIVE operations. For source mode
 run `npm ci --prefix desktop` and `npm start --prefix desktop`.
 See [Desktop build and verification](docs/desktop.md).
 
+### Versioned Windows release
+
+From the same locked Windows x64 environment:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build_release.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/release-acceptance.ps1
+```
+
+`build_release.ps1` creates `release/<version>/` containing the Windows x64 ZIP,
+Python wheel, source distribution and SHA-256 `checksums.txt`. The ZIP contains
+one `electronicload-tool-<version>` directory with the complete Desktop output.
+Keep all files together. Choose a fresh release output directory for a repeated
+build of the same version (`-ReleaseRoot` under `release/` or `.tmp_tests/`).
+
+`release-acceptance.ps1` requires a clean committed HEAD and builds its own
+artifacts under `.tmp_tests/release_acceptance/`. It checks the actual extracted
+ZIP, installed wheel and sdist, offline preflight, and records `report.json`
+and `summary.md`. It never connects to an instrument or publishes a release.
+The manual Build Windows workflow supports `bundle`, `desktop`, `release`
+(default) and `release-acceptance`. Only a successful acceptance on `main`
+with `create_draft` explicitly enabled can create a GitHub Draft Release.
+Publishing remains manual. See [Desktop verification](docs/desktop.md) and
+[CHANGELOG.md](CHANGELOG.md).
+
 ## Test
 
 Follow [Testing Guidelines](docs/testing-guidelines.md) and [AGENTS.md](AGENTS.md).
