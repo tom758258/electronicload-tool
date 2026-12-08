@@ -3449,8 +3449,8 @@ async function verifySequenceWorkflows(tempDir) {
   const wf = createWorkflowControls({ state, el, t, submit, available, notify,
     capabilities: id => ({ live_confirmation: liveConfirmation,
       measurement: ["measure-log", "measure-until"].includes(id) ? {
-        max_samples: 1_000_000, restricted_max_samples: 10_000, max_retained_samples: 10_000,
-        live_input_on: { requires_end: true, csv_input_controls: [] },
+        max_samples: 1_000_000, restricted_max_samples: 1_000_000, max_retained_samples: 10_000,
+        live_input_on: { requires_end: false, csv_input_controls: ["automatic", "maintain"] },
         window_size: { min: 1, max: 1000, default: 1 }, match_ratio: { min: 1, max: 100, default: 100 },
       } : undefined }), stopJob });
   wf.contextChanged();
@@ -3592,15 +3592,17 @@ async function verifySequenceWorkflows(tempDir) {
   wf.sync({ id: "measure-until" });
   edit("threshold", "1");
   edit("input_control", "automatic", "change");
-  assert.equal(el("wf-start").disabled, true);
-  assert.equal(el("wf-timeout-label").textContent, "wfTimeout");
-  const beforeMissingTimeout = submissions.length;
+  assert.equal(el("wf-start").disabled, false);
+  assert.equal(el("wf-timeout-label").textContent, "wfTimeoutOptional");
+  assert.equal(el("wf-csv").disabled, false);
   el("wf-start").events.click();
-  assert.equal(submissions.length, beforeMissingTimeout);
+  assert.ok(!Object.hasOwn(submissions.at(-1)[1], "timeout_s"));
+  assert.ok(Object.hasOwn(submissions.at(-1)[1], "csv_output"));
+  assert.equal(submissions.at(-1)[1].confirm_input_on, true);
   edit("timeout_s", "6");
   assert.equal(el("wf-start").disabled, false);
   wf.sync({ id: "measure-log" });
-  assert.equal(el("wf-csv-help").textContent, "wfMaintainLiveCsv wfLongCsv");
+  assert.equal(el("wf-csv-help").textContent, "wfLongCsv");
   wf.sync({ id: "discharge-test" });
   edit("current", "0.1"); edit("cutoff_voltage", "4.5"); edit("timeout_s", "6");
   edit("interval_s", "0.5"); edit("cutoff_capacity_ah", "0.00010");
@@ -3622,10 +3624,15 @@ async function verifySequenceWorkflows(tempDir) {
   wf.sync({ id: "measure-log" });
   edit("end", "count", "change"); edit("count", "2");
   edit("input_control", "automatic", "change");
-  assert.equal(el("wf-csv").disabled, true);
+  assert.equal(el("wf-csv").disabled, false);
   edit("end", "manual_stop", "change");
-  assert.equal(el("wf-start").disabled, true);
-  edit("end", "count", "change"); edit("count", "10001");
+  assert.equal(el("wf-start").disabled, false);
+  el("wf-start").events.click();
+  assert.equal(submissions.at(-1)[1].manual_stop, true);
+  assert.ok(Object.hasOwn(submissions.at(-1)[1], "csv_output"));
+  edit("end", "count", "change"); edit("count", "1000000");
+  assert.equal(el("wf-start").disabled, false);
+  edit("count", "1000001");
   assert.equal(el("wf-start").disabled, true);
   edit("count", "2");
   assert.equal(el("wf-start").disabled, false);
@@ -3633,7 +3640,31 @@ async function verifySequenceWorkflows(tempDir) {
   assert.equal(submissions.at(-1)[0], "measure-log");
   assert.equal(submissions.at(-1)[1].input_control, "automatic");
   assert.equal(submissions.at(-1)[1].confirm_input_on, true);
-  assert.ok(!Object.hasOwn(submissions.at(-1)[1], "csv_output"));
+  assert.ok(Object.hasOwn(submissions.at(-1)[1], "csv_output"));
+  // Automatic measurements use the same LIVE confirmation UI as other powered workflows.
+  const savedLiveConfirmation = liveConfirmation;
+  for (const id of ["measure-log", "measure-until"]) {
+    wf.sync({ id });
+    assert.equal(el("wf-live-hint").textContent, "wfLivePhysical");
+    liveConfirmation = null; wf.sync();
+    assert.equal(el("wf-live-hint").textContent, "validationUnavailable");
+    assert.equal(el("wf-start").disabled, true);
+    const beforeAutomatic = submissions.length;
+    el("wf-start").events.click();
+    assert.equal(submissions.length, beforeAutomatic);
+    edit("input_control", "maintain", "change");
+    assert.equal(el("wf-live-hint").textContent, "wfLiveMeasureHint");
+    assert.equal(el("wf-start").disabled, false);
+    edit("input_control", "automatic", "change");
+    assert.equal(el("wf-start").disabled, true);
+    liveConfirmation = savedLiveConfirmation; wf.sync();
+    assert.equal(el("wf-live-hint").textContent, "wfLivePhysical");
+    assert.equal(el("wf-start").disabled, false);
+    confirmed = false; el("wf-start").events.click();
+    assert.equal(submissions.length, beforeAutomatic);
+    for (const fragment of ["wfLivePhysical", "longConfirm"]) assert.ok(confirmation.includes(fragment));
+    confirmed = true;
+  }
   liveConfirmation = null; wf.sync({ id: "timed-load" });
   assert.equal(el("wf-start").disabled, true);
   const beforeMissing = submissions.length; el("wf-start").events.click();

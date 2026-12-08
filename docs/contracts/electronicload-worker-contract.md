@@ -185,7 +185,7 @@ The condition requires a full window and at least
 `timeout_s` may be omitted where permitted by the LIVE policy below.
 All four commands accept an optional local `csv` path, subject to the exact Product LIVE policy.
 Measurement commands accept `input_control` (`maintain`, default, or `automatic`) and
-`confirm_input_on`. Automatic control uses existing Fixed settings in Simulate and existing Fixed CC in LIVE. Product LIVE Automatic runs without CSV. Both CC commands accept optional `range`, with
+`confirm_input_on`. Automatic control uses existing Fixed settings in Simulate and existing Fixed CC in LIVE. Product LIVE Automatic supports optional CSV. Both CC commands accept optional `range`, with
 `auto` as the default. Both CC commands accept `interval_s` (defaults to
 1 second for discharge and Simulate Timed Load); discharge also accepts `cutoff_capacity_ah`. LIVE Timed Load without an interval retains its validated current-observation cadence; an explicit interval enables V/A/W sampling and optional CSV. The [CLI guide](../cli/README.md#basic-workflows)
 defines the bounds, units, operators, and CSV columns.
@@ -218,10 +218,9 @@ has `elapsed_s` and `stop_reason` (`completed`, `condition_met`,
 `sample_limit_reached`). Sampling results also include `sample_count`, bounded `samples` with sample index,
 elapsed seconds and collected quantities, and `last_measurement` (null
 before the first sample). Measure Log and Measure Until can collect up to
-1,000,000 samples in Simulate (including Automatic with CSV) and Product LIVE
-Maintain with initial Input OFF. Product LIVE policy limits measurements with
-Input ON to 10,000 samples and requires a count or duration for Log and a
-timeout for Until. LIVE Maintain evaluates the actual initial Input state
+1,000,000 samples in Simulate and Product LIVE (Maintain or Automatic, with
+or without CSV). Log accepts count, duration or Manual Stop and Until has an
+optional timeout. LIVE Maintain evaluates the actual initial Input state
 before sampling. Both CC workflows have a separate 10,000-sample limit.
 
 For Log and Until, `sample_count` counts all valid observations.
@@ -253,7 +252,7 @@ with `voltage_cutoff`, zero samples, zero Ah and confirmed Input OFF.
 `csv_written: true` confirms completion of the requested export.
 There are no per-sample events. Arrays are retained in terminal results and error details only.
 
-Measurement jobs preserve Input state by default. LIVE defaults to initial OFF; explicit Maintain permits existing ON without CSV. Automatic measurement jobs verify existing Fixed settings (Fixed CC in LIVE) and require initial OFF, explicitly confirmed ON and OFF cleanup.
+Measurement jobs preserve Input state by default. LIVE defaults to initial OFF; explicit Maintain permits existing ON with or without CSV. Automatic measurement jobs verify existing Fixed settings (Fixed CC in LIVE) and require initial OFF, explicitly confirmed ON and OFF cleanup.
 The CC jobs require Input OFF at
 entry, verify Fixed CC before Input ON, and attempt OFF once and confirm it
 when communication remains trusted and the workflow attempted ON. If the
@@ -288,8 +287,8 @@ A second export failure preserves the original execution error and can add
 The TRACE recovery restrictions also apply to these commands. Cancel is
 available only for `trace-start`.
 
-The shared Core also supports streaming CSV for powered LIVE measurements
-where separately authorized, such as the bounded Contributor Automatic cases.
+Product LIVE also supports streaming CSV for powered measurements in both
+Maintain and Automatic modes.
 Rows may be visible before cleanup. Export is confirmed only after a successful
 measurement, any required cleanup, and confirmed file close. Sampling ends
 on a write failure, a full writer queue, or two seconds with pending rows

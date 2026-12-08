@@ -1500,9 +1500,8 @@ def test_sequence_workflows_live_readonly_and_exact_policy(client, monkeypatch, 
         ("cc-timed-load", {"current": 61, "range": "low", "duration_s": 12,
                            "confirm_input_on": True}, 400),
         *[(command, parameters, 409) for command, parameters in powered],
-        *[(command, {**parameters, "confirm_input_on": True,
-                     "csv_output": csv_output("automatic.csv")}, 403)
-          for command, parameters in powered if parameters.get("input_control") == "automatic"],
+        ("measure-log", {"interval_s": 1, "count": 1_000_001,
+                         "input_control": "automatic", "confirm_input_on": True}, 400),
     ]
     history = client.get("/api/jobs").json()
     for command, parameters, status in denied:
@@ -1520,38 +1519,34 @@ def test_sequence_workflows_live_readonly_and_exact_policy(client, monkeypatch, 
         assert job["status"] == "failed" and job["error"]["code"] == "input_not_off", job
         assert load.input_on and all(call.endswith("?") for call in load.io)
 
-    # Requests that require OFF still use the actual instrument's initial observation.
+    # Open-ended Automatic with CSV is admitted, but still requires initial OFF.
     for command, arguments in (
         ("measure-log", {"manual_stop": True}),
-        ("measure-log", {"count": 10_001}),
         ("measure-until", {"metric": "voltage", "operator": "ge", "threshold": 1}),
     ):
-        parameters = {**arguments, "interval_s": 0.001, "input_control": "maintain"}
-        before = len(load.io)
+        parameters = {**arguments, "interval_s": 0.001, "input_control": "automatic",
+                      "confirm_input_on": True, "csv_output": csv_output(command + "-on.csv")}
         job = terminal(client, command, live, parameters)
-        assert job["status"] == "failed" and job["error"]["details"]["sample_count"] == 0
-        assert load.io[before:] == ["*IDN?", "INP:STAT?"] and load.input_on
-        if "count" not in arguments:
-            body = payload(live, command)
-            body["parameters"] = {**parameters, "input_control": "automatic", "confirm_input_on": True}
-            assert client.post("/api/jobs", json=body).status_code == 403
-            assert load.io[before:] == ["*IDN?", "INP:STAT?"]
+        assert job["status"] == "failed" and job["error"]["code"] == "input_not_off", job
+        assert load.input_on and all(call.endswith("?") for call in load.io)
     load.input_on = False
     off = terminal(client, "measure-until", live, {"metric": "voltage", "operator": "ge", "threshold": 1,
                    "interval_s": 0.001, "window_size": 3})
     assert off["status"] == "completed" and off["result"]["sample_count"] == 3
     load.input_on = True
 
-    # Explicit Maintain is read-only with existing ON; default and CSV still
-    # require initial OFF. Exercise both measurement workspaces on USB and ASRL.
+    # Explicit Maintain is read-only with existing ON, including CSV.
+    # Exercise both measurement workspaces on USB and ASRL.
     for command, parameters in powered[2:]:
         maintained = {**parameters, "input_control": "maintain"}
+        maintained.pop("timeout_s", None)
         job = terminal(client, command, live, maintained)
         assert job["status"] == "completed" and job["result"]["input_state"] == "ON", job
         assert job["result"]["sample_count"] > 0
         job = terminal(client, command, live, {**maintained,
                        "csv_output": csv_output(command + "-maintain.csv")})
-        assert job["status"] == "failed" and job["error"]["code"] == "input_not_off", job
+        assert job["status"] == "completed" and job["result"]["input_state"] == "ON", job
+        assert job["csv_artifact"]["status"] == "complete" and job["result"]["sample_count"] > 0
         assert load.input_on and all(call.endswith("?") for call in load.io)
 
     before = list(load.io)

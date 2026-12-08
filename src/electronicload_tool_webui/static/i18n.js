@@ -395,7 +395,7 @@ const words = {
   "wfInvalid": ["Invalid Workflow settings","工作流程設定無效"],
   "wfPoweredHint": ["Requires Input OFF. Core performs the verified setup and applicable OFF cleanup. Stop does not guarantee immediate OFF.","需 Input OFF。由 Core 執行設定及適用 OFF 清理；Stop 不保證立即 OFF。"],
   "wfMeasureHint": ["Sampling does not change Input. Stop only requests sampling to stop.","取樣不改變 Input；Stop 僅要求停止取樣。"],
-  "wfLiveMeasureHint": ["Maintain does not switch Input. Sampling with CSV requires initial Input OFF.","Maintain 不切換 Input；使用 CSV 取樣時需初始 Input OFF。"],
+  "wfLiveMeasureHint": ["Maintain does not switch Input. With Input ON, ensure a suitable source, DUT and independent hardware cutoff.","Maintain 不切換 Input。Input ON 時須確認適合的電源、DUT 與獨立硬體截止措施。"],
   "wfLivePhysical": ["Confirm suitable source, DUT and independent hardware cutoff before LIVE operation.","LIVE 操作前請確認適用的電源、DUT 與獨立硬體截止措施。"],
   "wfSourceVoltage": ["Source voltage","電源電壓"],
   "wfSourceCurrent": ["Source current limit","電源限流"],

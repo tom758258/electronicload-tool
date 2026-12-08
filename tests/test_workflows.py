@@ -7,12 +7,11 @@ import sys
 from contextlib import contextmanager
 from pathlib import Path
 from threading import TIMEOUT_MAX, Event
-from time import sleep
 
 import pytest
 
 from electronicload_tool_cli.cli import main
-from electronicload_tool_core import control, support_policy, workflow_csv, workflows
+from electronicload_tool_core import control, workflow_csv, workflows
 from electronicload_tool_core.errors import LoadError
 from electronicload_tool_core.simulator import ControlSimulator
 from test_control_core import RESOURCE
@@ -180,25 +179,14 @@ def physical_measurement(monkeypatch):
     return load
 
 
-@pytest.fixture
-def powered_measurement_policy(monkeypatch, physical_measurement):
-    # Exercise the shared capability only with the recording fake. Product
-    # refusal is tested separately with the shipping policy.
-    monkeypatch.setattr(support_policy, "PRODUCT_POWERED_MEASUREMENT_CSV", frozenset({"maintain", "automatic"}))
-    monkeypatch.setattr(support_policy, "PRODUCT_POWERED_MEASUREMENT_MAX_SAMPLES", workflows.MAX_MEASUREMENT_SAMPLES)
-    monkeypatch.setattr(support_policy, "PRODUCT_POWERED_MEASUREMENT_REQUIRES_END", False)
-
-
 @pytest.mark.parametrize(("mode", "input_control", "initial_on"), [
     ("simulate", "maintain", False), ("simulate", "automatic", False),
     ("live", "maintain", False), ("live", "maintain", True), ("live", "automatic", False),
 ])
 @pytest.mark.parametrize("command", ["measure-log", "measure-until"])
 def test_measurement_csv_writes_all_samples_beyond_retention(
-        clock, tmp_path, physical_measurement, request, mode, input_control, initial_on, command):
+        clock, tmp_path, physical_measurement, monkeypatch, mode, input_control, initial_on, command):
     automatic = input_control == "automatic"
-    if mode == "live" and (initial_on or automatic):
-        request.getfixturevalue("powered_measurement_policy")
     fake = physical_measurement
     fake.input = initial_on
     simulator = ControlSimulator()
@@ -211,13 +199,31 @@ def test_measurement_csv_writes_all_samples_beyond_retention(
 
     simulator.query = sample_voltage
     path = tmp_path / "all-samples.csv"
+    batch_written = Event()
+    batch_size = 64
+    if mode == "live":
+        # Virtual time produces rows without real VISA delays. Let the real CSV
+        # writer finish each batch before producing the next one, independently
+        # of host scheduling. Queue-full and stalled writes have separate tests.
+        original_write = csv.DictWriter.writerow
+
+        def observe_write(writer, row):
+            written = original_write(writer, row)
+            index = row["sample_index"]
+            if isinstance(index, int) and index % batch_size == 0:
+                batch_written.set()
+            return written
+
+        monkeypatch.setattr(csv.DictWriter, "writerow", observe_write)
 
     def progress(row):
         nonlocal voltage
-        if row["sample_index"] == 10_000 and command == "measure-until":
+        index = row["sample_index"]
+        if index == 10_000 and command == "measure-until":
             voltage = fake.voltage = "13"
-        if row["sample_index"] % 64 == 0 and mode == "live" and (automatic or initial_on):
-            sleep(0.002)  # Keep the virtual producer faster than VISA without starving the writer.
+        if mode == "live" and index > 1 and (index - 1) % batch_size == 0:
+            assert batch_written.wait(5), "CSV writer did not finish the previous batch"
+            batch_written.clear()
 
     args = ({"count": 10_003} if command == "measure-log" else
             {"metric": "voltage", "operator": "ge", "threshold": 13, "window_size": 3})
@@ -263,7 +269,7 @@ def test_measurement_csv_writes_all_samples_beyond_retention(
     ("automatic", "untrusted_and_close"), ("automatic", "off_failure_and_close"),
 ])
 def test_powered_measurement_csv_failure_preserves_stop_and_cleanup(
-        clock, monkeypatch, tmp_path, physical_measurement, powered_measurement_policy, input_control, fault):
+        clock, monkeypatch, tmp_path, physical_measurement, input_control, fault):
     load = physical_measurement
     automatic = input_control == "automatic"
     load.input = not automatic
@@ -1166,7 +1172,7 @@ def test_dry_run_previews_without_simulator_io_or_csv_creation(capsys, tmp_path,
                  "--input-control", "automatic", "--csv", str(path)]) == 0
     plan = json.loads(capsys.readouterr().out)["result"]
     assert plan["arguments"]["count"] == 1_000_000 and plan["csv_requested"]
-    assert plan["measurement"]["live_input_on"] == {"requires_end": True, "csv_input_controls": []}
+    assert plan["measurement"]["live_input_on"] == {"requires_end": False, "csv_input_controls": ["automatic", "maintain"]}
     assert not path.parent.exists()
     assert main(["measure-until", "--dry-run", "--interval-s", "1", "--metric", "voltage",
                  "--operator", "ge", "--threshold", "4.2", "--window-size", "3", "--match-ratio", "80"]) == 0

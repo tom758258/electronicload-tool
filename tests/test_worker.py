@@ -1987,8 +1987,8 @@ def test_workflow_worker_common_jobs_validation_and_simulator_state(worker, caps
     assert all(manifest["commands"][command]["kind"] == "async_job" for command in arguments)
     log_options = manifest["commands"]["measure-log"]["measurement"]
     assert log_options["end_conditions"] == ["count", "duration_s", "manual_stop"]
-    assert log_options["max_samples"] == 1_000_000 and log_options["restricted_max_samples"] == 10_000
-    assert log_options["live_input_on"] == {"requires_end": True, "csv_input_controls": []}
+    assert log_options["max_samples"] == 1_000_000 and log_options["restricted_max_samples"] == 1_000_000
+    assert log_options["live_input_on"] == {"requires_end": False, "csv_input_controls": ["automatic", "maintain"]}
     until_options = manifest["commands"]["measure-until"]["measurement"]
     assert until_options["timeout_optional"] and until_options["window_size"]["default"] == 1
     assert until_options["match_ratio"]["default"] == 100
@@ -2141,14 +2141,15 @@ def test_workflow_worker_valid_live_jobs_fail_before_fake_visa(capsys, fake_visa
 
     runtime = Runtime(mode="live", resource="TCPIP0::unsupported.invalid::INSTR",
                       allow_input_on=True)
+    # Open-ended measurement is supported, but must not bypass resource validation.
     for command, arguments, expected in (
         ("measure-log", {"interval_s": 1, "count": 1}, "invalid_resource"),
         ("cc-discharge", {"current": 0.5, "cutoff_voltage": 3, "timeout_s": 5,
                           "confirm_input_on": True}, "invalid_resource"),
         ("measure-log", {"interval_s": 1, "manual_stop": True, "input_control": "automatic",
-                         "confirm_input_on": True}, "unsupported_live_scope"),
+                         "confirm_input_on": True}, "invalid_resource"),
         ("measure-until", {"interval_s": 1, "metric": "voltage", "operator": "ge", "threshold": 5,
-                           "input_control": "automatic", "confirm_input_on": True}, "unsupported_live_scope"),
+                           "input_control": "automatic", "confirm_input_on": True}, "invalid_resource"),
     ):
         job = {"command": command, "worker_job_id": command, "job_id": None}
         runtime.run_job(job, arguments, {"mode": "live"})

@@ -1157,7 +1157,7 @@ object by default (`--text` streams a measurement table and prints a summary). P
 the standalone CLI can execute `measure-log` and `measure-until` with
 `--hardware-validation workflow` and an explicit System VISA resource.
 Both verify the instrument identity and confirm Input OFF in the same session
-before read-only sampling by default. Explicit `--input-control maintain` permits an already-ON state without issuing load commands; Product LIVE requires CSV to be omitted for this case. See the
+before read-only sampling by default. Explicit `--input-control maintain` permits an already-ON state without issuing load commands; Product LIVE supports optional CSV in this case. See the
 [contributor extension selection](#contributor-extension-selection).
 Contributor measurement trials use a count, duration or timeout.
 The simulator uses a fixed 12 V source, so a discharge simulation with a
@@ -1178,7 +1178,7 @@ The simulator uses a fixed 12 V source, so a discharge simulation with a
 .\.venv\Scripts\electronicload-tool.exe cc-discharge --dry-run --current 0.5 --cutoff-voltage 3 --cutoff-capacity-ah 1 --timeout-s 7300
 ```
 
-- The measurement commands preserve Input state by default. In Simulate and LIVE, `--input-control automatic --confirm` verifies existing Fixed settings (Fixed CC in LIVE), enables Input and performs OFF cleanup. Product LIVE Automatic runs without CSV. `measure-log` reads voltage,
+- The measurement commands preserve Input state by default. In Simulate and LIVE, `--input-control automatic --confirm` verifies existing Fixed settings (Fixed CC in LIVE), enables Input and performs OFF cleanup. Product LIVE Automatic supports optional CSV. `measure-log` reads voltage,
   current and power. `measure-until` reads one metric (`voltage`, `current`
   or `power`) using `lt`, `le`, `gt` or `ge`. The threshold uses V, A or W
   for the selected metric. The run ends when the condition is met.
@@ -1193,10 +1193,9 @@ The simulator uses a fixed 12 V source, so a discharge simulation with a
   sample can miss. A ratio of 100% requires every sample to match.
   Only `condition_met` means the condition was reached.
 - Measure Log and Measure Until collect up to 1,000,000 samples in Simulate
-  (Maintain or Automatic, with or without CSV) and in Product LIVE Maintain
-  with initial Input OFF. The Product LIVE policy for Input ON limits the
-  request to 10,000 samples and requires a count or duration for Log and
-  a timeout for Until. LIVE Maintain checks the actual initial Input state. At the execution limit, sampling returns
+  and Product LIVE (Maintain or Automatic, with or without CSV). Log supports
+  count, duration or Manual Stop; Until has an optional timeout.
+  LIVE Maintain checks the actual initial Input state. At the execution limit, sampling returns
   `sample_limit_reached`. Timed Load and Discharge have a 10,000-sample limit.
   Simulated Timed Load still waits for the requested duration, and Discharge
   still runs Input OFF cleanup at its limit.
@@ -1233,7 +1232,7 @@ The simulator uses a fixed 12 V source, so a discharge simulation with a
   only the header. Simulate Measure Log and Measure Until write rows as they
   are collected, including Automatic. Failures after file creation retain
   the file and report `csv_incomplete`.
-- For separately authorized powered LIVE measurement CSV, sampling stops if a
+- For powered LIVE measurement CSV, sampling stops if a
   write fails, the writer queue fills, or pending rows make no write progress
   for two seconds. Automatic follows its usual OFF cleanup before waiting for
   file close. If file preparation times out, an empty file may appear later.
