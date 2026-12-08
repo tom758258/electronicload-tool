@@ -876,7 +876,8 @@ def test_contributor_cc_owns_bounded_on_and_cleanup(clock, monkeypatch, capsys, 
     maintain = scenario.startswith("maintain_")
     automatic = scenario.startswith("automatic_") or maintain
     full = scenario.startswith("full_")
-    csv_requested = full or scenario == "capacity" or (not product and scenario in {"automatic_log", "automatic_until"})
+    csv_requested = full or scenario == "capacity" or maintain or (
+        not product and scenario in {"automatic_log", "automatic_until"})
     current = 0.2 if product else 0.1
     duration = 12 if product else 5
 
