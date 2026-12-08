@@ -31,7 +31,7 @@ jobs:
       - name: Run Ruff
         run: uv run --no-sync python -m ruff check src tests scripts
       - name: Collect PowerShell validation tests without executing scripts
-        run: uv run --no-sync python -m pytest --collect-only --strict-markers -q tests/test_live_validation_script.py
+        run: uv run --no-sync python -m pytest --collect-only --strict-markers -q tests/live_validation
       - name: Check WebUI JavaScript modules
         shell: bash
         run: |
@@ -65,7 +65,7 @@ jobs:
         run: python -c "from pathlib import Path; Path('.tmp_tests').mkdir(exist_ok=True)"
       - name: Run primary offline Core, CLI, Worker and WebUI suite
         if: matrix.python-version == '3.13'
-        run: uv run --no-sync python -m pytest -q tests --ignore=tests/test_live_validation_script.py
+        run: uv run --no-sync python -m pytest -q tests --ignore=tests/live_validation
       - name: Run Python compatibility and critical safety contracts
         if: matrix.python-version != '3.13'
         run: uv run --no-sync python -m pytest -q -rs '@tests/ci_compatibility.txt'
@@ -132,7 +132,7 @@ jobs:
               - 'scripts/trigger_observation.py'
               - 'scripts/workflow_validation.py'
               - 'scripts/powered_validation.py'
-              - 'tests/test_live_validation_script.py'
+              - 'tests/live_validation/**'
               - 'src/electronicload_tool_core/control.py'
               - 'src/electronicload_tool_core/control_validation.py'
               - 'src/electronicload_tool_core/native_control.py'
@@ -222,7 +222,7 @@ jobs:
       - name: Prepare ignored test directory
         run: python -c "from pathlib import Path; Path('.tmp_tests').mkdir(exist_ok=True)"
       - name: Run offline PowerShell preflight contracts (fake VISA only)
-        run: uv run --no-sync python -m pytest -q -rs --durations=12 tests/test_live_validation_script.py -k preflight
+        run: uv run --no-sync python -m pytest -q -rs --durations=12 tests/live_validation -k preflight
 
   windows-live-validation-partition:
     name: Windows Live Validation (${{ matrix.group }})
@@ -250,7 +250,7 @@ jobs:
       - name: Prepare ignored test directory
         run: python -c "from pathlib import Path; Path('.tmp_tests').mkdir(exist_ok=True)"
       - name: Run Windows Live Validation script tests (fake VISA only)
-        run: uv run --no-sync python -m pytest -q -rs --strict-markers --durations=20 tests/test_live_validation_script.py -k "not preflight" -m "${{ matrix.marker }}"
+        run: uv run --no-sync python -m pytest -q -rs --strict-markers --durations=20 tests/live_validation -k "not preflight" -m "${{ matrix.marker }}"
 
   windows-live-validation:
     name: Windows Live Validation script contracts
