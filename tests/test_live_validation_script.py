@@ -323,6 +323,8 @@ def assert_report(result, expected, modes):
     assert report['total_deadline_ms'] == (900000 if has_validation_modes else 240000)
     summary = Path(paths[-1]).with_name('summary.md').read_text(encoding='utf-8-sig')
     assert RESOURCE not in summary
+    assert f"Git HEAD: {report['git_head'] or 'N/A'}" in summary
+    assert f"Package version: {report['package_version'] or 'N/A'}" in summary
     for name in expected_names:
         assert f'{name}: NOT RUN' in summary
     return report
@@ -3216,11 +3218,35 @@ def test_system_query_offline_preflight(run_script):
     assert preflight.stdout.rstrip().endswith('PASS: System Query and ASRL offline preflight')
 
 
-def test_system_query_focused_plan(run_script):
-    result = run_script(['-Modes', 'system-query', '-PlanOnly'])
+@pytest.mark.parametrize('git_unavailable', [False, True])
+def test_system_query_focused_plan(run_script, tmp_path, git_unavailable):
+    flags = ['-Modes', 'system-query', '-PlanOnly']
+    # Exercise a failing Git lookup without touching the real checkout.
+    env = {'GIT_DIR': str(tmp_path / 'missing-git-dir')} if git_unavailable else {}
+    if git_unavailable:
+        flags += ['-DebugArtifacts']
+    result = run_script(flags, extra_env=env)
     assert result.returncode == 0, result.stdout + result.stderr
     path = Path(re.findall(r'Report: (.+?/shareable/report\.json)', result.stdout)[-1])
     report = json.loads(path.read_text(encoding='utf-8-sig'))
+    expected_head = None
+    if not git_unavailable and shutil.which('git') and (ROOT / '.git').exists():
+        expected_head = subprocess.run(
+            ['git', '-C', str(ROOT), 'rev-parse', 'HEAD'],
+            check=True, capture_output=True, text=True,
+        ).stdout.strip()
+        assert re.fullmatch(r'[0-9a-f]{40}', expected_head)
+    expected_version = re.search(
+        r'^version\s*=\s*"([^"]+)"', (ROOT / 'pyproject.toml').read_text(encoding='utf-8'),
+        re.MULTILINE,
+    ).group(1)
+    assert report['git_head'] == expected_head
+    assert report['package_version'] == expected_version
+    assert report['artifact_mode'] == ('debug' if git_unavailable else 'minimal')
+    summary = path.with_name('summary.md').read_text(encoding='utf-8-sig')
+    assert f"Git HEAD: {expected_head or 'N/A'}" in summary
+    assert f"Package version: {expected_version}" in summary
+    assert RESOURCE not in summary and str(tmp_path) not in summary
     assert_validation_average_plan({case['name']: case for case in report['cases']}, False)
     cases = report['cases'][2:]
     assert [case['command'] for case in cases] == ['scpi-version', 'display-mode', 'error']
