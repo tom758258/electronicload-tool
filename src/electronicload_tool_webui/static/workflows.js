@@ -8,11 +8,12 @@ const commands = { "measure-log": "measure-log", "measure-until": "measure-until
   "timed-load": "cc-timed-load", "discharge-test": "cc-discharge" };
 const fields = {
   "measure-log": ["input_control", "interval_s", "end", "count", "duration_s"],
-  "measure-until": ["input_control", "metric", "operator", "threshold", "window_size", "match_ratio", "interval_s", "timeout_enabled", "timeout_s"],
+  "measure-until": ["input_control", "metric", "operator", "threshold", "window_size", "match_ratio", "interval_s", "timeout_s"],
   "cc-timed-load": ["current", "range", "duration_s", "interval_s"],
   "cc-discharge": ["current", "range", "cutoff_voltage", "timeout_s", "interval_s", "cutoff_capacity_ah"],
 };
 const automatic = draft => draft?.input_control === "automatic";
+const timeoutBlank = draft => !String(draft.timeout_s ?? "").trim();
 const powered = (command, draft) => ["cc-timed-load", "cc-discharge"].includes(command) || automatic(draft);
 const poweredCsv = (measurement, draft) =>
   measurement?.live_input_on?.csv_input_controls?.includes(draft.input_control) === true;
@@ -20,7 +21,7 @@ const csvSupported = (mode, draft, measurement) =>
   mode !== "live" || !automatic(draft) || poweredCsv(measurement, draft);
 function liveEndIssue(command, mode, draft, measurement) {
   if (mode !== "live" || !automatic(draft)) return null;
-  const unbounded = command === "measure-log" ? draft.end === "manual_stop" : draft.timeout_enabled === false;
+  const unbounded = command === "measure-log" ? draft.end === "manual_stop" : timeoutBlank(draft);
   if (unbounded && measurement?.live_input_on?.requires_end !== false) return "wfPoweredEnd";
   if (command === "measure-log" && draft.end === "count" &&
       Number(draft.count) > measurement?.restricted_max_samples) return "wfPoweredCount";
@@ -29,7 +30,7 @@ function liveEndIssue(command, mode, draft, measurement) {
 const allFields = [...new Set(Object.values(fields).flat())];
 const defaults = () => ({ input_control: "maintain", interval_s: "1", end: "count", count: "", duration_s: "",
   metric: "voltage", operator: "le", threshold: "",
-  timeout_enabled: true, timeout_s: "", current: "", range: "auto",
+  timeout_s: "", current: "", range: "auto",
   cutoff_voltage: "", cutoff_capacity_ah: "", csv: true, filename: "" });
 const localError = translationKey => Object.assign(new Error(translationKey), { translationKey });
 function numberToken(value, integer = false) {
@@ -44,14 +45,14 @@ export function workflowRequest(command, draft, root, mode, measurement) {
     timeout_s: "wfTimeout", current: "current_a", cutoff_voltage: "wfCutoffV", cutoff_capacity_ah: "wfCutoffAh" };
   const integers = ["count", "window_size", "match_ratio"];
   const manual = command === "measure-log" && draft.end === "manual_stop";
-  const noTimeout = command === "measure-until" && draft.timeout_enabled === false;
+  const noTimeout = command === "measure-until" && timeoutBlank(draft);
   if (command === "measure-log" && !["count", "duration_s", "manual_stop"].includes(draft.end)) {
     throw localError("wfInvalidEnd");
   }
   const liveIssue = liveEndIssue(command, mode, draft, measurement);
   if (liveIssue) throw localError(liveIssue);
   const submitted = fields[command].filter(field =>
-    !["end", "timeout_enabled"].includes(field) &&
+    field !== "end" &&
     !(command === "measure-log" && ["count", "duration_s"].includes(field) && field !== draft.end) &&
     !(field === "timeout_s" && noTimeout) &&
     !(field === "cutoff_capacity_ah" && !draft[field].trim()) &&
@@ -132,7 +133,7 @@ export function createWorkflowControls({ state, el, t, submit, available, notify
       const span = (size - 1) * interval;
       if (size > 1 && Number.isInteger(size) && interval > 0 && Number.isFinite(span)) {
         hint += " " + t("wfWindowSpan").replace("{seconds}", format(span));
-        if (draft.timeout_enabled && Number(draft.timeout_s) > 0 && Number(draft.timeout_s) <= span) {
+        if (Number(draft.timeout_s) > 0 && Number(draft.timeout_s) <= span) {
           hint += " " + t("wfShortTimeout");
         }
       }
@@ -146,16 +147,22 @@ export function createWorkflowControls({ state, el, t, submit, available, notify
     const draft = drafts[command] ?? defaults(), mode = context()?.mode;
     for (const field of allFields) {
       const visible = fields[command].includes(field) &&
-        !(command === "measure-log" && ["count", "duration_s"].includes(field) && draft.end !== field) &&
-        !(command === "measure-until" && field === "timeout_s" && !draft.timeout_enabled);
+        !(command === "measure-log" && ["count", "duration_s"].includes(field) && draft.end !== field);
       el("wf-field-" + field).hidden = !visible;
       const input = el("wf-" + field);
-      if (field === "timeout_enabled") input.checked = draft[field];
-      else if (input.value !== (draft[field] ?? "")) input.value = draft[field] ?? "";
+      if (input.value !== (draft[field] ?? "")) input.value = draft[field] ?? "";
       input.disabled = locked() || !visible;
     }
     el("wf-threshold-unit").textContent = { voltage: "V", current: "A", power: "W" }[draft.metric] ?? "";
     const limits = capabilities(command)?.measurement;
+    const until = command === "measure-until";
+    const timeoutOptional = until && !(mode === "live" && automatic(draft) && limits?.live_input_on?.requires_end !== false);
+    const timeoutLabel = timeoutOptional ? "wfTimeoutOptional" : "wfTimeout";
+    const timeoutHelp = until ? (timeoutOptional ? "wfUntilTimeoutHelp" : "wfUntilTimeoutRequiredHelp") : "field.timeout";
+    for (const [id, key] of [["wf-timeout-label", timeoutLabel], ["wf-timeout-help", timeoutHelp]]) {
+      el(id).dataset.i18n = key;
+      el(id).textContent = t(key);
+    }
     const liveIssue = liveEndIssue(command, mode, draft, limits);
     const canCsv = csvSupported(mode, draft, limits);
     el("wf-csv-panel").hidden = false;
@@ -211,9 +218,9 @@ export function createWorkflowControls({ state, el, t, submit, available, notify
   }
   for (const field of allFields) {
     const input = el("wf-" + field);
-    input.addEventListener(["end", "metric", "operator", "range", "input_control", "timeout_enabled"].includes(field) ? "change" : "input", () => {
+    input.addEventListener(["end", "metric", "operator", "range", "input_control"].includes(field) ? "change" : "input", () => {
       if (locked() || !command || input.disabled) return;
-      drafts[command][field] = field === "timeout_enabled" ? input.checked : input.value; sync();
+      drafts[command][field] = input.value; sync();
     });
   }
   for (const field of ["csv", "filename"]) {

@@ -3464,7 +3464,7 @@ async function verifySequenceWorkflows(tempDir) {
     assert.equal(key, "wfInvalid");
     assert.equal(error.translationKey, "fieldRequired");
     assert.deepEqual(error.fieldIssues.map(issue => issue.label), {
-      "measure-log": ["count"], "measure-until": ["wfThreshold", "wfTimeout"],
+      "measure-log": ["count"], "measure-until": ["wfThreshold"],
       "timed-load": ["current_a", "wfDuration"], "discharge-test": ["current_a", "wfCutoffV", "wfTimeout"],
     }[id]);
     setLocale("zh-TW"); assert.match(localizedText(error.translationKey), /必填欄位/);
@@ -3505,14 +3505,25 @@ async function verifySequenceWorkflows(tempDir) {
   assert.match(el("wf-csv-help").textContent, /最近 10,000 筆/);
   setLocale("en");
   wf.sync({ id: "measure-until" });
-  assert.equal(el("wf-timeout_enabled").checked, true);
+  assert.equal(el("wf-field-timeout_s").hidden, false);
+  assert.equal(el("wf-timeout_s").value, "");
+  assert.equal(el("wf-timeout-label").textContent, "Timeout (s, optional)");
+  assert.match(el("wf-timeout-help").textContent, /whichever occurs first.*Leave blank/);
   assert.equal(el("wf-window_size").value, "1");
   assert.equal(el("wf-match_ratio").value, "100");
   edit("metric", "power", "change"); edit("threshold", "1"); edit("timeout_s", "4");
   edit("window_size", "6"); edit("match_ratio", "80");
   assert.match(el("wf-measurement-hint").textContent, /timeout may expire/);
-  el("wf-timeout_enabled").checked = false; el("wf-timeout_enabled").events.change();
-  assert.equal(el("wf-field-timeout_s").hidden, true);
+  el("wf-start").events.click();
+  assert.equal(submissions.at(-1)[1].timeout_s, "4");
+  edit("timeout_s", "bad");
+  const beforeInvalidTimeout = submissions.length;
+  el("wf-start").events.click();
+  assert.equal(submissions.length, beforeInvalidTimeout);
+  assert.equal(notices.at(-1)[1].translationKey, "fieldInvalid");
+  edit("timeout_s", "");
+  assert.equal(el("wf-field-timeout_s").hidden, false);
+  assert.doesNotMatch(el("wf-measurement-hint").textContent, /timeout may expire/);
   assert.equal(el("wf-threshold-unit").textContent, "W");
   el("wf-start").events.click();
   assert.equal(submissions.at(-1)[1].metric, "power");
@@ -3520,6 +3531,10 @@ async function verifySequenceWorkflows(tempDir) {
   assert.equal(submissions.at(-1)[1].match_ratio, 80);
   assert.ok(!Object.hasOwn(submissions.at(-1)[1], "timeout_s"));
   assert.ok(submissions.at(-1)[1].csv_output);
+  setLocale("zh-TW"); wf.sync();
+  assert.equal(el("wf-timeout-label").textContent, "逾時 (s，選填)");
+  assert.match(el("wf-timeout-help").textContent, /先發生者.*留空/);
+  setLocale("en"); wf.sync();
   const runningUntil = { job_id: "until", command: "measure-until", status: "running", cancel_requested: false,
     context: state.context, progress_condition: { window_size: 6, window_sample_count: 2, matched_sample_count: 1,
       required_match_count: 5, observed_match_ratio: 50, match_ratio: 80 } };
@@ -3572,6 +3587,18 @@ async function verifySequenceWorkflows(tempDir) {
   wf.contextChanged(); wf.sync({ id: "discharge-test" });
   assert.equal(el("wf-csv").checked, true); assert.equal(el("wf-csv").disabled, false);
   assert.equal(el("wf-csv-help").textContent, "field.csv");
+  assert.equal(el("wf-timeout-label").textContent, "wfTimeout");
+  assert.equal(el("wf-timeout-help").textContent, "field.timeout");
+  wf.sync({ id: "measure-until" });
+  edit("threshold", "1");
+  edit("input_control", "automatic", "change");
+  assert.equal(el("wf-start").disabled, true);
+  assert.equal(el("wf-timeout-label").textContent, "wfTimeout");
+  const beforeMissingTimeout = submissions.length;
+  el("wf-start").events.click();
+  assert.equal(submissions.length, beforeMissingTimeout);
+  edit("timeout_s", "6");
+  assert.equal(el("wf-start").disabled, false);
   wf.sync({ id: "measure-log" });
   assert.equal(el("wf-csv-help").textContent, "wfMaintainLiveCsv wfLongCsv");
   wf.sync({ id: "discharge-test" });
