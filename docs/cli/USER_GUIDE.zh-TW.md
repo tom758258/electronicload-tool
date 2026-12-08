@@ -201,11 +201,11 @@ electronicload-tool sequence --file sequence.json --simulate --confirm
 | 定時負載 | 正電流 A、量程、正時間、確認，間隔及 CSV | 建立 CC、開啟 Input、取樣並確認 OFF |
 | 放電測試 | 正電流 A、量程、正截止電壓 V、逾時、間隔（預設 1 秒）、選用正容量 Ah、確認及適用 CSV | 截止、逾時、容量或樣本上限後確認 OFF |
 
-選擇工作流程指令、輸入設定及選用 CSV 路徑，核對適用條件後開始。Stop 是合作式停止，不是獨立截止。查看終態原因、最近量測及清理證據。取樣立即開始並跳過錯過的週期。Measure Until 的 lt/le 為小於／小於等於，gt/ge 為大於／大於等於，門檻單位依量測項目。量測記錄與條件量測維持 Input 狀態；LIVE 預設需初始 OFF，明確 Maintain 且不使用 CSV 時可維持既有 ON。Automatic 在 Simulate 沿用既有 Fixed 設定，在 LIVE 沿用既有 Fixed CC，須確認，結束嘗試並確認 OFF；LIVE Automatic 不支援 CSV。定時負載在 Simulate 依間隔量測 V/A/W，預設 1 秒，最多保留 10000 筆但仍等到指定時間；LIVE 定時負載省略 Interval 時回傳電流樣本，明確指定 Interval 時取樣 V/A/W 並支援 CSV；LIVE 放電亦支援 CSV。放電依相鄰電流及時間計算 Ah，初始 0 Ah，可能於下次電流或功率查詢前結束。上述 LIVE 有載限制與獨立截止措施仍強制適用。固定模擬電源可能永遠不達低電壓截止。
+選擇工作流程指令、輸入設定及選用 CSV 路徑，核對適用條件後開始。Stop 是合作式停止，不是獨立截止。查看終態原因、最近量測及清理證據。取樣立即開始並跳過錯過的週期。Measure Until 的 lt/le 為小於／小於等於，gt/ge 為大於／大於等於，門檻單位依量測項目。量測記錄與條件量測維持 Input 狀態；LIVE 預設需初始 OFF，明確 Maintain 且不使用 CSV 時可維持既有 ON。Automatic 在 Simulate 沿用既有 Fixed 設定，在 LIVE 沿用既有 Fixed CC，須確認，結束嘗試並確認 OFF；Product LIVE Automatic 僅限未選用 CSV 的情境。定時負載在 Simulate 依間隔量測 V/A/W，預設 1 秒，最多保留 10000 筆但仍等到指定時間；LIVE 定時負載省略 Interval 時回傳電流樣本，明確指定 Interval 時取樣 V/A/W 並支援 CSV；LIVE 放電亦支援 CSV。放電依相鄰電流及時間計算 Ah，初始 0 Ah，可能於下次電流或功率查詢前結束。上述 LIVE 有載限制與獨立截止措施仍強制適用。固定模擬電源可能永遠不達低電壓截止。
 
 量測記錄可選指定筆數、指定時間或手動停止（CLI 使用 `--manual-stop`）。選擇手動停止時，持續量測直到手動停止、達到取樣上限或發生錯誤。條件量測收滿最近取樣視窗後才判定門檻。以 `--window-size` 設定 1–1,000 筆，以 `--match-ratio` 設定 1–100 的整數百分比。預設為 1 筆及 100%，單筆達標即完成。比例為 100% 時，視窗內每筆都須達標。未提供 `--timeout-s` 時，取樣在條件成立、手動停止、達上限或錯誤時結束。只有 `condition_met` 表示條件成立。
 
-量測記錄及條件量測一般最多取樣 1,000,000 筆。LIVE 實際 Input ON 時，以及 Simulate Automatic 搭配 CSV 時，最多取樣 10,000 筆。LIVE Input ON 時，量測記錄須指定筆數或時間，條件量測須啟用逾時。終態及部分結果最多保留最近 10,000 筆及原始索引，請查看實際總筆數及保留筆數。成功匯出的 CSV 包含全部樣本，長時間量測前請確認磁碟空間充足。未啟用 CSV 時，超出保留範圍的樣本將不再保存。
+量測記錄及條件量測在 Simulate（含 Automatic 搭配 CSV）及初始 Input OFF 的 LIVE Maintain 最多可取樣 1,000,000 筆。Product LIVE 在 Input ON 時最多取樣 10,000 筆。此時，量測記錄須指定筆數或時間，條件量測須啟用逾時。終態及部分結果最多保留最近 10,000 筆及原始索引，請查看實際總筆數及保留筆數。成功匯出的 CSV 包含全部樣本，長時間量測前請確認磁碟空間充足，並預留開啟或處理大型檔案的時間。未啟用 CSV 時，超出保留範圍的樣本將不再保存。
 
 
 CSV 記錄樣本索引、經過秒數及適用量測值，放電另有容量欄。失敗時取樣 CSV 可能保留不完整資料，有載輸出受已確認清理條件限制；不覆寫，Dry-run 不建檔。支援 CSV 的工作流程以 `--csv PATH` 提供明確路徑；不需檔案時省略此選項。預設輸出 JSON（含 samples），`--text` 顯示即時量測表格及終態摘要。終端輸出過慢或阻塞時，文字表格可能省略部分樣本，CLI 會在標準錯誤輸出顯示警告。成功匯出的 CSV 仍包含全部樣本。機器 JSON 及 Worker 仍使用終態結果。Simulate 可使用 `--input-control automatic --confirm` 自動控制量測輸入。

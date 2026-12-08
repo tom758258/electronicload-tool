@@ -43,7 +43,7 @@ from electronicload_tool_core.workflows import (ARGUMENTS as WORKFLOW_ARGUMENTS,
                                                 MAX_INTERVAL, MAX_SAMPLES, MAX_MEASUREMENT_SAMPLES,
                                                 MAX_WINDOW_SIZE, MAX_MATCH_RATIO,
                                                 MAX_RETAINED_MEASUREMENT_SAMPLES, MEASUREMENT_COMMANDS,
-                                                MIN_INTERVAL, OPERATORS, INPUT_CONTROLS,
+                                                MIN_INTERVAL, OPERATORS, INPUT_CONTROLS, measurement_options,
                                                 execute as workflow_execute)
 from .json_input import decode_decimal_json
 from .worker import manifest, run_worker
@@ -281,7 +281,7 @@ def main(argv: list[str] | None = None, *, timer_on_write_started: Callable[[int
                      **dict.fromkeys(choices, str)}
             workflow_help = {
                 "count": f"Number of samples (1 to {MAX_MEASUREMENT_SAMPLES:,}; "
-                         f"up to {MAX_SAMPLES:,} for powered LIVE or simulated Automatic with CSV).",
+                         f"up to {measurement_options(name).get('restricted_max_samples', MAX_SAMPLES):,} with Input ON in Product LIVE).",
                 "window_size": f"Number of recent samples evaluated together (1 to {MAX_WINDOW_SIZE:,}; default 1).",
                 "match_ratio": f"Minimum percentage of a full window meeting the threshold (1 to {MAX_MATCH_RATIO}; default 100).",
                 "interval_s": f"Sampling interval in seconds ({MIN_INTERVAL} to {MAX_INTERVAL}).",

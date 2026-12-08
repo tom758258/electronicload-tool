@@ -34,7 +34,7 @@ Sequence、Workflow、Measurement Extensions、Auxiliary Controls、LIST CC。
 `--allow-input-on` 與逐次 `confirm_input_on: true`（含可啟用 Input 的 Sequence、
 Workflow）仍適用。CLI、WebUI 保留明確 Input ON 確認。不得回退模擬。
 
-Product LIVE 工作流程使用符合 Core 型號限制的請求設定。Automatic 量測記錄／條件量測沿用既有 Fixed CC 並須明確確認；明確 Maintain 可在 Input ON 時唯讀取樣（不使用 CSV）。LIVE 有載量測上限為 10,000 筆。量測記錄須指定筆數或時間，條件量測須設定逾時。定時負載與放電支援核准的 CSV 組合。操作人員須選擇適合的電源、DUT 與獨立硬體截止措施。Contributor 試驗設定及期限不是 Product 參數限制。
+Product LIVE 工作流程使用符合 Core 型號限制的請求設定。Automatic 量測記錄／條件量測沿用既有 Fixed CC 並須明確確認；明確 Maintain 可在 Input ON 時唯讀取樣（不使用 CSV）。Product LIVE 在 Input ON 時限制量測記錄及條件量測最多取樣 10,000 筆。有載量測搭配 CSV 不在 Product LIVE 授權範圍。量測記錄須指定筆數或時間，條件量測須設定逾時。定時負載與放電支援核准的 CSV 組合。操作人員須選擇適合的電源、DUT 與獨立硬體截止措施。Contributor 試驗設定及期限不是 Product 參數限制。
 Contributor 驗證專用指令與序列參數覆寫不屬正式操作。
 
 <a id="contributor-validation"></a>

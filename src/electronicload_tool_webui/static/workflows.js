@@ -14,7 +14,18 @@ const fields = {
 };
 const automatic = draft => draft?.input_control === "automatic";
 const powered = (command, draft) => ["cc-timed-load", "cc-discharge"].includes(command) || automatic(draft);
-const csvSupported = (command, mode, draft) => !(mode === "live" && automatic(draft));
+const poweredCsv = (measurement, draft) =>
+  measurement?.live_input_on?.csv_input_controls?.includes(draft.input_control) === true;
+const csvSupported = (mode, draft, measurement) =>
+  mode !== "live" || !automatic(draft) || poweredCsv(measurement, draft);
+function liveEndIssue(command, mode, draft, measurement) {
+  if (mode !== "live" || !automatic(draft)) return null;
+  const unbounded = command === "measure-log" ? draft.end === "manual_stop" : draft.timeout_enabled === false;
+  if (unbounded && measurement?.live_input_on?.requires_end !== false) return "wfPoweredEnd";
+  if (command === "measure-log" && draft.end === "count" &&
+      Number(draft.count) > measurement?.restricted_max_samples) return "wfPoweredCount";
+  return null;
+}
 const allFields = [...new Set(Object.values(fields).flat())];
 const defaults = () => ({ input_control: "maintain", interval_s: "1", end: "count", count: "", duration_s: "",
   metric: "voltage", operator: "le", threshold: "",
@@ -25,7 +36,7 @@ function numberToken(value, integer = false) {
   try { return integer ? integerToken(value) : decimalToken(value); }
   catch (_) { throw localError(integer ? "seqInvalidInteger" : "seqInvalidDecimal"); }
 }
-export function workflowRequest(command, draft, root, mode) {
+export function workflowRequest(command, draft, root, mode, measurement) {
   if (!Object.hasOwn(fields, command)) throw localError("wfInvalid");
   const parameters = {}, numeric = [];
   const labels = { interval_s: "traceInterval", count: "count", duration_s: "wfDuration",
@@ -37,7 +48,8 @@ export function workflowRequest(command, draft, root, mode) {
   if (command === "measure-log" && !["count", "duration_s", "manual_stop"].includes(draft.end)) {
     throw localError("wfInvalidEnd");
   }
-  if (mode === "live" && automatic(draft) && (manual || noTimeout)) throw localError("wfPoweredEnd");
+  const liveIssue = liveEndIssue(command, mode, draft, measurement);
+  if (liveIssue) throw localError(liveIssue);
   const submitted = fields[command].filter(field =>
     !["end", "timeout_enabled"].includes(field) &&
     !(command === "measure-log" && ["count", "duration_s"].includes(field) && field !== draft.end) &&
@@ -53,7 +65,7 @@ export function workflowRequest(command, draft, root, mode) {
     else { parameters[field] = numberToken(draft[field]); numeric.push(field); }
   }
   if (manual) parameters.manual_stop = true;
-  if (csvSupported(command, mode, draft) && draft.csv) {
+  if (csvSupported(mode, draft, measurement) && draft.csv) {
     parameters.csv_output = { pc_output_dir: root, filename: draft.filename };
   }
   if (powered(command, draft) && mode !== "dry-run") parameters.confirm_input_on = true;
@@ -100,18 +112,20 @@ export function createWorkflowControls({ state, el, t, submit, available, notify
         .every(key => Object.hasOwn(conditions, key))) return null;
     return t("wfLivePhysical");
   }
-  function measurementHint(draft, mode, canCsv) {
-    const limits = capabilities(command)?.measurement;
+  function measurementHint(draft, mode, limits, liveIssue) {
     if (!limits) return "";
     const language = document.documentElement.lang || "en";
     const format = value => value.toLocaleString(language);
+    if (liveIssue) return t(liveIssue).replace("{limit}", format(limits.restricted_max_samples));
     const liveAutomatic = mode === "live" && automatic(draft);
-    const restricted = automatic(draft) && (liveAutomatic || (canCsv && draft.csv));
-    let hint = t(restricted ? "wfSampleLimit" : mode === "live" ? "wfLiveSampleLimit" : "wfSampleLimit")
-      .replace("{limit}", format(restricted ? limits.restricted_max_samples : limits.max_samples))
+    const bounded = limits.live_input_on?.requires_end !== false;
+    const key = mode === "live" && !liveAutomatic
+      ? (bounded ? "wfLiveSampleLimit" : "wfLiveUnboundedSampleLimit") : "wfSampleLimit";
+    let hint = t(key)
+      .replace("{limit}", format(liveAutomatic ? limits.restricted_max_samples : limits.max_samples))
       .replace("{restricted}", format(limits.restricted_max_samples));
     if (command === "measure-log" && draft.end === "manual_stop") {
-      hint = liveAutomatic ? t("wfPoweredEnd") : t("wfManualHint") + " " + hint;
+      hint = t("wfManualHint") + " " + hint;
     }
     if (command === "measure-until") {
       const size = Number(draft.window_size), interval = Number(draft.interval_s);
@@ -122,7 +136,6 @@ export function createWorkflowControls({ state, el, t, submit, available, notify
           hint += " " + t("wfShortTimeout");
         }
       }
-      if (!draft.timeout_enabled && liveAutomatic) hint = t("wfPoweredEnd");
     }
     return hint;
   }
@@ -142,22 +155,25 @@ export function createWorkflowControls({ state, el, t, submit, available, notify
       input.disabled = locked() || !visible;
     }
     el("wf-threshold-unit").textContent = { voltage: "V", current: "A", power: "W" }[draft.metric] ?? "";
-    const canCsv = csvSupported(command, mode, draft);
+    const limits = capabilities(command)?.measurement;
+    const liveIssue = liveEndIssue(command, mode, draft, limits);
+    const canCsv = csvSupported(mode, draft, limits);
     el("wf-csv-panel").hidden = false;
     el("wf-csv").checked = canCsv && draft.csv;
     el("wf-csv").disabled = locked() || !canCsv;
-    const limits = capabilities(command)?.measurement;
     const language = document.documentElement.lang || "en";
     const csvHelp = !limits ? t("field.csv") : t(canCsv && draft.csv ? "wfLongCsv" : "wfNoCsv")
       .replace("{retained}", limits.max_retained_samples.toLocaleString(language));
-    el("wf-csv-help").textContent = (canCsv ? "" : t("wfPoweredCsvPending") + " ") + csvHelp;
+    const csvPolicy = !canCsv ? t("wfAutomaticLiveCsv") :
+      limits && mode === "live" && draft.csv && !poweredCsv(limits, draft) ? t("wfMaintainLiveCsv") : "";
+    el("wf-csv-help").textContent = csvPolicy ? csvPolicy + " " + csvHelp : csvHelp;
     if (command === "measure-until" && limits) {
       for (const [field, key] of [["window_size", "wfWindowSizeHelp"], ["match_ratio", "wfMatchRatioHelp"]]) {
         el("wf-help-" + field).textContent = t(key).replace("{min}", limits[field].min.toLocaleString(language))
           .replace("{max}", limits[field].max.toLocaleString(language));
       }
     }
-    el("wf-measurement-hint").textContent = measurementHint(draft, mode, canCsv);
+    el("wf-measurement-hint").textContent = measurementHint(draft, mode, limits, liveIssue);
     if (el("wf-filename").value !== draft.filename) el("wf-filename").value = draft.filename;
     el("wf-filename").disabled = locked() || !canCsv || !draft.csv;
     el("wf-output-root").textContent = el("pc-output-dir").value.trim() || t("pcOutputDefault");
@@ -172,7 +188,7 @@ export function createWorkflowControls({ state, el, t, submit, available, notify
     if (mode === "live" && powered(command)) {
       el("wf-live-hint").textContent = physical ?? t("validationUnavailable");
     }
-    el("wf-start").disabled = !available(command) || (mode === "live" && powered(command) && !physical);
+    el("wf-start").disabled = !available(command) || !!liveIssue || (mode === "live" && powered(command) && !physical);
     const job = activeJob();
     el("wf-start").hidden = !!job;
     el("wf-stop").hidden = !job;
@@ -210,7 +226,8 @@ export function createWorkflowControls({ state, el, t, submit, available, notify
     if (!command || !available(command)) return;
     let req;
     try {
-      req = workflowRequest(command, drafts[command], el("pc-output-dir").value, context().mode);
+      req = workflowRequest(command, drafts[command], el("pc-output-dir").value, context().mode,
+        capabilities(command)?.measurement);
       if (!jobBodyFits(context(), command, req.parameters, req.numeric)) throw localError("dynRequestTooLarge");
     } catch (error) { notify("wfInvalid", error.translationKey ? error : ""); return; }
     if (powered(command, drafts[command]) && context().mode !== "dry-run") {

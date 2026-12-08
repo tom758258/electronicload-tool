@@ -3450,6 +3450,7 @@ async function verifySequenceWorkflows(tempDir) {
     capabilities: id => ({ live_confirmation: liveConfirmation,
       measurement: ["measure-log", "measure-until"].includes(id) ? {
         max_samples: 1_000_000, restricted_max_samples: 10_000, max_retained_samples: 10_000,
+        live_input_on: { requires_end: true, csv_input_controls: [] },
         window_size: { min: 1, max: 1000, default: 1 }, match_ratio: { min: 1, max: 100, default: 100 },
       } : undefined }), stopJob });
   wf.contextChanged();
@@ -3491,6 +3492,15 @@ async function verifySequenceWorkflows(tempDir) {
   assert.match(el("wf-measurement-hint").textContent, /1,000,000/);
   el("wf-start").events.click();
   assert.deepEqual(submissions.at(-1)[1], { interval_s: "1", manual_stop: true });
+  edit("input_control", "automatic", "change");
+  el("wf-csv").checked = true; el("wf-csv").events.change();
+  assert.equal(el("wf-csv").disabled, false);
+  assert.match(el("wf-measurement-hint").textContent, /1,000,000/);
+  el("wf-start").events.click();
+  assert.deepEqual(submissions.at(-1)[1], { interval_s: "1", manual_stop: true, input_control: "automatic",
+    confirm_input_on: true, csv_output: { pc_output_dir: "logs", filename: "" } });
+  edit("input_control", "maintain", "change");
+  el("wf-csv").checked = false; el("wf-csv").events.change();
   setLocale("zh-TW"); wf.sync();
   assert.match(el("wf-csv-help").textContent, /最近 10,000 筆/);
   setLocale("en");
@@ -3563,7 +3573,7 @@ async function verifySequenceWorkflows(tempDir) {
   assert.equal(el("wf-csv").checked, true); assert.equal(el("wf-csv").disabled, false);
   assert.equal(el("wf-csv-help").textContent, "field.csv");
   wf.sync({ id: "measure-log" });
-  assert.equal(el("wf-csv-help").textContent, "wfLongCsv");
+  assert.equal(el("wf-csv-help").textContent, "wfMaintainLiveCsv wfLongCsv");
   wf.sync({ id: "discharge-test" });
   edit("current", "0.1"); edit("cutoff_voltage", "4.5"); edit("timeout_s", "6");
   edit("interval_s", "0.5"); edit("cutoff_capacity_ah", "0.00010");
@@ -3586,6 +3596,12 @@ async function verifySequenceWorkflows(tempDir) {
   edit("end", "count", "change"); edit("count", "2");
   edit("input_control", "automatic", "change");
   assert.equal(el("wf-csv").disabled, true);
+  edit("end", "manual_stop", "change");
+  assert.equal(el("wf-start").disabled, true);
+  edit("end", "count", "change"); edit("count", "10001");
+  assert.equal(el("wf-start").disabled, true);
+  edit("count", "2");
+  assert.equal(el("wf-start").disabled, false);
   el("wf-start").events.click();
   assert.equal(submissions.at(-1)[0], "measure-log");
   assert.equal(submissions.at(-1)[1].input_control, "automatic");

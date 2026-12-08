@@ -1988,6 +1988,7 @@ def test_workflow_worker_common_jobs_validation_and_simulator_state(worker, caps
     log_options = manifest["commands"]["measure-log"]["measurement"]
     assert log_options["end_conditions"] == ["count", "duration_s", "manual_stop"]
     assert log_options["max_samples"] == 1_000_000 and log_options["restricted_max_samples"] == 10_000
+    assert log_options["live_input_on"] == {"requires_end": True, "csv_input_controls": []}
     until_options = manifest["commands"]["measure-until"]["measurement"]
     assert until_options["timeout_optional"] and until_options["window_size"]["default"] == 1
     assert until_options["match_ratio"]["default"] == 100

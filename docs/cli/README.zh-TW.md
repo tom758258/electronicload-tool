@@ -1084,7 +1084,7 @@ Contributor 試驗使用指定筆數、時間或逾時。
 .\.venv\Scripts\electronicload-tool.exe cc-discharge --dry-run --current 0.5 --cutoff-voltage 3 --cutoff-capacity-ah 1 --timeout-s 7300
 ```
 
-- 量測指令預設保留 Input 狀態。Simulate 與 LIVE 的 `--input-control automatic --confirm` 核對既有 Fixed 設定（LIVE 限 Fixed CC）、開啟 Input 並執行 OFF 清理。LIVE Automatic 量測不支援 CSV。`measure-log` 讀取電壓、電流及功率。
+- 量測指令預設保留 Input 狀態。Simulate 與 LIVE 的 `--input-control automatic --confirm` 核對既有 Fixed 設定（LIVE 限 Fixed CC）、開啟 Input 並執行 OFF 清理。Product LIVE Automatic 量測僅限未選用 CSV 的情境。`measure-log` 讀取電壓、電流及功率。
   `measure-until` 讀取一個 Metric（`voltage`、`current` 或 `power`），以 `lt`、`le`、`gt` 或 `ge` 比較。
   門檻依所選 Metric 使用 V、A 或 W。滿足條件時結束。
 - 取樣立即開始並略過錯過的週期。Interval 為 0.001 至 3600 秒。
@@ -1094,16 +1094,16 @@ Contributor 試驗使用指定筆數、時間或逾時。
   設定 1 至 100 的整數百分比，預設 100。收滿視窗後，每取得一筆有效樣本便檢查
   最近視窗是否有足夠樣本達標，所需筆數為視窗大小乘以比例後向上取整。
   最後一筆可以未達標。100% 要求每筆都達標。只有 `condition_met` 表示條件成立。
-- 量測記錄及條件量測一般最多取樣 1,000,000 筆。LIVE 有載量測，以及
-  Simulate Automatic 搭配 CSV，最多取樣 10,000 筆。LIVE 有載時須選擇
-  指定筆數或時間，或為條件量測設定逾時。LIVE Maintain 依實際初始 Input
-  狀態套用限制。達取樣上限回報 `sample_limit_reached`。
+- 量測記錄及條件量測在 Simulate 的 Maintain 或 Automatic 皆可取樣至 1,000,000 筆，
+  可選用 CSV。Product LIVE Maintain 初始 Input OFF 時也適用此上限。Product LIVE
+  在 Input ON 時限制為 10,000 筆，量測記錄須指定筆數或時間，條件量測須設定逾時。
+  LIVE Maintain 會核對實際初始 Input 狀態。達取樣上限回報 `sample_limit_reached`。
   Timed Load 與 Discharge 最多取樣 10,000 筆。Simulate Timed Load 達上限後仍等待
   指定時間，Discharge 達上限後執行 Input OFF 清理。
 - 量測記錄及條件量測的 `sample_count` 為實際總筆數，`retained_sample_count`
   為保留筆數，`samples_truncated` 標示是否截斷。終態及部分結果最多保留最近
-  10,000 筆及原始索引。成功匯出的 CSV 包含全部有效樣本。長時間量測前請確認
-  磁碟空間充足。
+  10,000 筆及原始索引。成功匯出的 CSV 包含全部有效樣本。未選用 CSV 時，舊樣本會被捨棄。
+  長時間量測前請確認磁碟空間充足，並預留開啟或處理大型檔案的時間。
 - CC 執行要求初始 Input OFF，在啟用 Input 前核對 Fixed CC 設定。
   電流須為正且符合選定 Range（預設 `auto`，或 `low` 或 `high`）。
   LIVE 有載執行使用請求設定，須確認適合的電源、DUT 及獨立硬體截止。固定 10 秒試驗界線僅適用 Contributor。LIVE Timed Load 自 Input ON 寫入起排定 OFF，Simulate 則在確認 ON 後等待請求時間。Discharge 在 Input OFF 時讀取初始電壓；
@@ -1119,9 +1119,9 @@ Contributor 試驗使用指定筆數、時間或逾時。
 - 僅明確 `--csv` 建立 CSV。相對路徑自執行程序工作目錄解析。
   建立缺少上層目錄，保留既有檔案。CSV 使用 `sample_index`、`elapsed_s`、
   已量測欄位，Discharge 另含 `capacity_ah`。部分樣本未量測欄位留空。
-  有載 CSV 列於 OFF 清理路徑完成後匯出。
-  若執行回報 OFF 清理未確認，檔案僅保留 Header，結果回報 `csv_incomplete`。
-  建檔後其他失敗也保留檔案並回報 `csv_incomplete`。
+  定時負載與放電在 OFF 清理完成後匯出樣本，OFF 清理未確認時檔案僅保留標頭。
+  Simulate 量測記錄及條件量測逐筆寫入，Automatic 亦適用。
+  建檔後發生失敗會保留檔案並回報 `csv_incomplete`。
 
 Worker 參數名稱、結果與 Stop 行為請參閱
 [Worker 合約](../contracts/electronicload-worker-contract.md#basic-workflows)。
@@ -1261,7 +1261,7 @@ Discharge 在容量取樣期間檢查電流。Timed Load 使用有界功能證�
 有效排程及有界樣本通過功能驗證，而非連續負載校正。
 觀察到提前失載或涵蓋不足時失敗；不要求人工觀察。
 除安全需要外，預期觀察期間不要人工介入或讓獨立截止觸發。
-CC 試驗保留 Fixed CC 0.1 A、Input OFF。Workflow 選擇亦驗證使用上述既有設定的有界自動量測記錄／條件量測，以及定時負載 V/A/W 與放電 CSV 匯出。Input OFF 與 Automatic 的條件量測案例均檢查三筆連續達標，Maintain-ON 保持單筆判定。腳本以實際樣本獨立計算達標筆數並核對終態摘要。CSV 與終態樣本比對後移除，除非要求除錯產物。Contributor 觀察本身不代表 Product LIVE 授權。
+CC 試驗保留 Fixed CC 0.1 A、Input OFF。Workflow 選擇亦驗證使用上述既有設定的有界自動量測記錄／條件量測及其 CSV，以及定時負載 V/A/W 與放電 CSV。Input OFF 與 Automatic 的條件量測案例均檢查三筆連續達標，Maintain-ON 保持單筆判定。腳本以實際樣本獨立計算達標筆數並核對終態摘要。CSV 與終態樣本比對後移除，除非要求除錯產物。Contributor 觀察本身不代表 Product LIVE 授權。
 
 `measurement-extensions` 查詢原生 Min/Max 與 Discharge 值，並核對 Average 設為 8。
 Average 案例在操作人員確認後保留該設定。

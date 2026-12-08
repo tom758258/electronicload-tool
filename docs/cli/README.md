@@ -1178,7 +1178,7 @@ The simulator uses a fixed 12 V source, so a discharge simulation with a
 .\.venv\Scripts\electronicload-tool.exe cc-discharge --dry-run --current 0.5 --cutoff-voltage 3 --cutoff-capacity-ah 1 --timeout-s 7300
 ```
 
-- The measurement commands preserve Input state by default. In Simulate and LIVE, `--input-control automatic --confirm` verifies existing Fixed settings (Fixed CC in LIVE), enables Input and performs OFF cleanup. Automatic LIVE measurement does not support CSV. `measure-log` reads voltage,
+- The measurement commands preserve Input state by default. In Simulate and LIVE, `--input-control automatic --confirm` verifies existing Fixed settings (Fixed CC in LIVE), enables Input and performs OFF cleanup. Product LIVE Automatic runs without CSV. `measure-log` reads voltage,
   current and power. `measure-until` reads one metric (`voltage`, `current`
   or `power`) using `lt`, `le`, `gt` or `ge`. The threshold uses V, A or W
   for the selected metric. The run ends when the condition is met.
@@ -1192,11 +1192,11 @@ The simulator uses a fixed 12 V source, so a discharge simulation with a
   match count is the window size multiplied by the ratio, rounded up. The last
   sample can miss. A ratio of 100% requires every sample to match.
   Only `condition_met` means the condition was reached.
-- Measure Log and Measure Until generally collect up to 1,000,000 samples.
-  LIVE measurement with Input ON and simulated Automatic with CSV have a
-  10,000-sample limit. LIVE with Input ON requires a count or duration for Log
-  and a timeout for Until. LIVE Maintain applies the limit using the actual
-  initial Input state. At the execution limit, sampling returns
+- Measure Log and Measure Until collect up to 1,000,000 samples in Simulate
+  (Maintain or Automatic, with or without CSV) and in Product LIVE Maintain
+  with initial Input OFF. The Product LIVE policy for Input ON limits the
+  request to 10,000 samples and requires a count or duration for Log and
+  a timeout for Until. LIVE Maintain checks the actual initial Input state. At the execution limit, sampling returns
   `sample_limit_reached`. Timed Load and Discharge have a 10,000-sample limit.
   Simulated Timed Load still waits for the requested duration, and Discharge
   still runs Input OFF cleanup at its limit.
@@ -1204,7 +1204,8 @@ The simulator uses a fixed 12 V source, so a discharge simulation with a
   `retained_sample_count` is the number returned and `samples_truncated` marks
   truncation. Terminal and partial results retain up to the last 10,000 rows
   with their original indices. A complete CSV includes every valid sample.
-  Check available disk space before long runs.
+  Without CSV, older samples are discarded. Check free disk space and allow
+  time to open or process large files.
 - CC runs require initial Input OFF and verify Fixed CC settings before
   enabling Input. Current must be positive and valid for the selected range
   (`auto` by default, or `low` or `high`). LIVE powered execution uses the requested settings; confirm a suitable source, DUT and independent hardware cutoff. The fixed 10-second trial envelope applies only to Contributor trials. LIVE Timed Load schedules OFF from the Input ON write; Simulate waits the requested duration after ON confirmation. Discharge reads the initial voltage with
@@ -1227,11 +1228,11 @@ The simulator uses a fixed 12 V source, so a discharge simulation with a
   running process's working directory. Missing parent directories are created,
   and existing files are preserved. CSV uses `sample_index`, `elapsed_s`
   and the measured columns, plus `capacity_ah` for discharge. Unmeasured
-  columns in a partial sample are blank. Powered CSV rows are exported
-  after the OFF cleanup path completes. If the run reports unconfirmed OFF
-  cleanup, the file retains only its header and the result reports
-  `csv_incomplete`. Other failures after creating the file also retain it
-  and report `csv_incomplete`.
+  columns in a partial sample are blank. Timed Load and Discharge export
+  rows after OFF cleanup. If OFF cleanup is unconfirmed, their files retain
+  only the header. Simulate Measure Log and Measure Until write rows as they
+  are collected, including Automatic. Failures after file creation retain
+  the file and report `csv_incomplete`.
 
 For Worker argument names, results and Stop behavior, see the
 [Worker contract](../contracts/electronicload-worker-contract.md#basic-workflows).
@@ -1382,7 +1383,7 @@ not continuous loading calibration. Observed early loss or insufficient
 coverage fails; no manual observation is requested.
 Do not manually intervene or allow the independent cutoff to fire during
 the expected observation except for safety. The CC trials leave Fixed CC at 0.1 A with
-Input OFF. The Workflow selection also checks bounded automatic Measure Log and Measure Until using those existing settings, and the Timed Load V/A/W and Discharge CSV exports. The Input OFF and Automatic condition trials require three consecutive matches. Maintain-ON uses the one-sample default. The script independently computes matches from the collected samples and compares them with the terminal summary. CSV is compared against terminal samples and removed unless debug artifacts are requested. These contributor observations do not by themselves authorize Product LIVE.
+Input OFF. The Workflow selection also checks bounded automatic Measure Log and Measure Until using those existing settings, with CSV, plus the Timed Load V/A/W and Discharge CSV exports. The Input OFF and Automatic condition trials require three consecutive matches. Maintain-ON uses the one-sample default. The script independently computes matches from the collected samples and compares them with the terminal summary. CSV is compared against terminal samples and removed unless debug artifacts are requested. These contributor observations do not by themselves authorize Product LIVE.
 
 `measurement-extensions` queries native Min/Max and Discharge values and
 verifies Average set to 8. The Average case leaves that setting after operator

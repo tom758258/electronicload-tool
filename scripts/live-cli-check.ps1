@@ -122,6 +122,8 @@ $traceRunName = 'readonly-live-' + [DateTime]::UtcNow.ToString('yyyyMMddTHHmmssf
 $traceCsvPath = Join-Path $PSScriptRoot "../.tmp_tests/$traceRunName/trace-powered.csv"
 $workflowTimedCsvPath = Join-Path $PSScriptRoot "../.tmp_tests/$traceRunName/workflow-timed.csv"
 $workflowDischargeCsvPath = Join-Path $PSScriptRoot "../.tmp_tests/$traceRunName/workflow-discharge.csv"
+$workflowAutomaticLogCsvPath = Join-Path $PSScriptRoot "../.tmp_tests/$traceRunName/workflow-automatic-log.csv"
+$workflowAutomaticUntilCsvPath = Join-Path $PSScriptRoot "../.tmp_tests/$traceRunName/workflow-automatic-until.csv"
 $repo = Split-Path -Parent $PSScriptRoot
 $python = Join-Path $repo '.venv/Scripts/python.exe'
 $cli = Join-Path $repo '.venv/Scripts/electronicload-tool.exe'
@@ -1205,6 +1207,9 @@ function Confirm-WorkflowLoad([string]$CaseName) {
         $samples = @($result.samples)
         $fields = @('sample_index','elapsed_s','voltage_v','current_a','power_w')
         if ($CaseName -ceq 'workflow-cc-discharge') { $fields += 'capacity_ah' }
+        if ($CaseName -ceq 'workflow-measure-until-automatic') {
+            $fields = @('sample_index','elapsed_s','current_a')
+        }
         $headers = @((Get-Content -LiteralPath $csvPath -TotalCount 1) -split ',')
         if ($rows.Count -lt 1 -or $rows.Count -ne $result.sample_count -or
             $samples.Count -ne $rows.Count -or ($headers -join ',') -cne ($fields -join ',')) {
@@ -2679,12 +2684,14 @@ try {
               execution='live';workflow_load=$true;expected=@{stop_reason='capacity_cutoff';input_state='OFF'};
               condition='Controlled 5 V / 0.8 A source, 0.1 A discharge, independent cutoff within 10 s including OFF confirmation'},
             @{name='workflow-measure-log-automatic';command='measure-log';
-              args=$scope + @('--input-control','automatic','--confirm','--interval-s','0.5','--count','2');
+              args=$scope + @('--input-control','automatic','--confirm','--interval-s','0.5','--count','2',
+                '--csv',$workflowAutomaticLogCsvPath);
               execution='live';workflow_load=$true;expected=@{stop_reason='completed';sample_count=2;input_state='OFF'};
               condition='Use existing verified Fixed CC Low 0.1 A without changing settings; independent cutoff within 10 s'},
             @{name='workflow-measure-until-automatic';command='measure-until';
               args=$scope + @('--input-control','automatic','--confirm','--interval-s','0.5','--metric','current',
-                '--operator','ge','--threshold','0.09','--window-size','3','--match-ratio','100','--timeout-s','5');
+                '--operator','ge','--threshold','0.09','--window-size','3','--match-ratio','100','--timeout-s','5',
+                '--csv',$workflowAutomaticUntilCsvPath);
               execution='live';workflow_load=$true;expected=@{stop_reason='condition_met';input_state='OFF'};
               condition='Use existing verified Fixed CC Low 0.1 A; three consecutive current samples at least 0.09 A; independent cutoff within 10 s'},
             @{name='workflow-measure-log-maintain-on';command='measure-log';
@@ -3597,7 +3604,8 @@ try {
     if ($null -ne $sequenceDocuments) {
         Remove-Item -LiteralPath $sequenceDocuments -Recurse -Force -ErrorAction SilentlyContinue
     }
-    foreach ($workflowCsv in @($workflowTimedCsvPath, $workflowDischargeCsvPath)) {
+    foreach ($workflowCsv in @($workflowTimedCsvPath, $workflowDischargeCsvPath,
+                               $workflowAutomaticLogCsvPath, $workflowAutomaticUntilCsvPath)) {
         # The common finalizer also runs without Workflow CSV paths (including
         # isolated Timer/Workflow deadline checks). Do not probe an unset path.
         if ([string]::IsNullOrWhiteSpace($workflowCsv)) { continue }
