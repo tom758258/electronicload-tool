@@ -3641,6 +3641,30 @@ async function verifySequenceWorkflows(tempDir) {
   assert.equal(submissions.at(-1)[1].input_control, "automatic");
   assert.equal(submissions.at(-1)[1].confirm_input_on, true);
   assert.ok(Object.hasOwn(submissions.at(-1)[1], "csv_output"));
+  // Automatic measurements use the same LIVE confirmation UI as other powered workflows.
+  const savedLiveConfirmation = liveConfirmation;
+  for (const id of ["measure-log", "measure-until"]) {
+    wf.sync({ id });
+    assert.equal(el("wf-live-hint").textContent, "wfLivePhysical");
+    liveConfirmation = null; wf.sync();
+    assert.equal(el("wf-live-hint").textContent, "validationUnavailable");
+    assert.equal(el("wf-start").disabled, true);
+    const beforeAutomatic = submissions.length;
+    el("wf-start").events.click();
+    assert.equal(submissions.length, beforeAutomatic);
+    edit("input_control", "maintain", "change");
+    assert.equal(el("wf-live-hint").textContent, "wfLiveMeasureHint");
+    assert.equal(el("wf-start").disabled, false);
+    edit("input_control", "automatic", "change");
+    assert.equal(el("wf-start").disabled, true);
+    liveConfirmation = savedLiveConfirmation; wf.sync();
+    assert.equal(el("wf-live-hint").textContent, "wfLivePhysical");
+    assert.equal(el("wf-start").disabled, false);
+    confirmed = false; el("wf-start").events.click();
+    assert.equal(submissions.length, beforeAutomatic);
+    for (const fragment of ["wfLivePhysical", "longConfirm"]) assert.ok(confirmation.includes(fragment));
+    confirmed = true;
+  }
   liveConfirmation = null; wf.sync({ id: "timed-load" });
   assert.equal(el("wf-start").disabled, true);
   const beforeMissing = submissions.length; el("wf-start").events.click();

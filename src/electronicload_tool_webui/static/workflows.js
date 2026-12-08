@@ -190,12 +190,12 @@ export function createWorkflowControls({ state, el, t, submit, available, notify
       t(automatic(draft) ? "wfAutomaticHint" :
         mode === "dry-run" ? "poweredPlanNote" : mode === "simulate" ? "poweredSimNote" :
         mode !== "live" ? "poweredUnknownNote" : command === "cc-timed-load" ? "timedInputWarning" : "dischargeInputWarning");
-    el("wf-live-hint").textContent = mode === "live" ? (powered(command) ? "" : t("wfLiveMeasureHint")) : "";
-    const physical = mode === "live" && powered(command) ? liveConfirmation() : null;
-    if (mode === "live" && powered(command)) {
+    el("wf-live-hint").textContent = mode === "live" ? (powered(command, draft) ? "" : t("wfLiveMeasureHint")) : "";
+    const physical = mode === "live" && powered(command, draft) ? liveConfirmation() : null;
+    if (mode === "live" && powered(command, draft)) {
       el("wf-live-hint").textContent = physical ?? t("validationUnavailable");
     }
-    el("wf-start").disabled = !available(command) || !!liveIssue || (mode === "live" && powered(command) && !physical);
+    el("wf-start").disabled = !available(command) || !!liveIssue || (mode === "live" && powered(command, draft) && !physical);
     const job = activeJob();
     el("wf-start").hidden = !!job;
     el("wf-stop").hidden = !job;
