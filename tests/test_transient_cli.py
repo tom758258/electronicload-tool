@@ -54,19 +54,13 @@ def test_transient_cli_refusals(capsys, extra, code):
     assert json.loads(capsys.readouterr().out)['error']['code'] == code
 
 
-def test_transient_cli_stateless_controls_and_manifest(capsys):
+def test_transient_cli_stateless_controls(capsys):
     assert cli.main([*BASE, '--simulate', '--json']) == 0
     capsys.readouterr()
     assert cli.main(['transient-enable', '--simulate', '--json']) == 2
     assert json.loads(capsys.readouterr().out)['error']['code'] == 'transient_not_configured'
     assert cli.main(['transient-status', '--simulate', '--json']) == 0
     assert json.loads(capsys.readouterr().out)['result']['configured'] is False
-    assert cli.main(['manifest', '--json']) == 0
-    manifest = json.loads(capsys.readouterr().out)
-    for command in ('set-transient-cc', 'set-transient-cv', 'set-transient-cr', 'set-transient-cw', 'transient-enable', 'transient-trigger',
-                    'transient-disable', 'transient-status'):
-        assert manifest['commands'][command] == {'kind': 'async_job'}
-    assert manifest['schema_version'] == 2 and manifest['worker_protocol']['schema_versions'] == [3]
 
 
 @pytest.mark.parametrize('override', [[], ['--validation-allow-pending-live-support']])

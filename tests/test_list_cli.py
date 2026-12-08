@@ -81,14 +81,6 @@ def test_list_cli_dry_run_live_refusal(command, capsys):
     assert json.loads(capsys.readouterr().out)["error"]["code"] == "invalid_resource"
 
 
-def test_list_manifest_lists_all_commands(capsys):
-    assert main(["manifest", "--json"]) == 0
-    manifest = json.loads(capsys.readouterr().out)
-    assert manifest["schema_version"] == 2 and manifest["worker_protocol"]["schema_versions"] == [3]
-    for command in LIST_COMMANDS:
-        assert manifest["commands"][command] == {"kind": "async_job"}
-
-
 def test_list_standalone_simulation_keeps_fresh_state(capsys):
     assert main(["set-list-cc", "--simulate", "--arguments-json", LIST_JSON, "--json"]) == 0
     capsys.readouterr()

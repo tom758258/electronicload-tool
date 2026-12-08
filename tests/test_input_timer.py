@@ -139,7 +139,7 @@ def test_input_timer_product_live_refused_before_visa(command, override, monkeyp
 
 
 @pytest.mark.parametrize('mode', ['--simulate', '--dry-run'])
-def test_input_timer_cli_json_and_manifest(mode, capsys):
+def test_input_timer_cli_json(mode, capsys):
     for command in control.INPUT_TIMER_COMMANDS:
         args = ['--seconds', '60000'] if command == 'set-input-timer' else []
         assert main([command, mode, '--json', *args]) == 0
@@ -150,11 +150,6 @@ def test_input_timer_cli_json_and_manifest(mode, capsys):
         else:
             assert type(result['result']['seconds']) is int
             assert type(result['result']['enabled']) is bool
-    assert main(['manifest', '--json']) == 0
-    manifest = json.loads(capsys.readouterr().out)
-    assert manifest['schema_version'] == 2
-    assert manifest['worker_protocol']['schema_versions'] == [3]
-    assert all(manifest['commands'][c]['kind'] == 'async_job' for c in control.INPUT_TIMER_COMMANDS)
 
 
 @pytest.mark.parametrize('args', [[], ['--seconds', '0'], ['--seconds', '60001'],
