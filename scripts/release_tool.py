@@ -155,7 +155,8 @@ def extract_zip(archive_path, destination, root_name):
         for member in archive.infolist():
             name = member.filename.rstrip('/')
             parts = name.split('/')
-            if (parts[0] != root_name or (len(parts) == 1 and not member.is_dir())
+            if (member.orig_filename != member.filename or '\x00' in member.orig_filename
+                    or parts[0] != root_name or (len(parts) == 1 and not member.is_dir())
                     or any(not p or p in ('.', '..') or ':' in p or '\\' in p
                            or p.endswith((' ', '.')) or any(c in p for c in '<>|?*"') for p in parts)
                     or name.casefold() in seen
@@ -439,5 +440,13 @@ def main():
         check_files(destination, version)
 
 
+def configure_console():
+    # Windows redirected streams may use a legacy code page. Keep paths intact
+    # for subprocesses and reports, but escape unsupported characters in logs.
+    sys.stdout.reconfigure(errors='backslashreplace')
+    sys.stderr.reconfigure(errors='backslashreplace')
+
+
 if __name__ == '__main__':
+    configure_console()
     main()

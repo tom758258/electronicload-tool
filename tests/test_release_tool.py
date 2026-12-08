@@ -1,7 +1,10 @@
 """Focused release-gate refusal and archive behavior; real artifacts are smoked separately."""
 import io
 import json
+import os
 from pathlib import Path
+import subprocess
+import sys
 import tarfile
 import zipfile
 
@@ -82,7 +85,11 @@ def test_release_zip_preserves_layout_and_all_files(project):
 def test_zip_rejects_invalid_members(tmp_path, member):
     archive_path = tmp_path / 'bad.zip'
     with zipfile.ZipFile(archive_path, 'w') as archive:
-        archive.writestr(member, b'x')
+        # zipfile normalizes Windows separators when writing; inject the raw name.
+        archive.writestr(member.replace('\\', '/'), b'x')
+    if '\\' in member:
+        archive_path.write_bytes(archive_path.read_bytes().replace(
+            member.replace('\\', '/').encode(), member.encode()))
     with pytest.raises(ValueError):
         release.extract_zip(archive_path, tmp_path / 'out', 'electronicload-tool-0.1.0')
     assert not (tmp_path / 'out').exists()
@@ -183,3 +190,13 @@ def test_version_source_requires_python_and_electron_lock_alignment(project):
     lock.write_text('{"version": "0.1.0", "packages": {"": {"version": "0.2.0"}}}', encoding='utf-8')
     with pytest.raises(ValueError, match='versions must match'):
         release.version_of()
+
+
+def test_unicode_command_logging_with_legacy_console():
+    code = ('import sys; from scripts import release_tool as r; r.configure_console(); '
+            'assert r.run(sys.executable, "-c", "pass", "\\u6e2c\\u8a66") == ""')
+    result = subprocess.run([sys.executable, '-c', code], cwd=release.ROOT,
+                            env={**os.environ, 'PYTHONIOENCODING': 'cp1252'},
+                            capture_output=True, timeout=30)
+    assert result.returncode == 0, result.stderr
+    assert b'\\u6e2c\\u8a66' in result.stdout
