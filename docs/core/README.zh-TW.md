@@ -32,7 +32,8 @@ WebUI 已實作工作區使用共用 LIVE 政策並支援離線操作；Desktop 
 | `capabilities.py` | 由 Core 驗證及型號政策衍生的離線 Foreground 規劃資訊 |
 | `visa.py`, `errors.py` | 連線驗證、USB/ASRL Session 生命週期、通訊及錯誤處理 |
 | `readonly.py`, `readback.py` | 身分、量測與系統查詢、設定讀回 |
-| `control.py` | Fixed、Transient 與 LIST 設定、Range 與參數驗證、Input 與輔助控制 |
+| `control.py` | Fixed、Transient 與 LIST 設定、Input 與輔助控制 |
+| `control_validation.py` | 控制命令的參數驗證、數值限制及 Range 選擇 |
 | `trigger.py`, `trace.py` | Trigger 設定與取樣證據、TRACE 設定及擷取 |
 | `protection.py` | Protection 設定、Condition/Event 查詢及 Clear |
 | `sequence.py`, `workflows.py` | 經驗證的 Software Sequence 與量測／負載工作流程 |

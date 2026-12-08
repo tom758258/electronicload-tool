@@ -28,7 +28,8 @@ This documentation does not authorize physical tests.
 
 ## Package Contents
 
-- `src/electronicload_tool_cli/cli.py`: arguments, CLI output and Core dispatch.
+- `src/electronicload_tool_cli/cli.py`: CLI entry point, output and Core dispatch.
+- `src/electronicload_tool_cli/cli_parser.py`: command, argument and help definitions.
 - `src/electronicload_tool_cli/worker.py` and `worker_client.py`: Common v3 Worker and client.
 - `src/electronicload_tool_core/`: identity, capabilities, SCPI, validation, VISA lifetime and simulation.
 - `scripts/preflight-cli.ps1` and `scripts/live-cli-check.ps1`: offline checks and controlled validation.

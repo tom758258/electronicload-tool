@@ -93,9 +93,11 @@ No CI job is authorized to access physical VISA.
 ## Local checks
 
 Sync the development environment as described in the [README](../README.md).
-Run pytest from the repository root, starting with the affected tests:
+From the repository root, create the ignored `.tmp_tests/` directory before
+running pytest. Start with the affected tests:
 
 ```powershell
+New-Item -ItemType Directory -Force .tmp_tests | Out-Null
 .\.venv\Scripts\python.exe -m pytest -q tests/test_foundation.py
 .\.venv\Scripts\python.exe -m pytest -q tests/test_readonly_core.py tests/test_readonly_cli.py
 .\.venv\Scripts\python.exe -m pytest -q tests/test_discovery.py tests/test_discovery_cli.py

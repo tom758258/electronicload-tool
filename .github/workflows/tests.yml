@@ -258,6 +258,7 @@ jobs:
               - 'scripts/powered_validation.py'
               - 'tests/test_live_validation_script.py'
               - 'src/electronicload_tool_core/control.py'
+              - 'src/electronicload_tool_core/control_validation.py'
               - 'src/electronicload_tool_core/native_control.py'
               - 'src/electronicload_tool_core/contributor_control.py'
               - 'src/electronicload_tool_core/product_control.py'
@@ -276,6 +277,7 @@ jobs:
               - 'src/electronicload_tool_core/trigger.py'
               - 'src/electronicload_tool_core/workflows.py'
               - 'src/electronicload_tool_cli/cli.py'
+              - 'src/electronicload_tool_cli/cli_parser.py'
               - 'src/electronicload_tool_cli/json_input.py'
               # Preflight calls the manifest command implemented in worker.py.
               - 'src/electronicload_tool_cli/worker.py'
@@ -301,6 +303,7 @@ jobs:
               - 'pyproject.toml'
               - 'uv.lock'
               - 'src/electronicload_tool_cli/cli.py'
+              - 'src/electronicload_tool_cli/cli_parser.py'
               - 'src/electronicload_tool_core/__init__.py'
               - 'src/electronicload_tool_cli/__init__.py'
               - '.github/workflows/tests.yml'

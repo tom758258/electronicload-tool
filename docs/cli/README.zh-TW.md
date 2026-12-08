@@ -34,7 +34,8 @@ Contributor 驗證。精確支援範圍請參閱支援型號；指令存在不�
 
 ## 套件內容
 
-- `src/electronicload_tool_cli/cli.py`：參數、CLI 輸出及 Core 派送。
+- `src/electronicload_tool_cli/cli.py`：CLI 入口、輸出及 Core 派送。
+- `src/electronicload_tool_cli/cli_parser.py`：命令、參數及說明定義。
 - `src/electronicload_tool_cli/worker.py` 與 `worker_client.py`：Common v3 Worker 與用戶端。
 - `src/electronicload_tool_core/`：身分識別、能力、SCPI、驗證、VISA 生命週期及模擬。
 - `scripts/preflight-cli.ps1` 與 `scripts/live-cli-check.ps1`：離線檢查及受控驗證。
