@@ -34,7 +34,7 @@ Sequence、Workflow、Measurement Extensions、Auxiliary Controls、LIST CC。
 `--allow-input-on` 與逐次 `confirm_input_on: true`（含可啟用 Input 的 Sequence、
 Workflow）仍適用。CLI、WebUI 保留明確 Input ON 確認。不得回退模擬。
 
-Product LIVE 工作流程使用符合 Core 型號限制的請求設定。Automatic 量測記錄／條件量測沿用既有 Fixed CC 並須明確確認；明確 Maintain 可在 Input ON 時唯讀取樣（不使用 CSV）。Product LIVE 在 Input ON 時限制量測記錄及條件量測最多取樣 10,000 筆。有載量測搭配 CSV 不在 Product LIVE 授權範圍。量測記錄須指定筆數或時間，條件量測須設定逾時。定時負載與放電支援核准的 CSV 組合。操作人員須選擇適合的電源、DUT 與獨立硬體截止措施。Contributor 試驗設定及期限不是 Product 參數限制。
+Product LIVE 工作流程使用符合 Core 型號限制的請求設定。Automatic 量測記錄／條件量測沿用既有 Fixed CC 並須明確確認；明確 Maintain 可在 Input ON 時唯讀取樣。兩種 Input 控制方式皆可選用 CSV，最多取樣 1,000,000 筆。量測記錄可選筆數、時間或手動停止，條件量測的逾時為選填。定時負載與放電支援核准的 CSV 組合。操作人員須選擇適合的電源、DUT 與獨立硬體截止措施。Contributor 試驗設定及期限不是 Product 參數限制。
 Contributor 驗證專用指令與序列參數覆寫不屬正式操作。
 
 <a id="contributor-validation"></a>
@@ -94,7 +94,7 @@ Hardware Power 讀回最大值 260 W，及獨立範圍的儀器 MAX Defaults／�
 未知型號、不符身分、其他傳輸或 Backend、未驗證功能組合及驗證專用試驗仍拒絕。
 不提供面板有載觸發、原生 CV/CR/CW LIST、原生 OCP/OPP/Battery。
 CR-LED 與 Short 設定限 Input OFF，LIST 限有限且已驗證 Trigger 組合；
-Sequence Slew 混合與未核准的有載工作流程組合仍不支援。
+Sequence Slew 混合仍不支援。
 一般 CR→CC 交接仍拒絕，包含 Sequence 與 powered Workflow。
 獨立 Fixed 設定離開 CR-LED 需確認 LED OFF。WebUI 提供 System Information、
 Configuration Readback、SCPI Error Queue、Input Control、Fixed Mode、VON、Short、

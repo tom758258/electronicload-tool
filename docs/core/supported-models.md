@@ -31,7 +31,7 @@ Sequence and powered Workflows) retains startup `--allow-input-on` plus
 per-request `confirm_input_on: true`. CLI and WebUI retain explicit operator
 confirmation. No automatic fallback to simulation or other VISA backends.
 
-Product LIVE workflows use the requested settings within Core model limits. Automatic Measure Log/Until uses existing Fixed CC with explicit confirmation; explicit Maintain permits read-only sampling with Input ON without CSV. Product LIVE limits Measure Log and Measure Until to 10,000 samples with Input ON. Powered measurement CSV is outside the Product LIVE allowlist. Measure Log requires a count or duration, and Measure Until requires a timeout. Timed Load and Discharge accept the supported CSV combinations. The operator must choose suitable source, DUT and independent hardware cutoff. Contributor trial settings and deadlines are not Product parameter limits.
+Product LIVE workflows use the requested settings within Core model limits. Automatic Measure Log/Until uses existing Fixed CC with explicit confirmation; explicit Maintain permits read-only sampling with Input ON. Both Input control modes support optional CSV and up to 1,000,000 samples. Measure Log accepts count, duration or Manual Stop, and Measure Until has an optional timeout. Timed Load and Discharge accept the supported CSV combinations. The operator must choose suitable source, DUT and independent hardware cutoff. Contributor trial settings and deadlines are not Product parameter limits.
 
 ASRL Product requests use the explicit resource without Contributor options.
 Contributor serial overrides and validation-only observation/trial commands
@@ -93,7 +93,7 @@ combinations and Contributor-only trial/observation commands remain refused.
 Front-panel powered triggering, native CV/CR/CW LIST and native OCP/OPP/Battery tests
 are not opened. CR-LED and Short setup evidence applies with Input OFF.
 Finite CC LIST uses the validated Trigger combinations. Sequence slew
-combinations and unapproved powered Workflow combinations remain unsupported.
+combinations remain unsupported.
 Ordinary CR-to-CC handoff is refused, including in Sequence and powered Workflow.
 CR-LED exit in standalone Fixed setup requires confirmed LED OFF.
 WebUI exposes System Information, Configuration Readback, SCPI Error Queue,

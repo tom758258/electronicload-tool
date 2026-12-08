@@ -227,13 +227,13 @@ the Until condition. Use `condition_evaluation` for the final window counts
 and ratios. Use `sample_count` for the total and `retained_sample_count` for
 the number of available rows. When `samples_truncated` is true, rows in the
 terminal or partial result are only the retained tail. A requested, confirmed
-CSV export includes all valid samples, including Simulate Automatic runs.
-Product LIVE with Input ON requires a bounded end condition for either command
-and uses the 10,000-sample policy limit.
+CSV export includes all valid samples, including Maintain and Automatic runs
+in Simulate and Product LIVE. Both measurement commands have a 1,000,000-sample
+limit; Manual Stop for Log and optional timeout for Until apply in Product LIVE.
 Unconfirmed cleanup requires independent manual action. See
 [Basic Workflows](electronicload-worker-contract.md#basic-workflows) for
 the authoritative result/cleanup/CSV semantics. Product LIVE measurement
-workflows default to confirmed Input OFF at entry; explicit Maintain permits read-only sampling with Input ON without CSV. Powered LIVE CC and automatic measurement workflows use supported request settings, require both Input ON gates, and retain the independent source/DUT cutoff; the simulated timed-load and
+workflows default to confirmed Input OFF at entry; explicit Maintain permits read-only sampling with Input ON with or without CSV. Powered LIVE CC and automatic measurement workflows use supported request settings, require both Input ON gates, and retain the independent source/DUT cutoff; the simulated timed-load and
 discharge examples above are not LIVE requests. Contributor CLI validation
 does not itself grant Worker permission.
 

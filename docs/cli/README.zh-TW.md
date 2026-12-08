@@ -1064,7 +1064,7 @@ Worker 請求依 [Worker 合約](../contracts/electronicload-worker-contract.md#
 使用 `--simulate` 執行或 `--dry-run` 預覽驗證參數，不等待、讀取模擬器或建立檔案。
 CLI 預設回傳一個 JSON 物件（`--text` 顯示即時量測表格及終態摘要）。按 Ctrl+C 中斷 CLI 執行。
 另行授權執行時，Standalone CLI 可以 `--hardware-validation workflow` 與明確 System VISA Resource
-執行 `measure-log` 及 `measure-until`。兩者預設在同一 Session 核對儀器身分並在唯讀取樣前確認 Input OFF。明確選項 `--input-control maintain` 允許既有 ON 狀態且不發送負載指令；Product LIVE 此情況須省略 CSV。
+執行 `measure-log` 及 `measure-until`。兩者預設在同一 Session 核對儀器身分並在唯讀取樣前確認 Input OFF。明確選項 `--input-control maintain` 允許既有 ON 狀態且不發送負載指令；Product LIVE 此情況可選用 CSV。
 Contributor 試驗使用指定筆數、時間或逾時。
 參閱 [Contributor 擴充選擇](#contributor-extension-selection)。
 模擬器使用固定 12 V Source，因此 3 V 截止的放電模擬會於逾時、容量截止或樣本上限結束。
@@ -1084,7 +1084,7 @@ Contributor 試驗使用指定筆數、時間或逾時。
 .\.venv\Scripts\electronicload-tool.exe cc-discharge --dry-run --current 0.5 --cutoff-voltage 3 --cutoff-capacity-ah 1 --timeout-s 7300
 ```
 
-- 量測指令預設保留 Input 狀態。Simulate 與 LIVE 的 `--input-control automatic --confirm` 核對既有 Fixed 設定（LIVE 限 Fixed CC）、開啟 Input 並執行 OFF 清理。Product LIVE Automatic 量測僅限未選用 CSV 的情境。`measure-log` 讀取電壓、電流及功率。
+- 量測指令預設保留 Input 狀態。Simulate 與 LIVE 的 `--input-control automatic --confirm` 核對既有 Fixed 設定（LIVE 限 Fixed CC）、開啟 Input 並執行 OFF 清理。Product LIVE Automatic 量測亦可選用 CSV。`measure-log` 讀取電壓、電流及功率。
   `measure-until` 讀取一個 Metric（`voltage`、`current` 或 `power`），以 `lt`、`le`、`gt` 或 `ge` 比較。
   門檻依所選 Metric 使用 V、A 或 W。滿足條件時結束。
 - 取樣立即開始並略過錯過的週期。Interval 為 0.001 至 3600 秒。
@@ -1094,9 +1094,8 @@ Contributor 試驗使用指定筆數、時間或逾時。
   設定 1 至 100 的整數百分比，預設 100。收滿視窗後，每取得一筆有效樣本便檢查
   最近視窗是否有足夠樣本達標，所需筆數為視窗大小乘以比例後向上取整。
   最後一筆可以未達標。100% 要求每筆都達標。只有 `condition_met` 表示條件成立。
-- 量測記錄及條件量測在 Simulate 的 Maintain 或 Automatic 皆可取樣至 1,000,000 筆，
-  可選用 CSV。Product LIVE Maintain 初始 Input OFF 時也適用此上限。Product LIVE
-  在 Input ON 時限制為 10,000 筆，量測記錄須指定筆數或時間，條件量測須設定逾時。
+- 量測記錄及條件量測在 Simulate 與 Product LIVE 的 Maintain 或 Automatic 皆可取樣至 1,000,000 筆，
+  可選用 CSV。量測記錄可選指定筆數、指定時間或手動停止，條件量測的逾時為選填。
   LIVE Maintain 會核對實際初始 Input 狀態。達取樣上限回報 `sample_limit_reached`。
   Timed Load 與 Discharge 最多取樣 10,000 筆。Simulate Timed Load 達上限後仍等待
   指定時間，Discharge 達上限後執行 Input OFF 清理。
@@ -1122,7 +1121,7 @@ Contributor 試驗使用指定筆數、時間或逾時。
   定時負載與放電在 OFF 清理完成後匯出樣本，OFF 清理未確認時檔案僅保留標頭。
   Simulate 量測記錄及條件量測逐筆寫入，Automatic 亦適用。
   建檔後發生失敗會保留檔案並回報 `csv_incomplete`。
-- 在另經授權的有載 LIVE 量測 CSV 中，寫入失敗、寫入佇列已滿，
+- 在有載 LIVE 量測 CSV 中，寫入失敗、寫入佇列已滿，
   或有待寫入資料且連續兩秒未完成任何一筆寫入時，量測會停止取樣。
   Automatic 依原有流程清理 Input OFF，再等待關檔。若開檔準備逾時，之後可能出現空檔。
 

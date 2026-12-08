@@ -262,8 +262,8 @@ Core still checks actual identity, interlocks and instrument state.
 
 Measure Log accepts `manual_stop: true` as an alternative to `count` or
 `duration_s`. Measure Until accepts integer `window_size` and `match_ratio`
-and may omit `timeout_s` when the underlying execution scope permits it.
-LIVE Automatic rejects indefinite measurement configurations before admission.
+and may omit `timeout_s` in Simulate and Product LIVE.
+Automatic still requires confirmation and initial Input OFF.
 LIVE Maintain checks the actual initial Input state before sampling. The
 catalog's measurement workspaces expose `capabilities.measurement` with the
 same limits, `live_input_on` policy and parameter metadata as the Worker Manifest. Measure Log and
@@ -272,7 +272,7 @@ sample counts and the truncation flag. Measure Until also carries the final
 condition evaluation.
 Sampling workflows accept optional `csv_output` with exactly `pc_output_dir`
 and `filename`; arbitrary `csv` paths and TRACE format/time options are rejected.
-All four workflows support CSV in Simulate, including Automatic measurements. Product LIVE permits CSV for Timed Load with explicit interval, Discharge, and Maintain measurements with initial Input OFF. Explicit Maintain may sample existing Input ON without CSV. Admission
+All four workflows support CSV in Simulate and Product LIVE, including Maintain and Automatic measurements. LIVE Timed Load with CSV requires an explicit interval. Explicit Maintain may sample existing Input ON with CSV. Admission
 fixes the path using the existing root and filename safeguards; Core owns
 exclusive creation and partial export. Artifact status is complete only for
 confirmed export, incomplete when Core reports it, otherwise not_confirmed.
