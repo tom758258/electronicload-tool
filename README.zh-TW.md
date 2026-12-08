@@ -4,11 +4,12 @@
 
 # Electronic Load Tool
 
-[CLI 使用者指南](docs/cli/USER_GUIDE.zh-TW.md) · [WebUI 使用者指南](docs/webui/USER_GUIDE.zh-TW.md)
+[CLI 使用者指南](docs/cli/USER_GUIDE.zh-TW.md) · [WebUI / Desktop 使用者指南](docs/webui/USER_GUIDE.zh-TW.md)
 
 Electronic Load Tool 是電子負載的儀器控制及自動化工具。
-透過共用 Core、獨立 CLI、隨附的 Common v3 Worker 及本機 WebUI
-提供身分識別、診斷、量測、負載設定與工作流程。初始支援型號為 ITECH IT8812C（`itech-it8812c`）。
+透過共用 Core、獨立 CLI、隨附的 Common v3 Worker、本機 Browser WebUI
+及 Windows Desktop 應用程式，提供已實作的 LIVE 與離線身分識別、診斷、量測、
+負載設定與工作流程。Desktop 共用 WebUI。初始支援型號為 ITECH IT8812C（`itech-it8812c`）。
 
 Product LIVE 限於 [Product LIVE 支援](docs/core/supported-models.zh-TW.md#product-live-support)
 所列 IT8812C 範圍。Core 強制型號與 Range 限制，不需要選用的 Safety Config。
@@ -20,18 +21,17 @@ Input ON 需要明確確認。模擬與 dry-run 絕不授予硬體操作權限�
 
 - VISA Resource 探索、身分識別、Input 狀態及 V/I/P 量測。
 - USB／ASRL 系統診斷：SCPI 版本、顯示模式及 Error Queue。
-- [RS-232 Contributor 驗證](docs/cli/README.zh-TW.md#asrl-contributor-validation)：透過明確 ASRL INSTR Resource 使用共用 IT8812C 驗證矩陣。
 - Fixed CC 與明確 Input ON/OFF，保留既有硬體安全 Gate。
 - Fixed CV/CR/CW 與 Fixed CC/CV/CR 的軟體 Auto Range。
 - Fixed CC 選用成對 Slew、獨立 VON 設定／狀態，以及 LIVE Input OFF 限制的 Short ON/OFF／狀態。
 - Fixed Input Timer 設定／啟用／停用／狀態，與 Short 及 Dynamic 模式互斥。
 - Transient CC/CV/CR/CW（Continuous、Pulse、Toggle）與原生 LIST CC。
-- Protection 狀態、設定及 Clear，以及另行核准的 Contributor 驗證。
+- 依 Core 精確支援政策提供 Protection 狀態、設定及 Clear。
 - 目前模式的[設定讀回](docs/cli/README.zh-TW.md#configuration-readback)及專用狀態指令。
 - 無硬體模擬與 dry-run；供自動化使用 JSON/JSONL 的 Common v3 Worker。
 - 型號、指令、傳輸與 Backend 權限 fail closed；不隱式 Input ON。
 - Software Sequence，具 JSON 預覽、模擬器及每次執行一個 Worker Job。參閱 [CLI 指南](docs/cli/README.zh-TW.md#software-sequence)。
-- [工作流程](docs/cli/README.zh-TW.md#basic-workflows)：透過 CLI 或 Worker 執行週期或條件式量測、定時 CC 負載與 CC 放電。
+- [工作流程](docs/cli/README.zh-TW.md#basic-workflows)：透過 CLI、Worker、Browser WebUI 或 Desktop 執行週期或條件式量測、定時 CC 負載與 CC 放電。
 
 <a id="project-structure"></a>
 
@@ -150,7 +150,7 @@ Short ON/OFF 與明確 Input OFF）使用同一模擬 Worker。
 ```
 
 啟動選項請參閱 [WebUI README](docs/webui/README.zh-TW.md)，
-操作請參閱 [WebUI 使用者指南](docs/webui/USER_GUIDE.zh-TW.md)。
+操作請參閱 [WebUI / Desktop 使用者指南](docs/webui/USER_GUIDE.zh-TW.md)。
 
 <a id="build"></a>
 
@@ -231,7 +231,7 @@ New-Item -ItemType Directory -Force .tmp_tests | Out-Null
 聚焦 CLI Preflight 為 `scripts/preflight-cli.ps1 -FixedSlewVonShortOnly`。
 它不授權 LIVE 操作。程序及限制請參閱
 [CLI 驗證腳本](docs/cli/README.zh-TW.md#cli-validation-scripts)及
-[受控儀器驗證](docs/cli/README.zh-TW.md#controlled-instrument-validation)。
+[受控儀器驗證](docs/cli/README.zh-TW.md#controlled-instrument-validation)，包含 [RS-232 Contributor 驗證](docs/cli/README.zh-TW.md#asrl-contributor-validation)。
 文件變更不代表須例行執行完整本機測試或實機測試。
 
 <a id="documentation"></a>
@@ -244,7 +244,7 @@ New-Item -ItemType Directory -Force .tmp_tests | Out-Null
 - [WebUI 變更規範](docs/webui/web-ui-change-rules.md)
 - [Offline Help 維護](docs/help/README.md)
 - [CLI README — 詳細指令及驗證](docs/cli/README.zh-TW.md)
-- [WebUI README — 本機瀏覽器介面](docs/webui/README.zh-TW.md)
+- [WebUI README — Browser WebUI / Desktop 技術參考](docs/webui/README.zh-TW.md)
 - [WebUI HTTP 合約](docs/contracts/electronicload-webui-api-contract.md)
 - [Core README — 架構及權責](docs/core/README.zh-TW.md)
 - [支援型號](docs/core/supported-models.zh-TW.md)

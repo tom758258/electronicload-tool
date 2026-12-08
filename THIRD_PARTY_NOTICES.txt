@@ -11,12 +11,15 @@ desktop/package-lock.json in the corresponding source checkout.
 Python components
 -----------------
 The shared _internal directory includes the Python runtime and Python package
-metadata for PyVISA, FastAPI, Uvicorn and their bundled dependencies. Retain
-the original license files distributed with these components. The Python
-runtime is subject to the Python Software Foundation license and other
-notices included with its distribution. PyInstaller is used to build the
-Windows directory; its bootloader is distributed under its applicable
-license and bootloader exception.
+metadata for PyVISA, FastAPI, Uvicorn and their bundled dependencies. Preserve
+the original notices in the collected distribution metadata directories.
+The original license of the Python installation supplying the Windows runtime
+is included in _internal/licenses/python/ (LICENSE.txt or LICENSE).
+PyInstaller is used to build the Windows directory; its original COPYING.txt,
+including the bootloader exception, is retained in its collected metadata
+under _internal/pyinstaller-<version>.dist-info/. The bundle smoke compares
+these notices and the collected runtime metadata notices with their installed
+sources. Preserve all applicable original copyright and license texts.
 
 Tcl/Tk
 ------

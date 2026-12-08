@@ -147,7 +147,7 @@ def build_parser(*, json_errors):
                 "match_ratio": f"Minimum percentage of a full window meeting the threshold (1 to {MAX_MATCH_RATIO}; default 100).",
                 "interval_s": f"Sampling interval in seconds ({MIN_INTERVAL} to {MAX_INTERVAL}).",
                 "duration_s": "Duration in seconds (positive and finite, with no fixed maximum).",
-                "timeout_s": ("Timeout in seconds (positive and finite). Required with Input ON in LIVE."
+                "timeout_s": ("Timeout in seconds (positive and finite); optional in Product LIVE within the exact Core scope."
                               if name == "measure-until" else
                               "Timeout in seconds (positive and finite, with no fixed maximum)."),
             }
@@ -158,7 +158,7 @@ def build_parser(*, json_errors):
                 elif field == "manual_stop":
                     sub.add_argument("--manual-stop", action="store_true", default=argparse.SUPPRESS,
                                      help="Measure until stopped, an error occurs or the sample limit is reached. "
-                                          "Requires Input OFF in LIVE.")
+                                          "Product LIVE support depends on exact Core scope and applicable Input control checks.")
                 else:
                     sub.add_argument("--" + field.replace("_", "-"), required=field in required,
                                      default=argparse.SUPPRESS, choices=choices.get(field),

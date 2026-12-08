@@ -2,12 +2,14 @@
 
 # Electronic Load Tool
 
-[CLI User Guide](docs/cli/USER_GUIDE.md) · [WebUI User Guide](docs/webui/USER_GUIDE.md)
+[CLI User Guide](docs/cli/USER_GUIDE.md) · [WebUI / Desktop User Guide](docs/webui/USER_GUIDE.md)
 
 Electronic Load Tool is an instrument-control and automation tool for electronic
 loads. It provides identification, diagnostics, measurements, load configuration
-and workflows through a shared Core, standalone CLI and bundled Common v3
-Worker, and a local WebUI for implemented Live and offline operations. The initial supported model is ITECH IT8812C (`itech-it8812c`).
+and workflows through a shared Core, standalone CLI, bundled Common v3
+Worker, local Browser WebUI and Windows Desktop application for implemented
+LIVE and offline operations. Desktop reuses the WebUI. The initial supported
+model is ITECH IT8812C (`itech-it8812c`).
 
 Product LIVE is limited to the IT8812C scope listed in
 [Product LIVE Support](docs/core/supported-models.md#product-live-support).
@@ -19,18 +21,17 @@ Simulation and dry-run never grant hardware authorization.
 
 - VISA resource discovery, identity, Input state and V/I/P measurement.
 - USB/ASRL system diagnostics: SCPI version, display mode and Error Queue.
-- [RS-232 contributor validation](docs/cli/README.md#asrl-contributor-validation) for the shared IT8812C validation matrix over an explicit ASRL INSTR resource.
 - Fixed CC and deliberate Input ON/OFF with the existing hardware safety gates.
 - Fixed CV/CR/CW and software Auto Range for Fixed CC/CV/CR.
 - Fixed CC paired optional Slew, standalone VON setup/status, and Input-OFF-only LIVE Short ON/OFF/status.
 - Fixed Input Timer setup/enable/disable/status, with Short and dynamic-mode exclusions.
 - Transient CC/CV/CR/CW (Continuous, Pulse, Toggle) and native LIST CC.
-- Protection status, settings and clear, with separately approved contributor validation.
+- Protection status, settings and clear within the exact Core support policy.
 - [Configuration readback](docs/cli/README.md#configuration-readback) for the active mode and dedicated status commands.
 - Hardware-free simulation and dry-run; Common v3 Worker with JSON/JSONL for automation.
 - Fail-closed model, command, transport and backend permissions; no implicit Input ON.
 - Software Sequence with JSON preview, simulator and one Worker job per run. See the [CLI guide](docs/cli/README.md#software-sequence).
-- [Workflows](docs/cli/README.md#basic-workflows) for periodic or conditional measurement, timed CC load and CC discharge through the CLI or Worker.
+- [Workflows](docs/cli/README.md#basic-workflows) for periodic or conditional measurement, timed CC load and CC discharge through CLI, Worker, Browser WebUI or Desktop.
 
 ## Project Structure
 
@@ -149,7 +150,7 @@ Start the local WebUI launcher after installing the WebUI dependencies:
 ```
 
 See the [WebUI README](docs/webui/README.md) for startup options and the
-[WebUI User Guide](docs/webui/USER_GUIDE.md) for operation.
+[WebUI / Desktop User Guide](docs/webui/USER_GUIDE.md) for operation.
 
 ## Build
 
@@ -229,7 +230,7 @@ The focused CLI preflight is available as
 `scripts/preflight-cli.ps1 -FixedSlewVonShortOnly`. It does not authorize
 LIVE operation. See [CLI validation scripts](docs/cli/README.md#cli-validation-scripts)
 and [controlled instrument validation](docs/cli/README.md#controlled-instrument-validation)
-for procedures and limitations. No routine full local suite or real-device test
+for procedures and limitations, including [RS-232 contributor validation](docs/cli/README.md#asrl-contributor-validation). No routine full local suite or real-device test
 is implied by a documentation change.
 
 ## Documentation
@@ -240,7 +241,7 @@ is implied by a documentation change.
 - [WebUI Change Rules](docs/webui/web-ui-change-rules.md)
 - [Help Maintenance](docs/help/README.md)
 - [CLI README — detailed commands and validation](docs/cli/README.md)
-- [WebUI README — local browser interface](docs/webui/README.md)
+- [WebUI README — Browser WebUI / Desktop technical reference](docs/webui/README.md)
 - [WebUI HTTP Contract](docs/contracts/electronicload-webui-api-contract.md)
 - [Core README — architecture and ownership](docs/core/README.md)
 - [Supported Models](docs/core/supported-models.md)

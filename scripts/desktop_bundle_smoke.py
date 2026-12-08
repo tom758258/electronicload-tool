@@ -252,6 +252,46 @@ def check_tcl_notice(root):
             encoding="utf-8"), "Packaged Tcl license differs from upstream notice"
 
 
+def check_python_notices(root):
+    # Compare bundled notices with the same locked build environment.
+    from PyInstaller.utils.hooks import copy_metadata
+
+    internal = root / "_internal"
+    python_license = next((Path(sys.base_prefix) / name for name in ("LICENSE.txt", "LICENSE")
+                           if (Path(sys.base_prefix) / name).is_file()), None)
+    assert python_license is not None and python_license.stat().st_size, "Missing Python runtime license"
+    target = internal / "licenses/python" / python_license.name
+    assert target.is_file() and target.read_bytes() == python_license.read_bytes(), target
+    print(f"Bundled Python runtime notice: {target.relative_to(root).as_posix()}")
+
+    runtime_metadata = dict(
+        entry for name in ("electronicload-tool", "fastapi", "uvicorn")
+        for entry in copy_metadata(name, recursive=True)
+    )
+    bootloader_metadata = dict(copy_metadata("pyinstaller"))
+    for source, destination in sorted({**runtime_metadata, **bootloader_metadata}.items()):
+        source_path = Path(source)
+        packaged = internal / destination
+        assert packaged.is_dir(), f"Missing bundled metadata: {destination}"
+        notices = sorted(
+            path for path in source_path.rglob("*") if path.is_file() and (
+                "licenses" in path.relative_to(source_path).parts
+                or path.name.upper().startswith(("LICENSE", "LICENCE", "COPYING", "NOTICE",
+                                                 "COPYRIGHT", "AUTHORS"))
+            )
+        )
+        if source in bootloader_metadata:
+            assert any(path.name == "COPYING.txt" for path in notices), "Missing PyInstaller COPYING.txt"
+        for notice in notices:
+            relative = notice.relative_to(source_path)
+            target = packaged / relative
+            assert notice.stat().st_size and target.is_file(), target
+            assert target.read_bytes() == notice.read_bytes(), target
+            print(f"Bundled Python package notice: {target.relative_to(root).as_posix()}")
+        if not notices:
+            print(f"No separate license/notice file in installed metadata: {destination}")
+
+
 def cli_guide_smoke(cli, root):
     help_root = root / "_internal" / "electronicload_tool_cli" / "help"
     source = Path(__file__).resolve().parents[1] / "src" / "electronicload_tool_cli" / "help"
@@ -294,6 +334,7 @@ def main():
     source_notice = Path(__file__).resolve().parents[1] / notice.name
     assert notice.read_bytes() == source_notice.read_bytes(), notice
     check_tcl_notice(root)
+    check_python_notices(root)
     if args.desktop:
         for name in ("LICENSE.electron.txt", "LICENSES.chromium.html"):
             file = root / name
