@@ -2043,6 +2043,8 @@ uses the separate, explicitly confirmed control path.
 | `shareable/summary.md` | Case statuses and totals |
 | `private/` | Raw logs/Resource, only with `-DebugArtifacts`; inspect before sharing |
 
+Both shareable reports record the checkout Git HEAD and the package version from `pyproject.toml` captured at run start. Unavailable metadata is `null` in JSON and `N/A` in the summary; it does not block validation. Git HEAD does not identify uncommitted changes.
+
 Reports remain in an ignored `.tmp_tests/readonly-live-*/` directory.
 PlanOnly physical cases remain **NOT RUN**, never PASS. Normal runs do not
 retain raw logs. Do not commit private instrument IDs, resources or lab
