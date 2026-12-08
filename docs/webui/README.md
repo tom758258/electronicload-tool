@@ -52,7 +52,22 @@ The Desktop starts its own local server with a dynamic port and loads the same
 WebUI in a standalone window. Close the window to request the same cooperative
 shutdown as Launcher Quit. If cleanup is incomplete, inspect the existing
 warnings and retry only under the existing recovery rules. Closing a window
-does not confirm Input OFF. See [Desktop](../desktop.md).
+does not confirm Input OFF. See the [WebUI / Desktop User Guide](USER_GUIDE.md) for operator recovery.
+
+## Private Desktop Host And Lifecycle
+
+Desktop is a thin Electron window around the existing local WebUI. It does not own instrument commands, change LIVE support or import CLI. CLI/Worker, Launcher and private Host run in separate processes; shared files do not share instrument ownership, history or context. The private `electronicload-tool-webui-host.exe` is not an operator entry point.
+
+The Host verifies its own loopback service instance before emitting ready. Electron loads only the validated origin with sandboxing and opens only allowlisted same-origin Help pages in the system browser. Theme and language preferences persist in Electron's profile across ports; browser settings remain origin-local.
+
+Shutdown uses the existing Job Manager; incomplete shutdown keeps the server available when possible. A lost parent pipe initiates the existing standalone exit/drain contract, not a forced kill. Process exit is not Input OFF evidence. Relative GUI output paths resolve against the process working directory unless an explicit folder is selected. Do not control the same physical instrument from separate processes.
+
+## API And Maintenance
+
+- [WebUI HTTP Contract](../contracts/electronicload-webui-api-contract.md) defines HTTP, job and lifecycle behavior.
+- [WebUI Change Rules](web-ui-change-rules.md) defines UI and safety ownership.
+- [Offline Help maintenance](../help/README.md) defines Markdown sources and generation.
+- [Testing Guidelines](../testing-guidelines.md) defines Desktop and Windows build checks.
 
 ## Use the workbench
 

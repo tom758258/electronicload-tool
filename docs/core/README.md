@@ -15,7 +15,7 @@ parsing and presentation; the Worker owns its protocol, job admission,
 status and lifecycle. The local WebUI is an independent adapter in
 `electronicload_tool_webui`; it owns browser presentation, HTTP requests and
 job management. CLI and WebUI must not import each other. Core must not import
-CLI or WebUI. WebUI uses the shared LIVE policy for its implemented workspaces and supports offline operations; Desktop is not implemented.
+CLI or WebUI. WebUI uses the shared LIVE policy for its implemented workspaces and supports offline operations; Desktop reuses the same WebUI and Core without expanding LIVE support.
 
 See [Supported Models](supported-models.md) for the precise support matrix.
 Installation and build instructions belong to the [project README](../../README.md#install).

@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Electronic Load Tool — User Guide</title>
+  <title>Electronic Load Tool WebUI / Desktop User Guide</title>
   <link rel="stylesheet" href="help.css">
   <script defer src="help.js"></script>
 </head>
@@ -12,9 +12,12 @@
     <div class="help-sidebar-title" id="toc-title">Contents</div>
     <nav id="toc" aria-labelledby="toc-title">
       <a href="supported-models.html">Supported Models</a>
-      <a href="#install-and-start">Install and start</a>
+      <a href="#choose-your-interface">Choose Your Interface</a>
+      <a href="#start-desktop-or-browser-webui">Start Desktop Or Browser WebUI</a>
+      <a href="#screen-overview">Screen Overview</a>
       <a href="#interface-and-help">Interface and Help</a>
       <a href="#device-resource-and-execution-modes">Device / Resource and execution modes</a>
+      <a href="#first-run-and-connection-check">First Run And Connection Check</a>
       <a href="#basic-commands">Basic Commands</a>
       <a href="#live-data">Live Data</a>
       <a href="#command-workbench">Command Workbench</a>
@@ -46,25 +49,45 @@
       <a href="#workflow-operating-examples" class="level-3">Workflow operating examples</a>
       <a href="#job-history-and-result-detail">Job History and Result Detail</a>
       <a href="#stop-shutdown-and-safety">Stop, shutdown and safety</a>
+      <a href="#desktop-recovery" class="level-3">Desktop Recovery</a>
       <a href="#supported-devices">Supported devices</a>
       <a href="#troubleshooting">Troubleshooting</a>
     </nav>
   </aside>
   <main class="help-content" id="help-content">
-<h1 id="electronic-load-tool-user-guide">Electronic Load Tool — User Guide</h1>
-<p>Electronic Load Tool WebUI is a local browser interface with six command categories and 25 workspaces. This guide describes implemented operations; LIVE remains subject to the exact Core support policy.</p>
-<h2 id="install-and-start">Install and start</h2>
-<p>Use the wheel obtained from the project maintainer; run the command in the directory containing it (replace the filename if necessary). The package is not assumed to be available on PyPI.</p>
-<pre><code>python -m pip install &quot;./electronicload_tool-0.1.0-py3-none-any.whl[webui]&quot;
-electronicload-tool-webui-launcher
-</code></pre>
+<h1 id="electronic-load-tool-webui-desktop-user-guide">Electronic Load Tool WebUI / Desktop User Guide</h1>
+<p>This guide is for operators using Browser WebUI or Desktop for the first time. Both provide the same graphical interface with six command categories and 25 workspaces. LIVE operation is limited to the exact scope in <a href="supported-models.html">Supported Models</a>.</p>
+<h2 id="choose-your-interface">Choose Your Interface</h2>
+<p>The Windows release offers three operator-facing executables. All share the same instrument-control Core; Browser WebUI and Desktop present the same graphical workflow.</p>
+<table><thead><tr><th>Executable</th><th>Interface</th><th>Best for</th></tr></thead><tbody><tr><td><code>electronicload-tool.exe</code></td><td>CLI commands</td><td>Terminal use, scripts, and automation</td></tr>
+<tr><td><code>electronicload-tool-webui-launcher.exe</code></td><td>Browser WebUI</td><td>Graphical operation in a local browser</td></tr>
+<tr><td><code>Electronic Load Tool.exe</code></td><td>Desktop</td><td>Graphical operation in an application window</td></tr></tbody></table>
+<p>This guide covers Browser WebUI and Desktop. For the CLI guide, open PowerShell in the extracted application folder and run <code>.\electronicload-tool.exe user-guide --lang en</code>. The private <code>electronicload-tool-webui-host.exe</code> is managed by Desktop, not a fourth operator entry point. Do not control the same physical instrument from separate processes at once.</p>
+<h2 id="start-desktop-or-browser-webui">Start Desktop Or Browser WebUI</h2>
+<p>Extract the complete Windows release ZIP and keep all files with the shared <code>_internal</code> directory. No separate Python or uv installation is needed. Supported LIVE operation still requires System VISA.</p>
+<table><thead><tr><th>Interface</th><th>How to start</th></tr></thead><tbody><tr><td>Desktop</td><td>Double-click <code>Electronic Load Tool.exe</code> and wait for its application window</td></tr>
+<tr><td>Browser WebUI</td><td>Double-click <code>electronicload-tool-webui-launcher.exe</code> and wait for the browser</td></tr>
+<tr><td>Installed Python package</td><td>Run <code>electronicload-tool-webui-launcher</code>; see the <a href="https://github.com/tom758258/electronicload-tool/blob/main/README.md">project README</a> for installation</td></tr></tbody></table>
 <p>Alternatively run <code>electronicload-tool-webui</code> and open <code>http://127.0.0.1:8450</code>. Both entry points accept <code>--port</code> and <code>--version</code>. The launcher requires a graphical Python/Tk environment. It starts the server automatically, opens the browser after verifying its own server is ready, and keeps the running window available for Quit. With no explicit port, the launcher tries up to 100 local ports starting at 8450 (8450–8549). Use the displayed URL. If all candidates are unavailable, it shows the attempted range and enables manual port entry. An occupied explicit port is reported instead of silently changed. After the owned server has stopped, enter another port and select Start to try only the selected port. The WebUI binds only to numeric IPv4 loopback. Remote hosting is unsupported.</p>
 <p>For the Windows Desktop bundle, keep the full application directory together and open <code>Electronic Load Tool.exe</code>. It starts its own local server and displays the same WebUI in an independent window. Alternatively open <code>electronicload-tool-webui-launcher.exe</code> for browser operation. The Desktop remembers its appearance and language across restarts; its settings are separate from the system browser. Do not control the same instrument from multiple processes at once.</p>
+<h2 id="screen-overview">Screen Overview</h2>
+<table><thead><tr><th>Area</th><th>Purpose</th></tr></thead><tbody><tr><td>Device / Resource</td><td>Select execution mode, planning model or physical resource</td></tr>
+<tr><td>Basic Commands</td><td>Fixed Mode, Average Setup and Input Control</td></tr>
+<tr><td>Live Data</td><td>Latest readings, trends, statistics and samples</td></tr>
+<tr><td>Command Workbench</td><td>Show more commands, then select a category and workspace</td></tr>
+<tr><td>Job History / Result Detail</td><td>Inspect job status and results without resubmitting</td></tr></tbody></table>
 <h2 id="interface-and-help">Interface and Help</h2>
 <p>Use Appearance (System / Light / Dark), Language and Help in the header. Help opens a separate local tab in the selected language and theme; the server must remain running, but no external network is required. Collapsing panels does not clear data or stop work.</p>
 <h2 id="device-resource-and-execution-modes">Device / Resource and execution modes</h2>
+<table><thead><tr><th>Execution mode</th><th>Purpose</th></tr></thead><tbody><tr><td>Simulate</td><td>Learn and operate the simulator without hardware</td></tr>
+<tr><td>Dry-run</td><td>Preview commands without actual readings</td></tr>
+<tr><td>Live</td><td>Explicit resource and applicable Core support and safety checks</td></tr></tbody></table>
 <p>Dry-run returns a command plan, not a reading. Simulate uses a shared simulator for the lifetime of the server; its Input starts OFF. Live mode is the initial mode; no resource is selected and Hardware Writes remain locked until one is supplied. Each LIVE request checks exact identity and safety in Core; Core Checked after supplying a resource is not blanket permission to write. Scan Device explicitly probes USB/ASRL INSTR resources with <code>*IDN?</code> and lists only valid responders, showing the VISA resource, manufacturer and model. Other responding models may appear; a scan result is not Product LIVE authorization. An explicitly requested successful scan selects the first result and requests Identify when permitted. Select another resource or type a resource and press Enter outside IME composition to request Identify. Tabbing or clicking elsewhere does not submit the typed address. The detected identity is shown separately from the expected or planning model; Input ON requires operator confirmation.</p>
-<p>For a first session, open the Device Options gear, select Simulate with the registered planning model, then choose Show more commands and select Measurement and Read to see simulated results. Dry-run only previews the plan. Live requires an explicit resource, System VISA, and applicable identity and safety checks.</p>
+<h2 id="first-run-and-connection-check">First Run And Connection Check</h2>
+<ul><li>Open the Device Options gear, select Simulate and the registered planning model.</li>
+<li>Choose Show more commands, select Measurement, and press Read.</li>
+<li>Inspect voltage, current, power and the job result. Simulated values are not physical evidence.</li>
+<li>For a physical instrument, confirm physical Input OFF, System VISA, the known resource and safety conditions before selecting Live and identifying the instrument. Begin with read-only checks of the actual identity and Input state.</li></ul>
 <h2 id="basic-commands">Basic Commands</h2>
 <p>The three cards are Fixed Mode, Average Setup and Input Control, in that order. Input ON and Input OFF remain separate actions.</p>
 <p>Select Live with an explicit USB INSTR or ASRL INSTR resource, or Simulate or Dry-run with the registered planning model. Read System Information, Fixed Mode, Input Control or Measurement. Basic Controls and the Fixed Mode workspace share the function, setpoint and range draft. CC, CV, CR and CW are supported; CW displays a disabled range field. Only the Fixed Mode workspace can apply the optional paired CC slew settings. Read does not overwrite the draft; Use Readback explicitly copies the last readback. Apply never turns Input ON. Input ON and OFF are independent explicit actions. Timed Load, Discharge Test and Sequence Editor (when a sequence includes an Input ON step) can enable the load after confirmation and applicable checks. Measure Log and Measure Until can also enable the load when automatic control is selected in Simulate or LIVE. Other commands do not automatically enable the load; use Input ON/OFF manually when loading is needed. The input timer and instrument protection may switch the load off; verify the actual Input state.</p>
@@ -171,6 +194,8 @@ electronicload-tool-webui-launcher
 <p>Job History retains up to 100 finished jobs in memory and any active job. Select a row's Result Detail to inspect or copy its structured result. Changing workspace, language or theme does not operate the instrument. Refresh recovers job state after an interrupted SSE connection without submitting the command again. Foreground jobs use session-protected SSE snapshots with HTTP status recovery; Live Data retains its independent SSE stream. Clear History removes finished jobs, not an active operation. Restarting the server clears the job history and simulator state. There is no persistent log or implicit file output.</p>
 <h2 id="stop-shutdown-and-safety">Stop, shutdown and safety</h2>
 <p>Close the Desktop window or use the launcher's Quit control to stop monitoring, drain the active job and stop the server. A shutdown timeout is reported rather than terminating an active Core call. An unresolved TRACE, Sequence or Workflow cleanup, VISA cleanup failure or CSV close failure of the job drained during Quit reports Shutdown incomplete and leaves the Desktop or launcher and server available for recovery while the server remains running. Use the applicable recovery steps before retrying Quit, or inspect a CSV-only or VISA close failure and independently make the DUT safe if needed. Lost communication requires independent manual safety action; no recovery override is provided. An already-exiting standalone server reports cleanup failure rather than claiming successful shutdown. Closing the browser tab does not stop the server or turn an instrument OFF. A Desktop close or unexpected process exit is not Input OFF evidence.</p>
+<h3 id="desktop-recovery">Desktop Recovery</h3>
+<p>If the Desktop window is unavailable, use the recovery dialog or notification-area controls to open the existing WebUI or explicitly retry Quit. If the notification area is unavailable, use the native Recovery window menu. Dismiss/Esc does not request shutdown. Do not substitute force termination for safe cleanup. Relative GUI output paths resolve against the process working directory; explicitly select a folder when needed.</p>
 <h2 id="supported-devices">Supported devices</h2>
 <p>ITECH IT8812C (<code>itech-it8812c</code>) is supported with an explicit USB INSTR or ASRL INSTR (RS-232) resource and System VISA. Capability or simulator support does not authorize arbitrary LIVE combinations. See <a href="supported-models.html">Supported Models</a> and the Supported Devices control.</p>
 <h2 id="troubleshooting">Troubleshooting</h2>

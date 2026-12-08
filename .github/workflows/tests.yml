@@ -171,6 +171,7 @@ jobs:
             packaging:
               - 'README.md'
               - 'LICENSE'
+              - 'THIRD_PARTY_NOTICES.txt'
               - 'scripts/release_tool.py'
               - 'scripts/build_release.ps1'
               - 'scripts/release-acceptance.ps1'
@@ -189,6 +190,7 @@ jobs:
 
             release_tooling:
               - 'LICENSE'
+              - 'THIRD_PARTY_NOTICES.txt'
               - 'scripts/release_tool.py'
               - 'scripts/build_release.ps1'
               - 'scripts/release-acceptance.ps1'

@@ -1,15 +1,28 @@
-# Electronic Load Tool — 使用者指南
+# Electronic Load Tool WebUI / Desktop 使用者指南
 
-Electronic Load Tool WebUI 是本機瀏覽器操作介面，包含 6 個指令分類、25 個工作區。以下說明適用目前已實作的功能；LIVE 仍須符合 Core 的精確支援政策。
+本指南適用第一次透過 Browser WebUI 或 Desktop 操作電子負載的使用者。兩者使用相同圖形介面，提供六個指令分類及 25 個工作區。LIVE 須符合 [支援型號](../core/supported-models.zh-TW.md) 的精確支援條件。
 
-## 安裝與啟動
+## 選擇操作介面（Choose Your Interface）
 
-請使用已向專案維護者取得的 wheel，於檔案所在資料夾執行以下指令（必要時替換檔名）；不假設套件已在 PyPI 發布。
+Windows 發行版提供三種使用者介面，皆共用相同儀器控制 Core；Browser WebUI 與 Desktop 使用相同圖形操作介面。
 
-```text
-python -m pip install "./electronicload_tool-0.1.0-py3-none-any.whl[webui]"
-electronicload-tool-webui-launcher
-```
+| 執行檔 | 介面 | 適合用途 |
+| --- | --- | --- |
+| `electronicload-tool.exe` | CLI | 終端機、腳本及自動化 |
+| `electronicload-tool-webui-launcher.exe` | Browser WebUI | 在本機瀏覽器以圖形介面操作 |
+| `Electronic Load Tool.exe` | Desktop | 在獨立應用程式視窗以圖形介面操作 |
+
+本指南適用 Browser WebUI 與 Desktop。若需 CLI 指南，在完整解壓資料夾內開啟 PowerShell，執行 `.\electronicload-tool.exe user-guide --lang zh-TW`。 私有 `electronicload-tool-webui-host.exe` 由 Desktop 管理，不是第四種使用者介面。不同程序不可同時控制同一台實體儀器。
+
+## 啟動 Desktop 或 Browser WebUI
+
+完整解壓 Windows 發行 ZIP，保留所有檔案與共用 `_internal`，不需另裝 Python 或 uv。正式 LIVE 仍需 System VISA。
+
+| 介面 | 啟動方式 |
+| --- | --- |
+| Desktop | 雙擊 `Electronic Load Tool.exe`，等待應用程式視窗就緒 |
+| Browser WebUI | 雙擊 `electronicload-tool-webui-launcher.exe`，等待瀏覽器開啟 |
+| 已安裝 Python 套件 | 執行 `electronicload-tool-webui-launcher`；安裝方式見 [專案 README](../../README.zh-TW.md) |
 
 也可以執行 `electronicload-tool-webui`，開啟
 `http://127.0.0.1:8450`。兩個入口都支援 `--port` 與 `--version`。
@@ -26,17 +39,38 @@ Launcher 需要具有圖形介面的 Python/Tk 環境。它會自動啟動 Serve
 也可開啟 `electronicload-tool-webui-launcher.exe` 於瀏覽器操作。Desktop 重啟後
 保留外觀與語言偏好，與系統瀏覽器的設定分離。不同程序不應同時控制同一台儀器。
 
+## 畫面概覽
+
+| 區域 | 用途 |
+| --- | --- |
+| Device / Resource | 選擇執行模式、規劃型號或實機資源 |
+| Basic Commands | 固定模式、平均設定、輸入控制 |
+| Live Data | 最新讀值、趨勢、統計及取樣 |
+| Command Workbench | 顯示更多指令後選擇分類及工作區 |
+| Job History / Result Detail | 查看工作狀態及結果，不重送命令 |
+
 ## 介面與說明
 
 Header 的外觀（系統／淺色／深色）、語言與說明可在操作時使用。Help 依目前語言及 Theme 開啟獨立本機分頁；Server 須維持運作，不需要外部網路。收合區塊不清除資料或停止工作。
 
 ## Device / Resource 與執行模式
 
+| 執行模式 | 用途 |
+| --- | --- |
+| Simulate | 不使用硬體，學習及操作模擬器 |
+| Dry-run | 預覽命令，不取得實際讀值 |
+| Live | 明確選擇資源並通過 Core 的支援及安全檢查 |
+
 Dry-run 回傳命令計畫而非讀值；Simulate 於同一 Server 生命週期內使用共用模擬器，
 模擬 Input 初始為 OFF。初始模式為 Live，尚未選擇 Resource，Hardware Writes 維持鎖定。
 每次 LIVE 請求由 Core 核對精確身分及安全條件；提供 Resource 後的 Core Checked 狀態不代表任意寫入授權。Scan Device 明確使用 `*IDN?` 探測 USB／ASRL INSTR，只列出有效回應的資源，並顯示 VISA Resource、製造商及型號。其他有回應的型號也可能列出；掃描結果不代表 Product LIVE 授權。明確掃描成功後自動選第一筆並在允許時執行 Identify。也可選其他資源或手動輸入後於非組字狀態按 Enter 識別。按 Tab 或點擊別處不會提交手動位址。實際識別型號與預期或規劃型號分開顯示；Input ON 需要操作員確認。
 
-第一次操作建議先開啟裝置設定齒輪、選擇 Simulate 與已註冊的 Planning Model，再按「顯示更多指令」，於 Measurement 按 Read 查看模擬結果。Dry-run 僅預演，Live 須使用明確 Resource、System VISA 及適用的身分與安全檢查。
+## 第一次操作與連線確認
+
+- 先開啟 Device Options 齒輪，選擇 Simulate 及已註冊的 Planning Model。
+- 按顯示更多指令，選擇 Measurement，按 Read。
+- 檢查電壓、電流、功率及工作結果；模擬結果不代表實機證據。
+- 若要使用實機，先確認實體 Input OFF、System VISA、已確認的資源及安全條件，再選 Live 並識別儀器。首次只進行唯讀確認，核對實際型號及 Input 狀態。
 
 ## Basic Commands 基本控制
 
@@ -316,6 +350,10 @@ Clear History 只清除已結束的工作。重新啟動 Server 將清除工作�
 獨立確保 DUT 安全後可重試。通訊失信須人工獨立處置安全，
 不提供復原 override。已進入退出流程的獨立 Server 會回報清理失敗，不宣稱成功關閉。
 關閉瀏覽器頁籤不會停止 Server，也不代表儀器 Input OFF。關閉 Desktop 或程序異常退出也不是 Input OFF 證據。
+
+### Desktop 復原
+
+若 Desktop 視窗無法使用，可從復原對話框或通知區控制開啟現有 WebUI，或明確重試 Quit。通知區不可用時，使用原生 Recovery 視窗選單；Dismiss／Esc 不要求關閉。不要以強制終止代替安全清理。GUI 相對輸出路徑以程序工作目錄為準，必要時明確選擇資料夾。
 
 ## 支援裝置
 

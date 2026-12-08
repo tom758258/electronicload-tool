@@ -55,7 +55,22 @@ Launcher 需要具有圖形介面的 Python/Tk 環境。它會自動啟動 Serve
 Desktop 以動態 Port 啟動自己的本機 Server，在獨立視窗載入相同 WebUI。
 關閉視窗時要求與 Launcher Quit 相同的合作式 Shutdown；若清理未完成，
 依既有警示及 Recovery 規則處理後重試。關閉視窗不代表 Input OFF。
-見 [Desktop](../desktop.zh-TW.md)。
+操作復原步驟請見 [WebUI / Desktop 使用者指南](USER_GUIDE.zh-TW.md)。
+
+## 私有 Desktop Host 與生命週期
+
+Desktop 是既有本機 WebUI 的輕量 Electron 視窗，不持有儀器命令、不改變 LIVE 支援或匯入 CLI。CLI/Worker、Launcher 與私有 Host 各有獨立程序；共用檔案不代表共用儀器控制權、History 或 Context。私有 `electronicload-tool-webui-host.exe` 不是使用者入口。
+
+Host 驗證自己的 Loopback Service Instance 後才送出 ready。Electron 僅載入已驗證 Origin 並使用 Sandbox；僅允許指定同源 Help 在系統瀏覽器開啟。Theme／Language 偏好保存在 Electron Profile，跨 Port 保留；一般瀏覽器維持各 Origin 的既有設定。
+
+Shutdown 使用既有 Job Manager；若未完成，在仍可用時保留 Server。父程序 Pipe 失聯採既有 Standalone Exit/Drain 契約，不強制終止。程序退出不是 Input OFF 證據。GUI 相對輸出路徑以程序工作目錄解析，除非明確選擇資料夾。不同程序不可同時控制同一台儀器。
+
+## API 與維護
+
+- [WebUI HTTP 合約](../contracts/electronicload-webui-api-contract.md) 定義 HTTP、工作及生命週期行為。
+- [WebUI 變更規範](web-ui-change-rules.md) 定義畫面與安全責任。
+- [Offline Help 維護](../help/README.md) 定義 Markdown 來源及生成方式。
+- [測試規範](../testing-guidelines.md) 定義 Desktop 與 Windows 建置驗證。
 
 <a id="use-the-workbench"></a>
 

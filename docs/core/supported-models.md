@@ -100,7 +100,7 @@ WebUI exposes System Information, Configuration Readback, SCPI Error Queue,
 Input Control, Fixed Mode, VON, Short, CR-LED, Current Slow Rise, Input Timer,
 Measurement, Min/Max, Discharge Readback, Average, Transient Setup, LIST Editor,
 Trigger Setup, TRACE Capture, Protection Setup, Clear Protection, Sequence Editor, Measure Log,
-Measure Until, Timed Load, Discharge Test and Live Data. Desktop is not implemented.
+Measure Until, Timed Load, Discharge Test and Live Data. Desktop uses the same WebUI and Core support policy.
 There is no separate physical validation requirement by entry point.
 
 <a id="current-implementation"></a>

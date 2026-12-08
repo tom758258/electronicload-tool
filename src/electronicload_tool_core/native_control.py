@@ -3,7 +3,7 @@
 IT8800 Programming Guide V2.1 (printed pp.40,46,48,50-58):
 https://assets.testequity.com/te1/Documents/pdf/itech/ITECH_IT8800-Programming-Guide-EN.pdf
 Physical Transient uses FIX + TRAN, not the simulator's internal TRAN mode.
-Range responses must match these candidate semantics before any Input ON.
+Range responses must match these model-specific semantics before any Input ON.
 No automatic retries, rollback, Input OFF, local switch or error-queue reads.
 """
 

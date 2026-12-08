@@ -38,6 +38,7 @@ Simulation and dry-run never grant hardware authorization.
 - `src/electronicload_tool_core/` owns Core functionality.
 - `src/electronicload_tool_cli/` owns the CLI entry point and bundled Worker.
 - `src/electronicload_tool_webui/` owns the local WebUI server, launcher and browser assets.
+- `desktop/` owns the Electron shell and assets that reuse the local WebUI.
 - `scripts/` contains offline preflight and controlled instrument validation.
 - `tests/` contains hardware-free automated checks.
 - `docs/` contains the Core, CLI and WebUI references, supported models and integration contracts.
@@ -62,6 +63,8 @@ applies when a second physical model is selected. See the
 | [uv](https://docs.astral.sh/uv/) | Locked local development environment |
 | FastAPI / Uvicorn | Optional local WebUI runtime (`webui` extra) |
 | pytest / Ruff / build | Optional development tools declared in `pyproject.toml` |
+| PyInstaller / Tcl/Tk | Windows onedir build and Launcher |
+| Node.js 22.12+ / npm / Electron | Desktop build and runtime |
 
 The single Python distribution and its dependencies are defined in
 [pyproject.toml](pyproject.toml) and [uv.lock](uv.lock).
@@ -115,6 +118,16 @@ activation.
 
 ## Quick Start
 
+Extract the complete Windows release ZIP, keeping all files including `_internal`. Choose the interface for your workflow.
+
+| Executable | Interface | Best for |
+| --- | --- | --- |
+| `electronicload-tool.exe` | CLI | Commands, scripts and automation |
+| `electronicload-tool-webui-launcher.exe` | Browser WebUI | Local browser operation |
+| `Electronic Load Tool.exe` | Desktop | Operation in an application window |
+
+See the [CLI User Guide](docs/cli/USER_GUIDE.md) or [WebUI / Desktop User Guide](docs/webui/USER_GUIDE.md). Do not control the same physical instrument from separate processes.
+
 From the repository root, run safe no-hardware commands:
 
 ```powershell
@@ -161,7 +174,20 @@ with one shared `_internal`. Keep the complete directory together. The
 Python-only bundle is available via `scripts/build_windows_bundle.ps1`.
 System VISA is still required for supported LIVE operations. For source mode
 run `npm ci --prefix desktop` and `npm start --prefix desktop`.
-See [Desktop build and verification](docs/desktop.md).
+See [Desktop integration](docs/webui/README.md#windows-desktop) and
+[Desktop verification](docs/testing-guidelines.md#desktop-and-windows-onedir-checks).
+
+Build output (keep the entire directory):
+
+```text
+dist/desktop/win-unpacked/
+  Electronic Load Tool.exe
+  electronicload-tool.exe
+  electronicload-tool-webui-launcher.exe
+  electronicload-tool-webui-host.exe
+  _internal/
+  resources/
+```
 
 ### Versioned Windows release
 
@@ -185,7 +211,7 @@ and `summary.md`. It never connects to an instrument or publishes a release.
 The manual Build Windows workflow supports `bundle`, `desktop`, `release`
 (default) and `release-acceptance`. Only a successful acceptance on `main`
 with `create_draft` explicitly enabled can create a GitHub Draft Release.
-Publishing remains manual. See [Desktop verification](docs/desktop.md) and
+Publishing remains manual. See [Formal release acceptance](docs/testing-guidelines.md#formal-release-acceptance) and
 [CHANGELOG.md](CHANGELOG.md).
 
 ## Test
@@ -208,6 +234,11 @@ is implied by a documentation change.
 
 ## Documentation
 
+- [Changelog](CHANGELOG.md)
+- [CLI User Guide](docs/cli/USER_GUIDE.md)
+- [WebUI / Desktop User Guide](docs/webui/USER_GUIDE.md)
+- [WebUI Change Rules](docs/webui/web-ui-change-rules.md)
+- [Help Maintenance](docs/help/README.md)
 - [CLI README — detailed commands and validation](docs/cli/README.md)
 - [WebUI README — local browser interface](docs/webui/README.md)
 - [WebUI HTTP Contract](docs/contracts/electronicload-webui-api-contract.md)
@@ -230,7 +261,13 @@ requires separate approval and must not expose private instrument information.
 
 ## License and Disclaimer
 
-MIT. See [LICENSE](LICENSE). This is an independent, unofficial software tool
-and is not affiliated with or endorsed by ITECH. Hardware operation requires
-appropriate instrument, source/DUT safety precautions and explicit authorization.
-Offline results do not prove physical hardware support.
+This project is licensed under the MIT License. See [LICENSE](LICENSE).
+Third-party notices for bundled distributions are in [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt).
+
+Application icon: The Electronic Load Tool application icon was supplied by the project maintainer; the source icon assets are in [desktop/assets](desktop/assets).
+
+This project is independent and unofficial. It is not affiliated with, endorsed by, or sponsored by supported instrument manufacturers or vendors.
+
+All manufacturer names, product names, model names, and trademarks remain the property of their respective owners. Users are responsible for complying with applicable vendor software, driver, instrument, and documentation license terms.
+
+Hardware operation requires appropriate instrument and source/DUT safety precautions and explicit authorization. Offline results do not prove physical hardware support.

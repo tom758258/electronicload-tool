@@ -286,12 +286,18 @@ def main():
     cli = root / "electronicload-tool.exe"
     launcher = root / "electronicload-tool-webui-launcher.exe"
     host = root / "electronicload-tool-webui-host.exe"
-    for file in (cli, launcher, host, root / "LICENSE"):
+    for file in (cli, launcher, host, root / "LICENSE", root / "THIRD_PARTY_NOTICES.txt"):
         assert file.is_file(), file
     assert list(root.rglob("_internal")) == [root / "_internal"]
     assert not (root / "resources/backend").exists()
+    notice = root / "THIRD_PARTY_NOTICES.txt"
+    source_notice = Path(__file__).resolve().parents[1] / notice.name
+    assert notice.read_bytes() == source_notice.read_bytes(), notice
     check_tcl_notice(root)
     if args.desktop:
+        for name in ("LICENSE.electron.txt", "LICENSES.chromium.html"):
+            file = root / name
+            assert file.is_file() and file.stat().st_size > 0, file
         assert (root / "Electronic Load Tool.exe").is_file()
         assert (root / "resources/app.asar").is_file()
     for flags in (("--help",), ("--version",), ("manifest", "--json"),

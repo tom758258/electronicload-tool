@@ -16,7 +16,7 @@ CLI 與隨附 Common v3 Worker 是 `electronicload_tool_cli` 中的 Adapter。
 Worker 負責協定、Job 接受、狀態及生命週期。本機 WebUI 是
 `electronicload_tool_webui` 中獨立的 Adapter，負責瀏覽器呈現、HTTP 請求及 Job 管理。
 CLI 與 WebUI 不得互相匯入。Core 不得匯入 CLI 或 WebUI。
-WebUI 已實作工作區使用共用 LIVE 政策並支援離線操作；Desktop 尚未實作。
+WebUI 已實作工作區使用共用 LIVE 政策並支援離線操作；Desktop 重用相同 WebUI 與 Core，不另行開放 LIVE 功能。
 
 精確支援矩陣請參閱[支援型號](supported-models.zh-TW.md)。
 安裝及建置說明屬於[專案 README](../../README.zh-TW.md#install)。

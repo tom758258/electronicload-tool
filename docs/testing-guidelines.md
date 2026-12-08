@@ -3,6 +3,20 @@
 [AGENTS.md](../AGENTS.md) defines the repository boundaries. These guidelines
 describe focused verification within those boundaries.
 
+## Contents
+
+- [Scope](#scope)
+- [WebUI focused checks](#webui-focused-checks)
+- [CI test boundaries](#ci-test-boundaries)
+- [Local checks](#local-checks)
+- [Packaging checks](#packaging-checks)
+- [Desktop and Windows Onedir checks](#desktop-and-windows-onedir-checks)
+- [Formal release acceptance](#formal-release-acceptance)
+- [Reporting](#reporting)
+- [Software Sequence focused checks](#software-sequence-focused-checks)
+- [Basic Workflow focused checks](#basic-workflow-focused-checks)
+- [USB and ASRL validation matrix focused checks](#usb-and-asrl-validation-matrix-focused-checks)
+
 ## Scope
 
 Protect public behavior, component boundaries, and safety requirements at their
@@ -10,7 +24,7 @@ owning layer. Permanent tests cover CLI help/version, read-only Core policy,
 identity, query parsing, session cleanup, and CLI output/exit integration.
 Default tests replace VISA with a recording fake; an autouse fixture blocks
 accidental creation of a real resource manager. Add focused tests for implemented
-fixed-CC/Input switching, offline CV/CR/CW/Transient/LIST CC, Common v3 Worker
+Fixed CC/Input switching, CV/CR/CW/Transient/LIST CC in offline tests, Common v3 Worker
 behavior and implemented WebUI contracts. Do not add tests for unsupported modes.
 
 Avoid tests tied to private helpers, source text, exact help prose, or document
@@ -96,7 +110,7 @@ PowerShell checks. The packaging filter controls the wheel/sdist installation
 smoke and includes the license and bundled CLI and WebUI Help assets.
 The separate release tooling filter runs Windows release acceptance
 on pull requests affecting the release workflow or its build inputs,
-including the Windows bundle entry scripts, root `LICENSE`, Tcl notice and
+including the Windows bundle entry scripts, root `LICENSE`, `THIRD_PARTY_NOTICES.txt`, Tcl notice and
 Desktop application icon. A change to the test workflow runs the Python
 matrix, PowerShell checks and packaging smoke.
 Code quality always runs. Run focused tests from the repository root.
@@ -134,7 +148,9 @@ do not by themselves require wheel/release acceptance or tests in other Tool
 repositories. Fake VISA, simulator, dry-run, and plan reports are not evidence
 of instrument support or permission to execute LIVE.
 
-## Fixed-CC/offline-CV/CR/Input/Worker focused checks
+<a id="fixed-ccoffline-cvcrinputworker-focused-checks"></a>
+
+## Fixed-mode, Input and Worker focused checks
 
 Scope these tests to the new Core, CLI and Worker behavior and the directly
 affected CLI parser/help/version and read-only CLI contracts:
@@ -554,13 +570,20 @@ for real-instrument validation.
 ## Desktop and Windows Onedir checks
 
 For Desktop lifecycle or bundle changes, run the focused Host and Launcher
-tests and `node --test tests/webui/desktop-main.test.cjs`. Check actual Windows
+tests and `node --test tests/webui/desktop-main.test.cjs`:
+
+```powershell
+uv run --no-sync python -m pytest -q tests/webui/test_desktop_host.py tests/webui/test_launcher.py
+node --test tests/webui/desktop-main.test.cjs
+```
+
+Check actual Windows
 x64 artifacts using `scripts/build_desktop.ps1` and
 `scripts/desktop_bundle_smoke.py dist/desktop/win-unpacked --desktop`, including
 a relocated directory with spaces and Unicode. Verify the shared Runtime and
 assets, CLI/Worker JSON/JSONL, instance readiness, SIM jobs and cooperative
 Host exit. The Node harness tests window and process ownership without an
-instrument; Windows native GUI checks are distinct (see [Desktop](desktop.md)).
+instrument; Windows native GUI checks are distinct. Manual no-hardware GUI checks cover Desktop and Tk Launcher, native theme, both languages, DPI, clipboard, Help, Folder Picker/Open Folder, SIM Workflow/Monitor/CSV and cooperative close. See the [WebUI / Desktop User Guide](webui/USER_GUIDE.md) for operator behavior.
 Do not infer real GUI or LIVE validation from a successful build or smoke.
 The manual Build Windows workflow selects bundle, desktop, release or
 release-acceptance, stages a ZIP with one application root and smokes the

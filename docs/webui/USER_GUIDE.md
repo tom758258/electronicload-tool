@@ -1,15 +1,28 @@
-# Electronic Load Tool — User Guide
+# Electronic Load Tool WebUI / Desktop User Guide
 
-Electronic Load Tool WebUI is a local browser interface with six command categories and 25 workspaces. This guide describes implemented operations; LIVE remains subject to the exact Core support policy.
+This guide is for operators using Browser WebUI or Desktop for the first time. Both provide the same graphical interface with six command categories and 25 workspaces. LIVE operation is limited to the exact scope in [Supported Models](../core/supported-models.md).
 
-## Install and start
+## Choose Your Interface
 
-Use the wheel obtained from the project maintainer; run the command in the directory containing it (replace the filename if necessary). The package is not assumed to be available on PyPI.
+The Windows release offers three operator-facing executables. All share the same instrument-control Core; Browser WebUI and Desktop present the same graphical workflow.
 
-```text
-python -m pip install "./electronicload_tool-0.1.0-py3-none-any.whl[webui]"
-electronicload-tool-webui-launcher
-```
+| Executable | Interface | Best for |
+| --- | --- | --- |
+| `electronicload-tool.exe` | CLI commands | Terminal use, scripts, and automation |
+| `electronicload-tool-webui-launcher.exe` | Browser WebUI | Graphical operation in a local browser |
+| `Electronic Load Tool.exe` | Desktop | Graphical operation in an application window |
+
+This guide covers Browser WebUI and Desktop. For the CLI guide, open PowerShell in the extracted application folder and run `.\electronicload-tool.exe user-guide --lang en`. The private `electronicload-tool-webui-host.exe` is managed by Desktop, not a fourth operator entry point. Do not control the same physical instrument from separate processes at once.
+
+## Start Desktop Or Browser WebUI
+
+Extract the complete Windows release ZIP and keep all files with the shared `_internal` directory. No separate Python or uv installation is needed. Supported LIVE operation still requires System VISA.
+
+| Interface | How to start |
+| --- | --- |
+| Desktop | Double-click `Electronic Load Tool.exe` and wait for its application window |
+| Browser WebUI | Double-click `electronicload-tool-webui-launcher.exe` and wait for the browser |
+| Installed Python package | Run `electronicload-tool-webui-launcher`; see the [project README](../../README.md) for installation |
 
 Alternatively run `electronicload-tool-webui` and open
 `http://127.0.0.1:8450`. Both entry points accept `--port` and `--version`.
@@ -31,18 +44,39 @@ remembers its appearance and language across restarts; its settings are
 separate from the system browser. Do not control the same instrument from
 multiple processes at once.
 
+## Screen Overview
+
+| Area | Purpose |
+| --- | --- |
+| Device / Resource | Select execution mode, planning model or physical resource |
+| Basic Commands | Fixed Mode, Average Setup and Input Control |
+| Live Data | Latest readings, trends, statistics and samples |
+| Command Workbench | Show more commands, then select a category and workspace |
+| Job History / Result Detail | Inspect job status and results without resubmitting |
+
 ## Interface and Help
 
 Use Appearance (System / Light / Dark), Language and Help in the header. Help opens a separate local tab in the selected language and theme; the server must remain running, but no external network is required. Collapsing panels does not clear data or stop work.
 
 ## Device / Resource and execution modes
 
+| Execution mode | Purpose |
+| --- | --- |
+| Simulate | Learn and operate the simulator without hardware |
+| Dry-run | Preview commands without actual readings |
+| Live | Explicit resource and applicable Core support and safety checks |
+
 Dry-run returns a command plan, not a reading. Simulate uses a shared simulator
 for the lifetime of the server; its Input starts OFF. Live mode is the initial
 mode; no resource is selected and Hardware Writes remain locked until one is supplied.
 Each LIVE request checks exact identity and safety in Core; Core Checked after supplying a resource is not blanket permission to write. Scan Device explicitly probes USB/ASRL INSTR resources with `*IDN?` and lists only valid responders, showing the VISA resource, manufacturer and model. Other responding models may appear; a scan result is not Product LIVE authorization. An explicitly requested successful scan selects the first result and requests Identify when permitted. Select another resource or type a resource and press Enter outside IME composition to request Identify. Tabbing or clicking elsewhere does not submit the typed address. The detected identity is shown separately from the expected or planning model; Input ON requires operator confirmation.
 
-For a first session, open the Device Options gear, select Simulate with the registered planning model, then choose Show more commands and select Measurement and Read to see simulated results. Dry-run only previews the plan. Live requires an explicit resource, System VISA, and applicable identity and safety checks.
+## First Run And Connection Check
+
+- Open the Device Options gear, select Simulate and the registered planning model.
+- Choose Show more commands, select Measurement, and press Read.
+- Inspect voltage, current, power and the job result. Simulated values are not physical evidence.
+- For a physical instrument, confirm physical Input OFF, System VISA, the known resource and safety conditions before selecting Live and identifying the instrument. Begin with read-only checks of the actual identity and Input state.
 
 ## Basic Commands
 
@@ -361,6 +395,10 @@ safety action; no recovery override is provided. An already-exiting
 standalone server reports cleanup failure rather than claiming successful
 shutdown. Closing the browser tab does not stop the server or turn an
 instrument OFF. A Desktop close or unexpected process exit is not Input OFF evidence.
+
+### Desktop Recovery
+
+If the Desktop window is unavailable, use the recovery dialog or notification-area controls to open the existing WebUI or explicitly retry Quit. If the notification area is unavailable, use the native Recovery window menu. Dismiss/Esc does not request shutdown. Do not substitute force termination for safe cleanup. Relative GUI output paths resolve against the process working directory; explicitly select a folder when needed.
 
 ## Supported devices
 

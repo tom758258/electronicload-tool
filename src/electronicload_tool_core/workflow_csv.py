@@ -21,6 +21,8 @@ def _csv_failure(**details):
 
 
 class PoweredMeasurementCsv:
+    # Keep pending writes bounded. Wait/stall budgets limit how long file I/O can
+    # delay measurement progress; Automatic still performs its existing OFF cleanup.
     _capacity = 1024
     _wait_seconds = 2
     _stall_seconds = 2

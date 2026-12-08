@@ -9,7 +9,7 @@ export async function verifyDynamic(tempDir) {
     await import(pathToFileURL(join(tempDir, "dynamic.js")).href);
   const { createControlState } = await import(pathToFileURL(join(tempDir, "state.js")).href);
   const { createBasicControls } = await import(pathToFileURL(join(tempDir, "basic.js")).href);
-  const { createPhase3Controls } = await import(pathToFileURL(join(tempDir, "phase3.js")).href);
+  const { createInstrumentControls } = await import(pathToFileURL(join(tempDir, "instrument-controls.js")).href);
   const { jobBodyFits, jobPayload, encodeParameters } = await import(pathToFileURL(join(tempDir, "api.js")).href);
 
   for (const fn of ["CC", "CV", "CR", "CW"]) {
@@ -146,8 +146,8 @@ export async function verifyDynamic(tempDir) {
           const shared = { context: { ...ctx, mode }, controls: createControlState(gen) };
           const options = { state: shared, el, t: key => key, submit: () => assert.fail("Evidence must not submit a job"),
             available: () => true, notify: () => {} };
-          const basic = createBasicControls(options), phase3 = createPhase3Controls(options);
-          basic.contextChanged(); phase3.contextChanged();
+          const basic = createBasicControls(options), instrumentControls = createInstrumentControls(options);
+          basic.contextChanged(); instrumentControls.contextChanged();
           const dynamic = createDynamicEvidence();
           const history = [oldFixed, positive, ...(recover ? [newFixed] : [])].map((entry, index) => ({
             ...entry, job_id: "mode-" + index, context: shared.context,
@@ -155,9 +155,9 @@ export async function verifyDynamic(tempDir) {
           }));
           shared.history = [...history].reverse();
           for (const job of reverse ? shared.history : history) {
-            basic.recordJob(job); phase3.recordJob(job); recordDynamicEvidence(dynamic, job, shared.history);
+            basic.recordJob(job); instrumentControls.recordJob(job); recordDynamicEvidence(dynamic, job, shared.history);
           }
-          phase3.sync({ id: "cr-led-setup" });
+          instrumentControls.sync({ id: "cr-led-setup" });
           const fields = el("phase-current-fields").children.map(node => node.textContent);
           const fixedExpected = recover || positive === inactiveSave;
           assert.equal(shared.controls.fixed.value?.function ?? null, fixedExpected ? "CR" : null);
@@ -220,8 +220,8 @@ export async function verifyDynamic(tempDir) {
     const shared = { context: ctx, controls: createControlState(gen), history: [] };
     const args = { state: shared, el, t: key => key, submit: () => assert.fail("No implicit Job"),
       available: () => true, notify: () => {} };
-    const basic = createBasicControls(args), phase3 = createPhase3Controls(args);
-    basic.contextChanged(); phase3.contextChanged();
+    const basic = createBasicControls(args), instrumentControls = createInstrumentControls(args);
+    basic.contextChanged(); instrumentControls.contextChanged();
     const time = "2026-01-02T00:00:01Z";
     const job = (id, command, result, status = "completed") => ({
       job_id: id, command, context: ctx, finished_at: time, status, result,
@@ -233,8 +233,8 @@ export async function verifyDynamic(tempDir) {
       job("measure-failure","measure",null,"failed"),
       job("measure-new","measure",{voltage_v:11,current_a:2,power_w:22})];
     shared.history = [...jobs].reverse();
-    for (const item of reverse ? shared.history : jobs) { basic.recordJob(item); phase3.recordJob(item); }
-    phase3.sync({id:"average-setup"});
+    for (const item of reverse ? shared.history : jobs) { basic.recordJob(item); instrumentControls.recordJob(item); }
+    instrumentControls.sync({id:"average-setup"});
     assert.equal(el("basic-average-current").textContent,"8");
     assert.equal(shared.controls.measured.value.voltage_v,11);
     assert.equal(el("live-last-update").textContent.includes("stale"),false);
@@ -251,15 +251,15 @@ export async function verifyDynamic(tempDir) {
           const shared = { context: ctx, controls: createControlState(gen) };
           const args = { state: shared, el, t: key => key, submit: () => assert.fail("No implicit job"),
             available: () => true, notify: () => {} };
-          const basic = createBasicControls(args), phase3 = createPhase3Controls(args);
-          basic.contextChanged(); phase3.contextChanged();
+          const basic = createBasicControls(args), instrumentControls = createInstrumentControls(args);
+          basic.contextChanged(); instrumentControls.contextChanged();
           const dynamic = createDynamicEvidence();
           const history = [oldCr, event(command, "000021", null, { code }), ...(recover ? [newCr] : [])];
           if (reverse) history.reverse();
           for (const job of history) {
-            basic.recordJob(job); phase3.recordJob(job); recordDynamicEvidence(dynamic, job);
+            basic.recordJob(job); instrumentControls.recordJob(job); recordDynamicEvidence(dynamic, job);
           }
-          phase3.sync({ id: "cr-led-setup" });
+          instrumentControls.sync({ id: "cr-led-setup" });
           const lost = code !== "unsafe_mode" && !recover;
           assert.equal(shared.controls.fixed.value?.resistance_ohm ?? null, lost ? null : recover ? 2 : 1);
           assert.equal(el("phase-stale").hidden, !lost);

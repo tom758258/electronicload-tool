@@ -11,6 +11,7 @@ from pyvisa.constants import ControlFlow, Parity, StopBits
 from .errors import LoadError, WorkflowDeadlineExceeded, communication_error
 from .model_profiles import usb_query_delay_s
 
+# Normal VISA I/O timeout; the shorter ASRL open/identity budgets below are separate.
 TIMEOUT_MS = 5000
 TERMINATION = "\n"
 # Keep the existing conservative validation estimates independent of USB pacing.

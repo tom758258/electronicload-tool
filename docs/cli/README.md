@@ -8,6 +8,7 @@ For normal operation see the [CLI User Guide](USER_GUIDE.md).
 
 ## Documentation Set
 
+- [CLI User Guide](USER_GUIDE.md) — Windows release and normal operation.
 - [Project README](../../README.md) — project overview, installation and build.
 - [Core README](../core/README.md) — Core ownership, architecture and extension.
 - [Supported Models](../core/supported-models.md) — exact LIVE support.

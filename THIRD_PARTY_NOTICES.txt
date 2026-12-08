@@ -1,0 +1,41 @@
+Electronic Load Tool - Third-Party Notices
+
+Electronic Load Tool itself is licensed under the MIT License; see LICENSE.
+
+The Windows application includes third-party runtime components distributed
+under their own license terms. This notice supplements, and does not replace,
+the original copyright notices and license texts included in the distribution.
+The locked Python and Desktop dependencies are recorded in uv.lock and
+desktop/package-lock.json in the corresponding source checkout.
+
+Python components
+-----------------
+The shared _internal directory includes the Python runtime and Python package
+metadata for PyVISA, FastAPI, Uvicorn and their bundled dependencies. Retain
+the original license files distributed with these components. The Python
+runtime is subject to the Python Software Foundation license and other
+notices included with its distribution. PyInstaller is used to build the
+Windows directory; its bootloader is distributed under its applicable
+license and bootloader exception.
+
+Tcl/Tk
+------
+The Browser WebUI Launcher uses Tcl/Tk. The original Tcl and Tk license terms
+are preserved in _internal/_tcl_data/license.terms and
+_internal/_tk_data/license.terms. The Tcl fallback notice in the source
+repository is scripts/licenses/tcl-8.6.license.terms.
+
+Electron and Chromium
+---------------------
+The Desktop application includes Electron and Chromium. Their redistributed
+license files (LICENSE.electron.txt and LICENSES.chromium.html) remain with
+the Desktop application and must be preserved.
+
+Vendor VISA software and instruments
+------------------------------------
+System VISA is an external prerequisite for supported LIVE operation; vendor
+VISA runtimes are not bundled by this project. Users must obtain and comply
+with applicable vendor software, driver, instrument and documentation terms.
+
+Source and build instructions:
+https://github.com/tom758258/electronicload-tool

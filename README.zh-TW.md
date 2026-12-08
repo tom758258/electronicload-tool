@@ -41,6 +41,7 @@ Input ON 需要明確確認。模擬與 dry-run 絕不授予硬體操作權限�
 - `src/electronicload_tool_core/` 負責 Core 功能。
 - `src/electronicload_tool_cli/` 負責 CLI 入口及隨附 Worker。
 - `src/electronicload_tool_webui/` 負責本機 WebUI Server、Launcher 及瀏覽器資源。
+- `desktop/` 負責重用本機 WebUI 的 Electron 視窗與資源。
 - `scripts/` 包含離線 Preflight 及受控儀器驗證。
 - `tests/` 包含無硬體自動化檢查。
 - `docs/` 包含 Core、CLI 與 WebUI 參考文件、支援型號及整合合約。
@@ -65,6 +66,8 @@ Core 目前實作一個型號 ITECH IT8812C。選定第二個實體型號時才�
 | [uv](https://docs.astral.sh/uv/) | 鎖定的本機開發環境 |
 | FastAPI / Uvicorn | 選用的本機 WebUI 執行環境（`webui` extra） |
 | pytest / Ruff / build | `pyproject.toml` 宣告的選用開發工具 |
+| PyInstaller / Tcl/Tk | Windows Onedir 建置及 Launcher |
+| Node.js 22.12+ / npm / Electron | Desktop 建置與執行環境 |
 
 單一 Python 發行套件及其依賴定義於 [pyproject.toml](pyproject.toml) 與 [uv.lock](uv.lock)。
 WebUI 支援 System Information、Configuration Readback、SCPI Error Queue、Fixed Mode、
@@ -117,6 +120,16 @@ uv sync --all-extras --link-mode=copy
 
 ## 快速開始
 
+完整解壓 Windows 發行 ZIP，保留所有檔案（含 `_internal`），依需求選擇介面。
+
+| 執行檔 | 介面 | 用途 |
+| --- | --- | --- |
+| `electronicload-tool.exe` | CLI | 指令、腳本及自動化 |
+| `electronicload-tool-webui-launcher.exe` | Browser WebUI | 本機瀏覽器操作 |
+| `Electronic Load Tool.exe` | Desktop | 獨立視窗操作 |
+
+請參閱 [CLI 使用者指南](docs/cli/USER_GUIDE.zh-TW.md) 或 [WebUI / Desktop 使用者指南](docs/webui/USER_GUIDE.zh-TW.md)。不同程序不可同時控制同一台實體儀器。
+
 從儲存庫根目錄執行安全的無硬體指令：
 
 ```powershell
@@ -163,7 +176,20 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build_desktop.ps1
 `scripts/build_windows_bundle.ps1` 建置純 Python Bundle。
 支援的 LIVE 操作仍須安裝 System VISA。原始碼模式可執行
 `npm ci --prefix desktop` 及 `npm start --prefix desktop`。
-見 [Desktop 建置與驗證](docs/desktop.zh-TW.md)。
+見 [Desktop 整合](docs/webui/README.zh-TW.md#windows-desktop) 與
+[Desktop 驗證](docs/testing-guidelines.md#desktop-and-windows-onedir-checks)。
+
+建置產物（保留整個資料夾）：
+
+```text
+dist/desktop/win-unpacked/
+  Electronic Load Tool.exe
+  electronicload-tool.exe
+  electronicload-tool-webui-launcher.exe
+  electronicload-tool-webui-host.exe
+  _internal/
+  resources/
+```
 
 ### 版本化 Windows 發行
 
@@ -187,7 +213,7 @@ Python Wheel、原始碼發行套件及 SHA-256 `checksums.txt`。ZIP 含單一
 Workflow 提供 `bundle`、`desktop`、`release`（預設）及
 `release-acceptance`。只有 `main` 分支驗收通過且明確勾選
 `create_draft` 才能建立 GitHub Draft Release，正式發布仍由人工執行。
-見 [Desktop 驗證](docs/desktop.zh-TW.md) 與 [CHANGELOG.md](CHANGELOG.md)。
+見 [正式發行驗收](docs/testing-guidelines.md#formal-release-acceptance) 與 [CHANGELOG.md](CHANGELOG.md)。
 
 <a id="test"></a>
 
@@ -212,6 +238,11 @@ New-Item -ItemType Directory -Force .tmp_tests | Out-Null
 
 ## 文件
 
+- [變更紀錄](CHANGELOG.md)
+- [CLI 使用者指南](docs/cli/USER_GUIDE.zh-TW.md)
+- [WebUI / Desktop 使用者指南](docs/webui/USER_GUIDE.zh-TW.md)
+- [WebUI 變更規範](docs/webui/web-ui-change-rules.md)
+- [Offline Help 維護](docs/help/README.md)
 - [CLI README — 詳細指令及驗證](docs/cli/README.zh-TW.md)
 - [WebUI README — 本機瀏覽器介面](docs/webui/README.zh-TW.md)
 - [WebUI HTTP 合約](docs/contracts/electronicload-webui-api-contract.md)
@@ -238,7 +269,12 @@ Core 保持為儀器行為與精確 LIVE 支援的權責所在。使用聚焦離
 
 ## 授權與免責聲明
 
-MIT。參閱 [LICENSE](LICENSE)。這是獨立的非官方軟體工具，
-與 ITECH 無隸屬關係，也未獲其背書。
-硬體操作需要適當儀器、Source/DUT 安全預防措施及明確授權。
-離線結果不證明實體硬體支援。
+本專案採用 MIT License，請參閱 [LICENSE](LICENSE)。隨發行版散布的第三方授權資訊見 [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt)。
+
+應用程式圖示：Electronic Load Tool 的應用程式圖示由專案維護者提供，原始圖示資產位於 [desktop/assets](desktop/assets)。
+
+本專案為獨立、非官方工具，與支援的儀器製造商或供應商無隸屬關係，亦未獲其背書或贊助。
+
+本專案提及的廠商名稱、產品名稱、型號及商標均屬各自權利人所有。使用者須遵守適用的廠商軟體、驅動程式、儀器及文件授權條款。
+
+硬體操作需要適當的儀器、Source/DUT 安全預防措施及明確授權。離線結果不證明實體硬體支援。
