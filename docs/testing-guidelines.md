@@ -55,7 +55,7 @@ contracts on Windows Python 3.13. The validation filter tracks these dependencie
 The Workflow pattern also covers its CSV writer,
 and the CLI Worker module owns the manifest command that preflight invokes.
 Worker client changes do not trigger PowerShell validation.
-Windows partitions `test_live_validation_script.py` using
+Windows partitions `tests/live_validation/` using
 `-k preflight` and `-k "not preflight"`. Preflight-only test names include
 `preflight`; plan, refusal, report and safety harness tests do not. The latter
 group runs two independent Windows jobs with complementary marker expressions
@@ -65,7 +65,7 @@ the marked group. Related pure fake-response scenarios may share a PowerShell
 process using separate script scopes, checking every scenario's result;
 real subprocess/deadline, full plan and entry-point checks remain isolated.
 Code quality runs Ruff over the validation helpers and also collects the PowerShell
-test module with strict markers
+test package with strict markers
 without executing PowerShell or accessing hardware. This checks import-time
 parametrization and marker registration before relying on Windows execution.
 All groups use the child-process VISA blocker. Default and Trigger preflight retain the
@@ -255,14 +255,14 @@ uncertain writes without retry, separate OFF/disable, and ordinary Product dispa
 real-instrument acceptance; Fake VISA is not physical evidence.
 
 ```powershell
-.\.venv\Scripts\python.exe -m pytest -q tests/test_hardware_validation.py tests/test_live_validation_script.py
+.\.venv\Scripts\python.exe -m pytest -q tests/test_hardware_validation.py tests/live_validation/
 ```
 
 The script tests run the real PowerShell PlanOnly and noninteractive gates with
 fictional resources and a child-process VISA blocker. PowerShell must be installed;
 unavailable PowerShell is reported as SKIP, not a successful script check.
-For mode-selection changes alone, run only `tests/test_live_validation_script.py`
-and Ruff on that modified Python file. Verify default all-mode, every single
+For mode-selection changes alone, run only `tests/live_validation/`
+and Ruff on the modified Python files. Verify default all-mode, every single
 mode, comma-separated/PowerShell-array selections, invalid-mode refusal,
 interactive confirmation and default 5 V / 0.8 A source declarations, allowed
 source overrides, selected case totals, and NOT RUN
@@ -313,7 +313,7 @@ Keep local evidence in `.tmp_tests/`; no full local suite, packaging acceptance
 or physical trial is required for this feature. Normal CI remains unchanged.
 
 For script coverage, run `scripts/preflight-cli.ps1 -FixedAutoOnly` and
-`tests/test_live_validation_script.py`. The script tests execute the real
+`tests/live_validation/`. The script tests execute the real
 PowerShell preflight, PlanOnly and unattended-refusal paths with child-process
 VISA access blocked. Check Core-resolved `expected_range`, original decimal
 arguments, preserved ON/OFF counts, redacted reports and NOT RUN for planned
@@ -351,7 +351,7 @@ requires separate authorization and is not established by simulation.
 ## Input Timer focused checks
 
 Run `tests/test_input_timer.py` and select `input_timer or input-timer` cases in
-`tests/test_worker.py` and `tests/test_live_validation_script.py`. Cover strict
+`tests/test_worker.py` and `tests/live_validation/`. Cover strict
 1–60000 integer seconds, atomic refusal, OFF-before-mutation, status with Input
 ON, Fixed mode restrictions, Short mutual exclusion, Transient/LIST selection
 blocking, VON coexistence, retained Timer on Input OFF/Stop, no simulated
@@ -407,7 +407,7 @@ changed contributor boundaries:
 
 ```powershell
 .\.venv\Scripts\python.exe -m pytest -q tests/test_trace.py -k "hardware_validation"
-.\.venv\Scripts\python.exe -m pytest -q tests/test_live_validation_script.py -k "trace"
+.\.venv\Scripts\python.exe -m pytest -q tests/live_validation/ -k "trace"
 .\.venv\Scripts\python.exe -m pytest -q tests/test_foundation.py -k "help or version"
 .\scripts\preflight-cli.ps1 -TraceOnly
 ```
@@ -480,7 +480,7 @@ Transient timing tests. Follow the
 ## Protection focused checks
 
 Run `tests/test_protection.py`, Protection cases in `tests/test_worker.py`
-and `tests/test_live_validation_script.py`, and the affected help/version
+and `tests/live_validation/`, and the affected help/version
 checks. Run Ruff on modified Python files. Recording Fake VISA covers the
 Input OFF guards, identity, exact readback, partial or uncertain writes, and
 confirmation and observation through the powered trial helper. Check
@@ -600,7 +600,7 @@ not tracked public documentation.
 
 Run `tests/test_sequence.py` and select Sequence cases in `test_control_cli.py`,
 `test_worker.py`, `test_hardware_validation.py` and
-`test_live_validation_script.py`. Cover original decimal tokens, complete
+`tests/live_validation/`. Cover original decimal tokens, complete
 preflight, fresh Fixed setup before each ON, loop end OFF, shared simulator state,
 interruptible Wait, one-job admission, partial JSON results, and TRACE recovery
 restrictions. Use recording Fake VISA for the CLI-only validation scope,
@@ -637,13 +637,13 @@ Run `tests/test_asrl.py`, `tests/test_readonly_core.py`,
 `tests/test_discovery_cli.py` and `tests/test_foundation.py` from the repository
 root as applicable to the change. Compare USB and ASRL FULL plans, and
 exercise mixed mode selection, report redaction and unattended refusal in
-`tests/test_live_validation_script.py`. Use fictional resources and block
+`tests/live_validation/`. Use fictional resources and block
 both PyVISA library and resource-manager access in offline plans.
 Use `preflight-cli.ps1 -SystemQueryOnly` for ordinary USB diagnostic previews,
 ordinary ASRL Product query previews and explicit Contributor scope isolation. For the
 standalone diagnostic allowlist, select the existing System Query tests in
 `test_readonly_core.py`, `test_readonly_cli.py`, `test_worker.py`, `test_asrl.py`
-and `test_live_validation_script.py`: verify exact identity/query traffic,
+and `tests/live_validation/`: verify exact identity/query traffic,
 bounded consuming queue reads, reply/cleanup errors, Worker LIVE dispatch and
 unchanged Contributor plans. Admission does not constitute physical evidence.
 Run Ruff on changed Python files.
@@ -655,7 +655,7 @@ authorized [ASRL procedure](cli/README.md#physical-validation-procedure).
 
 ## CLI validation extensions and Timer expiry
 
-Select the affected PowerShell cases in `tests/test_live_validation_script.py`.
+Select the affected PowerShell cases in `tests/live_validation/`.
 Use fictional resources with VISA blocked to verify the extension modes alone,
 duplicate selections, mixed noninteractive refusal and Full PlanOnly for USB
 and ASRL. Verify that each selected mode plans its hardware cases without
@@ -711,7 +711,7 @@ Select affected Fake VISA cases in `tests/test_input_timer.py`. Physical expiry
 remains a separately authorized check with an independent hardware cutoff.
 
 For automatic Contributor Trigger observation, exercise the affected
-`test_trigger.py` waveform cases and `test_live_validation_script.py` plan,
+`test_trigger.py` waveform cases and `tests/live_validation/` plan,
 refusal, deadline and cleanup cases. Check level order, timing brackets,
 missing or sparse samples, finite LIST RUN completion versus a stuck final
 dwell, rejection of infeasible timing before VISA, and source-specific dispatch
