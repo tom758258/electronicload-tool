@@ -96,8 +96,9 @@ PowerShell checks. The packaging filter controls the wheel/sdist installation
 smoke and includes the license and bundled CLI and WebUI Help assets.
 The separate release tooling filter runs Windows release acceptance
 on pull requests affecting the release workflow or its build inputs,
-including the Windows bundle entry scripts and Tcl notice. A change to the
-test workflow runs the Python matrix, PowerShell checks and packaging smoke.
+including the Windows bundle entry scripts, root `LICENSE`, Tcl notice and
+Desktop application icon. A change to the test workflow runs the Python
+matrix, PowerShell checks and packaging smoke.
 Code quality always runs. Run focused tests from the repository root.
 No CI job is authorized to access physical VISA.
 

@@ -188,6 +188,7 @@ jobs:
               - '.github/workflows/tests.yml'
 
             release_tooling:
+              - 'LICENSE'
               - 'scripts/release_tool.py'
               - 'scripts/build_release.ps1'
               - 'scripts/release-acceptance.ps1'
@@ -198,6 +199,7 @@ jobs:
               - 'scripts/windows_entries/**'
               - 'scripts/licenses/tcl-8.6.license.terms'
               - 'scripts/desktop_bundle_smoke.py'
+              - 'desktop/assets/electronicload-icon.ico'
               - 'desktop/package.json'
               - 'desktop/package-lock.json'
               - '.github/workflows/build-windows.yml'
