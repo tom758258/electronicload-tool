@@ -41,14 +41,20 @@ Linux Python 3.13 runs the complete no-hardware Core, CLI, Worker, WebUI and Fak
 suite, excluding the PowerShell script tests. Linux Python 3.10–3.12 and
 Windows Python 3.10, 3.12 and 3.13 run the same selected compatibility and
 critical safety contracts, including Windows-relevant subprocess, HTTP/JSONL,
-UTF-8 input, file and CSV behavior. The workflow lists existing files or pytest
-node IDs explicitly; the complete suite retains all other cases.
+UTF-8 input, file and CSV behavior. Both platforms pass
+`@tests/ci_compatibility.txt` to locked pytest. Maintain one existing test
+path or node ID per line and update the entry when renaming a selected test.
+From the repository root, use
+`uv run --no-sync python -m pytest --collect-only -q '@tests/ci_compatibility.txt'`
+to verify the selection. Changes to the list trigger the Python matrix through
+the `tests/**` filter. The complete suite retains all other cases.
 
 Changes to validation scripts, their direct CLI/Core command dependencies,
 the shared test fixture or the tests invoked by the script run the PowerShell
-contracts on Windows Python 3.13. The validation filter lists these dependencies
-explicitly, including the module owning the manifest command; unrelated Worker
-client changes do not trigger PowerShell validation.
+contracts on Windows Python 3.13. The validation filter tracks these dependencies.
+The Workflow pattern also covers its CSV writer,
+and the CLI Worker module owns the manifest command that preflight invokes.
+Worker client changes do not trigger PowerShell validation.
 Windows partitions `test_live_validation_script.py` using
 `-k preflight` and `-k "not preflight"`. Preflight-only test names include
 `preflight`; plan, refusal, report and safety harness tests do not. The latter
@@ -86,8 +92,13 @@ resources and reject missing resources. Separate preflight checks report
 and `NOT RUN` when none ran. Python Core/CLI/Worker tests own command,
 sequencing and failure behavior; CI does not duplicate these
 as Linux pseudo-terminal operator simulations. Unrelated changes skip the
-PowerShell checks; packaging changes retain the wheel/sdist installation smoke.
-Skipping a CI job does not imply real-instrument validation. Run focused tests from the repository root.
+PowerShell checks. The packaging filter controls the wheel/sdist installation
+smoke and includes the license and bundled CLI and WebUI Help assets.
+The separate release tooling filter runs Windows release acceptance
+on pull requests affecting the release workflow or its build inputs,
+including the Windows bundle entry scripts and Tcl notice. A change to the
+test workflow runs the Python matrix, PowerShell checks and packaging smoke.
+Code quality always runs. Run focused tests from the repository root.
 No CI job is authorized to access physical VISA.
 
 ## Local checks

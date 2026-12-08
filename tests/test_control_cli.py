@@ -5,6 +5,7 @@ import pytest
 
 from electronicload_tool_cli.cli import main
 from electronicload_tool_cli import cli
+from electronicload_tool_core.control import INPUT_TIMER_COMMANDS, LIST_COMMANDS
 
 
 @pytest.mark.parametrize('mode', ['simulate', 'dry-run'])
@@ -113,26 +114,31 @@ def test_refusal_and_no_hardware(capsys):
 
 
 def test_manifest_static(capsys):
-    assert main(['manifest','--json'])==0
-    p=json.loads(capsys.readouterr().out)
-    assert p['schema_version']==2
-    assert p['worker_protocol']['schema_versions']==[3]
-    assert p['execution']=={'model':'multi_job','context_binding':'per_command'}
-    assert p['features'] == {
+    assert main(['manifest', '--json']) == 0
+    manifest = json.loads(capsys.readouterr().out)
+    assert manifest['schema_version'] == 2
+    assert manifest['worker_protocol']['schema_versions'] == [3]
+    assert manifest['execution'] == {'model': 'multi_job', 'context_binding': 'per_command'}
+    assert manifest['features'] == {
         'common.async_jobs': {'contract_version': 1},
         'common.job_cancel': {'contract_version': 1, 'commands': ['trace-start']},
     }
-    for command in ('trace-configure', 'trace-start', 'sequence'):
-        assert p['commands'][command] == {'kind': 'async_job'}
+    commands = manifest['commands']
     for command in ('set-cc', 'set-cv', 'set-cr', 'set-cr-led'):
-        assert p['commands'][command] == {
+        assert commands[command] == {
             'kind': 'async_job', 'range_options': ['auto', 'low', 'high']}
-    assert p['commands']['set-cw'] == {'kind': 'async_job'}
-    for command in ('set-von', 'von-status', 'short-on', 'short-off', 'short-status'):
-        assert p['commands'][command] == {'kind': 'async_job'}
-    for command in ('cr-led-status', 'current-slow-rise-enable', 'current-slow-rise-disable',
-                    'current-slow-rise-status'):
-        assert p['commands'][command] == {'kind': 'async_job'}
+    for command in (
+        'trace-configure', 'trace-start', 'sequence', 'set-cw',
+        'set-von', 'von-status', 'short-on', 'short-off', 'short-status',
+        'cr-led-status', 'current-slow-rise-enable', 'current-slow-rise-disable',
+        'current-slow-rise-status',
+        'measure-min-max', 'measure-discharge', 'set-average', 'average-status',
+        'set-transient-cc', 'set-transient-cv', 'set-transient-cr', 'set-transient-cw',
+        'transient-enable', 'transient-trigger', 'transient-disable', 'transient-status',
+        *LIST_COMMANDS,
+    ):
+        assert commands[command] == {'kind': 'async_job'}
+    assert all(commands[command]['kind'] == 'async_job' for command in INPUT_TIMER_COMMANDS)
 
 
 @pytest.mark.parametrize('extra,code', [

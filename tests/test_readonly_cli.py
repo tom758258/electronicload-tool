@@ -154,15 +154,6 @@ def test_native_measurement_cli_scpi_failure(fake_visa, capsys, monkeypatch):
     assert output.err == "" and "PRIVATE-RESOURCE" not in output.out
 
 
-def test_measurement_manifest(capsys):
-    assert main(["manifest", "--json"]) == 0
-    manifest = json.loads(capsys.readouterr().out)
-    assert manifest["schema_version"] == 2
-    assert manifest["worker_protocol"]["schema_versions"] == [3]
-    for command in ("measure-min-max", "measure-discharge", "set-average", "average-status"):
-        assert manifest["commands"][command] == {"kind": "async_job"}
-
-
 @pytest.mark.parametrize("command", ["identify", "input-state", "measure"])
 @pytest.mark.parametrize("mode", ["simulate", "dry-run"])
 def test_offline_json_contract(capsys, command, mode):
@@ -172,6 +163,8 @@ def test_offline_json_contract(capsys, command, mode):
     assert result.keys() == {"ok", "command", "mode", "model_id", "result"}
     assert result["ok"] is True
     assert result["command"] == command and result["mode"] == mode
+    if command == "measure" and mode == "dry-run":
+        assert result["result"]["queries"] == ["*IDN?", "MEAS:VOLT?", "MEAS:CURR?", "FETC:POW?"]
     assert captured.err == ""
 
 
@@ -275,14 +268,6 @@ def test_text_units_and_error_channel(capsys):
     assert main(["measure"]) == 2
     output = capsys.readouterr()
     assert output.out == "" and "missing_resource" in output.err
-
-
-def test_measure_dry_run_lists_fetch_query(capsys):
-    assert main(["measure", "--dry-run", "--json"]) == 0
-    result = json.loads(capsys.readouterr().out)
-    assert result["result"]["queries"] == [
-        "*IDN?", "MEAS:VOLT?", "MEAS:CURR?", "FETC:POW?",
-    ]
 
 
 def test_power_query_failure_is_cli_error(fake_visa, capsys):

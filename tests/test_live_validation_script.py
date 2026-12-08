@@ -3116,28 +3116,21 @@ def test_configuration_readback_script_plan_and_noninteractive_refusal(run_scrip
         assert {'INP ON', '*TRG'}.isdisjoint(case['planned_writes'])
         assert all({'INP ON', '*TRG'}.isdisjoint(branch['writes'])
                    for branch in case.get('conditional_writes', []))
-    for options, status in [(['-PlanOnly', *baseline], 'PLAN ONLY'),
-                            (['-ExpectedRiseSlew', '0.1'], 'BLOCKED')]:
-        result = run_script(['-Modes', 'readback', *options])
-        assert result.returncode == (0 if status == 'PLAN ONLY' else 2), result.stdout + result.stderr
-        path = Path(re.findall(r'Report: (.+?/shareable/report\.json)', result.stdout)[-1])
-        report = json.loads(path.read_text(encoding='utf-8-sig'))
-        assert report['overall_status'] == status and report['hardware_touched'] is False
-        assert report['prechecks']['plan'] == 'PASS'
-        assert [case['command'] for case in report['cases'][:1]] == ['input-state']
-        assert [case['name'] for case in report['cases']] == expected
-        assert [case['command'] for case in report['cases'][3:7]] == ['fixed-status'] * 4
-        assert all(case['arguments'] == ['--hardware-validation', 'readback']
-                   for case in report['cases'][2:])
-        assert all(case['status'] == 'NOT RUN' for case in report['cases'])
-        for case in report['cases'][-4:]:
-            assert case['readback_comparison'] == 'NOT RUN'
-            if options == ['-PlanOnly', *baseline]:
-                assert case['expected_readback'] == settings[case['name']]
-            else:
-                assert 'expected_readback' not in case and case['condition']
-        if status == 'BLOCKED':
-            assert 'requires an interactive console' in result.stdout
+    planned = run_script(['-Modes', 'readback', '-PlanOnly', *baseline])
+    assert planned.returncode == 0, planned.stdout + planned.stderr
+    path = Path(re.findall(r'Report: (.+?/shareable/report\.json)', planned.stdout)[-1])
+    report = json.loads(path.read_text(encoding='utf-8-sig'))
+    assert report['overall_status'] == 'PLAN ONLY' and report['hardware_touched'] is False
+    assert report['prechecks']['plan'] == 'PASS'
+    cases = report['cases']
+    assert cases[0]['command'] == 'input-state'
+    assert [case['name'] for case in cases] == expected
+    assert [case['command'] for case in cases[3:7]] == ['fixed-status'] * 4
+    assert all(case['arguments'] == ['--hardware-validation', 'readback'] for case in cases[2:])
+    assert all(case['status'] == 'NOT RUN' for case in cases)
+    for case in cases[-4:]:
+        assert case['readback_comparison'] == 'NOT RUN'
+        assert case['expected_readback'] == settings[case['name']]
 
     mixed = run_script(['-Modes', 'readback,auxiliary-controls', '-ExpectedRiseSlew', '0.1'])
     assert mixed.returncode == 2 and 'requires an interactive console' in mixed.stdout
@@ -3150,7 +3143,16 @@ def test_configuration_readback_script_plan_and_noninteractive_refusal(run_scrip
     assert list(mixed_cases) == [*expected, 'auxiliary-controls-von', 'auxiliary-controls-short',
                                  'auxiliary-controls-slew']
     assert all(case['status'] == 'NOT RUN' for case in mixed_cases.values())
-    assert mixed_cases['fixed-slew-status']['command'] == 'fixed-slew-status'
+    assert mixed_cases['input-state']['command'] == 'input-state'
+    # The partial legacy baseline still has to show missing comparisons before refusal.
+    for baseline_case in cases[2:]:
+        case = mixed_cases[baseline_case['name']]
+        assert case['command'] == baseline_case['command']
+        assert case['arguments'] == baseline_case['arguments']
+    for name in settings:
+        case = mixed_cases[name]
+        assert case['readback_comparison'] == 'NOT RUN'
+        assert 'expected_readback' not in case and case['condition']
     for name in ('auxiliary-controls-von', 'auxiliary-controls-short', 'auxiliary-controls-slew'):
         case = mixed_cases[name]
         assert case['command'] == 'contributor-settings' and case['execution'] == 'live'
