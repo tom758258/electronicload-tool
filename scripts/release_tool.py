@@ -1,0 +1,452 @@
+"""Maintainer-only Windows release build, artifact validation and offline acceptance."""
+from __future__ import annotations
+
+import argparse
+import configparser
+from email.parser import BytesParser
+import hashlib
+import json
+import os
+from pathlib import Path
+import platform
+import re
+import shutil
+import stat
+import struct
+import subprocess
+import sys
+import tarfile
+from tempfile import TemporaryDirectory
+import time
+import uuid
+import zipfile
+
+ROOT = Path(__file__).resolve().parents[1]
+TOOL = 'electronicload-tool'
+DIST = 'electronicload_tool'
+STEPS = ('git-source', 'required-tools', 'versions', 'build-release', 'release-layout',
+         'wheel-install', 'sdist-install', 'preflight', 'source-unchanged')
+EXES = {'Electronic Load Tool.exe', 'electronicload-tool.exe',
+        'electronicload-tool-webui-launcher.exe', 'electronicload-tool-webui-host.exe'}
+
+
+def version_of(root=None):
+    root = ROOT if root is None else root
+    text = (root / 'pyproject.toml').read_text(encoding='utf-8')
+    version = re.search(r'(?m)^version\s*=\s*"([^"]+)"', text)
+    if not version or not re.fullmatch(r'[0-9][A-Za-z0-9.!+_-]*', version[1]):
+        raise ValueError('Invalid project version')
+    value = version[1]
+    desktop = json.loads((root / 'desktop/package.json').read_text(encoding='utf-8'))
+    lock = json.loads((root / 'desktop/package-lock.json').read_text(encoding='utf-8'))
+    if any(v != value for v in (desktop['version'], lock['version'], lock['packages']['']['version'])):
+        raise ValueError('Python and Electron package/lock versions must match')
+    return value
+
+
+def names(version):
+    return (f'{TOOL}-{version}-windows-x64.zip', f'{DIST}-{version}-py3-none-any.whl',
+            f'{DIST}-{version}.tar.gz')
+
+
+def linked(path):
+    info = path.lstat()
+    return path.is_symlink() or bool(getattr(info, 'st_file_attributes', 0) & 0x400)
+
+
+def safe_output(path, bases):
+    path = Path(os.path.abspath(ROOT / path))
+    if not any(path == base or base in path.parents for base in bases):
+        raise ValueError(f'Output must remain inside allowed directories: {path}')
+    for item in (path, *path.parents):
+        if (item.exists() or item.is_symlink()) and linked(item):
+            raise ValueError(f'Output cannot traverse links: {item}')
+    return path
+
+
+def digest(path):
+    h = hashlib.sha256()
+    with path.open('rb') as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b''):
+            h.update(block)
+    return h.hexdigest()
+
+
+def check_files(directory, version):
+    payloads = set(names(version))
+    entries = list(directory.iterdir())
+    if {p.name for p in entries} != payloads | {'checksums.txt'} or any(
+            not p.is_file() or linked(p) or not p.stat().st_size for p in entries):
+        raise ValueError('Release must contain exactly four non-empty regular files')
+    hashes = {}
+    for line in (directory / 'checksums.txt').read_text(encoding='utf-8').splitlines():
+        match = re.fullmatch(r'([0-9a-fA-F]{64})  (.+)', line)
+        if not match or match[2] in hashes:
+            raise ValueError('Invalid or duplicate checksum entry')
+        hashes[match[2]] = match[1].lower()
+    if set(hashes) != payloads:
+        raise ValueError('Checksum entries must cover exactly the three distributables')
+    for name, expected in hashes.items():
+        if digest(directory / name) != expected:
+            raise ValueError(f'SHA-256 mismatch: {name}')
+    return hashes
+
+
+def check_metadata(data, version):
+    metadata = BytesParser().parsebytes(data)
+    if metadata['Name'] != TOOL or metadata['Version'] != version:
+        raise ValueError('Distribution identity or version mismatch')
+
+
+def check_package_metadata(data, version):
+    check_metadata(data, version)
+    metadata = BytesParser().parsebytes(data)
+    if (metadata['Requires-Python'] != '>=3.10' or metadata['License-Expression'] != 'MIT'
+            or 'LICENSE' not in metadata.get_all('License-File', [])):
+        raise ValueError('Unexpected Python requirement or license metadata')
+    requirements = metadata.get_all('Requires-Dist', [])
+    runtime = [r for r in requirements if ';' not in r]
+    if runtime != ['pyvisa>=1.14']:
+        raise ValueError('Unexpected base runtime dependencies')
+    if set(metadata.get_all('Provides-Extra', [])) != {'webui', 'all', 'dev'}:
+        raise ValueError('Unexpected optional dependency groups')
+
+
+def check_distributions(directory, version):
+    _, wheel, sdist = names(version)
+    with zipfile.ZipFile(directory / wheel) as archive:
+        metadata = f'{DIST}-{version}.dist-info/METADATA'
+        if [n for n in archive.namelist() if n.endswith('.dist-info/METADATA')] != [metadata]:
+            raise ValueError('Unexpected wheel metadata layout')
+        check_package_metadata(archive.read(metadata), version)
+        config = configparser.ConfigParser()
+        config.read_string(archive.read(f'{DIST}-{version}.dist-info/entry_points.txt').decode('utf-8'))
+        expected = {TOOL: f'{DIST}_cli.cli:main',
+                    f'{TOOL}-webui': f'{DIST}_webui.server:main',
+                    f'{TOOL}-webui-launcher': f'{DIST}_webui.launcher:main'}
+        if dict(config['console_scripts']) != expected:
+            raise ValueError('Unexpected wheel console entry points')
+        for package in (f'{DIST}_core', f'{DIST}_cli', f'{DIST}_webui'):
+            if f'{package}/__init__.py' not in archive.namelist():
+                raise ValueError(f'Missing wheel package: {package}')
+    with tarfile.open(directory / sdist) as archive:
+        root = f'{DIST}-{version}'
+        if {n.split('/')[0] for n in archive.getnames()} != {root}:
+            raise ValueError('Unexpected sdist root')
+        with archive.extractfile(f'{root}/PKG-INFO') as stream:
+            check_package_metadata(stream.read(), version)
+
+
+def file_manifest(directory):
+    result = {}
+    for path in directory.rglob('*'):
+        if linked(path):
+            raise ValueError(f'Unexpected link: {path}')
+        if path.is_file():
+            result[path.relative_to(directory).as_posix()] = digest(path)
+    return result
+
+
+def extract_zip(archive_path, destination, root_name):
+    if destination.exists():
+        raise ValueError('Extraction directory must be fresh')
+    with zipfile.ZipFile(archive_path) as archive:
+        seen = set()
+        for member in archive.infolist():
+            name = member.filename.rstrip('/')
+            parts = name.split('/')
+            if (member.orig_filename != member.filename or '\x00' in member.orig_filename
+                    or parts[0] != root_name or (len(parts) == 1 and not member.is_dir())
+                    or any(not p or p in ('.', '..') or ':' in p or '\\' in p
+                           or p.endswith((' ', '.')) or any(c in p for c in '<>|?*"') for p in parts)
+                    or name.casefold() in seen
+                    or stat.S_ISLNK(member.external_attr >> 16)):
+                raise ValueError(f'Invalid ZIP member: {member.filename}')
+            seen.add(name.casefold())
+        destination.mkdir(parents=True)
+        archive.extractall(destination)
+    target = destination / root_name
+    if list(destination.iterdir()) != [target] or not target.is_dir():
+        raise ValueError('ZIP must have exactly one versioned application directory')
+    return target
+
+
+def check_layout(target, version):
+    internal = target / '_internal'
+    if {p.name for p in target.glob('*.exe')} != EXES:
+        raise ValueError('Desktop root must contain exactly four application EXEs')
+    if list(target.rglob('_internal')) != [internal] or not internal.is_dir():
+        raise ValueError('Expected one shared _internal directory')
+    libraries = list(target.rglob('python*.dll'))
+    if (not libraries or any(p.parent != internal for p in libraries)
+            or (target / 'resources/backend').exists()
+            or any('portable' in p.name.lower() for p in target.rglob('*.exe'))):
+        raise ValueError('Unexpected runtime layout')
+    for relative in ('LICENSE', 'resources/app.asar'):
+        if not (target / relative).is_file():
+            raise ValueError(f'Missing {relative}')
+    for owner in (f'{DIST}_cli/help', f'{DIST}_webui/static'):
+        source = ROOT / 'src' / owner
+        expected = file_manifest(source)
+        if not expected or file_manifest(internal / owner) != expected or (target / owner).exists():
+            raise ValueError(f'Missing, duplicated or different packaged assets: {owner}')
+    metadata = list(internal.glob(f'{DIST}-*.dist-info/METADATA'))
+    if len(metadata) != 1:
+        raise ValueError('Missing or duplicate frozen distribution metadata')
+    check_metadata(metadata[0].read_bytes(), version)
+
+
+def run(*args, cwd=ROOT, log=None, expected_exit=0):
+    command = [str(arg) for arg in args]
+    print('Run:', subprocess.list2cmdline(command), flush=True)
+    try:
+        result = subprocess.run(command, cwd=cwd, check=False, capture_output=True,
+                                encoding='utf-8', errors='replace', timeout=1800)
+    except subprocess.TimeoutExpired as exc:
+        if log is not None:
+            log.write_bytes((exc.stdout or b'') + b'\n--- stderr ---\n' + (exc.stderr or b''))
+        raise
+    if log is not None:
+        log.write_text(result.stdout + '\n--- stderr ---\n' + result.stderr, encoding='utf-8')
+    if result.returncode != expected_exit or (expected_exit and not result.stderr.strip()):
+        print(result.stdout, result.stderr, file=sys.stderr)
+        if result.returncode and result.returncode != expected_exit:
+            raise subprocess.CalledProcessError(result.returncode, command)
+        raise RuntimeError(f'Unexpected exit {result.returncode}, expected {expected_exit}: {command}')
+    return result.stdout
+
+
+def powershell(script, *args):
+    return ('powershell.exe', '-NoProfile', '-ExecutionPolicy', 'Bypass',
+            '-File', ROOT / 'scripts' / script, *args)
+
+
+def build(release_root, version, invoke=run):
+    release_root = safe_output(release_root, (ROOT / 'release', ROOT / '.tmp_tests'))
+    directory = release_root / version
+    directory.mkdir(parents=True, exist_ok=False)
+    invoke(sys.executable, '-m', 'build', '--outdir', directory)
+    invoke(*powershell('build_desktop.ps1'))
+    desktop = ROOT / 'dist/desktop/win-unpacked'
+    check_layout(desktop, version)
+    before = file_manifest(desktop)
+    zip_name, _, _ = names(version)
+    root_name = f'{TOOL}-{version}'
+    with zipfile.ZipFile(directory / zip_name, 'x', compression=zipfile.ZIP_DEFLATED) as archive:
+        archive.write(desktop, root_name)
+        for path in sorted(desktop.rglob('*')):
+            if linked(path):
+                raise ValueError(f'Unexpected link: {path}')
+            archive.write(path, f'{root_name}/{path.relative_to(desktop).as_posix()}')
+    scratch = safe_output(Path('.tmp_tests') / f'release-check-{uuid.uuid4().hex}', (ROOT / '.tmp_tests',))
+    target = extract_zip(directory / zip_name, scratch, root_name)
+    if file_manifest(target) != before:
+        raise ValueError('ZIP contents differ from actual desktop output')
+    shutil.rmtree(scratch)
+    (directory / 'checksums.txt').write_text(''.join(f'{digest(directory / n)}  {n}\n'
+                                                    for n in sorted(names(version))), encoding='utf-8')
+    check_files(directory, version)
+    check_distributions(directory, version)
+    print(f'Release artifacts: {directory}', flush=True)
+    return directory
+
+
+def smoke_release(directory, version, destination, invoke=run):
+    check_files(directory, version)
+    check_distributions(directory, version)
+    target = extract_zip(directory / names(version)[0], destination, f'{TOOL}-{version}')
+    check_layout(target, version)
+    invoke(sys.executable, ROOT / 'scripts/desktop_bundle_smoke.py', target, '--desktop')
+    if invoke(target / f'{TOOL}.exe', '--version', cwd=target).strip() != f'{TOOL} {version}':
+        raise ValueError('Frozen CLI version mismatch')
+
+
+def installed_smoke(artifact, directory, version, invoke):
+    with TemporaryDirectory(prefix='electronicload-installed-') as cwd:
+        smoke_environment(artifact, directory, Path(cwd), version, invoke)
+
+
+def smoke_environment(artifact, directory, cwd, version, invoke):
+    venv = directory / 'venv'
+    invoke('uv', 'venv', '--python', sys.executable, venv, cwd=cwd)
+    python = venv / 'Scripts/python.exe'
+    cli = venv / f'Scripts/{TOOL}.exe'
+    invoke('uv', 'pip', 'install', '--python', python, '--link-mode', 'copy',
+           f'{artifact}[webui]', cwd=cwd)
+    code = ('import importlib, importlib.metadata, pathlib, sys; '
+            'assert importlib.metadata.version("electronicload-tool") == sys.argv[1]; '
+            '[pathlib.Path(importlib.import_module(n).__file__).resolve().relative_to('
+            'pathlib.Path(sys.prefix).resolve()) for n in '
+            '("electronicload_tool_core", "electronicload_tool_cli", "electronicload_tool_webui")]')
+    invoke(python, '-I', '-c', code, version, cwd=cwd)
+    invoke(cli, '--help', cwd=cwd)
+    invoke(cli, '--not-a-real-option', cwd=cwd, expected_exit=2)
+    if invoke(cli, '--version', cwd=cwd).strip() != f'{TOOL} {version}':
+        raise ValueError('Installed CLI version mismatch')
+    manifest = json.loads(invoke(cli, 'manifest', '--json', cwd=cwd))
+    if manifest['schema_version'] != 2 or manifest['worker_protocol']['schema_versions'] != [3]:
+        raise ValueError('Installed Manifest contract mismatch')
+    for name in (f'{TOOL}-webui', f'{TOOL}-webui-launcher'):
+        exe = venv / f'Scripts/{name}.exe'
+        invoke(exe, '--help', cwd=cwd)
+        if invoke(exe, '--version', cwd=cwd).strip() != f'{name} {version}':
+            raise ValueError(f'Installed entry-point version mismatch: {name}')
+    invoke(python, '-I', ROOT / 'tests/webui/installed_smoke.py', cwd=cwd)
+
+
+def acceptance(output_root):
+    base = safe_output(output_root, (ROOT / '.tmp_tests',))
+    directory = base / f'run-{uuid.uuid4().hex}'
+    directory.mkdir(parents=True, exist_ok=False)
+    steps = [{'name': name, 'result': 'NOT RUN', 'exit_code': None} for name in STEPS]
+    report = {'schema_version': 1, 'kind': f'{TOOL}-release-acceptance', 'ok': False,
+              'acceptance_mode': 'committed-clean-head', 'hardware_touched': False,
+              'source_commit': None, 'project_version': None, 'steps': steps}
+    saved = os.environ.copy()
+    commands = 0
+    def invoke(*args, **kwargs):
+        nonlocal commands
+        commands += 1
+        return run(*args, log=directory / f'command-{commands:03}.txt', **kwargs)
+    def clean_head():
+        head = invoke('git', 'rev-parse', 'HEAD').strip()
+        if invoke('git', 'status', '--porcelain', '--untracked-files=all').strip():
+            raise ValueError('Release acceptance requires a clean committed HEAD')
+        return head
+    def execute(name):
+        if name == 'git-source':
+            report['source_commit'] = clean_head()
+        elif name == 'required-tools':
+            if (sys.platform != 'win32' or platform.machine().lower() not in ('amd64', 'x86_64')
+                    or struct.calcsize('P') != 8):
+                raise ValueError('Windows x64 is required')
+            invoke(sys.executable, '-I', '-c', 'import build, PyInstaller, tkinter; tkinter.Tcl()')
+            invoke('node', '-e', 'const [a,b]=process.versions.node.split(".").map(Number); if(a<22||(a===22&&b<12))process.exit(1)')
+            invoke('cmd.exe', '/d', '/c', 'npm.cmd', '--version')
+            invoke('uv', '--version')
+            invoke('uv', 'lock', '--check')
+        elif name == 'versions':
+            report['project_version'] = version_of()
+        elif name == 'build-release':
+            build(directory / 'release', report['project_version'], invoke)
+        elif name == 'release-layout':
+            smoke_release(directory / 'release' / report['project_version'], report['project_version'],
+                          directory / 'Windows smoke 測試', invoke)
+            release = directory / 'release' / report['project_version']
+            report['artifact_hashes'] = {p.name: digest(p) for p in release.iterdir()}
+        elif name in ('wheel-install', 'sdist-install'):
+            version = report['project_version']
+            path = directory / name
+            path.mkdir()
+            artifact = names(version)[1 if name == 'wheel-install' else 2]
+            installed_smoke(directory / 'release' / version / artifact, path, version, invoke)
+        elif name == 'preflight':
+            invoke(*powershell('preflight-cli.ps1'))
+        elif name == 'source-unchanged':
+            if clean_head() != report['source_commit']:
+                raise ValueError('Git HEAD changed during acceptance')
+            release = directory / 'release' / report['project_version']
+            check_files(release, report['project_version'])
+            if {p.name: digest(p) for p in release.iterdir()} != report['artifact_hashes']:
+                raise ValueError('Release artifacts changed during acceptance')
+    try:
+        for key in ('PYTHONPATH', 'PYTHONHOME', 'VIRTUAL_ENV', 'UV_PROJECT_ENVIRONMENT', 'UV_INTERNAL__PYTHONHOME', 'PYTHONOPTIMIZE'):
+            os.environ.pop(key, None)
+        os.environ['PYTHONNOUSERSITE'] = '1'
+        for step in steps:
+            start = time.monotonic()
+            try:
+                execute(step['name'])
+                step.update(result='PASS', exit_code=0)
+            except Exception as exc:
+                step.update(result='FAIL', exit_code=getattr(exc, 'returncode', 1), error=str(exc))
+                raise
+            finally:
+                step['duration_ms'] = round((time.monotonic() - start) * 1000)
+        report['ok'] = True
+    finally:
+        os.environ.clear()
+        os.environ.update(saved)
+        (directory / 'report.json').write_text(json.dumps(report, indent=2) + '\n', encoding='utf-8')
+        summary = [f'# {TOOL} Release Acceptance', '', f'Result: {"PASS" if report["ok"] else "FAIL"}',
+                   f'Commit: {report["source_commit"]}', f'Version: {report["project_version"]}', 'Hardware touched: false', '']
+        summary.extend(f'- {s["name"]}: {s["result"]}' +
+                       (f' — {s["error"]}' if s.get('error') else '') for s in steps)
+        (directory / 'summary.md').write_text('\n'.join(summary) + '\n', encoding='utf-8')
+        print(f'Acceptance report: {directory / "report.json"}', flush=True)
+
+
+def accepted_directory(output_root, version, commit):
+    runs = list(output_root.iterdir())
+    if len(runs) != 1 or not runs[0].is_dir() or not runs[0].name.startswith('run-'):
+        raise ValueError('Expected exactly one acceptance run')
+    report = json.loads((runs[0] / 'report.json').read_text(encoding='utf-8'))
+    if (report.get('schema_version') != 1 or report.get('kind') != f'{TOOL}-release-acceptance'
+            or report.get('ok') is not True or report.get('hardware_touched') is not False
+            or report.get('acceptance_mode') != 'committed-clean-head'
+            or report.get('source_commit') != commit or report.get('project_version') != version
+            or [s['name'] for s in report['steps']] != list(STEPS)
+            or any(s['result'] != 'PASS' or type(s['exit_code']) is not int or s['exit_code'] != 0
+                   for s in report['steps'])):
+        raise ValueError('Acceptance report did not pass for this version and commit')
+    directory = runs[0] / 'release' / version
+    check_files(directory, version)
+    if report.get('artifact_hashes') != {p.name: digest(p) for p in directory.iterdir()}:
+        raise ValueError('Release artifacts changed after acceptance')
+    return directory
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('mode', choices=('build', 'acceptance', 'smoke', 'stage', 'verify-assets'))
+    parser.add_argument('--release-root', type=Path, default=Path('release'))
+    parser.add_argument('--output-root', type=Path, default=Path('.tmp_tests/release_acceptance'))
+    parser.add_argument('--directory', type=Path)
+    parser.add_argument('--destination', type=Path)
+    parser.add_argument('--commit')
+    args = parser.parse_args()
+    if args.mode in ('smoke', 'verify-assets') and args.directory is None:
+        parser.error('--directory is required')
+    if args.mode in ('smoke', 'stage') and args.destination is None:
+        parser.error('--destination is required')
+    if args.mode == 'stage' and not args.commit and args.directory is None:
+        parser.error('stage requires --directory or --commit')
+    if args.mode == 'acceptance':
+        acceptance(args.output_root)
+        return
+    version = version_of()
+    if args.mode == 'build':
+        if (sys.platform != 'win32' or platform.machine().lower() not in ('amd64', 'x86_64')
+                    or struct.calcsize('P') != 8):
+            parser.error('Windows x64 is required for release build')
+        build(args.release_root, version)
+    elif args.mode == 'smoke':
+        smoke_release(args.directory, version, safe_output(args.destination, (ROOT / '.tmp_tests',)))
+    elif args.mode == 'verify-assets':
+        check_files(args.directory, version)
+    else:
+        if args.commit:
+            if run('git', 'rev-parse', 'HEAD').strip() != args.commit:
+                raise ValueError('Action commit does not match checkout')
+            source = accepted_directory(safe_output(args.output_root, (ROOT / '.tmp_tests',)),
+                                        version, args.commit)
+        else:
+            source = args.directory
+            check_files(source, version)
+        destination = safe_output(args.destination, (ROOT / '.tmp_tests',))
+        destination.mkdir(parents=True, exist_ok=False)
+        for name in (*names(version), 'checksums.txt'):
+            shutil.copyfile(source / name, destination / name)
+        check_files(destination, version)
+
+
+def configure_console():
+    # Windows redirected streams may use a legacy code page. Keep paths intact
+    # for subprocesses and reports, but escape unsupported characters in logs.
+    sys.stdout.reconfigure(errors='backslashreplace')
+    sys.stderr.reconfigure(errors='backslashreplace')
+
+
+if __name__ == '__main__':
+    configure_console()
+    main()

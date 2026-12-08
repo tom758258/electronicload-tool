@@ -165,6 +165,30 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build_desktop.ps1
 `npm ci --prefix desktop` 及 `npm start --prefix desktop`。
 見 [Desktop 建置與驗證](docs/desktop.zh-TW.md)。
 
+### 版本化 Windows 發行
+
+在相同的鎖定 Windows x64 環境執行：
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build_release.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/release-acceptance.ps1
+```
+
+`build_release.ps1` 建立 `release/<version>/`，內含 Windows x64 ZIP、
+Python Wheel、原始碼發行套件及 SHA-256 `checksums.txt`。ZIP 含單一
+`electronicload-tool-<version>` 根目錄及完整 Desktop 產物，須保留所有檔案。
+同一版本重複建置時應選用全新輸出目錄（`-ReleaseRoot` 限於 `release/`
+或 `.tmp_tests/` 內）。
+
+`release-acceptance.ps1` 要求乾淨且已提交的 HEAD，在
+`.tmp_tests/release_acceptance/` 建立該次專用產物，驗證實際解壓的 ZIP、
+安裝後的 Wheel 與 sdist、離線 Preflight，並記錄 `report.json` 與
+`summary.md`；不連線實體儀器、不發布 Release。手動 Build Windows
+Workflow 提供 `bundle`、`desktop`、`release`（預設）及
+`release-acceptance`。只有 `main` 分支驗收通過且明確勾選
+`create_draft` 才能建立 GitHub Draft Release，正式發布仍由人工執行。
+見 [Desktop 驗證](docs/desktop.zh-TW.md) 與 [CHANGELOG.md](CHANGELOG.md)。
+
 <a id="test"></a>
 
 ## 測試

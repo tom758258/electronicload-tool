@@ -7,10 +7,17 @@ on:
         description: Windows output to build
         type: choice
         required: true
-        default: desktop
+        default: release
         options:
           - bundle
           - desktop
+          - release
+          - release-acceptance
+      create_draft:
+        description: Create GitHub Draft Release (release-acceptance PASS only, main only)
+        type: boolean
+        required: true
+        default: false
 
 permissions:
   contents: read
@@ -24,8 +31,24 @@ jobs:
     name: Build ${{ inputs.build_mode }}
     runs-on: windows-2025
     timeout-minutes: 60
+    env:
+      ACCEPTANCE_OUTPUT_ROOT: .tmp_tests/actions-release-acceptance/${{ github.run_id }}-${{ github.run_attempt }}
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      artifact_name: ${{ steps.meta.outputs.artifact_name }}
+      acceptance_verified: ${{ steps.acceptance.outputs.verified }}
+      source_commit: ${{ steps.acceptance.outputs.source_commit }}
     steps:
       - uses: actions/checkout@v6
+      - name: Validate options
+        shell: pwsh
+        run: |
+          if ('${{ inputs.create_draft }}' -eq 'true' -and '${{ inputs.build_mode }}' -ne 'release-acceptance') {
+            throw 'Draft Releases require build_mode=release-acceptance.'
+          }
+          if ('${{ inputs.create_draft }}' -eq 'true' -and '${{ github.ref }}' -ne 'refs/heads/main') {
+            throw 'Draft Releases can only be created from main.'
+          }
       - name: Extract build metadata
         id: meta
         shell: pwsh
@@ -42,7 +65,7 @@ jobs:
           python-version: '3.13'
           architecture: x64
       - uses: actions/setup-node@v6
-        if: inputs.build_mode == 'desktop'
+        if: inputs.build_mode != 'bundle'
         with:
           node-version: '22'
       - name: Install uv
@@ -50,17 +73,20 @@ jobs:
       - name: Install locked dependencies
         run: uv sync --python 3.13 --all-extras --locked --link-mode=copy
       - name: Build Windows output
+        if: inputs.build_mode != 'release-acceptance'
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $script = switch ('${{ inputs.build_mode }}') {
             'bundle' { 'scripts/build_windows_bundle.ps1' }
             'desktop' { 'scripts/build_desktop.ps1' }
+            'release' { 'scripts/build_release.ps1' }
             default { throw 'Unsupported build mode' }
           }
           & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $script
           if ($LASTEXITCODE -ne 0) { throw "$script failed ($LASTEXITCODE)" }
       - name: Stage downloadable ZIP
+        if: inputs.build_mode == 'bundle' || inputs.build_mode == 'desktop'
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -77,6 +103,7 @@ jobs:
           Compress-Archive -LiteralPath $staging -DestinationPath $zip
           if (-not (Test-Path -LiteralPath $zip -PathType Leaf)) { throw "Missing ZIP: $zip" }
       - name: Smoke extracted actual ZIP (no hardware)
+        if: inputs.build_mode == 'bundle' || inputs.build_mode == 'desktop'
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -106,6 +133,40 @@ jobs:
           if ($mode -eq 'desktop') { $arguments += '--desktop' }
           & .\.venv\Scripts\python.exe @arguments
           if ($LASTEXITCODE -ne 0) { throw "Windows packaging smoke failed ($LASTEXITCODE)" }
+      - name: Smoke and stage release artifacts (no hardware)
+        if: inputs.build_mode == 'release'
+        shell: pwsh
+        run: |
+          $version = '${{ steps.meta.outputs.version }}'
+          & .\.venv\Scripts\python.exe scripts/release_tool.py smoke --directory "release/$version" --destination '.tmp_tests/actions-release smoke 測試'
+          if ($LASTEXITCODE -ne 0) { throw 'Release ZIP smoke failed' }
+          & .\.venv\Scripts\python.exe scripts/release_tool.py stage --directory "release/$version" --destination .tmp_tests/actions-artifacts
+          if ($LASTEXITCODE -ne 0) { throw 'Release artifact staging failed' }
+      - name: Run and verify formal release acceptance (no hardware)
+        id: acceptance
+        if: inputs.build_mode == 'release-acceptance'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (Test-Path -LiteralPath $env:ACCEPTANCE_OUTPUT_ROOT) { throw 'Acceptance output must be fresh' }
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/release-acceptance.ps1 -OutputRoot $env:ACCEPTANCE_OUTPUT_ROOT
+          if ($LASTEXITCODE -ne 0) { throw 'Release acceptance failed' }
+          & .\.venv\Scripts\python.exe scripts/release_tool.py stage --output-root $env:ACCEPTANCE_OUTPUT_ROOT --commit $env:GITHUB_SHA --destination .tmp_tests/actions-artifacts
+          if ($LASTEXITCODE -ne 0) { throw 'Acceptance artifact verification failed' }
+          'verified=true' >> $env:GITHUB_OUTPUT
+          "source_commit=$env:GITHUB_SHA" >> $env:GITHUB_OUTPUT
+      - name: Upload acceptance evidence
+        if: always() && inputs.build_mode == 'release-acceptance'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.meta.outputs.artifact_name }}-evidence
+          path: |
+            ${{ env.ACCEPTANCE_OUTPUT_ROOT }}/run-*/report.json
+            ${{ env.ACCEPTANCE_OUTPUT_ROOT }}/run-*/summary.md
+            ${{ env.ACCEPTANCE_OUTPUT_ROOT }}/run-*/command-*.txt
+          include-hidden-files: true
+          if-no-files-found: warn
+          retention-days: 30
       - name: Upload Windows artifacts
         uses: actions/upload-artifact@v4
         with:
@@ -114,3 +175,57 @@ jobs:
           if-no-files-found: error
           retention-days: 30
           compression-level: 0
+
+  draft-release:
+    name: Create Draft Release
+    needs: build
+    if: ${{ inputs.build_mode == 'release-acceptance' && inputs.create_draft && github.ref == 'refs/heads/main' && needs.build.result == 'success' && needs.build.outputs.acceptance_verified == 'true' && needs.build.outputs.source_commit == github.sha }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - name: Download verified build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.build.outputs.artifact_name }}
+          path: release-assets
+      - name: Verify downloaded release artifacts
+        run: python scripts/release_tool.py verify-assets --directory release-assets
+      - name: Check release tag is unused
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.build.outputs.version }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="v${VERSION}"
+          gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[].tag_name' > existing-releases.txt
+          if grep -Fxq "$tag" existing-releases.txt; then
+            echo "::error::Release $tag already exists; refusing to overwrite."
+            exit 1
+          fi
+          tags=$(git ls-remote --tags origin "refs/tags/$tag")
+          if [[ -n "$tags" ]]; then
+            echo "::error::Tag $tag already exists; refusing to reuse it."
+            exit 1
+          fi
+      - name: Create Draft Release (never publish automatically)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.build.outputs.version }}
+          ACCEPTED_COMMIT: ${{ needs.build.outputs.source_commit }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh release create "v${VERSION}" release-assets/* \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$ACCEPTED_COMMIT" \
+            --title "v${VERSION}" \
+            --draft \
+            --notes "Windows x64 bundle and Python distribution artifacts. Check checksums.txt before publishing."

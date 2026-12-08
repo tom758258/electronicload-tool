@@ -47,13 +47,23 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build_desktop.ps1
 .\.venv\Scripts\python.exe scripts/desktop_bundle_smoke.py dist/desktop/win-unpacked --desktop
 ```
 
-**Build Windows** Workflow 僅手動觸發，可選 `bundle`（Python Onedir）或
-`desktop`（合併 Electron 目錄，預設）。產物為含單一 `electronicload-tool`
-根目錄的 ZIP，解壓到含空白及中文的路徑後進行實際封裝煙測。
-煙測檢查 CLI Help 封裝資產，並從其他工作目錄執行雙語 frozen
-`user-guide`，不開啟瀏覽器而比對實際檔案 URI。原生瀏覽器開啟另由人工檢查。
-既有 Tests Workflow 負責自動原始碼與 Python 封裝測試；PR 不自動建置
-Windows EXE。正式發行模式另行處理。Windows
+**Build Windows** Workflow 僅手動觸發，可選 `bundle`（Python Onedir）、
+`desktop`（合併 Electron 目錄）、`release`（預設）或
+`release-acceptance`。前兩者 ZIP 保持單一 `electronicload-tool` 根目錄；
+Release ZIP 使用單一 `electronicload-tool-<version>` 根目錄及完整 Desktop
+產物，Wheel、sdist 及 SHA-256 Checksums 為另外的發行檔案。所有模式均將
+實際 ZIP 解壓至含空白及中文的路徑進行煙測。CLI Help 保留在
+`_internal/electronicload_tool_cli/help/`，WebUI Help 保留在
+`_internal/electronicload_tool_webui/static/help/`。煙測從其他工作目錄
+執行雙語 frozen `user-guide`，不開啟瀏覽器而核對檔案 URI。
+
+Release Acceptance 檢查乾淨的已提交 HEAD、工具、一致的版本、實際
+Release 架構、安裝後的 Wheel／sdist、離線 Preflight 及原始碼未變更；
+報告與命令日誌為獨立驗收證據。`create_draft` 預設 false，只有 `main`
+分支驗收通過、Commit 一致及未使用的 Tag 才能建立 Draft Release，正式
+發布由人工執行。Tests Workflow 保留原始碼與 Python 封裝測試；僅對變更
+Release 建置工具的 PR 執行聚焦的無硬體 Windows Acceptance，不在不相關
+PR 或 main push 重複建置。Windows
 人工 GUI 驗證包含 Desktop、Tk Launcher、原生 Theme、雙語、DPI、剪貼簿、
 Help、Folder Picker/Open Folder、SIM Workflow/Monitor/CSV 及合作式關閉。
 上述檢查不使用實體儀器。遵循 [測試規範](testing-guidelines.md)，正式發行另行處理。

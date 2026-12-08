@@ -199,7 +199,7 @@ test("Windows build is manual, with downloadable bundle and Desktop ZIPs", () =>
   assert.match(workflow, /^name: Build Windows$/m);
   assert.match(workflow, /^  workflow_dispatch:$/m);
   assert.doesNotMatch(workflow, /^  (pull_request|push):/m);
-  assert.match(workflow, /build_mode:[\s\S]*?type: choice[\s\S]*?default: desktop[\s\S]*?- bundle[\s\S]*?- desktop/);
+  assert.match(workflow, /build_mode:[\s\S]*?type: choice[\s\S]*?default: release[\s\S]*?- bundle[\s\S]*?- desktop[\s\S]*?- release\n[\s\S]*?- release-acceptance/);
   assert.match(workflow, /cancel-in-progress: false/);
   assert.match(workflow, /build_windows_bundle\.ps1/);
   assert.match(workflow, /build_desktop\.ps1/);
