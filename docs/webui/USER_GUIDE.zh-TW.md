@@ -331,7 +331,7 @@ Protection Setup 設定保護限制及恢復預設。獨立 Clear Protection 工
 
 ### 工作流程操作範例
 
-先使用 Simulate。量測記錄：間隔 1 秒、5 筆，Run 後取得 5 筆，選用 CSV。條件量測：Voltage、小於等於 12.5 V、間隔 1 秒、逾時 6 秒，固定 12 V 模擬源可立即成立；4.5 V 則預期逾時。Maintain 不控制 Input；明確 LIVE Maintain 可在 Input OFF 或 ON 時選用 CSV。定時負載：設定 CC 電流與持續時間，確認 Run 後自動 Input ON，Simulate 依間隔取樣，可選 CSV，結束嘗試並確認 OFF。放電測試：設定 CC、截止電壓、逾時、間隔與選用容量，確認 Run 後自動 Input ON；達截止條件後執行 OFF 清理。模擬源可能不達低電壓截止。兩個有載流程仍受既有精確 LIVE 界線與獨立截止條件限制；Stop 受理不代表 OFF。
+先使用 Simulate。量測記錄：間隔 1 秒、5 筆，按 Start（開始）後取得 5 筆，選用 CSV。條件量測：Voltage、小於等於 12.5 V、間隔 1 秒、逾時 6 秒，按 Start（開始），固定 12 V 模擬源可立即成立；4.5 V 則預期逾時。Maintain 不控制 Input；明確 LIVE Maintain 可在 Input OFF 或 ON 時選用 CSV。定時負載：設定 CC 電流與持續時間，按 Start（開始）並確認後自動 Input ON，Simulate 依間隔取樣，可選 CSV，結束嘗試並確認 OFF。放電測試：設定 CC、截止電壓、逾時、間隔與選用容量，按 Start（開始）並確認後自動 Input ON；達截止條件後執行 OFF 清理。模擬源可能不達低電壓截止。兩個有載流程仍受既有精確 LIVE 界線與獨立截止條件限制；Stop 受理不代表 OFF。
 
 ## Job History 與 Result Detail
 

@@ -143,11 +143,11 @@ Auto 在套用前選擇首個有效量程，不會有載切換；CR 不強制小
 
 ## VON 設定、短路控制、CR-LED、電流緩升及輸入計時器
 
-- VON（啟載電壓）：適用電源啟動觀察。例如 12 V 電源、門檻 10 V，在 Input 已啟用且達到門檻條件後才開始帶載。Latch ON 代表電壓後續降低時不僅因 VON 條件而卸載；Latch OFF 依適用電壓門檻帶載／卸載。其他保護仍生效，CV 不適用 VON。讀取、設定門檻（型號界線 0–120 V）及鎖存，依 Fixed CC 與 Input OFF 互鎖套用，再讀取確認。不能取代放電截止。
-- 短路控制：模擬短路負載條件以評估電源保護。讀取短路狀態；目前 LIVE 只允許 Fixed CC、Input OFF、Transient OFF、Timer OFF 下的設定，不允許 Short ON 狀態開啟 Input，因此不是完整有載短路測試。模擬 Short ON 需已設定 Fixed、Input ON 及 Short OFF。Short OFF 解除短路，不代表停止原負載；另行確認 Input OFF。
-- CR-LED：用於評估 LED 驅動電源，等效電阻及導通壓降描述負載特性。設定 Ω、量程、Vdrop (V)，在 Input OFF 及 Core 適用互鎖下套用，讀回實際模式、LED 啟用狀態及設定。模擬只保存設定，不模擬實體曲線。不提供獨立 LED OFF 按鈕；一般 Fixed CR 設定須確認 LED OFF。
-- 電流緩升：使負載電流逐漸建立，降低突加負載衝擊；不同於 Fixed CC 可設定的升降斜率，本功能是啟用狀態而非時間欄位。讀取；Fixed CC、Input OFF 下啟用，Input OFF 下停用；需要停用的非 CC 操作前先停用。模擬只保存狀態，不產生波形。
-- 輸入計時器：儀器原生帶載時間，1–60000 整數秒。讀取、設定時間、套用、另外啟用計時器，再依支援條件明確開啟負載。計時到期可關閉實機 Input，仍應確認 OFF，不假設已關閉。停用只改計時器狀態，不改 Input。模擬不倒數或自動 OFF；與 Trigger Timer 及 PC 定時負載工作流程不同。
+- VON（啟載電壓）：適用電源啟動觀察。例如 12 V 電源、門檻 10 V，在 Input 已啟用且達到門檻條件後才開始帶載。Latch ON 代表電壓後續降低時不僅因 VON 條件而卸載；Latch OFF 依適用電壓門檻帶載／卸載。其他保護仍生效，CV 不適用 VON。先執行 `von-status`，在 Fixed CC 與 Input OFF 適用互鎖下以 `set-von --voltage V --latch LATCH` 設定門檻（型號界線 0–120 V）及鎖存，將 V 替換為所需電壓，LATCH 替換為 `on` 或 `off`，再以 `von-status` 確認。不能取代放電截止。
+- 短路控制：模擬短路負載條件以評估電源保護。以 `short-status` 讀取短路狀態；目前 LIVE 只允許 Fixed CC、Input OFF、Transient OFF、Timer OFF 下的設定，不允許 Short ON 狀態開啟 Input，因此不是完整有載短路測試。模擬 Short ON 需已設定 Fixed、Input ON 及 Short OFF。`short-off` 解除短路，不代表停止原負載；另行確認 Input OFF。
+- CR-LED：用於評估 LED 驅動電源，等效電阻及導通壓降描述負載特性。在 Input OFF 及 Core 適用互鎖下以 `set-cr-led --resistance R --range RANGE --vdrop V` 設定，將 R、RANGE、V 替換為電阻（Ω）、量程及壓降（V），再以 `cr-led-status` 讀回實際模式、LED 啟用狀態及設定。模擬只保存設定，不模擬實體曲線。不提供獨立 LED OFF 指令；一般 Fixed CR 設定須確認 LED OFF。
+- 電流緩升：使負載電流逐漸建立，降低突加負載衝擊；不同於 Fixed CC 可設定的升降斜率，本功能是啟用狀態而非時間欄位。以 `current-slow-rise-status` 讀取狀態；Fixed CC、Input OFF 下使用 `current-slow-rise-enable` 啟用，Input OFF 下使用 `current-slow-rise-disable` 停用；需要停用的非 CC 操作前先停用。模擬只保存狀態，不產生波形。
+- 輸入計時器：儀器原生帶載時間，1–60000 整數秒。先執行 `input-timer-status`，再以 `set-input-timer --seconds N` 設定所需時間，並在適用安全條件下另行執行 `input-timer-enable`。僅在支援且確有需要時使用 `input-on --confirm`。計時到期可關閉實機 Input，仍應以 `input-state` 確認 OFF，不假設已關閉。`input-timer-disable` 只改計時器啟用狀態，不改 Input。模擬不倒數或自動 OFF；與 Trigger Timer 及 PC 定時負載工作流程不同。
 
 | 指令 | 用途 |
 | --- | --- |
@@ -231,7 +231,7 @@ TRACE 為儀器原生批次擷取，與 `measure-log` 不同。選 VOLT 電壓�
 
 Transient 在所選功能的 Level A/B 間變化。Continuous 使用 Width A/B；Pulse 使用 Pulse Width（Level A 持續時間）；Toggle 依觸發切換，不設定 Width。CC 需要成對升降斜率且兩個 Level 共用量程，CV/CR 共用量程但無斜率，CW 無量程與斜率。Width 為 0.00002–3600 秒，CC 步進 0.000001 秒；Level 遵守前述固定功能界線。概念預覽不是實測波形。
 
-先讀取，Input OFF 且 Transient 停用時選功能、模式、Level、時間及量程，套用後讀取。啟用動態、明確 Input ON、適用軟體觸發、Input OFF、停用都是獨立操作。Trigger Source 為 LIST 與 Transient 共用，不因 Input OFF 即重置。Trigger Setup 是儀器共用設定。TIMER 才適用間隔 0.01–999.99 秒。
+先以 `transient-status` 讀取設定。Input OFF 且 Transient 停用時，依功能使用 `set-transient-cc`、`set-transient-cv`、`set-transient-cr` 或 `set-transient-cw` 設定模式、Level、時間及適用量程，再以 `transient-status` 確認。`transient-enable`、`input-on --confirm`、`transient-trigger`（適用時）、`input-off` 及 `transient-disable` 均為獨立操作；遵守適用安全條件，並以 `input-state` 確認 OFF。Trigger Source 為 LIST 與 Transient 共用，不因 Input OFF 即重置。Trigger Setup 是儀器共用設定。TIMER 才適用間隔 0.01–999.99 秒。
 
 | 來源 | 意義 |
 | --- | --- |
@@ -270,7 +270,7 @@ Product LIVE 有載 Transient CC/CV/CR/CW 支援 HOLD，CC 另支援 TIMER；原
 
 ## LIST 編輯器
 
-儀器原生多步 CC 設定：編輯各步電流 A、斜率 A/µs、寬度 s，所有步驟必須符合單一量程。寬度 0.00002–3600 秒、2–84 步、重複 1–65536，65536 為無限次，但 LIVE Apply/Recall 只允許有限次。離線範例 `list.json`：
+儀器原生多步 CC 設定：編輯各步電流 A、斜率 A/µs、寬度 s，所有步驟必須符合單一量程。寬度 0.00002–3600 秒、2–84 步、重複 1–65536，65536 為無限次，但 LIVE `set-list-cc` 及 `list-recall` 只允許有限次。離線範例 `list.json`：
 
 
 在 PC 建立或編輯 UTF-8 JSON 檔，使用 `set-list-cc --file list.json` 傳入，或以 `--arguments-json` 傳入完整設定。在 Input OFF 下依所需執行模式套用，並以 `list-status` 核對。使用 `trigger-configure` 設定支援的觸發來源；僅 Core 允許且符合適用確認時明確開啟負載。保留 JSON 檔供日後使用。`list-save --slot N` 使用工作緩衝區而非 PC 檔案覆寫儀器所選 Slot（1–7），送出指令前請確認目標。`list-recall --slot N` 改變儀器緩衝區，以 `list-status` 核對。`list-trigger` 派送觸發不回報實際目前步驟；以 `input-off` 停止帶載，另行執行 `list-exit`。
@@ -299,7 +299,7 @@ Product LIVE 有載 Transient CC/CV/CR/CW 支援 HOLD，CC 另支援 TIMER；原
 
 ## 保護設定
 
-Read 查看設定與目前 Condition。軟體電流保護具啟用及 0–60 A 上限，軟體電流／功率延遲 0–60 秒、軟體功率 0–260 W。一般硬體功率設定 0–250 W，即使 MAX 讀回 260 W 亦不放寬。只編輯欲變更欄位，明確確認並經 Core 檢查後套用，查看已確認及未確認值。軟體／硬體功率恢復預設各自執行；Read Events 消耗鎖存事件，一般 Read 不消耗。Clear 需確認 OFF 及適用故障處理，不是緊急斷載；不得從失敗的 Clear 或重置推論 OFF。
+以 `protection-status` 查看設定與目前 Condition。軟體電流保護具啟用及 0–60 A 上限，軟體電流／功率延遲 0–60 秒、軟體功率 0–260 W。一般硬體功率設定 0–250 W，即使 MAX 讀回 260 W 亦不放寬。以 `protection-set --confirm` 提供欲變更的選項，經 Core 檢查後查看已確認及未確認值。使用 `protection-set --restore-defaults` 指定適用目標並加上 `--confirm`，分別恢復軟體／硬體功率預設。`protection-status --events` 消耗鎖存事件，一般 `protection-status` 不消耗。`protection-clear --confirm` 需確認 OFF 及適用故障處理，不是緊急斷載；不得從清除失敗或重置推論 OFF。
 
 | 指令 | 用途 |
 | --- | --- |

@@ -238,7 +238,7 @@ const words = {
   "field.timeout": ["Enter the maximum waiting time in seconds.","輸入最長等待時間（秒）。"],
   "field.current": ["Enter the constant-current target in amperes; range, model and LIVE policy apply.","輸入定電流目標（A）；受量程、型號及 LIVE 政策限制。"],
   "field.cutoffV": ["Stop discharge at or below this voltage; an initial reading at or below the cutoff prevents Input ON.","電壓等於或低於此值時停止放電；初始值已達門檻時不開啟 Input。"],
-  "field.cutoffAh": ["Optional capacity cutoff in Ah; blank means no additional capacity cutoff in offline modes. LIVE uses the exact validated setting.","離線模式選填容量截止值（Ah）；留空表示不使用額外容量截止。LIVE 必須符合適用的已驗證設定。"],
+  "field.cutoffAh": ["Optional capacity cutoff in Ah; leave blank for no capacity cutoff. Voltage cutoff, timeout and applicable LIVE safety conditions still apply.","選填容量截止值（Ah）；留空表示不使用容量截止。電壓截止、逾時及適用 LIVE 安全條件仍須遵守。"],
   "field.mode": ["Choose LIVE, Simulate or Dry-run; only LIVE can access a physical instrument.","選擇實機、模擬或預演；僅實機模式可存取儀器。"],
   "field.model": ["The registered expected or planning model; this does not establish physical identity.","已註冊的預期或規劃型號，不代表實機身分已確認。"],
   "field.listCurrent": ["Set this step's CC current in A; model and range limits apply.","設定本步驟的 CC 電流（A）；限制依型號與量程而定。"],
