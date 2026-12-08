@@ -125,6 +125,29 @@ $workflowDischargeCsvPath = Join-Path $PSScriptRoot "../.tmp_tests/$traceRunName
 $workflowAutomaticLogCsvPath = Join-Path $PSScriptRoot "../.tmp_tests/$traceRunName/workflow-automatic-log.csv"
 $workflowAutomaticUntilCsvPath = Join-Path $PSScriptRoot "../.tmp_tests/$traceRunName/workflow-automatic-until.csv"
 $repo = Split-Path -Parent $PSScriptRoot
+# Capture checkout metadata once, before any hardware access.
+$gitHead = $null
+try {
+    if (Test-Path -LiteralPath (Join-Path $repo '.git')) {
+        $head = & git -C $repo rev-parse HEAD 2>$null
+        if ($LASTEXITCODE -eq 0 -and ([string]$head -cmatch '^[0-9a-f]{40}$')) {
+            $gitHead = [string]$head
+        }
+    }
+} catch {
+    # Git is optional; an unavailable checkout must not block validation.
+}
+$packageVersion = $null
+try {
+    foreach ($line in Get-Content -LiteralPath (Join-Path $repo 'pyproject.toml')) {
+        if ($line -match '^\s*version\s*=\s*"([^"]+)"') {
+            $packageVersion = $Matches[1]
+            break
+        }
+    }
+} catch {
+    # Version metadata is informational only.
+}
 $python = Join-Path $repo '.venv/Scripts/python.exe'
 $cli = Join-Path $repo '.venv/Scripts/electronicload-tool.exe'
 if (-not (Test-Path -LiteralPath $python)) {
@@ -184,6 +207,8 @@ $sequenceDocuments = $null
 $commandIndex = 0
 $report = [ordered]@{
     status = 'NOT RUN'
+    git_head = $gitHead
+    package_version = $packageVersion
     hardware_touched = $false
     target = $Target
     connection = $Connection
@@ -362,6 +387,8 @@ function Save-Report {
     }
     $script:report['summary_counts'] = $counts
     $public = [ordered]@{
+        git_head = $script:report.git_head
+        package_version = $script:report.package_version
         target = $script:report.target
         connection = $script:report.connection
         modes = $script:selectedModes
@@ -412,6 +439,8 @@ function Save-Report {
     $lines = @(
         '# Electronic Load CLI Validation'
         ''
+        "Package version: $(if ($public.package_version) { $public.package_version } else { 'N/A' })"
+        "Git HEAD: $(if ($public.git_head) { $public.git_head } else { 'N/A' })"
         "Overall: $($public.overall_status)"
         "Preflight: $($public.prechecks.preflight)"
         "Identify: $($public.prechecks.identify)"
