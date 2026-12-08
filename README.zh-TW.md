@@ -269,12 +269,18 @@ Core 保持為儀器行為與精確 LIVE 支援的權責所在。使用聚焦離
 
 ## 授權與免責聲明
 
-本專案採用 MIT License，請參閱 [LICENSE](LICENSE)。隨發行版散布的第三方授權資訊見 [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt)。
+本專案採用 MIT License。詳見 [LICENSE](LICENSE)。
+隨附的第三方授權聲明請參閱
+[THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt)。
 
-應用程式圖示：Electronic Load Tool 的應用程式圖示由專案維護者提供，原始圖示資產位於 [desktop/assets](desktop/assets)。
+應用程式圖示：Electronic Load Tool 應用程式圖示使用 ChatGPT 中的 OpenAI 圖像生成功能產生，
+並由專案維護者審閱及選定。
 
-本專案為獨立、非官方工具，與支援的儀器製造商或供應商無隸屬關係，亦未獲其背書或贊助。
+本專案是獨立且非官方的專案，未與支援之儀器製造商或 vendor 建立從屬、
+背書或贊助關係。
 
-本專案提及的廠商名稱、產品名稱、型號及商標均屬各自權利人所有。使用者須遵守適用的廠商軟體、驅動程式、儀器及文件授權條款。
+Electronic Load Tool 所提及的所有製造商名稱、產品名稱、型號名稱與商標，其權利均歸各自權利人所有。
+
+使用者需自行遵守支援之 vendor 所適用的軟體、driver、儀器與文件授權條款。
 
 硬體操作需要適當的儀器、Source/DUT 安全預防措施及明確授權。離線結果不證明實體硬體支援。
