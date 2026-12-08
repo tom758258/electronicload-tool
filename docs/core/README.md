@@ -30,7 +30,8 @@ Command syntax, sequences and contributor procedures belong to the
 | `capabilities.py` | Offline foreground planning metadata derived from Core validation and model policy |
 | `visa.py`, `errors.py` | Connection validation, USB/ASRL session lifetime, communication and error handling |
 | `readonly.py`, `readback.py` | Identity, measurement and system queries, configuration readback |
-| `control.py` | Fixed, Transient and LIST settings, range and parameter validation, Input and auxiliary controls |
+| `control.py` | Fixed, Transient and LIST settings, Input and auxiliary controls |
+| `control_validation.py` | Parameter validation, numeric limits and range selection for control commands |
 | `trigger.py`, `trace.py` | Trigger configuration and sampled evidence, TRACE configuration and capture |
 | `protection.py` | Protection settings, condition/event queries and clear |
 | `sequence.py`, `workflows.py` | Validated Software Sequence and measurement/load workflows |

@@ -258,6 +258,7 @@ jobs:
               - 'scripts/powered_validation.py'
               - 'tests/test_live_validation_script.py'
               - 'src/electronicload_tool_core/control.py'
+              - 'src/electronicload_tool_core/control_validation.py'
               - 'src/electronicload_tool_core/native_control.py'
               - 'src/electronicload_tool_core/contributor_control.py'
               - 'src/electronicload_tool_core/product_control.py'
