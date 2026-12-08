@@ -322,7 +322,7 @@ const words = {
   "desc.sequence-editor": ["Edit, validate and execute a multi-step operation sequence.","編輯、驗證及執行多步驟操作序列。"],
   "desc.measure-log": ["Record voltage, current and power until the selected count, duration or Manual Stop. Maintain preserves Input; Automatic may enable Input after confirmation and safety checks.","依間隔記錄電壓、電流與功率，至指定筆數、時間或手動停止。Maintain 維持 Input；Automatic 經確認及安全檢查後可能啟用 Input。"],
   "desc.measure-until": ["Sample until the condition is met, stopped, the optional timeout expires or the sample limit is reached. Maintain preserves Input; Automatic may enable Input after confirmation and safety checks.","持續量測直到條件成立、停止、選填逾時到期或達樣本上限。Maintain 維持 Input；Automatic 經確認及安全檢查後可能啟用 Input。"],
-  "desc.timed-load": ["Configure CC and explicitly enable Input after confirmation, then attempt and verify OFF at the end. No continuous samples or CSV.","確認後自動設定 CC 並開啟 Input，結束時嘗試關閉並確認 OFF。不提供持續取樣或 CSV。"],
+  "desc.timed-load": ["Configure CC and explicitly enable Input after confirmation, then attempt and verify OFF at the end. Samples are collected during the run; LIVE CSV requires an explicit interval.","確認後自動設定 CC 並開啟 Input，結束時嘗試關閉並確認 OFF。執行期間進行取樣；LIVE CSV 需明確指定間隔。"],
   "desc.discharge-test": ["Configure CC and explicitly enable Input after confirmation; sample until voltage, capacity, timeout or sample cutoff, then attempt and verify OFF.","確認後自動設定 CC 並開啟 Input；達截止電壓、容量、逾時或樣本上限後嘗試關閉並確認 OFF。"],
   unofficial: ["Unofficial Tool","非官方工具"],
   appearance: ["Appearance","外觀"],
