@@ -111,14 +111,15 @@ def validate_contributor_automatic_workflow(settings, mode):
 
 def validate_powered_maintain(command, settings, *, contributor, mode):
     if (not contributor or command not in ("measure-log", "measure-until")
-            or settings.get("input_control") != "maintain" or "csv" in settings):
+            or settings.get("input_control") != "maintain"):
         raise LoadError("unsupported_live_scope", "Maintain-ON trial is contributor-only.")
     # Only the two fixed, short script cases may use the powered envelope.
+    # The normal CSV path validation applies; output selection does not change the load settings.
     expected = ({"interval_s": Decimal("0.5"), "count": 2} if command == "measure-log"
                 else {"interval_s": Decimal("0.5"), "metric": "current", "operator": "ge",
                       "threshold": Decimal("0.09"), "timeout_s": Decimal(2),
                       "window_size": 1, "match_ratio": 100})
     if {key: value for key, value in settings.items()
-            if key not in {"input_control", "confirm_input_on"}} != expected:
+            if key not in {"input_control", "confirm_input_on", "csv"}} != expected:
         raise LoadError("unsupported_live_scope", "Maintain-ON trial requires the exact bounded settings.")
     validate_contributor_automatic_workflow(settings, mode)

@@ -1387,7 +1387,7 @@ not continuous loading calibration. Observed early loss or insufficient
 coverage fails; no manual observation is requested.
 Do not manually intervene or allow the independent cutoff to fire during
 the expected observation except for safety. The CC trials leave Fixed CC at 0.1 A with
-Input OFF. The Workflow selection also checks bounded automatic Measure Log and Measure Until using those existing settings, with CSV, plus the Timed Load V/A/W and Discharge CSV exports. The Input OFF and Automatic condition trials require three consecutive matches. Maintain-ON uses the one-sample default. The script independently computes matches from the collected samples and compares them with the terminal summary. CSV is compared against terminal samples and removed unless debug artifacts are requested. These contributor observations do not by themselves authorize Product LIVE.
+Input OFF. The Workflow selection also checks bounded Automatic and Maintain-ON Measure Log and Measure Until using those existing settings, with CSV, plus the Timed Load V/A/W and Discharge CSV exports. The Input OFF and Automatic condition trials require three consecutive matches. Maintain-ON uses the one-sample default. The script independently computes matches from the collected samples and compares them with the terminal summary. CSV is compared against terminal samples and removed unless debug artifacts are requested. These contributor observations do not by themselves authorize Product LIVE.
 
 `measurement-extensions` queries native Min/Max and Discharge values and
 verifies Average set to 8. The Average case leaves that setting after operator

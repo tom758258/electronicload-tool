@@ -1264,7 +1264,7 @@ Discharge 在容量取樣期間檢查電流。Timed Load 使用有界功能證�
 有效排程及有界樣本通過功能驗證，而非連續負載校正。
 觀察到提前失載或涵蓋不足時失敗；不要求人工觀察。
 除安全需要外，預期觀察期間不要人工介入或讓獨立截止觸發。
-CC 試驗保留 Fixed CC 0.1 A、Input OFF。Workflow 選擇亦驗證使用上述既有設定的有界自動量測記錄／條件量測及其 CSV，以及定時負載 V/A/W 與放電 CSV。Input OFF 與 Automatic 的條件量測案例均檢查三筆連續達標，Maintain-ON 保持單筆判定。腳本以實際樣本獨立計算達標筆數並核對終態摘要。CSV 與終態樣本比對後移除，除非要求除錯產物。Contributor 觀察本身不代表 Product LIVE 授權。
+CC 試驗保留 Fixed CC 0.1 A、Input OFF。Workflow 選擇亦驗證使用上述既有設定的有界 Automatic 與 Maintain-ON 量測記錄／條件量測及其 CSV，以及定時負載 V/A/W 與放電 CSV。Input OFF 與 Automatic 的條件量測案例均檢查三筆連續達標，Maintain-ON 保持單筆判定。腳本以實際樣本獨立計算達標筆數並核對終態摘要。CSV 與終態樣本比對後移除，除非要求除錯產物。Contributor 觀察本身不代表 Product LIVE 授權。
 
 `measurement-extensions` 查詢原生 Min/Max 與 Discharge 值，並核對 Average 設為 8。
 Average 案例在操作人員確認後保留該設定。
