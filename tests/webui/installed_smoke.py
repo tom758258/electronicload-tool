@@ -60,8 +60,10 @@ def main():
                 return json.load(response)
 
         assert call("/api/health")["package"] == "electronicload-tool-webui"
-        with urlopen(origin + "/static/app.js", timeout=3) as response:
-            assert response.status == 200 and response.read()
+        for name in ("app.js", "appearance.js", "history-view.js", "result-view.js"):
+            with urlopen(origin + "/static/" + name, timeout=3) as response:
+                assert response.status == 200 and response.read(), name
+                assert response.headers["Cache-Control"] == "no-store", name
         for name in ("webui.html", "webui.zh-TW.html", "supported-models.html",
                      "supported-models.zh-TW.html", "help.css", "help.js"):
             with urlopen(origin + "/static/help/" + name, timeout=3) as response:

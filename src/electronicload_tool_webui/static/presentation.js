@@ -34,7 +34,7 @@ export function resultText(value, key = "", translate = t) {
   if (["state_source", "mode", "active_mode", "transient_mode"].includes(key) && modes[value]) return translate(modes[value]);
   return String(value);
 }
-function node(tag, value = "") { const element = document.createElement(tag); element.textContent = value; return element; }
+export function node(tag, value = "") { const element = document.createElement(tag); element.textContent = value; return element; }
 export function fillResultValue(element, value, key = "", translate = t) {
   if (key === "condition_evaluation" && value && typeof value === "object") {
     for (const line of resultText(value, key, translate).split("\n")) element.append(node("div", line));
