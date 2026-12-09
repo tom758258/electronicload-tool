@@ -27,11 +27,13 @@ Simulation and dry-run never grant hardware authorization.
 - Fixed Input Timer setup/enable/disable/status, with Short and dynamic-mode exclusions.
 - Transient CC/CV/CR/CW (Continuous, Pulse, Toggle) and native LIST CC.
 - Protection status, settings and clear within the exact Core support policy.
+- CR-LED, Current Slow Rise, Trigger Setup, TRACE capture, Average, Min/Max and discharge readback.
 - [Configuration readback](docs/cli/README.md#configuration-readback) for the active mode and dedicated status commands.
 - Hardware-free simulation and dry-run; Common v3 Worker with JSON/JSONL for automation.
 - Fail-closed model, command, transport and backend permissions; no implicit Input ON.
 - Software Sequence with JSON preview, simulator and one Worker job per run. See the [CLI guide](docs/cli/README.md#software-sequence).
 - [Workflows](docs/cli/README.md#basic-workflows) for periodic or conditional measurement, timed CC load and CC discharge through CLI, Worker, Browser WebUI or Desktop.
+- Measure Log and Measure Until support up to 1,000,000 samples, optional CSV, and the documented Input control and stopping options. WebUI also provides Live Data monitoring, recent job history, bilingual offline Help and System/Light/Dark themes.
 
 ## Project Structure
 
@@ -86,8 +88,18 @@ and the [CLI connection reference](docs/cli/README.md#visa-connection-behavior).
 
 ## Install
 
-Python 3.10 or newer is required. From the repository root in PowerShell, install
-uv if needed:
+Download the Windows x64 ZIP, Python wheel or source distribution from
+[GitHub Releases](https://github.com/tom758258/electronicload-tool/releases).
+The ZIP includes the application runtime; keep all extracted files together.
+System VISA is separate for LIVE use. For CLI/Worker installation with
+Python 3.10 or newer, run from the downloaded wheel's directory:
+
+```powershell
+python -m pip install ./electronicload_tool-1.0.0-py3-none-any.whl
+```
+
+For the WebUI extra, see the [WebUI README](docs/webui/README.md).
+For source development, from the repository root in PowerShell, install uv if needed:
 
 ```powershell
 py -m pip install --user uv
@@ -208,7 +220,9 @@ build of the same version (`-ReleaseRoot` under `release/` or `.tmp_tests/`).
 `release-acceptance.ps1` requires a clean committed HEAD and builds its own
 artifacts under `.tmp_tests/release_acceptance/`. It checks the actual extracted
 ZIP, installed wheel and sdist, offline preflight, and records `report.json`
-and `summary.md`. It never connects to an instrument or publishes a release.
+and `summary.md`. Publish only the four assets from the successful acceptance
+run's `release/<version>/` directory; do not rebuild them after acceptance.
+It never connects to an instrument or publishes a release.
 The manual Build Windows workflow supports `bundle`, `desktop`, `release`
 (default) and `release-acceptance`. Only a successful acceptance on `main`
 with `create_draft` explicitly enabled can create a GitHub Draft Release.

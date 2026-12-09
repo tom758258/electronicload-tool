@@ -296,8 +296,10 @@ def smoke_environment(artifact, directory, cwd, version, invoke):
     if invoke(cli, '--version', cwd=cwd).strip() != f'{TOOL} {version}':
         raise ValueError('Installed CLI version mismatch')
     manifest = json.loads(invoke(cli, 'manifest', '--json', cwd=cwd))
-    if manifest['schema_version'] != 2 or manifest['worker_protocol']['schema_versions'] != [3]:
-        raise ValueError('Installed Manifest contract mismatch')
+    if (manifest.get('tool_version') != version or manifest.get('schema_version') != 2
+            or manifest['worker_protocol']['schema_versions'] != [3]
+            or manifest['worker_protocol']['compatibility_policy'] != 'v3-only'):
+        raise ValueError('Installed Manifest version or contract mismatch')
     for name in (f'{TOOL}-webui', f'{TOOL}-webui-launcher'):
         exe = venv / f'Scripts/{name}.exe'
         invoke(exe, '--help', cwd=cwd)

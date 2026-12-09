@@ -1,6 +1,7 @@
 """Actual frozen entry-point smoke; all requests are SIM, never real VISA."""
 
 import argparse
+from importlib.metadata import version
 import json
 import math
 import os
@@ -341,18 +342,23 @@ def main():
             assert file.is_file() and file.stat().st_size > 0, file
         assert (root / "Electronic Load Tool.exe").is_file()
         assert (root / "resources/app.asar").is_file()
+    expected_version = version("electronicload-tool")
     for flags in (("--help",), ("--version",), ("manifest", "--json"),
                   ("capabilities", "--json"), ("capabilities", "--model", "itech-it8812c", "--json"),
                   ("measure", "--simulate", "--json"), ("error", "--all", "--simulate", "--json")):
         result = subprocess.run([str(cli), *flags], capture_output=True, text=True,
                                 encoding="utf-8", cwd=root, timeout=45)
         assert result.returncode == 0, result.stderr
+        if flags == ("--version",):
+            assert result.stdout.strip() == f"electronicload-tool {expected_version}"
         if "--json" in flags:
             payload = json.loads(result.stdout)
             assert isinstance(payload, dict) and not result.stderr
             if flags[0] == "manifest":
                 assert payload["schema_version"] == 2 and payload["tool_id"] == "electronicload"
+                assert payload["tool_version"] == expected_version
                 assert payload["worker_protocol"]["schema_versions"] == [3]
+                assert payload["worker_protocol"]["compatibility_policy"] == "v3-only"
                 assert "capabilities" not in payload["commands"]
             if flags[0] == "capabilities":
                 assert payload["event"] == "capabilities" and payload["schema_version"] == 2

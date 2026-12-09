@@ -26,10 +26,10 @@ uv sync --all-extras --locked --link-mode=copy
 .\.venv\Scripts\electronicload-tool-webui-launcher.exe
 ```
 
-Use the wheel obtained from the project maintainer; run the command in the directory containing it (replace the filename if necessary). The package is not assumed to be available on PyPI.
+Use the wheel from [GitHub Releases](https://github.com/tom758258/electronicload-tool/releases) or the project maintainer; run the command in the directory containing it (replace the filename if necessary). The package is not assumed to be available on PyPI.
 
 ```text
-python -m pip install "./electronicload_tool-0.1.0-py3-none-any.whl[webui]"
+python -m pip install "./electronicload_tool-1.0.0-py3-none-any.whl[webui]"
 electronicload-tool-webui-launcher
 ```
 
