@@ -59,10 +59,10 @@ Contributor 驗證。精確支援範圍請參閱支援型號；指令存在不�
 uv sync --all-extras --locked --link-mode=copy
 ```
 
-下方 PowerShell 範例從儲存庫根目錄使用 `.\.venv\Scripts\electronicload-tool.exe`，
-不需要啟用虛擬環境。亦可使用 `uv run --no-sync electronicload-tool` 搭配相同參數。
-Editable 安裝會直接反映 Python 原始碼變更，不需重新安裝。
-依 [Testing Guidelines](../testing-guidelines.md) 執行聚焦檢查。
+- 下方 PowerShell 範例從儲存庫根目錄使用 `.\.venv\Scripts\electronicload-tool.exe`， 不需要啟用虛擬環境。
+- 亦可使用 `uv run --no-sync electronicload-tool` 搭配相同參數。
+- Editable 安裝會直接反映 Python 原始碼變更，不需重新安裝。
+- 依 [Testing Guidelines](../testing-guidelines.md) 執行聚焦檢查。
 
 <a id="quick-start"></a>
 
@@ -90,10 +90,11 @@ Help 與版本查詢正常結束。不帶參數執行也會顯示 Help。
 | `--backend` | 僅接受 `system`，對應 PyVISA `@ivi`。 |
 | `--json` | 成功或失敗時 stdout 恰好輸出一個 JSON 物件。 |
 
-`--dry-run` 與 `--simulate` 互斥。沒有 `--live` 旗標，也不會隱式使用模擬。
-例如單獨執行 `measure` 會因缺少 Resource 而失敗。Product LIVE 唯讀請求
-須明確指定 USB INSTR Resource 並符合 IT8812C 身分。將操作人員選定的 VISA Resource
-在 PowerShell 設定一次，再明確傳入每一個 LIVE 指令：
+- `--dry-run` 與 `--simulate` 互斥。
+- 沒有 `--live` 旗標，也不會隱式使用模擬。
+- 例如單獨執行 `measure` 會因缺少 Resource 而失敗。
+- Product LIVE 唯讀請求 須明確指定 USB INSTR Resource 並符合 IT8812C 身分。
+- 將操作人員選定的 VISA Resource 在 PowerShell 設定一次，再明確傳入每一個 LIVE 指令：
 
 ```powershell
 $env:ELECTRONICLOAD_TOOL_RESOURCE = "USB0::...::INSTR"
@@ -109,10 +110,12 @@ PowerShell 會在明確傳入 `--resource`（CLI）或 `-Resource`（驗證腳�
 .\.venv\Scripts\electronicload-tool.exe identify --resource "$env:ELECTRONICLOAD_TOOL_RESOURCE" --backend system --json
 ```
 
-身分識別只送出 `*IDN?`。接受身分前會核對完整的廠商及型號欄位。
-兩個支援的廠商 token `ITECH Ltd`、`ITECH Ltd.` 與型號 token `IT8812C`
-不區分大小寫；其他拼法及型號會遭拒絕。偵測文字、標準型號 token 與穩定 Model ID
-彼此獨立。Identify CLI 結果不含原始 IDN、序號及可能包含序號的 USB Resource 字串；USB Identify 依明確請求的 Resource 關聯，Product ASRL Identify 則回傳已選定的 ASRL Resource。所有 LIVE Input 狀態與量測查詢前均執行相同身分檢查。
+- 身分識別只送出 `*IDN?`。
+- 接受身分前會核對完整的廠商及型號欄位。
+- 兩個支援的廠商 token `ITECH Ltd`、`ITECH Ltd.` 與型號 token `IT8812C` 不區分大小寫；其他拼法及型號會遭拒絕。
+- 偵測文字、標準型號 token 與穩定 Model ID 彼此獨立。
+- Identify CLI 結果不含原始 IDN、序號及可能包含序號的 USB Resource 字串；USB Identify 依明確請求的 Resource 關聯，Product ASRL Identify 則回傳已選定的 ASRL Resource。
+- 所有 LIVE Input 狀態與量測查詢前均執行相同身分檢查。
 
 <a id="command-family-index"></a>
 
@@ -146,25 +149,34 @@ PowerShell 會在明確傳入 `--resource`（CLI）或 `-Resource`（驗證腳�
 
 ### 離線能力資訊
 
-`capabilities --json` 與 `capabilities --model itech-it8812c --json` 回傳由 Core 管理的規劃資訊，不開啟 VISA、不偵測儀器、不回退至其他型號。請參閱 [CLI 合約](../contracts/electronicload-cli-jsonl-contract.md) 及[支援型號](../core/supported-models.zh-TW.md)。Foreground 動作沿用既有 Worker 命令。VON 與成對 CC slew 需要相容的 Fixed CC，且 Input/Short/Transient/Timer 為 OFF。持續生效的 Slow Rise 限制非 CC 模式選擇；實機 Timer 可關閉 Input（模擬不倒數）。兩者皆不隱含停用。依 [Foreground 復原矩陣](../contracts/electronicload-orchestrator-workflows.md) 保留失敗階段、嘗試旗標與最後確認的狀態；Worker Stop 不等於 Input OFF。設定已讀回驗證後若 Guard 或 Cleanup 失敗，`error.details.previous_readback` 可保留先前設定，但不代表目前狀態或成功結果。
+- `capabilities --json` 與 `capabilities --model itech-it8812c --json` 回傳由 Core 管理的規劃資訊，不開啟 VISA、不偵測儀器、不回退至其他型號。
+- 請參閱 [CLI 合約](../contracts/electronicload-cli-jsonl-contract.md) 及[支援型號](../core/supported-models.zh-TW.md)。
+- Foreground 動作沿用既有 Worker 命令。
+- VON 與成對 CC slew 需要相容的 Fixed CC，且 Input/Short/Transient/Timer 為 OFF。
+- 持續生效的 Slow Rise 限制非 CC 模式選擇；實機 Timer 可關閉 Input（模擬不倒數）。 兩者皆不隱含停用。
+- 依 [Foreground 復原矩陣](../contracts/electronicload-orchestrator-workflows.md) 保留失敗階段、嘗試旗標與最後確認的狀態；Worker Stop 不等於 Input OFF。
+- 設定已讀回驗證後若 Guard 或 Cleanup 失敗，`error.details.previous_readback` 可保留先前設定，但不代表目前狀態或成功結果。
 
 <a id="visa-resource-discovery"></a>
 
 ### VISA Resource 探索
 
-`list-resources` 列出 System VISA（`@ivi`）回傳的所有 Resource 類型（包括 ASRL INSTR），
-其中可能包含過期項目。不會開啟裝置或送出 SCPI。
-`list-resources --live-only` 明確只開啟 **USB INSTR** Resource 並送出 `*IDN?`；
-只列出具有結構有效 IDN 的回應者，包括未註冊的廠商／型號。
-未註冊型號的 `model_id: null`，**未**獲准 Product LIVE 操作。
-兩個指令皆不會為其他指令自動選擇 Resource。Discovery 不支援 `--dry-run`、
-`--simulate` 或替代 Backend。
+- `list-resources` 列出 System VISA（`@ivi`）回傳的所有 Resource 類型（包括 ASRL INSTR）， 其中可能包含過期項目。
+- 不會開啟裝置或送出 SCPI。
+- `list-resources --live-only` 明確只開啟 **USB INSTR** Resource 並送出 `*IDN?`； 只列出具有結構有效 IDN 的回應者，包括未註冊的廠商／型號。
+- 未註冊型號的 `model_id: null`，**未**獲准 Product LIVE 操作。
+- 兩個指令皆不會為其他指令自動選擇 Resource。
+- Discovery 不支援 `--dry-run`、 `--simulate` 或替代 Backend。
 
-兩個指令皆支援 `--json`（一個成功／錯誤物件）。文字輸出使用
-`Resources:` 或 `Live resources:`，並為實機回應者顯示 `IDN:`。
-探索的文字與 JSON 可能含有**真實 Resource 名稱及 IDN 序號**：
-僅供本機診斷使用，不應發布未遮蔽的輸出。
-若要核對一個操作人員明確選定的 Product ASRL INSTR Resource，使用 `identify --resource RESOURCE --json`。Contributor 的序列埠參數覆寫仍有獨立範圍。探索結果包含 Resource 資訊及各探測失敗的 `probe_errors`；失敗探測不列為已發現設備。失敗診斷會遮蔽 USB 序號欄位；遮蔽後的位址不可用於選取設備。既有成功及被動列舉的位址維持不變。不得自動探測未知 COM 埠。
+- 兩個指令皆支援 `--json`（一個成功／錯誤物件）。
+- 文字輸出使用 `Resources:` 或 `Live resources:`，並為實機回應者顯示 `IDN:`。
+- 探索的文字與 JSON 可能含有**真實 Resource 名稱及 IDN 序號**： 僅供本機診斷使用，不應發布未遮蔽的輸出。
+- 若要核對一個操作人員明確選定的 Product ASRL INSTR Resource，使用 `identify --resource RESOURCE --json`。
+- Contributor 的序列埠參數覆寫仍有獨立範圍。
+- 探索結果包含 Resource 資訊及各探測失敗的 `probe_errors`；失敗探測不列為已發現設備。
+- 失敗診斷會遮蔽 USB 序號欄位；遮蔽後的位址不可用於選取設備。
+- 既有成功及被動列舉的位址維持不變。
+- 不得自動探測未知 COM 埠。
 
 <a id="visa-connection-behavior"></a>
 
@@ -179,20 +191,21 @@ IT8812C 透過 System VISA（`@ivi`）使用不同的 USB INSTR 與 ASRL INSTR �
 | USB INSTR | 5000 ms | 5000 ms | 5000 ms | LF 讀寫、20 ms 查詢延遲 |
 | ASRL INSTR | 1000 ms | 1000 ms | 5000 ms | VISA/PyVISA 設定，搭配選擇性覆寫 |
 
-USB 開啟逾時傳給 VISA Driver，由其執行限制。ASRL 開啟與 `*IDN?` 各有獨立
-1000 ms 期限；身分寫入與所有回覆讀取共用身分期限。Core 在使用 Session 或發出其他查詢前
-拒絕逾期結果。原生 VISA 呼叫為同步，因此 Core 必須等 Driver 返回後，才能回報超時或清理。
-ASRL 身分確認成功後，其他查詢使用一般 I/O 逾時。ASRL 擁有獨立的原生 Manager handle，
-先關閉裝置 handle 再關閉 Manager。開啟、設定、查詢與清理錯誤皆終止請求；
-清理失敗與原始錯誤一併回報。兩種連線路徑皆不依賴 PyVISA 自動 Clear 或重試。
+- USB 開啟逾時傳給 VISA Driver，由其執行限制。
+- ASRL 開啟與 `*IDN?` 各有獨立 1000 ms 期限；身分寫入與所有回覆讀取共用身分期限。
+- Core 在使用 Session 或發出其他查詢前 拒絕逾期結果。
+- 原生 VISA 呼叫為同步，因此 Core 必須等 Driver 返回後，才能回報超時或清理。
+- ASRL 身分確認成功後，其他查詢使用一般 I/O 逾時。
+- ASRL 擁有獨立的原生 Manager handle， 先關閉裝置 handle 再關閉 Manager。
+- 開啟、設定、查詢與清理錯誤皆終止請求； 清理失敗與原始錯誤一併回報。
+- 兩種連線路徑皆不依賴 PyVISA 自動 Clear 或重試。
 
-Core 依標準 Model ID、指令、傳輸、VISA Backend 及必要功能限制 LIVE 存取。
-IT8812C 的 CLI、Worker 共用 Core 政策，支援明確 USB INSTR 與 ASRL INSTR（RS-232）及 System VISA。
-ASRL 正式操作直接指定實際 `--resource`，不需 Contributor scope。
-序列通訊覆寫及驗證專用試驗維持 Contributor 契約。
-被動探索可以列出 ASRL Resource，但自動身分查詢只查詢 USB。
-參閱 [支援型號](../core/supported-models.zh-TW.md#product-live-support)
-及 [ASRL Contributor 驗證](#asrl-contributor-validation)。
+- Core 依標準 Model ID、指令、傳輸、VISA Backend 及必要功能限制 LIVE 存取。
+- IT8812C 的 CLI、Worker 共用 Core 政策，支援明確 USB INSTR 與 ASRL INSTR（RS-232）及 System VISA。
+- ASRL 正式操作直接指定實際 `--resource`，不需 Contributor scope。
+- 序列通訊覆寫及驗證專用試驗維持 Contributor 契約。
+- 被動探索可以列出 ASRL Resource，但自動身分查詢只查詢 USB。
+- 參閱 [支援型號](../core/supported-models.zh-TW.md#product-live-support) 及 [ASRL Contributor 驗證](#asrl-contributor-validation)。
 
 <a id="results-and-exits"></a>
 
@@ -219,25 +232,24 @@ ASRL 正式操作直接指定實際 `--resource`，不需 Contributor scope。
 .\.venv\Scripts\electronicload-tool.exe measure --resource "$env:ELECTRONICLOAD_TOOL_RESOURCE" --backend system --json
 ```
 
-模式為 `live`、`dry-run` 及 `simulate`。`identify` 結果包含
-`manufacturer`、偵測到的 `model`、`canonical_model` 及 `firmware`；
-`input-state` 包含 `input_state`（`OFF` 或 `ON`）。狀態查詢失敗時在
-`error.details.input_state` 回報 `UNKNOWN`。量測欄位含單位：
-`voltage_v`、`current_a`、`power_w`。部分量測或非有限數值會使整個請求失敗。
-電壓及電流使用不同的 MEASure 查詢。功率透過 FETCh 讀取最新可用結果，
-不保證取得新樣本。工具不保證功率資料新鮮度、非零負載下的更新、功率準確度或 V/I/P 同步。
+- 模式為 `live`、`dry-run` 及 `simulate`。
+- `identify` 結果包含 `manufacturer`、偵測到的 `model`、`canonical_model` 及 `firmware`； `input-state` 包含 `input_state`（`OFF` 或 `ON`）。
+- 狀態查詢失敗時在 `error.details.input_state` 回報 `UNKNOWN`。
+- 量測欄位含單位： `voltage_v`、`current_a`、`power_w`。
+- 部分量測或非有限數值會使整個請求失敗。
+- 電壓及電流使用不同的 MEASure 查詢。
+- 功率透過 FETCh 讀取最新可用結果， 不保證取得新樣本。
+- 工具不保證功率資料新鮮度、非零負載下的更新、功率準確度或 V/I/P 同步。
 
-LIVE 結果亦包含 `result.visa.library` 及 `result.visa.manufacturer` 供執行環境檢視。
-這些欄位識別 VISA 實作而非電子負載廠商。Library 路徑可能含本機資訊；
-驗證腳本僅在指定 `-DebugArtifacts` 時保留原始輸出，且一律寫出已遮蔽的可分享報告。
-`@ivi` 或 Library 檔名本身皆不能證明使用 Keysight 執行環境。
+- LIVE 結果亦包含 `result.visa.library` 及 `result.visa.manufacturer` 供執行環境檢視。 這些欄位識別 VISA 實作而非電子負載廠商。
+- Library 路徑可能含本機資訊； 驗證腳本僅在指定 `-DebugArtifacts` 時保留原始輸出，且一律寫出已遮蔽的可分享報告。
+- `@ivi` 或 Library 檔名本身皆不能證明使用 Keysight 執行環境。
 
-結束碼遵循 [Common 合約](../contracts/common-cli-jsonl-contract.md)：
-`0` 成功，`2` 參數／身分／驗證／支援政策拒絕，`3` 通訊或執行失敗。
-錯誤具有 `code`、`message` 及選用的 `details`。清理錯誤與原始錯誤一併保留，
-並強制結束碼為 `3`。JSON 於清理後輸出，stdout 不含人類可讀訊息。
-未指定 `--json` 時，結果輸出至文字 stdout，錯誤輸出至 stderr。
-此介面不輸出 Worker JSONL。
+- 結束碼遵循 [Common 合約](../contracts/common-cli-jsonl-contract.md)： `0` 成功，`2` 參數／身分／驗證／支援政策拒絕，`3` 通訊或執行失敗。
+- 錯誤具有 `code`、`message` 及選用的 `details`。
+- 清理錯誤與原始錯誤一併保留， 並強制結束碼為 `3`。
+- JSON 於清理後輸出，stdout 不含人類可讀訊息。
+- 未指定 `--json` 時，結果輸出至文字 stdout，錯誤輸出至 stderr。 此介面不輸出 Worker JSONL。
 
 <a id="instrument-behavior"></a>
 
@@ -253,13 +265,14 @@ Core 負責以下查詢順序，依據
 | `input-state` | `*IDN?`，接著 `INP:STAT?`；僅 `0` 代表 OFF，`1` 代表 ON。 |
 | `measure` | `*IDN?`，接著 `MEAS:VOLT?`、`MEAS:CURR?`、`FETC:POW?`。 |
 
-USB Product LIVE 使用 System VISA、5000 ms I/O 逾時及 LF 讀寫終止字元。
-VISA 開啟呼叫也接收 5000 ms，但該參數不保證所有執行環境皆能遵守連線期限。
-目標執行環境為 Keysight IO Libraries Suite。
-沒有 Backend fallback、重試、重新連線、Error Queue 讀取、重設、Protection Clear、
-Input 變更或 Remote/Local 指令。VISA 開啟狀態未就緒時拒絕，不使用 PyVISA 的自動 Device Clear 復原。
-唯讀查詢不要求 Input OFF。關閉 Session 與 Resource Manager 不會關閉 Input。
-查詢失敗絕不能證明 OFF 或提供替代零值。
+- USB Product LIVE 使用 System VISA、5000 ms I/O 逾時及 LF 讀寫終止字元。
+- VISA 開啟呼叫也接收 5000 ms，但該參數不保證所有執行環境皆能遵守連線期限。
+- 目標執行環境為 Keysight IO Libraries Suite。
+- 沒有 Backend fallback、重試、重新連線、Error Queue 讀取、重設、Protection Clear、 Input 變更或 Remote/Local 指令。
+- VISA 開啟狀態未就緒時拒絕，不使用 PyVISA 的自動 Device Clear 復原。
+- 唯讀查詢不要求 Input OFF。
+- 關閉 Session 與 Resource Manager 不會關閉 Input。
+- 查詢失敗絕不能證明 OFF 或提供替代零值。
 
 <a id="system-queries"></a>
 
@@ -271,22 +284,26 @@ Input 變更或 Remote/Local 指令。VISA 開啟狀態未就緒時拒絕，不�
 | `display-mode` | `DISP:MODE?` | `display_mode`，正規化為 `NORMAL` 或 `TEXT` |
 | `error` | `SYST:ERR?` | 一個整數 `error_code` 與字串 `message` |
 
-每次 Error Queue 讀取都會移除傳回的項目。`error --all` 在同一 Session 讀取至收到代碼 `0`
-或達 20 次。`errors` 僅含非零項目。`read_count` 包含存在的零值回覆，`max_reads` 為 20。
-零值回覆（包括第 20 次）設定 `empty_confirmed: true` 與 `limit_reached: false`。
-第 20 次回覆非零時設定 `empty_confirmed: false` 與 `limit_reached: true`。
-非零儀器錯誤代碼屬成功查詢資料。通訊與無效回覆失敗使用標準 CLI 錯誤封裝及結束碼 3。
-若 `--all` 期間 Queue 讀取失敗，`error.details.errors` 與 `error.details.read_count`
-包含失敗前已解析的項目及數量。無法得知失敗讀取是否另消耗一個項目。
-若 Queue 已完成讀取才發生 Cleanup Failure，錯誤的 `error.details.previous_readback` 保留已解析的結果，命令仍為失敗。不得為取回已消耗的項目而重試。
-System Query 指令不送出設定寫入或 Queue Clear 指令。
+- 每次 Error Queue 讀取都會移除傳回的項目。
+- `error --all` 在同一 Session 讀取至收到代碼 `0` 或達 20 次。
+- `errors` 僅含非零項目。
+- `read_count` 包含存在的零值回覆，`max_reads` 為 20。
+- 零值回覆（包括第 20 次）設定 `empty_confirmed: true` 與 `limit_reached: false`。
+- 第 20 次回覆非零時設定 `empty_confirmed: false` 與 `limit_reached: true`。
+- 非零儀器錯誤代碼屬成功查詢資料。
+- 通訊與無效回覆失敗使用標準 CLI 錯誤封裝及結束碼 3。
+- 若 `--all` 期間 Queue 讀取失敗，`error.details.errors` 與 `error.details.read_count` 包含失敗前已解析的項目及數量。
+- 無法得知失敗讀取是否另消耗一個項目。
+- 若 Queue 已完成讀取才發生 Cleanup Failure，錯誤的 `error.details.previous_readback` 保留已解析的結果，命令仍為失敗。
+- 不得為取回已消耗的項目而重試。
+- System Query 指令不送出設定寫入或 Queue Clear 指令。
 
-三者均支援 `--simulate`、`--dry-run` 與精確 IT8812C USB／ASRL INSTR／System VISA 的一般 CLI、Worker LIVE。
-正常 USB dry-run 列出 `*IDN?` 與選定的查詢，`--all` 含 `max_reads`，以及 `live_access: "product"`。
-正常診斷無需 Contributor 旗標或 Input OFF；查詢前驗證精確身分。
-一般 ASRL LIVE 使用既有 VISA 序列設定；明確序列參數覆寫仍限 Contributor。
-僅在有意移除 Queue 項目時使用 `error`；`--all` 明確消耗有界數量的項目。
-不要消耗其他控制器的 Queue。
+- 三者均支援 `--simulate`、`--dry-run` 與精確 IT8812C USB／ASRL INSTR／System VISA 的一般 CLI、Worker LIVE。
+- 正常 USB dry-run 列出 `*IDN?` 與選定的查詢，`--all` 含 `max_reads`，以及 `live_access: "product"`。
+- 正常診斷無需 Contributor 旗標或 Input OFF；查詢前驗證精確身分。
+- 一般 ASRL LIVE 使用既有 VISA 序列設定；明確序列參數覆寫仍限 Contributor。
+- 僅在有意移除 Queue 項目時使用 `error`；`--all` 明確消耗有界數量的項目。
+- 不要消耗其他控制器的 Queue。
 
 ```powershell
 .\.venv\Scripts\electronicload-tool.exe scpi-version --resource "$env:ELECTRONICLOAD_TOOL_RESOURCE" --json
@@ -303,12 +320,11 @@ System Query 指令不送出設定寫入或 Queue Clear 指令。
 
 ## 量測擴充
 
-`measure-min-max`、`measure-discharge`、`set-average` 及 `average-status`
-支援 `--simulate`、`--dry-run` 及 Product／Worker LIVE；Average 設定須確認 Input OFF。
-Standalone CLI 的 `average-status` 亦支援[設定讀回](#configuration-readback)所述 Contributor 範圍。
-Standalone CLI 另外接受 `--hardware-validation measurement-extensions`，適用於兩個原生量測指令與
-`set-average`。使用另行授權的 USB 或 ASRL INSTR Resource 與 System VISA。
-Average 設定另須 `--confirm` 與經確認的 Input OFF，並保留請求的設定。
+- `measure-min-max`、`measure-discharge`、`set-average` 及 `average-status` 支援 `--simulate`、`--dry-run` 及 Product／Worker LIVE；Average 設定須確認 Input OFF。
+- Standalone CLI 的 `average-status` 亦支援[設定讀回](#configuration-readback)所述 Contributor 範圍。
+- Standalone CLI 另外接受 `--hardware-validation measurement-extensions`，適用於兩個原生量測指令與 `set-average`。
+- 使用另行授權的 USB 或 ASRL INSTR Resource 與 System VISA。
+- Average 設定另須 `--confirm` 與經確認的 Input OFF，並保留請求的設定。
 
 ```powershell
 .\.venv\Scripts\electronicload-tool.exe measure-min-max --simulate --json
@@ -330,63 +346,69 @@ Average 設定另須 `--confirm` 與經確認的 Input OFF，並保留請求的�
 | `measure-discharge` | `capacity` | `MEAS:CAP?` | `capacity_ah` |
 | `measure-discharge` | `time` | `MEAS:TIME?` | `discharge_time_s` |
 
-省略 `--metric` 時，依表格順序查詢該指令的所有讀值。
-選擇一項時只送出對應量測查詢，並僅回傳該欄位的 JSON 數字。
-數值依欄位名稱使用 V、A、Ah 與秒。這些是依序執行的獨立查詢；
-Min/Max 不是單一 SCPI 指令或同步快照。工具不累計 Min/Max、容量或時間，
-不推斷重設區間，也不啟動／重設 Battery Test。放電讀值沒有 Fixed／Transient／LIST 模式限制。
-時間代表原生放電時間，與 Input Timer 及電壓上升／下降時間分開。
-不使用軟體統計、自動 `FETC` fallback 或重試。無效 metric 在儀器 I/O 前失敗；
-無效／非有限回覆或查詢失敗使整個指令失敗，不提供部分成功。
+- 省略 `--metric` 時，依表格順序查詢該指令的所有讀值。
+- 選擇一項時只送出對應量測查詢，並僅回傳該欄位的 JSON 數字。
+- 數值依欄位名稱使用 V、A、Ah 與秒。 這些是依序執行的獨立查詢； Min/Max 不是單一 SCPI 指令或同步快照。
+- 工具不累計 Min/Max、容量或時間， 不推斷重設區間，也不啟動／重設 Battery Test。
+- 放電讀值沒有 Fixed／Transient／LIST 模式限制。
+- 時間代表原生放電時間，與 Input Timer 及電壓上升／下降時間分開。
+- 不使用軟體統計、自動 `FETC` fallback 或重試。
+- 無效 metric 在儀器 I/O 前失敗； 無效／非有限回覆或查詢失敗使整個指令失敗，不提供部分成功。
 
-`set-average --count` 要求 **2 至 16** 的整數。設定值為 8 時兩個 Average 指令均回傳
-`{"average_count":8}`。Core 實作原生 `SENS:AVER:COUN <count>` 及 `SENS:AVER:COUN?`，
-核對設定讀回並拒絕不符。Set 在進入 Remote 前確認 Input OFF，寫入前再確認 OFF。
-不會變更 Input。`average-status` 僅查詢身分及 count，即使 Input ON 亦可；
-不進入 Remote。這是原生量測平均，獨立於 TRACE `TRAC:FILT`，不使用軟體平均演算法。
+- `set-average --count` 要求 **2 至 16** 的整數。
+- 設定值為 8 時兩個 Average 指令均回傳 `{"average_count":8}`。
+- Core 實作原生 `SENS:AVER:COUN <count>` 及 `SENS:AVER:COUN?`， 核對設定讀回並拒絕不符。
+- Set 在進入 Remote 前確認 Input OFF，寫入前再確認 OFF。
+- 不會變更 Input。
+- `average-status` 僅查詢身分及 count，即使 Input ON 亦可； 不進入 Remote。 這是原生量測平均，獨立於 TRACE `TRAC:FILT`，不使用軟體平均演算法。
 
-模擬器提供確定性的量測範例值，Average 初始值為 2。
-同一模擬 Worker 跨 Job 保留 count；Standalone CLI 每次重新開始。
-Dry-run 驗證參數，不查詢或變更模擬狀態。量測預覽列出選定查詢及 `live_access: "blocked"`；
-Average 預覽包含 `hardware_access: false` 與 Set 的已驗證 `average_count`。
-既有 `measure` 介面、欄位、LIVE 權限及 `MEAS:VOLT?`、`MEAS:CURR?`、`FETC:POW?` 順序不變。
+- 模擬器提供確定性的量測範例值，Average 初始值為 2。
+- 同一模擬 Worker 跨 Job 保留 count；Standalone CLI 每次重新開始。
+- Dry-run 驗證參數，不查詢或變更模擬狀態。
+- 量測預覽列出選定查詢及 `live_access: "blocked"`； Average 預覽包含 `hardware_access: false` 與 Set 的已驗證 `average_count`。
+- 既有 `measure` 介面、欄位、LIVE 權限及 `MEAS:VOLT?`、`MEAS:CURR?`、`FETC:POW?` 順序不變。
 
 <a id="trace"></a>
 
 ## TRACE
 
-`trace-configure` 在 Input OFF 時準備 TRACE Buffer。使用 `--source VOLT|CURR|TWO`、
-`--points` 及 `--interval-s`。每個來源接受 2–1000 點。TWO 要求偶數點，
-並回傳點數一半的電壓及電流配對。間隔必須在 0.001 至 3600 秒（含）之間。
-預期擷取時間為 `(sample_count - 1) × interval_s`，最多 86400 秒。
-Configure 將 Delay 及 Filter 設為零並核對設定。
-間隔比較採精確十進位數值，因此 `1.000000` 與 `1E+0` 相符，
-`0.001` 則與請求的 `0.0013` 不同。
+- `trace-configure` 在 Input OFF 時準備 TRACE Buffer。
+- 使用 `--source VOLT|CURR|TWO`、 `--points` 及 `--interval-s`。
+- 每個來源接受 2–1000 點。
+- TWO 要求偶數點， 並回傳點數一半的電壓及電流配對。
+- 間隔必須在 0.001 至 3600 秒（含）之間。
+- 預期擷取時間為 `(sample_count - 1) × interval_s`，最多 86400 秒。
+- Configure 將 Delay 及 Filter 設為零並核對設定。
+- 間隔比較採精確十進位數值，因此 `1.000000` 與 `1E+0` 相符， `0.001` 則與請求的 `0.0013` 不同。
 
-`trace-start` 使用目前 TRACE 設定。要求 Feed idle、TBF clear、Delay 與 Filter 為零、
-Fixed CC/CV/CR/CW、Transient OFF、Short OFF 及 Input Timer disabled。
-無論 Input ON 或 OFF 均適用這些檢查。
-指令在送出 Trigger 前確認 Feed NEXT。擷取期限為預期時間加 20%，且至少增加 5 秒。
-Trigger 後，Feed 回報 NEVER 時，Start 使用獨立 30 秒 VISA 逾時讀取一次 Batch，
-核對長度、格式及儀器錯誤狀態。兩種 TBF 值均可能伴隨完整 Batch。
-JSON 結果包含設定、`interval_s` 的精確十進位字串及完整樣本陣列。
-樣本索引從 1 開始，各樣本僅包含選定量測欄位。
+- `trace-start` 使用目前 TRACE 設定。
+- 要求 Feed idle、TBF clear、Delay 與 Filter 為零、 Fixed CC/CV/CR/CW、Transient OFF、Short OFF 及 Input Timer disabled。
+- 無論 Input ON 或 OFF 均適用這些檢查。
+- 指令在送出 Trigger 前確認 Feed NEXT。
+- 擷取期限為預期時間加 20%，且至少增加 5 秒。
+- Trigger 後，Feed 回報 NEVER 時，Start 使用獨立 30 秒 VISA 逾時讀取一次 Batch， 核對長度、格式及儀器錯誤狀態。
+- 兩種 TBF 值均可能伴隨完整 Batch。
+- JSON 結果包含設定、`interval_s` 的精確十進位字串及完整樣本陣列。
+- 樣本索引從 1 開始，各樣本僅包含選定量測欄位。
 
-兩個指令均支援模擬與 dry-run。Standalone 模擬以空的 TRACE Buffer 及 TWO 範例設定重新開始。
-模擬 Batch 在第一次 Feed Poll 時可用。若要使用前一個 Configure 的設定擷取，
-將兩個 Job 提交至同一模擬 Worker。Dry-run 驗證參數，不接觸儀器、模擬狀態或檔案。
-TRACE Product LIVE 使用原生擷取路徑及既有安全 Guard。
+- 兩個指令均支援模擬與 dry-run。
+- Standalone 模擬以空的 TRACE Buffer 及 TWO 範例設定重新開始。
+- 模擬 Batch 在第一次 Feed Poll 時可用。
+- 若要使用前一個 Configure 的設定擷取， 將兩個 Job 提交至同一模擬 Worker。
+- Dry-run 驗證參數，不接觸儀器、模擬狀態或檔案。
+- TRACE Product LIVE 使用原生擷取路徑及既有安全 Guard。
 
 ```powershell
 .\.venv\Scripts\electronicload-tool.exe trace-configure --source TWO --points 40 --interval-s 1 --dry-run --json
 .\.venv\Scripts\electronicload-tool.exe trace-start --simulate --csv .tmp_tests/trace.csv --csv-format full --csv-time-columns elapsed,delta --json
 ```
 
-CSV 為選用。預設 `data` 格式包含共用 Batch 讀取時間戳記（UTC+8）、樣本索引與選定量測。
-`full` 格式新增 `source`、`points`、`interval_s` 及 `sample_count`。
-CLI 建立缺少的上層目錄，並在 Trigger 前建立新檔及 Header。
-檔案已存在會使指令失敗。擷取失敗與寫入錯誤保留新建檔案，
-並在錯誤詳細資訊中標記為不完整。
+- CSV 為選用。
+- 預設 `data` 格式包含共用 Batch 讀取時間戳記（UTC+8）、樣本索引與選定量測。
+- `full` 格式新增 `source`、`points`、`interval_s` 及 `sample_count`。
+- CLI 建立缺少的上層目錄，並在 Trigger 前建立新檔及 Header。
+- 檔案已存在會使指令失敗。
+- 擷取失敗與寫入錯誤保留新建檔案， 並在錯誤詳細資訊中標記為不完整。
 
 `--csv-time-columns` 接受 `elapsed`、`delta` 或 `elapsed,delta`。
 選用的估計經過時間為 `(sample_index - 1) × interval_s`。
@@ -399,53 +421,53 @@ CLI 建立缺少的上層目錄，並在 Trigger 前建立新檔及 Header。
 
 ## Fixed 模式與 Input 控制
 
-Fixed CC 使用完整的 `set-cc` 請求，包含安培值及必填的 `auto`、`low`（0–6 A）
-或 `high`（0–60 A）Range。軟體 Auto 在任何硬體存取前先檢查 Low 再 High，
-包含程式設定解析度。Input ON 時絕不變更設定值或切換 Range。
-三種 Fixed 模式請參閱 [Fixed 軟體 Auto Range](#fixed-software-auto-range)。
-LIVE 設定前，Core 檢查精確 IT8812C 身分。Product LIVE 在 `SYST:REM` 前後檢查 `FUNC?`，
-並在進入 Remote 前立即取得新的實體 Input OFF 讀回。
-Product LIVE 拒絕 LED OFF 的一般 Fixed CR→CC 交接。
-獨立 CR-LED 離開需在模式切換前確認 LED OFF；Sequence 與 powered Workflow 不可繞過一般 CR→CC 限制。
+- Fixed CC 使用完整的 `set-cc` 請求，包含安培值及必填的 `auto`、`low`（0–6 A） 或 `high`（0–60 A）Range。
+- 軟體 Auto 在任何硬體存取前先檢查 Low 再 High， 包含程式設定解析度。
+- Input ON 時絕不變更設定值或切換 Range。
+- 三種 Fixed 模式請參閱 [Fixed 軟體 Auto Range](#fixed-software-auto-range)。
+- LIVE 設定前，Core 檢查精確 IT8812C 身分。
+- Product LIVE 在 `SYST:REM` 前後檢查 `FUNC?`， 並在進入 Remote 前立即取得新的實體 Input OFF 讀回。
+- Product LIVE 拒絕 LED OFF 的一般 Fixed CR→CC 交接。
+- 獨立 CR-LED 離開需在模式切換前確認 LED OFF；Sequence 與 powered Workflow 不可繞過一般 CR→CC 限制。
 
-已核准的 Contributor 試驗可透過 `set-cc --hardware-validation cr-led` 從 Fixed CR 切換。
-它使用獨立範圍的 Core CC 設定及 CR-LED 互鎖，不授予一般 CR→CC Product 權限。
-受控腳本在 CC 試驗與有載 TRACE 擷取前規劃條件式 Contributor 交接。
-僅在一般 `set-cc` 讀到電阻功能並於進入 Remote 前拒絕時使用。
-交接確認 Input OFF，且在 CC 設定前使用 Core LED OFF 互鎖。
-其他設定錯誤停止驗證。計畫及報告記錄條件步驟及實際執行路徑。
+- 已核准的 Contributor 試驗可透過 `set-cc --hardware-validation cr-led` 從 Fixed CR 切換。
+- 它使用獨立範圍的 Core CC 設定及 CR-LED 互鎖，不授予一般 CR→CC Product 權限。
+- 受控腳本在 CC 試驗與有載 TRACE 擷取前規劃條件式 Contributor 交接。
+- 僅在一般 `set-cc` 讀到電阻功能並於進入 Remote 前拒絕時使用。
+- 交接確認 Input OFF，且在 CC 設定前使用 Core LED OFF 互鎖。 其他設定錯誤停止驗證。
+- 計畫及報告記錄條件步驟及實際執行路徑。
 
-Product LIVE 在四個 CC 設定寫入的**每一次**之前重新確認 Input OFF。
-四項設定讀回後再次確認 Input OFF。設定絕不啟用 Input。
-`CURR:RANG?` 回覆為數字 Range Selector 值，不一定代表 Range 上限：
-IT8812C 的 0–6 選擇 Low 解析度 Range，大於 6 至 60 選擇 High。
-數字 Range 回覆為 0 不代表所請求的非零電流已套用；`CURR?` 也必須與請求設定值一致。
-不相符時在錯誤結果包含安全的數值讀回證據，不假設成功。
+- Product LIVE 在四個 CC 設定寫入的**每一次**之前重新確認 Input OFF。
+- 四項設定讀回後再次確認 Input OFF。
+- 設定絕不啟用 Input。
+- `CURR:RANG?` 回覆為數字 Range Selector 值，不一定代表 Range 上限： IT8812C 的 0–6 選擇 Low 解析度 Range，大於 6 至 60 選擇 High。
+- 數字 Range 回覆為 0 不代表所請求的非零電流已套用；`CURR?` 也必須與請求設定值一致。
+- 不相符時在錯誤結果包含安全的數值讀回證據，不假設成功。
 
-Core 強制 IT8812C 6 A／60 A CC Range 與程式設定解析度。
-沒有使用者自訂 Safety Config 或 DUT 電流上限。
-Range 檢查不保證 DUT 安全或完整電壓／功率操作範圍。
-Standalone LIVE Input ON 指令另須 `--confirm`，Live Worker 另須啟動時的
-`--allow-input-on` 及每次請求的 `confirm_input_on: true`。
-Core 檢查目前**實體** Fixed CC、電流／Range、Transient／Short OFF 與 Input OFF，
-而非記住的設定值。Input ON 的完整實體安全檢查在 `SYST:REM` 前後執行
-（Worker Stop Gate 在 `INP ON` 前立即檢查）。
-明確 Input OFF 也會先進入 Remote 再送出並確認 `INP OFF`。
-唯讀 identify、input-state、measure 及 Resource 探索**絕不**送出 `SYST:REM`。
-沒有自動 `SYST:LOC` 或 `SYST:RWL` 指令；關閉 VISA 絕不代表 Input OFF 或回到 Local。
-ON 讀回失敗為 UNKNOWN，絕不宣稱 OFF 或自動重試。
+- Core 強制 IT8812C 6 A／60 A CC Range 與程式設定解析度。
+- 沒有使用者自訂 Safety Config 或 DUT 電流上限。
+- Range 檢查不保證 DUT 安全或完整電壓／功率操作範圍。
+- Standalone LIVE Input ON 指令另須 `--confirm`，Live Worker 另須啟動時的 `--allow-input-on` 及每次請求的 `confirm_input_on: true`。
+- Core 檢查目前**實體** Fixed CC、電流／Range、Transient／Short OFF 與 Input OFF， 而非記住的設定值。
+- Input ON 的完整實體安全檢查在 `SYST:REM` 前後執行 （Worker Stop Gate 在 `INP ON` 前立即檢查）。
+- 明確 Input OFF 也會先進入 Remote 再送出並確認 `INP OFF`。
+- 唯讀 identify、input-state、measure 及 Resource 探索**絕不**送出 `SYST:REM`。
+- 沒有自動 `SYST:LOC` 或 `SYST:RWL` 指令；關閉 VISA 絕不代表 Input OFF 或回到 Local。
+- ON 讀回失敗為 UNKNOWN，絕不宣稱 OFF 或自動重試。
 
-Fixed CV 支援 **LIVE、dry-run 與模擬**，並核對精確 Range／設定值讀回。
-使用 `set-cv --voltage <V> --range auto|low|high`（Low 0.1–18 V、1 mV；
-High 0.1–120 V、10 mV）。無效值及無法以解析度表示的值直接拒絕，不四捨五入。
-模擬器支援 CV 設定及經確認的模擬 Input ON/OFF；實體 CV Input ON 須明確確認及 Core 互鎖。
-受控實機試驗需使用獨立[硬體驗證路徑](#controlled-instrument-validation)。
+- Fixed CV 支援 **LIVE、dry-run 與模擬**，並核對精確 Range／設定值讀回。
+- 使用 `set-cv --voltage <V> --range auto|low|high`（Low 0.1–18 V、1 mV； High 0.1–120 V、10 mV）。
+- 無效值及無法以解析度表示的值直接拒絕，不四捨五入。
+- 模擬器支援 CV 設定及經確認的模擬 Input ON/OFF；實體 CV Input ON 須明確確認及 Core 互鎖。
+- 受控實機試驗需使用獨立[硬體驗證路徑](#controlled-instrument-validation)。
 
-Fixed CR 支援 **LIVE、dry-run 與模擬**。使用 `set-cr --resistance <ohms> --range auto|low|high`：
-Low **0.05–10 Ω**，High **10–7,500 Ω**，明確選取任一 Range 均包含 10 Ω。
-Auto 在共用 10 Ω 邊界優先 Low。明確 High 保持 High。
-Core 接受所選 Range 內有限數值，不強制小數位、固定步階或四捨五入。
-公布的 16-bit 解析度不解讀為十進位步階。離線驗證不證明硬體精度或接受度。
+- Fixed CR 支援 **LIVE、dry-run 與模擬**。
+- 使用 `set-cr --resistance <ohms> --range auto|low|high`： Low **0.05–10 Ω**，High **10–7,500 Ω**，明確選取任一 Range 均包含 10 Ω。
+- Auto 在共用 10 Ω 邊界優先 Low。
+- 明確 High 保持 High。
+- Core 接受所選 Range 內有限數值，不強制小數位、固定步階或四捨五入。
+- 公布的 16-bit 解析度不解讀為十進位步階。
+- 離線驗證不證明硬體精度或接受度。
 
 一般 CR 設定明確切換 LED OFF 並確認該狀態、核對 Range／設定值讀回，
 且保持 Input OFF。模擬 Input ON 需要明確確認，Input OFF 仍需明確執行。
@@ -463,28 +485,30 @@ Core 接受所選 Range 內有限數值，不強制小數位、固定步階或�
 .\.venv\Scripts\electronicload-tool.exe current-slow-rise-status --simulate --json
 ```
 
-`set-cr-led` 需要 Input OFF，採用與 `set-cr` 相同的電阻及 Range 驗證。
-Vdrop 接受有限非負數值並保留其十進位精度。
-Contributor 驗證範圍在設定 Vdrop 前讀取 `RES:VDR? MAX` 並回報傳回的最大值。
-`cr-led-status` 讀取 `led_enabled`、`vdrop_v`（十進位字串）、
-`resistance_ohm`、`range`、`range_readback_ohm` 與目前模式欄位。
-`fixed_cr` 獨立於 LED 旗標識別所選 Fixed CR 模式。
-在支援的模式切換中離開 CR-LED 時，下一個模式寫入前須確認 LED OFF。
-寫入或讀回失敗停止設定。一般 CR Contributor 試驗在 Input ON 的 Remote 進入前後皆須確認 LED OFF。
+- `set-cr-led` 需要 Input OFF，採用與 `set-cr` 相同的電阻及 Range 驗證。
+- Vdrop 接受有限非負數值並保留其十進位精度。
+- Contributor 驗證範圍在設定 Vdrop 前讀取 `RES:VDR? MAX` 並回報傳回的最大值。
+- `cr-led-status` 讀取 `led_enabled`、`vdrop_v`（十進位字串）、 `resistance_ohm`、`range`、`range_readback_ohm` 與目前模式欄位。
+- `fixed_cr` 獨立於 LED 旗標識別所選 Fixed CR 模式。
+- 在支援的模式切換中離開 CR-LED 時，下一個模式寫入前須確認 LED OFF。
+- 寫入或讀回失敗停止設定。
+- 一般 CR Contributor 試驗在 Input ON 的 Remote 進入前後皆須確認 LED OFF。
 
-Current Slow Rise Enable 需要 Fixed CC 與 Input OFF。
-Disable 在任何模式都須 Input OFF。Status 在任何模式皆為唯讀，即使 Input ON 也回傳 `enabled`。
-啟用期間拒絕選取任何非 Fixed CC 模式。明確 Input OFF、Fixed CC 設定及 Worker Stop 保留啟用狀態。
-此開關獨立於成對 Fixed CC Slew Rate。
+- Current Slow Rise Enable 需要 Fixed CC 與 Input OFF。
+- Disable 在任何模式都須 Input OFF。
+- Status 在任何模式皆為唯讀，即使 Input ON 也回傳 `enabled`。
+- 啟用期間拒絕選取任何非 Fixed CC 模式。
+- 明確 Input OFF、Fixed CC 設定及 Worker Stop 保留啟用狀態。 此開關獨立於成對 Fixed CC Slew Rate。
 
 每次 Standalone 模擬重新開始。使用同一模擬 Worker 觀察跨指令的設定。
 Dry-run 預覽驗證參數，不讀取設定或開啟 VISA。
 模擬提供設定與狀態讀回，不提供 LED 曲線或電流斜升時間。
 
-兩項功能在 Product 及 Worker 均為離線。
-受控硬體驗證使用專屬 CLI 範圍 `cr-led` 與 `current-slow-rise`，須操作人員明確核准。
-對應腳本 Mode 維持 Input OFF 並檢查設定、讀回及明確狀態轉換。
-Slow Rise CC 設定需要非 CR 的起始功能。試驗亦核對 Slow Rise 啟用期間 Fixed CV 設定在任何寫入前遭拒絕。
+- 兩項功能在 Product 及 Worker 均為離線。
+- 受控硬體驗證使用專屬 CLI 範圍 `cr-led` 與 `current-slow-rise`，須操作人員明確核准。
+- 對應腳本 Mode 維持 Input OFF 並檢查設定、讀回及明確狀態轉換。
+- Slow Rise CC 設定需要非 CR 的起始功能。
+- 試驗亦核對 Slow Rise 啟用期間 Fixed CV 設定在任何寫入前遭拒絕。
 
 Product LIVE Input ON 無法確認 Slow Rise 狀態。
 Slow Rise 試驗後恢復一般有載 CLI 或 Worker 操作前，須確認 Disable 與 Input OFF。
@@ -495,21 +519,22 @@ Slow Rise 試驗後恢復一般有載 CLI 或 Worker 操作前，須確認 Disab
 .\scripts\live-cli-check.ps1 -Target itech-it8812c -Resource "$env:ELECTRONICLOAD_TOOL_RESOURCE" -Modes cr-led,current-slow-rise -PlanOnly
 ```
 
-SCPI 指令定義於 [IT8800 Programming Guide V2.1](https://assets.testequity.com/te1/Documents/pdf/itech/ITECH_IT8800-Programming-Guide-EN.pdf)。
-一般實體 `set-cr` 與 CR Input ON 使用共用 Core 政策，須確認 LED OFF。
-明確硬體驗證路徑仍獨立。結果使用 `resistance_ohm`、`range` 及 Range 讀回。
+- SCPI 指令定義於 [IT8800 Programming Guide V2.1](https://assets.testequity.com/te1/Documents/pdf/itech/ITECH_IT8800-Programming-Guide-EN.pdf)。
+- 一般實體 `set-cr` 與 CR Input ON 使用共用 Core 政策，須確認 LED OFF。
+- 明確硬體驗證路徑仍獨立。
+- 結果使用 `resistance_ohm`、`range` 及 Range 讀回。
 
-Fixed CW（定功率）透過 `set-cw --power <W>` 支援 **LIVE、dry-run 與模擬**。
-必須提供功率，範圍 **0 至 250 W（含）**，步階 **0.01 W**；允許 0 W。
-無效、非有限、超範圍及不符合步階的值直接拒絕，不四捨五入或夾限。
-CW 沒有 Range 選項。這是 IT8812C 離線限制，而非實體程式設定證據或 DUT 安全限制。
+- Fixed CW（定功率）透過 `set-cw --power <W>` 支援 **LIVE、dry-run 與模擬**。
+- 必須提供功率，範圍 **0 至 250 W（含）**，步階 **0.01 W**；允許 0 W。
+- 無效、非有限、超範圍及不符合步階的值直接拒絕，不四捨五入或夾限。
+- CW 沒有 Range 選項。 這是 IT8812C 離線限制，而非實體程式設定證據或 DUT 安全限制。
 
-CW 模擬核對 Fixed 模式及功率設定值，回報 `power_w` 並保持 Input OFF。
-Input ON 時設定遭拒絕；模擬 ON 需要明確確認，OFF 仍須明確執行。
-Dry-run 回報 `hardware_access: false`，不變更模擬狀態。
-沒有 CW 電路／DUT 模型或由設定值推得的 V/I/P 精度保證。
-LIVE `set-cw` 核對實際讀回；實體 CW Input ON 須明確確認及 Core 互鎖。
-受控驗證試驗仍使用獨立硬體驗證路徑。
+- CW 模擬核對 Fixed 模式及功率設定值，回報 `power_w` 並保持 Input OFF。
+- Input ON 時設定遭拒絕；模擬 ON 需要明確確認，OFF 仍須明確執行。
+- Dry-run 回報 `hardware_access: false`，不變更模擬狀態。
+- 沒有 CW 電路／DUT 模型或由設定值推得的 V/I/P 精度保證。
+- LIVE `set-cw` 核對實際讀回；實體 CW Input ON 須明確確認及 Core 互鎖。
+- 受控驗證試驗仍使用獨立硬體驗證路徑。
 
 ```powershell
 .\.venv\Scripts\electronicload-tool.exe set-cc --simulate --current 1.5 --range low --json
@@ -529,12 +554,14 @@ LIVE `set-cw` 核對實際讀回；實體 CW Input ON 須明確確認及 Core �
 
 ## 設定讀回
 
-使用 `readback` 取得選定的 Fixed、Transient 或 LIST 模式、Input 及 Short 狀態。
-結果包含 `active_mode`、`function_mode`、調節功能 `function`（CC/CV/CR/CW）、
-`transient_enabled` 與 `configuration`。Core 同時使用功能 Selector 與 Transient 啟用旗標。
-Transient 停用時，除非選定 LIST，否則目前模式為 Fixed。
-Transient 摘要提供波形模式、適用 Range 與 Level A/B。Width 與 Slew 請使用 `transient-status`。
-LIST 摘要提供 Range、Repeat Count 與 Step Count。Step 設定請使用 `list-status`。
+- 使用 `readback` 取得選定的 Fixed、Transient 或 LIST 模式、Input 及 Short 狀態。
+- 結果包含 `active_mode`、`function_mode`、調節功能 `function`（CC/CV/CR/CW）、 `transient_enabled` 與 `configuration`。
+- Core 同時使用功能 Selector 與 Transient 啟用旗標。
+- Transient 停用時，除非選定 LIST，否則目前模式為 Fixed。
+- Transient 摘要提供波形模式、適用 Range 與 Level A/B。
+- Width 與 Slew 請使用 `transient-status`。
+- LIST 摘要提供 Range、Repeat Count 與 Step Count。
+- Step 設定請使用 `list-status`。
 
 | 指令 | 回傳設定 |
 | --- | --- |
@@ -554,40 +581,45 @@ LIST 摘要提供 Range、Repeat Count 與 Step Count。Step 設定請使用 `li
 .\.venv\Scripts\electronicload-tool.exe trace-status --simulate --json
 ```
 
-每次 Standalone 模擬重新開始。設定及後續 Status Job 使用同一模擬 Worker。
-Transient 與 LIST Status 的 `configured: true` 表示設定值可用。
-儀器可能回傳出廠或先前儲存的設定。模擬器在該 Session 設定可用前回傳 `false`。
-新的 Status 結果以 `state_source: "simulate"` 識別模擬。
-Dry-run 驗證請求，不開啟 VISA 或讀取設定值。
+- 每次 Standalone 模擬重新開始。
+- 設定及後續 Status Job 使用同一模擬 Worker。
+- Transient 與 LIST Status 的 `configured: true` 表示設定值可用。
+- 儀器可能回傳出廠或先前儲存的設定。
+- 模擬器在該 Session 設定可用前回傳 `false`。
+- 新的 Status 結果以 `state_source: "simulate"` 識別模擬。
+- Dry-run 驗證請求，不開啟 VISA 或讀取設定值。
 
-實體設定讀回可使用另行核准的 Standalone CLI Contributor 範圍。
-`readback`、`fixed-status`、`fixed-slew-status`、`von-status`、`short-status`、
-`average-status`、`transient-status` 與 `list-status` 使用 `--hardware-validation readback`。
-`trace-status` 使用 `--hardware-validation trace`。CR-LED、Current Slow Rise、Input Timer、
-Trigger 及 Protection 使用既有範圍。這些請求須精確 IT8812C 身分及明確 USB 或 ASRL INSTR Resource
-與 System VISA。新的 Contributor 讀回以 `instrument_readback` 識別來源。
-查詢失敗與無效回覆傳回錯誤。`fixed-slew-status` 依回報的 CC Range 檢查正負速率。
-在第一個超範圍速率時停止，回報查詢、觀察速率、Range 及界線。
-比對儀器目前面板讀值，不變更設定。
-`CURR:RANG` Programming Guide 指出 Range 變更可能影響即時、Transient、Triggered 電流設定及 Slew。
-新 Range 以外的設定會設為其最大值。變更 Range 的測試須另行核准 Contributor 程序。
-[Programming Guide，印刷頁碼 47](https://assets.testequity.com/te1/Documents/pdf/itech/ITECH_IT8800-Programming-Guide-EN.pdf#page=57)
+- 實體設定讀回可使用另行核准的 Standalone CLI Contributor 範圍。
+- `readback`、`fixed-status`、`fixed-slew-status`、`von-status`、`short-status`、 `average-status`、`transient-status` 與 `list-status` 使用 `--hardware-validation readback`。
+- `trace-status` 使用 `--hardware-validation trace`。
+- CR-LED、Current Slow Rise、Input Timer、 Trigger 及 Protection 使用既有範圍。 這些請求須精確 IT8812C 身分及明確 USB 或 ASRL INSTR Resource 與 System VISA。
+- 新的 Contributor 讀回以 `instrument_readback` 識別來源。
+- 查詢失敗與無效回覆傳回錯誤。
+- `fixed-slew-status` 依回報的 CC Range 檢查正負速率。
+- 在第一個超範圍速率時停止，回報查詢、觀察速率、Range 及界線。
+- 比對儀器目前面板讀值，不變更設定。
+- `CURR:RANG` Programming Guide 指出 Range 變更可能影響即時、Transient、Triggered 電流設定及 Slew。
+- 新 Range 以外的設定會設為其最大值。
+- 變更 Range 的測試須另行核准 Contributor 程序。
+- [Programming Guide，印刷頁碼 47](https://assets.testequity.com/te1/Documents/pdf/itech/ITECH_IT8800-Programming-Guide-EN.pdf#page=57)
 
-CV、CR 與 LIST 的有效數字 Range Selector 若無已知標籤，回傳原始讀回及 `range: null`。
-IT8812C 具有單一 250 W CW Range，因此 CW 回報 `range: null` 並讀取功率設定值，不查詢 Range。
-`list-status` 核對各 Width 符合 IT8812C 的 0.00002–3600 秒範圍。
-超範圍的 Slew 或 LIST Step 值包含於錯誤詳細資訊。
-[ITECH IT8811/12/12B/12C User Manual，§3.18 與 IT8812C 規格](https://media.digikey.com/pdf/Data%20Sheets/ITech%20Elect%20PDFs/IT8800%20User%20Manual.pdf)
+- CV、CR 與 LIST 的有效數字 Range Selector 若無已知標籤，回傳原始讀回及 `range: null`。
+- IT8812C 具有單一 250 W CW Range，因此 CW 回報 `range: null` 並讀取功率設定值，不查詢 Range。
+- `list-status` 核對各 Width 符合 IT8812C 的 0.00002–3600 秒範圍。
+- 超範圍的 Slew 或 LIST Step 值包含於錯誤詳細資訊。
+- [ITECH IT8811/12/12B/12C User Manual，§3.18 與 IT8812C 規格](https://media.digikey.com/pdf/Data%20Sheets/ITech%20Elect%20PDFs/IT8800%20User%20Manual.pdf)
 
 ```powershell
 .\.venv\Scripts\electronicload-tool.exe readback --hardware-validation readback --resource "$env:ELECTRONICLOAD_TOOL_RESOURCE" --json
 ```
 
-這些快照僅使用查詢操作。具有破壞性讀取的診斷、模式選擇、Input 控制、LIST Recall 及 TRACE 擷取
-各自需要明確指令。適用時 Range 回覆包含觀察到的數字 Selector。
-CV、CR 與 LIST 若數字 Selector 不識別已知 Range 端點，回報 null Range 標籤。
-LIST Status 描述工作 Buffer，Transient Status 描述設定與啟用狀態。
-波形時間與完成需要獨立觀察。TRACE Status 可顯示超出工具擷取限制的原生設定。
+- 這些快照僅使用查詢操作。
+- 具有破壞性讀取的診斷、模式選擇、Input 控制、LIST Recall 及 TRACE 擷取 各自需要明確指令。
+- 適用時 Range 回覆包含觀察到的數字 Selector。
+- CV、CR 與 LIST 若數字 Selector 不識別已知 Range 端點，回報 null Range 標籤。
+- LIST Status 描述工作 Buffer，Transient Status 描述設定與啟用狀態。
+- 波形時間與完成需要獨立觀察。
+- TRACE Status 可顯示超出工具擷取限制的原生設定。
 
 [ITECH IT8800 Programming Guide V2.1](https://assets.testequity.com/te1/Documents/pdf/itech/ITECH_IT8800-Programming-Guide-EN.pdf)，
 印刷頁碼 42–46、47–59 及 60–62。
@@ -596,11 +628,12 @@ LIST Status 描述工作 Buffer，Transient Status 描述設定與啟用狀態�
 
 ## Fixed 軟體 Auto Range
 
-Fixed CC、CV 及 CR 接受必填 `auto`、`low` 或 `high` Range。CW 沒有 Range。
-Auto 是設定期間一次性的軟體選擇：Core 使用原始設定值先檢查 Low，再檢查 High。
-若兩個 Range 都無法表示該值，請求在硬體存取或模擬狀態變更前失敗。
-不進行四捨五入、夾限或硬體 Auto 指令，也不在 Input ON 時切換 Range。
-明確 Low/High 保留原有行為，絕不 fallback 至其他 Range。
+- Fixed CC、CV 及 CR 接受必填 `auto`、`low` 或 `high` Range。
+- CW 沒有 Range。
+- Auto 是設定期間一次性的軟體選擇：Core 使用原始設定值先檢查 Low，再檢查 High。
+- 若兩個 Range 都無法表示該值，請求在硬體存取或模擬狀態變更前失敗。
+- 不進行四捨五入、夾限或硬體 Auto 指令，也不在 Input ON 時切換 Range。
+- 明確 Low/High 保留原有行為，絕不 fallback 至其他 Range。
 
 | 模式 | Low | High | Auto 範例 |
 | --- | --- | --- | --- |
@@ -619,35 +652,35 @@ CLI 轉送與 Worker 驗證期間保留十進位 token，避免超出精度的�
 .\.venv\Scripts\electronicload-tool.exe set-cr --simulate --resistance 10 --range auto --json
 ```
 
-`--range` 仍為必填，無預設值。Worker 的 `set-cc` 參數 `{"current": 2.5, "range": "auto"}`
-在既有結果產生 `current_a: 2.5` 與 `range: "low"`。
-成功結果一律回報解析後 Low/High，包括 dry-run。
-無效 Auto 候選回傳 `no_matching_range`，並在 `details.ranges` 包含各 Range 的失敗代碼。
-無效型別／非有限值保留既有錯誤。無效 Worker 參數在建立 Job 前遭拒絕；
-狀態前置條件失敗發生於已接受的 Job 中。
+- `--range` 仍為必填，無預設值。
+- Worker 的 `set-cc` 參數 `{"current": 2.5, "range": "auto"}` 在既有結果產生 `current_a: 2.5` 與 `range: "low"`。
+- 成功結果一律回報解析後 Low/High，包括 dry-run。
+- 無效 Auto 候選回傳 `no_matching_range`，並在 `details.ranges` 包含各 Range 的失敗代碼。
+- 無效型別／非有限值保留既有錯誤。
+- 無效 Worker 參數在建立 Job 前遭拒絕； 狀態前置條件失敗發生於已接受的 Job 中。
 
-模擬 Worker 跨 Job 保留解析後的設定。Standalone CLI 模擬每次重新開始。
-Dry-run 驗證並回報含 `hardware_access: false` 的計畫，不檢視或變更模擬狀態。
-Manifest schema 2 在三個指令公布 `range_options: ["auto", "low", "high"]`；
-其 `kind: "async_job"` 及 Worker protocol 3 不變。
-使用端可讀取此新增能力欄位；既有手動請求及結果／JSONL 結構保持相容。
+- 模擬 Worker 跨 Job 保留解析後的設定。
+- Standalone CLI 模擬每次重新開始。
+- Dry-run 驗證並回報含 `hardware_access: false` 的計畫，不檢視或變更模擬狀態。
+- Manifest schema 2 在三個指令公布 `range_options: ["auto", "low", "high"]`； 其 `kind: "async_job"` 及 Worker protocol 3 不變。
+- 使用端可讀取此新增能力欄位；既有手動請求及結果／JSONL 結構保持相容。
 
-軟體 Auto 不擴大 Product LIVE 支援。Fixed CC 保留精確身分／USB 或 ASRL INSTR／System VISA 檢查、
-`SYST:REM` 與每次設定寫入前確認 Input OFF、數字 Low Selector 或 High `MAX`，
-以及最終 Range、設定值及 Input OFF 讀回。
-Input ON 仍須明確授權；Stop、程序結束與 VISA Close 絕不代表 Input OFF。
-Transient/LIST Auto 規則仍受共用 Core 政策約束。
+- 軟體 Auto 不擴大 Product LIVE 支援。
+- Fixed CC 保留精確身分／USB 或 ASRL INSTR／System VISA 檢查、 `SYST:REM` 與每次設定寫入前確認 Input OFF、數字 Low Selector 或 High `MAX`， 以及最終 Range、設定值及 Input OFF 讀回。
+- Input ON 仍須明確授權；Stop、程序結束與 VISA Close 絕不代表 Input OFF。
+- Transient/LIST Auto 規則仍受共用 Core 政策約束。
 
-獨立、僅 CLI 的 CV/CR 硬體驗證路徑也在規劃指令或比較預期設定前解析 Auto。
-保留既有授權及安全 Gate，包括 `VOLT:RANG:AUTO OFF`；這不是執行實機試驗的許可。
-參閱 [Worker 合約](../contracts/electronicload-worker-contract.md) 與[受控驗證程序](#controlled-instrument-validation)。
+- 獨立、僅 CLI 的 CV/CR 硬體驗證路徑也在規劃指令或比較預期設定前解析 Auto。
+- 保留既有授權及安全 Gate，包括 `VOLT:RANG:AUTO OFF`；這不是執行實機試驗的許可。
+- 參閱 [Worker 合約](../contracts/electronicload-worker-contract.md) 與[受控驗證程序](#controlled-instrument-validation)。
 
-`scripts/preflight-cli.ps1 -FixedAutoOnly` 離線檢查此功能；預設 preflight 包含它。
-統一的 `live-cli-check.ps1` 使用既有參數值，準備 CC、CV 與 CR 的額外 Input OFF Auto 設定／讀回案例。
-`-Current` 保留原始十進位 token 供 Core 驗證，而非轉成二進位浮點數。
-預期 Range 來自 Core dry-run 計畫，於核准的實機執行期間與結果比較。
-手動案例及 ON/OFF 次數不變。CC 上限保持 2 A；超過 6 A 的 Auto High 離線檢查。
-`-PlanOnly` 絕不存取硬體或將規劃案例標為實機通過。
+- `scripts/preflight-cli.ps1 -FixedAutoOnly` 離線檢查此功能；預設 preflight 包含它。
+- 統一的 `live-cli-check.ps1` 使用既有參數值，準備 CC、CV 與 CR 的額外 Input OFF Auto 設定／讀回案例。
+- `-Current` 保留原始十進位 token 供 Core 驗證，而非轉成二進位浮點數。
+- 預期 Range 來自 Core dry-run 計畫，於核准的實機執行期間與結果比較。
+- 手動案例及 ON/OFF 次數不變。
+- CC 上限保持 2 A；超過 6 A 的 Auto High 離線檢查。
+- `-PlanOnly` 絕不存取硬體或將規劃案例標為實機通過。
 
 <a id="fixed-cc-slew-von-and-short"></a>
 
@@ -661,24 +694,26 @@ Transient/LIST Auto 規則仍受共用 Core 政策約束。
 .\.venv\Scripts\electronicload-tool.exe von-status --simulate --json
 ```
 
-提供兩個 A/μs Slew Rate，或兩者皆省略以使用原有 Fixed CC 操作。
-提供時結果包含 `rise_slew_a_per_us` 與 `fall_slew_a_per_us` 的精確十進位字串；
-省略時保留既有結果欄位。Auto 先由電流選擇 Range。
-Low 接受 0.0001–0.25 A/μs，High 接受 0.001–2.5 A/μs。
-VON 要求門檻及 Latch（`on` 或 `off`），並確認 Input OFF。
-模擬門檻接受 0–120 V，無假定步階，跨模式變更保留。
-IT8812C 手冊說明 VON 在 CV 模式無效。
+- 提供兩個 A/μs Slew Rate，或兩者皆省略以使用原有 Fixed CC 操作。
+- 提供時結果包含 `rise_slew_a_per_us` 與 `fall_slew_a_per_us` 的精確十進位字串； 省略時保留既有結果欄位。
+- Auto 先由電流選擇 Range。
+- Low 接受 0.0001–0.25 A/μs，High 接受 0.001–2.5 A/μs。
+- VON 要求門檻及 Latch（`on` 或 `off`），並確認 Input OFF。
+- 模擬門檻接受 0–120 V，無假定步階，跨模式變更保留。
+- IT8812C 手冊說明 VON 在 CV 模式無效。
 
-LIVE Short 設定限 Fixed CC、Input OFF、Transient OFF、Timer OFF；Short ON 時不得啟用 Input。
-在模擬 Worker 中，`short-on` 要求 Fixed CC/CV/CR/CW、確認 Input ON 及 Short OFF。
-使用 `short-status` 讀取狀態。**`short-off` 後若 Input 仍 ON，DUT 可能繼續受先前 Fixed 設定負載。
-明確執行 `input-off` 並確認 OFF，才能停止負載。**
+- LIVE Short 設定限 Fixed CC、Input OFF、Transient OFF、Timer OFF；Short ON 時不得啟用 Input。
+- 在模擬 Worker 中，`short-on` 要求 Fixed CC/CV/CR/CW、確認 Input ON 及 Short OFF。
+- 使用 `short-status` 讀取狀態。
+- **`short-off` 後若 Input 仍 ON，DUT 可能繼續受先前 Fixed 設定負載。
+- 明確執行 `input-off` 並確認 OFF，才能停止負載。
+- **
 
-參數及結果欄位請參閱 [Worker 合約](../contracts/electronicload-worker-contract.md#offline-fixed-cc-slew-von-and-short)。
-ITECH 文件的指令對應為 `CURR:SLEW:POS` / `CURR:SLEW:NEG`、`VOLT:ON` / `VOLT:LATC` 及 `INP:SHOR`。
-離線 VON 界線使用文件的 0–MAX 範圍與額定 120 V Input 上限。
-實體 VON 限制及寫入／讀回行為需要獨立驗證。
-[ITECH Programming Guide](https://cdn.itechate.com/uploadfiles/%E7%94%A8%E6%88%B7%E6%89%8B%E5%86%8C/user%20manual/it8800/IT8800%20Programming%20Guide-EN.pdf) · [IT8812C 規格](https://www.itechate.com/uploadfiles/2019/06/201906211045484548.pdf) · [ITECH User Manual](https://media.digikey.com/pdf/Data%20Sheets/ITech%20Elect%20PDFs/IT8800%20User%20Manual.pdf)
+- 參數及結果欄位請參閱 [Worker 合約](../contracts/electronicload-worker-contract.md#offline-fixed-cc-slew-von-and-short)。
+- ITECH 文件的指令對應為 `CURR:SLEW:POS` / `CURR:SLEW:NEG`、`VOLT:ON` / `VOLT:LATC` 及 `INP:SHOR`。
+- 離線 VON 界線使用文件的 0–MAX 範圍與額定 120 V Input 上限。
+- 實體 VON 限制及寫入／讀回行為需要獨立驗證。
+- [ITECH Programming Guide](https://cdn.itechate.com/uploadfiles/%E7%94%A8%E6%88%B7%E6%89%8B%E5%86%8C/user%20manual/it8800/IT8800%20Programming%20Guide-EN.pdf) · [IT8812C 規格](https://www.itechate.com/uploadfiles/2019/06/201906211045484548.pdf) · [ITECH User Manual](https://media.digikey.com/pdf/Data%20Sheets/ITech%20Elect%20PDFs/IT8800%20User%20Manual.pdf)
 
 <a id="input-timer"></a>
 
@@ -699,12 +734,12 @@ Input Timer 在 Core、CLI、Simulator 及 Worker 支援 Fixed CC/CV/CR/CW。
 選擇這些模式前明確停用 Timer。VON 與 Timer 可共存。
 設定秒數保留目前啟用狀態。
 
-Status 為唯讀，Input ON 時可查詢。模擬器預設 10 秒、停用；
-僅儲存設定，無倒數、經過時間或自動 Input OFF。
-手動 Input OFF 保留 Timer 設定及啟用狀態。
-Worker Stop 仍無 I/O，不變更 Input 或 Timer。
-Standalone 模擬 CLI 每次重新開始；多指令循環使用同一 Worker。
-Dry-run 驗證參數，不檢視／變更狀態。
+- Status 為唯讀，Input ON 時可查詢。
+- 模擬器預設 10 秒、停用； 僅儲存設定，無倒數、經過時間或自動 Input OFF。
+- 手動 Input OFF 保留 Timer 設定及啟用狀態。
+- Worker Stop 仍無 I/O，不變更 Input 或 Timer。
+- Standalone 模擬 CLI 每次重新開始；多指令循環使用同一 Worker。
+- Dry-run 驗證參數，不檢視／變更狀態。
 
 ```powershell
 .\.venv\Scripts\electronicload-tool.exe set-input-timer --seconds 60 --simulate --json
@@ -720,12 +755,11 @@ Dry-run 驗證參數，不檢視／變更狀態。
 
 ## Transient 模式
 
-Core、CLI、Simulator 與 Common v3 Worker 支援四種功能的 Continuous、Pulse 與 Toggle。
-每次設定取代完整、未啟用的 Transient 設定。
-使用 `set-transient-cc`、`set-transient-cv`、`set-transient-cr` 或 `set-transient-cw`，接著使用共用控制。
-LIVE 有載 Transient 支援四種功能的 HOLD 及 CC 的 TIMER；其他有載組合仍拒絕。
-LIVE 結果欄位遵循 [Transient 結果契約](../contracts/electronicload-cli-jsonl-contract.md#transient-results)：
-已驗證的設定使用統一單位欄位，Trigger 送出不代表波形完成，Disable 不讀回設定。
+- Core、CLI、Simulator 與 Common v3 Worker 支援四種功能的 Continuous、Pulse 與 Toggle。
+- 每次設定取代完整、未啟用的 Transient 設定。
+- 使用 `set-transient-cc`、`set-transient-cv`、`set-transient-cr` 或 `set-transient-cw`，接著使用共用控制。
+- LIVE 有載 Transient 支援四種功能的 HOLD 及 CC 的 TIMER；其他有載組合仍拒絕。
+- LIVE 結果欄位遵循 [Transient 結果契約](../contracts/electronicload-cli-jsonl-contract.md#transient-results)： 已驗證的設定使用統一單位欄位，Trigger 送出不代表波形完成，Disable 不讀回設定。
 
 <a id="setup-arguments"></a>
 
@@ -738,12 +772,12 @@ LIVE 結果欄位遵循 [Transient 結果契約](../contracts/electronicload-cli
 | CR | Low 0.05–10 Ω; High 10–7500 Ω；無固定十進位步階 | 必填 `auto\|low\|high` | 拒絕 |
 | CW | 0–250 W / 0.01 W | 拒絕 | 拒絕 |
 
-所有指令要求 `transient_mode`、`level_a` 與 `level_b`。
-單一 Range 必須接受兩個原始 Level 及其精度。
-Auto 先檢查 Low 再 High；CR 10 Ω 符合任一明確 Range，Auto 優先 Low。
-CC 也檢查兩個 Slew 值。明確 Range 絕不 fallback。
-Core 拒絕無效或非有限值，不四捨五入或夾限。
-這些型號限制不建立安全的 Source/DUT 操作範圍。
+- 所有指令要求 `transient_mode`、`level_a` 與 `level_b`。
+- 單一 Range 必須接受兩個原始 Level 及其精度。
+- Auto 先檢查 Low 再 High；CR 10 Ω 符合任一明確 Range，Auto 優先 Low。
+- CC 也檢查兩個 Slew 值。
+- 明確 Range 絕不 fallback。
+- Core 拒絕無效或非有限值，不四捨五入或夾限。 這些型號限制不建立安全的 Source/DUT 操作範圍。
 
 | 模式 | 必填 Width 欄位（秒） | 拒絕的 Width 欄位 |
 | --- | --- | --- |
@@ -785,11 +819,14 @@ Standalone 模擬每次重新開始。完整 Sequence 使用同一模擬 Worker 
 `set-transient-*` → `transient-enable` → 經確認 `input-on` →
 `transient-trigger` → `transient-status` → `input-off` → `transient-disable`。
 
-設定、啟用與停用需要 Input OFF；設定另須 Transient disabled。
-Trigger 需要已設定、啟用的 Transient 與 Input ON。
-模擬 Input ON 檢查設定功能、Level、Range、Short OFF 及 Stop 狀態，並要求 `confirm_input_on: true`。
-變更 Transient 前必須明確離開 LIST。Disable 保留設定與 Trigger 歷史；Input OFF 使 Transient 保持啟用。
-Fixed 或 LIST 設定前停用 Transient。任何操作皆不隱式變更 Input 或執行清理。Stop 仍無 I/O。
+- 設定、啟用與停用需要 Input OFF；設定另須 Transient disabled。
+- Trigger 需要已設定、啟用的 Transient 與 Input ON。
+- 模擬 Input ON 檢查設定功能、Level、Range、Short OFF 及 Stop 狀態，並要求 `confirm_input_on: true`。
+- 變更 Transient 前必須明確離開 LIST。
+- Disable 保留設定與 Trigger 歷史；Input OFF 使 Transient 保持啟用。
+- Fixed 或 LIST 設定前停用 Transient。
+- 任何操作皆不隱式變更 Input 或執行清理。
+- Stop 仍無 I/O。
 
 Domain Status 新增 `function: "CC"|"CV"|"CR"|"CW"`；`mode` 維持 `continuous|pulse|toggle`。
 設定前兩者皆 null。CW `range` 為 null，其他為解析後 Low/High。
@@ -801,10 +838,10 @@ Domain Status 新增 `function: "CC"|"CV"|"CR"|"CW"`；`mode` 維持 `continuous
 | CR | `level_a_ohm`, `level_b_ohm`（精確十進位字串） | 相同精確十進位字串 |
 | CW | `level_a_w`, `level_b_w`（JSON 數字） | 相同精確十進位字串 |
 
-新設定亦保留 `transient_mode` 與解析後 `range`（CW 為 null），無 Slew 欄位。
-Dry-run 設定於最上層回傳這些欄位加上 `function`、`command` 與 `hardware_access: false`。
-`GET /status` 保留 Worker/runtime 結構；`transient-status` 是獨立 Async Domain 指令。
-Manifest schema 維持 2，Worker protocol 維持 3。
+- 新設定亦保留 `transient_mode` 與解析後 `range`（CW 為 null），無 Slew 欄位。
+- Dry-run 設定於最上層回傳這些欄位加上 `function`、`command` 與 `hardware_access: false`。
+- `GET /status` 保留 Worker/runtime 結構；`transient-status` 是獨立 Async Domain 指令。
+- Manifest schema 維持 2，Worker protocol 維持 3。
 
 模擬器僅追蹤設定及接受的軟體 Trigger。在相同前置條件下允許重複 Trigger。
 Trigger 成功不證明波形形狀、時間或完成。要求 Worker Stop 前明確指令並確認 Input OFF；
@@ -816,9 +853,10 @@ Stop、結束或 VISA Close 皆不證明 OFF。
 
 ## 原生 LIST CC
 
-Core、CLI、Simulator 與 Common v3 Worker 支援 IT8812C 原生 CC LIST 設定的 LIVE、模擬及 dry-run。
-LIVE 限有限 CC LIST，有載操作限 BUS 或 EXTERNAL。Save 回報派送及 Working Buffer 讀回，不代表獨立驗證 Slot 內容。
-CV/CR/CW LIST 與原生 OCP/OPP/Battery Test 不屬於此介面。
+- Core、CLI、Simulator 與 Common v3 Worker 支援 IT8812C 原生 CC LIST 設定的 LIVE、模擬及 dry-run。
+- LIVE 限有限 CC LIST，有載操作限 BUS 或 EXTERNAL。
+- Save 回報派送及 Working Buffer 讀回，不代表獨立驗證 Slot 內容。
+- CV/CR/CW LIST 與原生 OCP/OPP/Battery Test 不屬於此介面。
 
 <a id="configuration-and-cli"></a>
 
@@ -867,11 +905,12 @@ JSON 檔案與原生 Save/Recall Slot 分開。
 先嘗試 Low 再 High。若沒有單一 Range 接受完整 LIST，請求失敗。
 不四捨五入、夾限或動態切換 Range。Repeat Count 沒有隱式無限預設值。
 
-離線 Current 解析度及 Slew 界線使用 IT8812C 電流規格。
-LIST 章節建立 Width 界線，但未建立 LIST 專屬 Width 或 Slew 十進位步階。
-Dynamic T1/T2 的 1 μs 解析度不套用至 LIST。
-接受的 Width 與 Slew 值保留精確十進位數值；Status/Preview 以十進位**字串**回傳這兩個欄位。
-Current 欄位仍為 JSON 數字。離線接受不證明實體程式設定精度或時間。
+- 離線 Current 解析度及 Slew 界線使用 IT8812C 電流規格。
+- LIST 章節建立 Width 界線，但未建立 LIST 專屬 Width 或 Slew 十進位步階。
+- Dynamic T1/T2 的 1 μs 解析度不套用至 LIST。
+- 接受的 Width 與 Slew 值保留精確十進位數值；Status/Preview 以十進位**字串**回傳這兩個欄位。
+- Current 欄位仍為 JSON 數字。
+- 離線接受不證明實體程式設定精度或時間。
 
 <a id="explicit-control-flow"></a>
 
@@ -888,26 +927,27 @@ Slot 僅存在該模擬器 Instance；不模擬儀器永久 NVRAM。
 6. 明確送出 `input-off` 並確認 OFF。LIST 保持選取。
 7. `list-exit` 搭配 `{}` 需要確認 OFF 與選取 CC LIST，返回 FIXED 模式並保留 LIST 設定與 Trigger 記錄。
 
-Setup/Recall 清除先前 LIST Trigger 記錄並取代未啟用的 Transient 設定。
-絕不停用啟用中的 Transient。選取 LIST 時拒絕 Fixed 設定與 Transient 變更：
-先明確 OFF 並 Exit。Setup 與 Recall 絕不啟用 Input 或 Trigger。
-任何操作皆不猜測或還原先前 Fixed 設定。LIST Exit 後若設定仍保留也允許 Save。
-Recall 可重新選取儲存的 LIST，不必重新輸入 Step。
+- Setup/Recall 清除先前 LIST Trigger 記錄並取代未啟用的 Transient 設定。
+- 絕不停用啟用中的 Transient。
+- 選取 LIST 時拒絕 Fixed 設定與 Transient 變更： 先明確 OFF 並 Exit。
+- Setup 與 Recall 絕不啟用 Input 或 Trigger。
+- 任何操作皆不猜測或還原先前 Fixed 設定。
+- LIST Exit 後若設定仍保留也允許 Save。
+- Recall 可重新選取儲存的 LIST，不必重新輸入 Step。
 
-`list-status` 回傳 `state_source: "simulate"`、`configured`、`selected`、
-`function_mode`、解析後 `range`、`slot`、`configuration` 與 `last_trigger`。
-`slot` 是該設定最後 Save/Recall 的 Slot，或新設定後為 null。
-設定前 Configuration/Range/Slot/Trigger 為 null。
-Trigger 記錄包含 `sequence`（Setup/Recall 後從 1 開始）、`accepted_at_utc` 與 `source: "software"`。
-結果為獨立快照。Input 另外查詢。重複 Trigger 請求記錄控制指令；
-不宣稱實體重新啟動、中止或 Step 前進。
+- `list-status` 回傳 `state_source: "simulate"`、`configured`、`selected`、 `function_mode`、解析後 `range`、`slot`、`configuration` 與 `last_trigger`。
+- `slot` 是該設定最後 Save/Recall 的 Slot，或新設定後為 null。
+- 設定前 Configuration/Range/Slot/Trigger 為 null。
+- Trigger 記錄包含 `sequence`（Setup/Recall 後從 1 開始）、`accepted_at_utc` 與 `source: "software"`。
+- 結果為獨立快照。
+- Input 另外查詢。
+- 重複 Trigger 請求記錄控制指令； 不宣稱實體重新啟動、中止或 Step 前進。
 
-成功 Trigger 與 Worker `job_finished` 僅建立指令完成。
-無波形模擬、Timer、進度／完成狀態或 `wait_complete`。
-Input OFF 不建立內部 LIST Engine 中止證據。
-控制端 Orchestrator 在正常、錯誤及使用者停止的工作流程結束時，
-必須於 Worker Stop 前明確嘗試並確認 Input OFF。
-Stop、程序結束及 VISA Close 不變更 Input 或建立 OFF 證據。
+- 成功 Trigger 與 Worker `job_finished` 僅建立指令完成。
+- 無波形模擬、Timer、進度／完成狀態或 `wait_complete`。
+- Input OFF 不建立內部 LIST Engine 中止證據。
+- 控制端 Orchestrator 在正常、錯誤及使用者停止的工作流程結束時， 必須於 Worker Stop 前明確嘗試並確認 Input OFF。
+- Stop、程序結束及 VISA Close 不變更 Input 或建立 OFF 證據。
 
 Dry-run 驗證請求資料，不檢視或變更模擬狀態。
 Common Worker protocol 3、Manifest schema 2、單 Job 接受、結果封裝、
@@ -917,46 +957,40 @@ Common Worker protocol 3、Manifest schema 2、單 Job 接受、結果封裝、
 
 ### 儀器指令參考
 
-[IT8800 Programming Guide V2.1](https://assets.testequity.com/te1/Documents/pdf/itech/ITECH_IT8800-Programming-Guide-EN.pdf)
-明確涵蓋 IT8812C。印刷頁碼 20–21、40、46 及 60–61 記載 `FUNC CURR`、
-`FUNC:MODE LIST` / `FIX`、`LIST:RANG`、`LIST:COUN`、`LIST:STEP`、
-索引式 `LIST:LEV`、`LIST:SLEW`、`LIST:WID` 與 `LIST:SAV` / `LIST:RCL`。
-軟體 Trigger 記載為 `TRIG:SOUR BUS` + `*TRG`，或 `TRIG:IMM`（含 HOLD Source）。
-`FUNC:MODE?`、`TRAN?`、`INP:STAT?` 及 `INP:SHOR:STAT?` 描述控制狀態，
-而非 LIST 進度／完成。
+- [IT8800 Programming Guide V2.1](https://assets.testequity.com/te1/Documents/pdf/itech/ITECH_IT8800-Programming-Guide-EN.pdf) 明確涵蓋 IT8812C。
+- 印刷頁碼 20–21、40、46 及 60–61 記載 `FUNC CURR`、 `FUNC:MODE LIST` / `FIX`、`LIST:RANG`、`LIST:COUN`、`LIST:STEP`、 索引式 `LIST:LEV`、`LIST:SLEW`、`LIST:WID` 與 `LIST:SAV` / `LIST:RCL`。
+- 軟體 Trigger 記載為 `TRIG:SOUR BUS` + `*TRG`，或 `TRIG:IMM`（含 HOLD Source）。
+- `FUNC:MODE?`、`TRAN?`、`INP:STAT?` 及 `INP:SHOR:STAT?` 描述控制狀態， 而非 LIST 進度／完成。
 
-[IT8811/12/12B/12C User Manual V2.7](https://media.digikey.com/pdf/Data%20Sheets/ITech%20Elect%20PDFs/IT8800%20User%20Manual.pdf)
-印刷頁碼 31–32 說明 LIST Width 與面板流程；40–41 頁提供 IT8812C Current/Slew 規格。
-Programming Guide 的一般 Width 說明亦描述超過 16383 s 的值，超出本型號 3600 s LIST 上限。
-本介面使用型號專屬上限。Guide 的 `LIST:SLEW?` 描述與記憶體措辭有歧義；
-本實作不推斷查詢結果、NVRAM 持久性，或部分寫入、重複 Trigger、Input OFF、
-中斷有限／無限執行後的實體行為。實體 LIST 支援限於另行授權的
-[Trigger 驗證程序](#contributor-trigger-validation)。
+- [IT8811/12/12B/12C User Manual V2.7](https://media.digikey.com/pdf/Data%20Sheets/ITech%20Elect%20PDFs/IT8800%20User%20Manual.pdf) 印刷頁碼 31–32 說明 LIST Width 與面板流程；40–41 頁提供 IT8812C Current/Slew 規格。
+- Programming Guide 的一般 Width 說明亦描述超過 16383 s 的值，超出本型號 3600 s LIST 上限。
+- 本介面使用型號專屬上限。
+- Guide 的 `LIST:SLEW?` 描述與記憶體措辭有歧義； 本實作不推斷查詢結果、NVRAM 持久性，或部分寫入、重複 Trigger、Input OFF、 中斷有限／無限執行後的實體行為。
+- 實體 LIST 支援限於另行授權的 [Trigger 驗證程序](#contributor-trigger-validation)。
 
 <a id="trigger-setup"></a>
 
 ## Trigger 設定
 
-Transient CC/CV/CR/CW 與 LIST CC 使用一組 Trigger Source 及 Timer 間隔。
-以 `trigger-configure --source MANUAL|BUS|HOLD|TIMER|EXTERNAL` 設定 Source。
-TIMER 須提供秒為單位的 `--interval-s`，0.01 至 999.99。
-Core 保留十進位輸入。Contributor 設定須精確數值讀回才回報成功。
-變更非 TIMER Source 保留儲存的間隔。以 `trigger-status` 讀取兩個欄位。
+- Transient CC/CV/CR/CW 與 LIST CC 使用一組 Trigger Source 及 Timer 間隔。
+- 以 `trigger-configure --source MANUAL|BUS|HOLD|TIMER|EXTERNAL` 設定 Source。
+- TIMER 須提供秒為單位的 `--interval-s`，0.01 至 999.99。
+- Core 保留十進位輸入。
+- Contributor 設定須精確數值讀回才回報成功。
+- 變更非 TIMER Source 保留儲存的間隔。
+- 以 `trigger-status` 讀取兩個欄位。
 
 模擬中使用同一 Worker 執行設定與後續指令。
 新模擬以 HOLD 與 0.01 s 儲存間隔開始，使既有軟體 Trigger 工作流程可立即開始。
 設定需要確認 Input OFF。讀回包含 `source`、十進位字串 `interval_s` 及 `state_source`。
 Dry-run 驗證並預覽設定，不變更狀態。
 
-`transient-trigger` 與 `list-trigger` 接受 HOLD 與 BUS 軟體 Trigger，
-保留既有 Dynamic Mode、Input ON 及 Stop Guard。
-Contributor 路徑對 HOLD 使用 `TRIG:IMM`，對 BUS 使用 `*TRG`。
-MANUAL 使用前面板，EXTERNAL 使用後方 Trigger Input，TIMER 使用儀器振盪器。
-這三個 Source 的軟體 Trigger 請求失敗。
-MANUAL 有載 Contributor LIVE 驗證仍在 VISA 存取前遭拒絕；
-確認 Input OFF 時讀取或還原 MANUAL 仍受支援。
-軟體 Trigger 成功僅建立指令接受證據。Input OFF 仍須明確執行，
-Worker Stop 保留儲存的 Trigger Setup。
+- `transient-trigger` 與 `list-trigger` 接受 HOLD 與 BUS 軟體 Trigger， 保留既有 Dynamic Mode、Input ON 及 Stop Guard。
+- Contributor 路徑對 HOLD 使用 `TRIG:IMM`，對 BUS 使用 `*TRG`。
+- MANUAL 使用前面板，EXTERNAL 使用後方 Trigger Input，TIMER 使用儀器振盪器。 這三個 Source 的軟體 Trigger 請求失敗。
+- MANUAL 有載 Contributor LIVE 驗證仍在 VISA 存取前遭拒絕； 確認 Input OFF 時讀取或還原 MANUAL 仍受支援。
+- 軟體 Trigger 成功僅建立指令接受證據。
+- Input OFF 仍須明確執行， Worker Stop 保留儲存的 Trigger Setup。
 
 Source 語法、原生 Trigger Routing 與 Timer 範圍來自
 [IT8800 Programming Guide V2.1](https://assets.testequity.com/te1/Documents/pdf/itech/ITECH_IT8800-Programming-Guide-EN.pdf)
@@ -966,10 +1000,11 @@ Source 語法、原生 Trigger Routing 與 Timer 範圍來自
 
 ## Protection
 
-使用 `protection-status` 讀取 Input、設定及實時 Questionable Condition Register。
-加上 `--events` 讀取並消耗 Questionable Event Register。
-兩個 Register 物件含整數 `raw` 及已知 `flags` 陣列。
-Event Register 取決於儀器既有 Transition Mask。空 Event Register 可與觀察到的 Trip 共存。
+- 使用 `protection-status` 讀取 Input、設定及實時 Questionable Condition Register。
+- 加上 `--events` 讀取並消耗 Questionable Event Register。
+- 兩個 Register 物件含整數 `raw` 及已知 `flags` 陣列。
+- Event Register 取決於儀器既有 Transition Mask。
+- 空 Event Register 可與觀察到的 Trip 共存。
 
 使用 `protection-set --confirm` 搭配下列一個或多個選項：
 
@@ -983,17 +1018,19 @@ Event Register 取決於儀器既有 Transition Mask。空 Event Register 可與
 | `--hardware-power-limit` | 瓦，0 至 250 |
 | `--restore-defaults` | `software-power`（儀器最大值及 0 s）或 `hardware-power`（儀器最大值），各自獨立使用 |
 
-IT8812C 設定檔使用獨立 Software Power 與 Hardware Power 界線。
-每個 Power Default 的 Contributor 指令讀取該設定自身的儀器最大值，
-套用後核對。Software Current Limit 使用保守的 60 A 應用程式界線。
-Programming Guide 指定此設定 0 至 MAX，沒有型號專屬 Software Current Maximum。
+- IT8812C 設定檔使用獨立 Software Power 與 Hardware Power 界線。
+- 每個 Power Default 的 Contributor 指令讀取該設定自身的儀器最大值， 套用後核對。
+- Software Current Limit 使用保守的 60 A 應用程式界線。
+- Programming Guide 指定此設定 0 至 MAX，沒有型號專屬 Software Current Maximum。
 
-Status 回傳十進位字串的設定值及布林型別 Software Current Enable 欄位。
-Set 在 `applied` 回報請求及已驗證欄位。
-部分寫入回報 `confirmed`、`unconfirmed` 與 `not_attempted` 並停止順序。
-每次寫入前需要 Input OFF。移除原因後，在 Input OFF 時使用 `protection-clear --confirm`
-清除鎖存 Protection。電子負載可能在 Clear 後短暫恢復 Input ON。
-若讀回 ON，操作失敗並在通訊可信時嘗試一次有界 OFF。檢查回傳 Input 狀態。
+- Status 回傳十進位字串的設定值及布林型別 Software Current Enable 欄位。
+- Set 在 `applied` 回報請求及已驗證欄位。
+- 部分寫入回報 `confirmed`、`unconfirmed` 與 `not_attempted` 並停止順序。
+- 每次寫入前需要 Input OFF。
+- 移除原因後，在 Input OFF 時使用 `protection-clear --confirm` 清除鎖存 Protection。
+- 電子負載可能在 Clear 後短暫恢復 Input ON。
+- 若讀回 ON，操作失敗並在通訊可信時嘗試一次有界 OFF。
+- 檢查回傳 Input 狀態。
 
 ```powershell
 .\.venv\Scripts\electronicload-tool.exe protection-status --simulate --events --json
@@ -1037,24 +1074,28 @@ Set 在 `applied` 回報請求及已驗證欄位。
 | `input-on`, `input-off`, `measure`, `input-state` | 空物件 `{}` |
 | `wait` | 有限十進位 `seconds`，0 至 3600（含） |
 
-Range 為 `auto`、`low` 或 `high`。設定值與 Wait 使用 JSON 數字。
-每次執行以 Input OFF 檢查開始。Sequence 絕不變更起始為 ON 的電子負載。
-在**每次** `input-on` 前插入新的 Fixed 設定，包括同一 Loop 後續的 ON，
-且僅於 Input OFF 時套用設定。各 Loop 必須以 OFF 結束。
-唯讀 Step 可以在 `input-off` 後執行；沒有 ON 的 Loop 不需要明確 OFF。
-開始前檢查完整文件。`fresh_fixed_setup_required` 回報哪個 ON Step 需要新設定。
-Sequence 要求 Input ON 前 Input Timer OFF，CV、CR 或 CW 的 Input ON 前要求 Current Slow Rise OFF。
-Fixed CR 設定要求 CR-LED OFF。模擬也核對請求的 CC Slew Pair 在 Input ON 前仍與設定相符。
+- Range 為 `auto`、`low` 或 `high`。
+- 設定值與 Wait 使用 JSON 數字。
+- 每次執行以 Input OFF 檢查開始。
+- Sequence 絕不變更起始為 ON 的電子負載。
+- 在**每次** `input-on` 前插入新的 Fixed 設定，包括同一 Loop 後續的 ON， 且僅於 Input OFF 時套用設定。
+- 各 Loop 必須以 OFF 結束。
+- 唯讀 Step 可以在 `input-off` 後執行；沒有 ON 的 Loop 不需要明確 OFF。
+- 開始前檢查完整文件。
+- `fresh_fixed_setup_required` 回報哪個 ON Step 需要新設定。
+- Sequence 要求 Input ON 前 Input Timer OFF，CV、CR 或 CW 的 Input ON 前要求 Current Slow Rise OFF。
+- Fixed CR 設定要求 CR-LED OFF。
+- 模擬也核對請求的 CC Slew Pair 在 Input ON 前仍與設定相符。
 
 ```powershell
 .\.venv\Scripts\electronicload-tool.exe sequence --file sequence.json --dry-run
 .\.venv\Scripts\electronicload-tool.exe sequence --file sequence.json --simulate --confirm
 ```
 
-預覽不需要確認。含任何 `input-on` 的執行每次都需新的確認。
-結果為 JSON，每個 `measure` 有一筆 V/I/P 記錄及最終已驗證 Input 狀態。
-Worker 請求依 [Worker 合約](../contracts/electronicload-worker-contract.md#software-sequence)
-使用 `arguments.document` 與 `arguments.confirm_input_on`。
+- 預覽不需要確認。
+- 含任何 `input-on` 的執行每次都需新的確認。
+- 結果為 JSON，每個 `measure` 有一筆 V/I/P 記錄及最終已驗證 Input 狀態。
+- Worker 請求依 [Worker 合約](../contracts/electronicload-worker-contract.md#software-sequence) 使用 `arguments.document` 與 `arguments.confirm_input_on`。
 
 另行授權的實機程序請參閱 [Software Sequence Contributor 驗證](#contributor-software-sequence-validation)。
 
@@ -1062,14 +1103,15 @@ Worker 請求依 [Worker 合約](../contracts/electronicload-worker-contract.md#
 
 ## 基本工作流程
 
-各指令在 CLI 中獨立執行，或作為一個 Worker Job。
-使用 `--simulate` 執行或 `--dry-run` 預覽驗證參數，不等待、讀取模擬器或建立檔案。
-CLI 預設回傳一個 JSON 物件（`--text` 顯示即時量測表格及終態摘要）。按 Ctrl+C 中斷 CLI 執行。
-另行授權執行時，Standalone CLI 可以 `--hardware-validation workflow` 與明確 System VISA Resource
-執行 `measure-log` 及 `measure-until`。兩者預設在同一 Session 核對儀器身分並在唯讀取樣前確認 Input OFF。明確選項 `--input-control maintain` 允許既有 ON 狀態且不發送負載指令；Product LIVE 此情況可選用 CSV。
-Contributor 試驗使用指定筆數、時間或逾時。
-參閱 [Contributor 擴充選擇](#contributor-extension-selection)。
-模擬器使用固定 12 V Source，因此 3 V 截止的放電模擬會於逾時、容量截止或樣本上限結束。
+- 各指令在 CLI 中獨立執行，或作為一個 Worker Job。
+- 使用 `--simulate` 執行或 `--dry-run` 預覽驗證參數，不等待、讀取模擬器或建立檔案。
+- CLI 預設回傳一個 JSON 物件（`--text` 顯示即時量測表格及終態摘要）。
+- 按 Ctrl+C 中斷 CLI 執行。
+- 另行授權執行時，Standalone CLI 可以 `--hardware-validation workflow` 與明確 System VISA Resource 執行 `measure-log` 及 `measure-until`。 兩者預設在同一 Session 核對儀器身分並在唯讀取樣前確認 Input OFF。
+- 明確選項 `--input-control maintain` 允許既有 ON 狀態且不發送負載指令；Product LIVE 此情況可選用 CSV。
+- Contributor 試驗使用指定筆數、時間或逾時。
+- 參閱 [Contributor 擴充選擇](#contributor-extension-selection)。
+- 模擬器使用固定 12 V Source，因此 3 V 截止的放電模擬會於逾時、容量截止或樣本上限結束。
 
 | 指令 | 必填選項 | 選用選項 |
 | --- | --- | --- |
@@ -1140,12 +1182,12 @@ Worker 參數名稱、結果與 Stop 行為請參閱
 Standalone 模擬指令每次以新狀態開始。若要執行 CV/CR/CW 設定後模擬 ON/OFF，
 向同一模擬 Worker 送出指令，ON 請求含 `confirm_input_on: true`。
 
-Worker 在 stdout 輸出 Common v3 JSONL，並僅於數字 Loopback 提供本機
-`GET /status`、`POST /command`、`POST /stop` 與 `POST /cancel`。
-一次執行一個 Async Job，透過 `job_finished` 及 `last_job` 回報完成。
-只有 `trace-start` 支援 Job Cancellation。獨立 Input 控制使用 `input-off`。
-作用中的 CC 工作流程負責自身 Input OFF 清理。
-Domain 參數結構與權限請參閱 [Electronic Load Worker 合約](../contracts/electronicload-worker-contract.md)。
+- Worker 在 stdout 輸出 Common v3 JSONL，並僅於數字 Loopback 提供本機 `GET /status`、`POST /command`、`POST /stop` 與 `POST /cancel`。
+- 一次執行一個 Async Job，透過 `job_finished` 及 `last_job` 回報完成。
+- 只有 `trace-start` 支援 Job Cancellation。
+- 獨立 Input 控制使用 `input-off`。
+- 作用中的 CC 工作流程負責自身 Input OFF 清理。
+- Domain 參數結構與權限請參閱 [Electronic Load Worker 合約](../contracts/electronicload-worker-contract.md)。
 
 <a id="examples"></a>
 
@@ -1192,15 +1234,16 @@ Trigger 基準準備、還原與觀測、隔離設定試驗、Input Timer 定時
 
 ### 可用驗證 Mode
 
-`-Modes full` 選取表格中所有 Mode。省略 `-Modes` 也選取 FULL。
-單一名稱或逗號分隔清單（例如 `cc,readback`）各選取所列 Mode 一次。
-USB 與 ASRL 使用相同 Mode 及驗收檢查。
-`-InputTimerOnly` 是 `-Modes input-timer` 捷徑，不可與 `-Modes` 合用。
-硬體選擇先識別儀器、確認 Input OFF 並量測 V/I/P。
-任何包含 TRACE、Trigger 或舊有 Transient 的選擇，在變更前儲存 Trigger Source 與 Timer Interval。
-TRACE 核對 HOLD；舊有 Transient 與 Trigger 保留其既有必要 Source。
-安全時，在選定的連接 Source 試驗後、Average 最終設定或隔離設定試驗前，
-原始設定還原一次。不需要此共用生命週期的選擇不增加這些寫入。
+- `-Modes full` 選取表格中所有 Mode。
+- 省略 `-Modes` 也選取 FULL。
+- 單一名稱或逗號分隔清單（例如 `cc,readback`）各選取所列 Mode 一次。
+- USB 與 ASRL 使用相同 Mode 及驗收檢查。
+- `-InputTimerOnly` 是 `-Modes input-timer` 捷徑，不可與 `-Modes` 合用。
+- 硬體選擇先識別儀器、確認 Input OFF 並量測 V/I/P。
+- 任何包含 TRACE、Trigger 或舊有 Transient 的選擇，在變更前儲存 Trigger Source 與 Timer Interval。
+- TRACE 核對 HOLD；舊有 Transient 與 Trigger 保留其既有必要 Source。
+- 安全時，在選定的連接 Source 試驗後、Average 最終設定或隔離設定試驗前， 原始設定還原一次。
+- 不需要此共用生命週期的選擇不增加這些寫入。
 
 | `-Modes` | FULL 涵蓋範圍 |
 | --- | --- |
@@ -1231,13 +1274,11 @@ System Query 案例讀取一個 Error Queue 項目並記錄數字代碼，空 Qu
 硬體案例維持 `NOT RUN`；不執行模擬或 pytest 取代實機驗證。
 離線驗證使用獨立離線 CLI 或 preflight／test 指令。
 
-未提供 Expected 參數時，Readback 使用隔離設定批次自動選取功能、測試已知設定、
-比較獨立讀回並核對還原。不需要面板數值或重複手動選擇功能。
-若使用已知面板設定進行明確唯讀診斷，一起使用 `-ExpectedRiseSlew` 及 `-ExpectedFallSlew`（A/µs）、
-一起使用 `-ExpectedVonThreshold`（V）及 `-ExpectedVonLatch`（`on` 或 `off`）、
-`-ExpectedShort`（`on` 或 `off`）以及 `-ExpectedAverageCount`（2–16）。
-不完整基準使案例維持 `NOT RUN` 並附觀察值，整體結果為 `OBSERVED ONLY`。
-Fixed、Transient、Trigger 及 TRACE 也保留各自的設定後比較。
+- 未提供 Expected 參數時，Readback 使用隔離設定批次自動選取功能、測試已知設定、 比較獨立讀回並核對還原。
+- 不需要面板數值或重複手動選擇功能。
+- 若使用已知面板設定進行明確唯讀診斷，一起使用 `-ExpectedRiseSlew` 及 `-ExpectedFallSlew`（A/µs）、 一起使用 `-ExpectedVonThreshold`（V）及 `-ExpectedVonLatch`（`on` 或 `off`）、 `-ExpectedShort`（`on` 或 `off`）以及 `-ExpectedAverageCount`（2–16）。
+- 不完整基準使案例維持 `NOT RUN` 並附觀察值，整體結果為 `OBSERVED ONLY`。
+- Fixed、Transient、Trigger 及 TRACE 也保留各自的設定後比較。
 
 <a id="contributor-extension-selection"></a>
 
@@ -1248,81 +1289,104 @@ Fixed、Transient、Trigger 及 TRACE 也保留各自的設定後比較。
 使用 `-PlanOnly` 在不開啟 VISA 下審查 CLI 操作及擴充 SCPI 預覽。
 執行需要互動式實機驗證程序。硬體案例結果帶有 `execution: live`。
 
-Input OFF 時，`workflow` 核對兩個排程量測樣本，以及 1 V 或以上電壓條件的完成。
-兩個 CC 案例以專用 5 V、限流 0.8 A 的 Source 建立 Fixed CC Low，
-使用 0.1 A 設定值。Timed Load 於五秒邊界要求 OFF，不在該邊界後增加查詢。
-Discharge 每 0.5 秒取樣，且必須達 0.00010 Ah；電壓 4.5 V 或以下時停止，
-若容量仍低於目標則在 6 秒後停止。計時從 SCPI `INP ON` 寫入開始。
-初次 Enter 前，為每個負載試驗準備獨立硬體截止，使負載時間（含 OFF 確認）
-自各次實際寫入起不超過 10 秒。各次試驗須可用或依需要自動重新武裝，不重複提示就緒。
-若無法確保，取消。若通訊遺失，立即使用該截止。
-若現場無法強制此限制，略過實體執行。
-Timed Load 在五秒 OFF 排程前自動取樣儀器電流與 Input 狀態，
-檢查電流帶（0.09–0.11 A）、樣本涵蓋及整數奈秒 OFF 時間戳記。
-Discharge 在容量取樣期間檢查電流。Timed Load 使用有界功能證據：
-相鄰電流及 Input 觀察間隔、最後電流查詢開始至 OFF 寫入間隔，
-各最多一秒，保留既有初始 ON 確認容許時間。
-有效排程及有界樣本通過功能驗證，而非連續負載校正。
-觀察到提前失載或涵蓋不足時失敗；不要求人工觀察。
-除安全需要外，預期觀察期間不要人工介入或讓獨立截止觸發。
-CC 試驗保留 Fixed CC 0.1 A、Input OFF。Workflow 選擇亦驗證使用上述既有設定的有界 Automatic 與 Maintain-ON 量測記錄／條件量測及其 CSV，以及定時負載 V/A/W 與放電 CSV。Input OFF 與 Automatic 的條件量測案例均檢查三筆連續達標，Maintain-ON 保持單筆判定。腳本以實際樣本獨立計算達標筆數並核對終態摘要。CSV 與終態樣本比對後移除，除非要求除錯產物。Contributor 觀察本身不代表 Product LIVE 授權。
+**工作流程試驗設定**
+
+- Input OFF 時，`workflow` 核對兩個排程量測樣本，以及 1 V 或以上電壓條件的完成。
+- 兩個 CC 案例以專用 5 V、限流 0.8 A 的 Source 建立 Fixed CC Low， 使用 0.1 A 設定值。
+- Timed Load 於五秒邊界要求 OFF，不在該邊界後增加查詢。
+- Discharge 每 0.5 秒取樣，且必須達 0.00010 Ah；電壓 4.5 V 或以下時停止， 若容量仍低於目標則在 6 秒後停止。
+- 計時從 SCPI `INP ON` 寫入開始。
+
+**獨立硬體截止**
+
+- 初次 Enter 前，為每個負載試驗準備獨立硬體截止，使負載時間（含 OFF 確認） 自各次實際寫入起不超過 10 秒。
+- 各次試驗須可用或依需要自動重新武裝，不重複提示就緒。 若無法確保，取消。
+- 若通訊遺失，立即使用該截止。
+- 若現場無法強制此限制，略過實體執行。
+
+**定時負載與放電驗收**
+
+- Timed Load 在五秒 OFF 排程前自動取樣儀器電流與 Input 狀態， 檢查電流帶（0.09–0.11 A）、樣本涵蓋及整數奈秒 OFF 時間戳記。
+- Discharge 在容量取樣期間檢查電流。
+- Timed Load 使用有界功能證據： 相鄰電流及 Input 觀察間隔、最後電流查詢開始至 OFF 寫入間隔， 各最多一秒，保留既有初始 ON 確認容許時間。
+- 有效排程及有界樣本通過功能驗證，而非連續負載校正。
+- 觀察到提前失載或涵蓋不足時失敗；不要求人工觀察。
+- 除安全需要外，預期觀察期間不要人工介入或讓獨立截止觸發。
+- CC 試驗保留 Fixed CC 0.1 A、Input OFF。
+
+**量測記錄／條件量測與 CSV 核對**
+
+- Workflow 選擇亦驗證使用上述既有設定的有界 Automatic 與 Maintain-ON 量測記錄／條件量測及其 CSV，以及定時負載 V/A/W 與放電 CSV。
+- Input OFF 與 Automatic 的條件量測案例均檢查三筆連續達標，Maintain-ON 保持單筆判定。
+- 腳本以實際樣本獨立計算達標筆數並核對終態摘要。
+- CSV 與終態樣本比對後移除，除非要求除錯產物。
+- Contributor 觀察本身不代表 Product LIVE 授權。
 
 `measurement-extensions` 查詢原生 Min/Max 與 Discharge 值，並核對 Average 設為 8。
 Average 案例在操作人員確認後保留該設定。
 與 Source 連接試驗合用時，其設定案例在這些試驗（含 Trigger）之後、
 隔離設定批次之前執行。
 
-每個含 Source 連接試驗的選擇，腳本在共用前置檢查與初始診斷讀回後，
-私下讀取原始量測 Average Count。Input OFF 時，不論進入時的 Count，
-在這些試驗之前設定並核對 Average 2。初始操作人員授權涵蓋此設定。
-Source 連接試驗成功完成時還原並核對原始 Count，除非選取 Measurement Extensions：
-該 Mode 的最後 Average 8 案例保留既有維持 8 行為。
-失敗或中斷的執行不會僅為復原 Average 而另開 VISA Session；
-使用私有復原基準前獨立確認 Input OFF 與安全通訊。
-可分享計畫使用原始值 Placeholder，而非私有 Count。
-PlanOnly 與非互動拒絕不進行硬體 I/O。
-純診斷及僅隔離選擇不變更 Average，除非在明確選定的 Average 測試中。
-基準不變更 Product/Worker LIVE、實體時間、電流容差、安全互鎖或 TRACE 自身 Filter。
+- 每個含 Source 連接試驗的選擇，腳本在共用前置檢查與初始診斷讀回後， 私下讀取原始量測 Average Count。
+- Input OFF 時，不論進入時的 Count， 在這些試驗之前設定並核對 Average 2。
+- 初始操作人員授權涵蓋此設定。
+- Source 連接試驗成功完成時還原並核對原始 Count，除非選取 Measurement Extensions： 該 Mode 的最後 Average 8 案例保留既有維持 8 行為。
+- 失敗或中斷的執行不會僅為復原 Average 而另開 VISA Session； 使用私有復原基準前獨立確認 Input OFF 與安全通訊。
+- 可分享計畫使用原始值 Placeholder，而非私有 Count。
+- PlanOnly 與非互動拒絕不進行硬體 I/O。
+- 純診斷及僅隔離選擇不變更 Average，除非在明確選定的 Average 測試中。
+- 基準不變更 Product/Worker LIVE、實體時間、電流容差、安全互鎖或 TRACE 自身 Filter。
 
-`auxiliary-controls` 與 `list-cc` 須實際斷開 Source 與 DUT。
-Standalone 試驗需要 Fixed CC 且 Input、Short、Transient、Input Timer OFF。
-不切換起始功能或模式；其他起始狀態在設定寫入前遭拒絕。
-VON 與相同 Range Slew 儲存原始值、核對測試讀回，再還原並核對原始值。
-Short 試驗在端子隔離時檢查 ON 與 OFF 狀態並確認 Input OFF。
-LIST 為 A 與 B 使用不同第一 Step Width。
-僅隔離執行須於初次 Enter 前完成實體斷開。
-若選擇 LIST，該 Enter 亦授權覆寫顯示的 Scratch Slot；若須保留則取消。
-沒有獨立輸入文字授權。試驗將 B Save 至 `-ListScratchSlot`，
-將工作 Buffer 改為 A，並核對 Recall 還原 B。接著 Save A，
-將工作 Buffer 改為 B，並核對 Recall 還原 A。
-兩項比較涵蓋完整 LIST 設定。不需人工提供先前 Slot Width。
-成功試驗後 Slot 保留 A。
+- `auxiliary-controls` 與 `list-cc` 須實際斷開 Source 與 DUT。
+- Standalone 試驗需要 Fixed CC 且 Input、Short、Transient、Input Timer OFF。
+- 不切換起始功能或模式；其他起始狀態在設定寫入前遭拒絕。
+- VON 與相同 Range Slew 儲存原始值、核對測試讀回，再還原並核對原始值。
+- Short 試驗在端子隔離時檢查 ON 與 OFF 狀態並確認 Input OFF。
+- LIST 為 A 與 B 使用不同第一 Step Width。
+- 僅隔離執行須於初次 Enter 前完成實體斷開。
+- 若選擇 LIST，該 Enter 亦授權覆寫顯示的 Scratch Slot；若須保留則取消。
+- 沒有獨立輸入文字授權。
+- 試驗將 B Save 至 `-ListScratchSlot`， 將工作 Buffer 改為 A，並核對 Recall 還原 B。
+- 接著 Save A， 將工作 Buffer 改為 B，並核對 Recall 還原 A。
+- 兩項比較涵蓋完整 LIST 設定。
+- 不需人工提供先前 Slot Width。
+- 成功試驗後 Slot 保留 A。
 
-寫入前，試驗顯示私有復原基準，LIST 包含原始工作 LIST 及 Fixed CC 設定。
-保留終端機記錄為私有。Standalone CLI 將基準送至 stderr，
-腳本不將它放入可分享報告，包括成功自動設定讀回中的未觸及值。
-LIST 試驗返回 Fixed CC 並核對原始工作 Buffer。
-設定寫入需要可還原基準。若寫入後無法核對還原，保持端子隔離，
-使用記錄的基準在儀器上復原。
+- 寫入前，試驗顯示私有復原基準，LIST 包含原始工作 LIST 及 Fixed CC 設定。
+- 保留終端機記錄為私有。
+- Standalone CLI 將基準送至 stderr， 腳本不將它放入可分享報告，包括成功自動設定讀回中的未觸及值。
+- LIST 試驗返回 Fixed CC 並核對原始工作 Buffer。
+- 設定寫入需要可還原基準。
+- 若寫入後無法核對還原，保持端子隔離， 使用記錄的基準在儀器上復原。
 
-腳本於隔離設定批次前執行 Source 連接試驗（包含 Trigger 與 Protection）。
-僅含有載試驗的混選或 FULL 於實際轉換至實體隔離時提示一次。
-操作人員繼續前須斷開 Source 與 DUT；Slot 授權已於初次 Enter 給予。
-僅隔離選擇無其他提示。Automatic Readback 不需要面板值或手動功能選取。
-Input OFF 時測試已知值、還原原始設定與功能，包括 LIST 而不 Save Slot。
-啟用的 Transient 起始狀態在其原始設定及 HOLD Source 可確認並還原時受支援；
-其他不安全或不可還原狀態在寫入前遭拒絕。
-僅 Automatic Readback 程序授權該暫時 Transient 變更，包括其 VON、Slew 與 Short 讀回。
-Standalone Auxiliary Controls 與 LIST CC 保留原有 Fixed CC 及 Transient OFF Guard。
-混選執行於 Standalone 試驗前須符合相同前置條件；
-Readback 證據可重用於共用 Auxiliary 案例。
-前一有載試驗留下非 CC Fixed 功能時，混選計畫在第一個 Standalone 試驗前包含明確隔離 Fixed CC 交接，
-不變更設定值。須 Fixed 模式及既有互鎖 OFF；這不是 Standalone 模式切換許可。
-僅 Scratch Slot 試驗有 300 秒指令容許時間；Automatic LIST Readback 保留 30 秒指令限制。
-兩項 LIST 試驗在寫入前，依 Buffer 長度、設定的查詢延遲、觀察到的快照耗時及還原保留時間
-檢查實際剩餘指令預算。大型 Buffer 或緩慢通訊可能在設定寫入前遭拒絕。
-後續非預期傳輸停滯仍需要既有人工復原程序；時間預算並非硬體保證。
-明確舊有 Expected 參數請求唯讀診斷，而非 Automatic Readback 驗收。
+**轉換至實體隔離**
+
+- 腳本於隔離設定批次前執行 Source 連接試驗（包含 Trigger 與 Protection）。
+- 僅含有載試驗的混選或 FULL 於實際轉換至實體隔離時提示一次。
+- 操作人員繼續前須斷開 Source 與 DUT；Slot 授權已於初次 Enter 給予。
+- 僅隔離選擇無其他提示。
+
+**Automatic Readback**
+
+- Automatic Readback 不需要面板值或手動功能選取。
+- Input OFF 時測試已知值、還原原始設定與功能，包括 LIST 而不 Save Slot。
+- 啟用的 Transient 起始狀態在其原始設定及 HOLD Source 可確認並還原時受支援； 其他不安全或不可還原狀態在寫入前遭拒絕。
+- 僅 Automatic Readback 程序授權該暫時 Transient 變更，包括其 VON、Slew 與 Short 讀回。
+
+**Standalone 與混選試驗互鎖**
+
+- Standalone Auxiliary Controls 與 LIST CC 保留原有 Fixed CC 及 Transient OFF Guard。
+- 混選執行於 Standalone 試驗前須符合相同前置條件； Readback 證據可重用於共用 Auxiliary 案例。
+- 前一有載試驗留下非 CC Fixed 功能時，混選計畫在第一個 Standalone 試驗前包含明確隔離 Fixed CC 交接， 不變更設定值。
+- 須 Fixed 模式及既有互鎖 OFF；這不是 Standalone 模式切換許可。
+
+**LIST 指令預算與診斷範圍**
+
+- 僅 Scratch Slot 試驗有 300 秒指令容許時間；Automatic LIST Readback 保留 30 秒指令限制。
+- 兩項 LIST 試驗在寫入前，依 Buffer 長度、設定的查詢延遲、觀察到的快照耗時及還原保留時間 檢查實際剩餘指令預算。
+- 大型 Buffer 或緩慢通訊可能在設定寫入前遭拒絕。
+- 後續非預期傳輸停滯仍需要既有人工復原程序；時間預算並非硬體保證。
+- 明確舊有 Expected 參數請求唯讀診斷，而非 Automatic Readback 驗收。
 
 <a id="script-parameters"></a>
 
@@ -1407,12 +1471,12 @@ $env:ELECTRONICLOAD_TOOL_RESOURCE = "USB0::...::INSTR"
 
 ## ASRL Contributor 驗證
 
-使用 `-Connection asrl`、明確 `ASRL<number>::INSTR` Resource 與 System VISA（`@ivi`），
-使用與 USB 相同的 FULL 或聚焦矩陣。Standalone Contributor 指令使用
-`--validation-connection asrl` 搭配任何指令專屬 `--hardware-validation` 範圍。
-原有三個唯讀 CLI 指令也接受既有 `--hardware-validation asrl-readonly` 選項。
-下列序列覆寫為選用。省略值來自 VISA 及 PyVISA。
-可分享 JSON 在 `serial_overrides` 記錄明確提供的值，並遮蔽 VISA Resource。
+- 使用 `-Connection asrl`、明確 `ASRL<number>::INSTR` Resource 與 System VISA（`@ivi`）， 使用與 USB 相同的 FULL 或聚焦矩陣。
+- Standalone Contributor 指令使用 `--validation-connection asrl` 搭配任何指令專屬 `--hardware-validation` 範圍。
+- 原有三個唯讀 CLI 指令也接受既有 `--hardware-validation asrl-readonly` 選項。
+- 下列序列覆寫為選用。
+- 省略值來自 VISA 及 PyVISA。
+- 可分享 JSON 在 `serial_overrides` 記錄明確提供的值，並遮蔽 VISA Resource。
 
 | CLI | PowerShell | 值 |
 | --- | --- | --- |
@@ -1450,18 +1514,13 @@ $resource = 'ASRL999::INSTR'
 
 ## 受控儀器驗證
 
-任何 LIVE VISA 操作前，腳本驗證選定 CLI 計畫、執行適用離線 Preflight 檢查、
-顯示選定 Resource 供操作人員核對，並於**初次互動式 Enter 確認**（Ctrl+C 取消）前
-顯示所有選定 Mode 的準備及授權條件。
-該 Enter 後，設定、讀回、比較及清理自動執行。
-額外確認僅限混選隔離批次的實體 Source 斷開、Protection Source 隔離／重新連接，
-以及 EXTERNAL Trigger 試驗前立即在 Input OFF 時確認設備就緒。
-僅於 Capture-ready 訊息後施加實體 TTL Pulse。
-Timer 與 Workflow 要求各次實際 ON 寫入時截止設備就緒，不重複提示；
-若實體配置無法強制既有期限則取消。
-僅包含 Workflow、Measurement Extensions、Auxiliary Controls 或 LIST CC 的選擇
-不另行呼叫 Preflight；報告將該檢查維持 `NOT RUN`。所有選定 CLI 計畫仍驗證。
-非互動執行與重新導向 stdin 遭拒絕。
+- 任何 LIVE VISA 操作前，腳本驗證選定 CLI 計畫、執行適用離線 Preflight 檢查、 顯示選定 Resource 供操作人員核對，並於**初次互動式 Enter 確認**（Ctrl+C 取消）前 顯示所有選定 Mode 的準備及授權條件。 該 Enter 後，設定、讀回、比較及清理自動執行。
+- 額外確認僅限混選隔離批次的實體 Source 斷開、Protection Source 隔離／重新連接， 以及 EXTERNAL Trigger 試驗前立即在 Input OFF 時確認設備就緒。
+- 僅於 Capture-ready 訊息後施加實體 TTL Pulse。
+- Timer 與 Workflow 要求各次實際 ON 寫入時截止設備就緒，不重複提示； 若實體配置無法強制既有期限則取消。
+- 僅包含 Workflow、Measurement Extensions、Auxiliary Controls 或 LIST CC 的選擇 不另行呼叫 Preflight；報告將該檢查維持 `NOT RUN`。
+- 所有選定 CLI 計畫仍驗證。
+- 非互動執行與重新導向 stdin 遭拒絕。
 
 | Enter 前檢查 | 操作人員行動 |
 | --- | --- |
@@ -1470,23 +1529,24 @@ Timer 與 Workflow 要求各次實際 ON 寫入時截止設備就緒，不重複
 | Load Input、配線與 DUT | 實體 OFF，且每項選定設定均安全 |
 | 人工 OFF 應變 | 通訊失敗時獨立使電路安全的方法 |
 
-使用 `-Verbose` 或報告於實機測試前審查所有設定值。
-有載 Fixed 與 Transient 試驗在 Input OFF 時設定、明確指令並確認 Input ON、
-量測，接著指令並獨立核對 OFF。
-Transient 另啟用、Trigger 兩次、檢查 Status，OFF 後停用。
-TRACE 執行四次 Input OFF 擷取與一次有載 Fixed CC 擷取（Full CSV）。
-Timer 使用自身有界 CC 案例。Fixed Auto 僅增加 Input OFF 設定與讀回。
-CR-LED 與 Current Slow Rise 試驗全程 Input OFF。
-Slow Rise 試驗需要非電阻起始功能，檢查 Slow Rise 啟用期間 Fixed CV 設定請求遭拒絕。
-非預期成功停止執行。
+- 使用 `-Verbose` 或報告於實機測試前審查所有設定值。
+- 有載 Fixed 與 Transient 試驗在 Input OFF 時設定、明確指令並確認 Input ON、 量測，接著指令並獨立核對 OFF。
+- Transient 另啟用、Trigger 兩次、檢查 Status，OFF 後停用。
+- TRACE 執行四次 Input OFF 擷取與一次有載 Fixed CC 擷取（Full CSV）。
+- Timer 使用自身有界 CC 案例。
+- Fixed Auto 僅增加 Input OFF 設定與讀回。
+- CR-LED 與 Current Slow Rise 試驗全程 Input OFF。
+- Slow Rise 試驗需要非電阻起始功能，檢查 Slow Rise 啟用期間 Fixed CV 設定請求遭拒絕。
+- 非預期成功停止執行。
 
-失敗停止後續一般案例。若可能嘗試 ON，腳本進行有界明確 OFF 清理，
-且僅以實體讀回確認。Transient Disable 需要確認 OFF。
-**不可信 TRACE VISA Session** 不得盲目重新連線以 OFF；OFF 未確認時需要獨立操作人員行動。
-Slow Rise Enable 嘗試後未取得正常 OFF 讀回時，腳本僅於通訊可信且有新 Input OFF 讀回時
-嘗試一次有界 Disable 與 Status 檢查。保留試驗失敗，並回報需要獨立操作人員行動時的狀態。
-Protection Clear 與單次 System Query Error Queue 讀取屬於其選定案例。
-VISA Close 本身不代表 OFF。
+- 失敗停止後續一般案例。
+- 若可能嘗試 ON，腳本進行有界明確 OFF 清理， 且僅以實體讀回確認。
+- Transient Disable 需要確認 OFF。
+- **不可信 TRACE VISA Session** 不得盲目重新連線以 OFF；OFF 未確認時需要獨立操作人員行動。
+- Slow Rise Enable 嘗試後未取得正常 OFF 讀回時，腳本僅於通訊可信且有新 Input OFF 讀回時 嘗試一次有界 Disable 與 Status 檢查。
+- 保留試驗失敗，並回報需要獨立操作人員行動時的狀態。
+- Protection Clear 與單次 System Query Error Queue 讀取屬於其選定案例。
+- VISA Close 本身不代表 OFF。
 
 | 既有期限 | 值 |
 | --- | --- |
@@ -1504,11 +1564,11 @@ FULL 使用 900 秒總期限。緩慢硬體或操作人員觀察可能耗用該�
 
 ### System Query 驗證
 
-另行核准實機驗證時，選取 `-Modes system-query`，或以
-`--hardware-validation system-query`、操作人員提供的 USB 或 ASRL INSTR Resource
-及 System VISA 手動執行各查詢。查詢前確認實體 Input OFF。
-RS-232 使用明確 ASRL 連線選項。CLI 在送出任何 System Query 前核對 IT8812C 身分。
-腳本讀取一個 Error Queue 項目；僅在有意有界消耗時選擇 `--all`。
+- 另行核准實機驗證時，選取 `-Modes system-query`，或以 `--hardware-validation system-query`、操作人員提供的 USB 或 ASRL INSTR Resource 及 System VISA 手動執行各查詢。
+- 查詢前確認實體 Input OFF。
+- RS-232 使用明確 ASRL 連線選項。
+- CLI 在送出任何 System Query 前核對 IT8812C 身分。
+- 腳本讀取一個 Error Queue 項目；僅在有意有界消耗時選擇 `--all`。
 
 ```powershell
 .\.venv\Scripts\electronicload-tool.exe scpi-version --resource "$env:ELECTRONICLOAD_TOOL_RESOURCE" --backend system --hardware-validation system-query --json
@@ -1520,28 +1580,20 @@ RS-232 使用明確 ASRL 連線選項。CLI 在送出任何 System Query 前核�
 
 ### 僅 Contributor TRACE 硬體驗證
 
-一般 TRACE Product LIVE 與 Worker LIVE 仍**停用**。
-另行核准的互動式儀器試驗中，既有 CLI 在 `trace-configure` 及 `trace-start`
-具有狹窄 `--hardware-validation trace` 範圍。
-此明確範圍使用精確操作人員提供的 USB 或 ASRL INSTR Resource 與 System VISA，
-驗證精確 IT8812C 身分，遵循與 Offline TRACE 相同的 Configure/Start 前置檢查、
-單次 Trigger、逾時與 CSV 規則。結果含 `validation_only: true`、
-`validation_scope: "trace"` 與 VISA 執行環境證據。
-舊 LIVE Override 不啟用 TRACE。`--hardware-validation trace --dry-run` 預覽參數，
-不開啟 VISA 或建立 CSV，絕不計為實機成功。
-不要將這些 CLI 指令用作無人值守或一般負載操作 API。
+- 一般 TRACE Product LIVE 與 Worker LIVE 遵守共用 Core 的精確支援政策；以下為獨立的 Contributor 驗證程序。
+- 另行核准的互動式儀器試驗中，既有 CLI 在 `trace-configure` 及 `trace-start` 具有狹窄 `--hardware-validation trace` 範圍。 此明確範圍使用精確操作人員提供的 USB 或 ASRL INSTR Resource 與 System VISA， 驗證精確 IT8812C 身分，遵循與 Offline TRACE 相同的 Configure/Start 前置檢查、 單次 Trigger、逾時與 CSV 規則。
+- 結果含 `validation_only: true`、 `validation_scope: "trace"` 與 VISA 執行環境證據。
+- 舊 LIVE Override 不啟用 TRACE。
+- `--hardware-validation trace --dry-run` 預覽參數， 不開啟 VISA 或建立 CSV，絕不計為實機成功。
+- 不要將這些 CLI 指令用作無人值守或一般負載操作 API。
 
-單一受控腳本 `scripts/live-cli-check.ps1 -Modes trace` 在 Input OFF 時儲存原始
-Trigger Source 與 Timer Interval，設定並核對 HOLD，不變更儲存 Interval，
-執行五次短試驗：VOLT 10 點／1 s OFF、CURR 10／1 s OFF、TWO 40／1 s OFF、
-VOLT 10／1 ms OFF，以及 TWO 10／1 s 搭配明確確認有界 Fixed CC Input ON。
-最後試驗寫入新 Full CSV，含估計 Elapsed 與 Delta 欄位，
-再明確指令並確認 Input OFF。這不是波形校正、全面 Interval 測試或 Worker LIVE 驗證。
-僅 TRACE Start 有 120 秒腳本程序期限；其他指令維持既有 30 秒預算，總執行仍有界。
-腳本在通訊可信且確認 Input OFF 時還原並核對原始 Trigger Source 與 Timer Interval，
-包括安全可復原的試驗失敗後。失敗執行維持 FAIL。
-不可信 VISA Session、未確認 Feed Stop 或不確定 Input 狀態阻擋 Trigger 還原，
-並要求獨立操作人員復原。腳本絕不重新連線至不可信 VISA Session 嘗試盲目 Input OFF。
+- 單一受控腳本 `scripts/live-cli-check.ps1 -Modes trace` 在 Input OFF 時儲存原始 Trigger Source 與 Timer Interval，設定並核對 HOLD，不變更儲存 Interval， 執行五次短試驗：VOLT 10 點／1 s OFF、CURR 10／1 s OFF、TWO 40／1 s OFF、 VOLT 10／1 ms OFF，以及 TWO 10／1 s 搭配明確確認有界 Fixed CC Input ON。
+- 最後試驗寫入新 Full CSV，含估計 Elapsed 與 Delta 欄位， 再明確指令並確認 Input OFF。 這不是波形校正、全面 Interval 測試或 Worker LIVE 驗證。
+- 僅 TRACE Start 有 120 秒腳本程序期限；其他指令維持既有 30 秒預算，總執行仍有界。
+- 腳本在通訊可信且確認 Input OFF 時還原並核對原始 Trigger Source 與 Timer Interval， 包括安全可復原的試驗失敗後。
+- 失敗執行維持 FAIL。
+- 不可信 VISA Session、未確認 Feed Stop 或不確定 Input 狀態阻擋 Trigger 還原， 並要求獨立操作人員復原。
+- 腳本絕不重新連線至不可信 VISA Session 嘗試盲目 Input OFF。
 
 僅於另行核准有界 Source/DUT、人工 OFF 應變及互動確認後，
 使用操作人員明確選定的真實 Resource：
@@ -1551,14 +1603,14 @@ VOLT 10／1 ms OFF，以及 TWO 10／1 s 搭配明確確認有界 Fixed CC Input
 # For a separately authorized interactive physical run, remove -PlanOnly.
 ```
 
-`-Modes trace` 僅選取 TRACE。省略 `-Modes` 選取預設驗證 Mode，包含 TRACE。
-僅 TRACE 執行使用 `preflight-cli.ps1 -TraceOnly` 進行聚焦無硬體 Preflight。
-`-PlanOnly` 產生 NOT RUN 案例，而非實機 PASS。
-既有已遮蔽 `shareable/report.json` 記錄 TRACE 案例設定、樣本數、CSV 完整性與未確認安全旗標。
-`summary.md` 提供精簡各案例狀態及總數；原始樣本與 CSV 僅保留於執行的忽略
-`.tmp_tests/` 資料夾中、`shareable/` 之外。
-腳本要求原始互動式操作人員 Gate 與明確 Input OFF 讀回。
-若通訊變得不可信或程序期限到期，報告標示安全關閉未確認，並要求獨立人工安全程序。
+- `-Modes trace` 僅選取 TRACE。
+- 省略 `-Modes` 選取預設驗證 Mode，包含 TRACE。
+- 僅 TRACE 執行使用 `preflight-cli.ps1 -TraceOnly` 進行聚焦無硬體 Preflight。
+- `-PlanOnly` 產生 NOT RUN 案例，而非實機 PASS。
+- 既有已遮蔽 `shareable/report.json` 記錄 TRACE 案例設定、樣本數、CSV 完整性與未確認安全旗標。
+- `summary.md` 提供精簡各案例狀態及總數；原始樣本與 CSV 僅保留於執行的忽略 `.tmp_tests/` 資料夾中、`shareable/` 之外。
+- 腳本要求原始互動式操作人員 Gate 與明確 Input OFF 讀回。
+- 若通訊變得不可信或程序期限到期，報告標示安全關閉未確認，並要求獨立人工安全程序。
 
 <a id="controlled-timer-validation"></a>
 
@@ -1573,122 +1625,127 @@ Input Timer 包含於預設全 Mode 執行。離線檢查使用虛構 USB Resour
 .\scripts\live-cli-check.ps1 -Target itech-it8812c -Resource "$env:ELECTRONICLOAD_TOOL_RESOURCE" -InputTimerOnly -Current 0.1 -TimerSeconds 5 -PlanOnly
 ```
 
-PlanOnly 接受 3–10 秒。實機試驗使用 5 秒及正 CC 最高 2 A（預設 0.1 A），
-兩個 CC Range 均有效。腳本預設操作人員管理的 5 V / 0.8 A Source
-（覆寫：>0 至 18 V / >0 至 2 A）。實機測試前操作人員須設定並核對 Source。
-保留下述共用已核准配置／人工 OFF 應變、互動確認、執行環境檢查、
-程序期限、遮蔽及明確 OFF 清理要求。
-使用獨立武裝的硬體截止，將實際負載限制在最多 10 秒。
-其時鐘必須不晚於 SCPI Input ON 寫入開始，而非初次 Enter。
-於初次確認時準備截止並確認已核准限流 Source；不需額外 Timer 就緒提示。
-若實際寫入時截止無法就緒則取消。10 秒截止適用於此 5 秒試驗的核准條件。
+- PlanOnly 接受 3–10 秒。
+- 實機試驗使用 5 秒及正 CC 最高 2 A（預設 0.1 A）， 兩個 CC Range 均有效。
+- 腳本預設操作人員管理的 5 V / 0.8 A Source （覆寫：>0 至 18 V / >0 至 2 A）。
+- 實機測試前操作人員須設定並核對 Source。
+- 保留下述共用已核准配置／人工 OFF 應變、互動確認、執行環境檢查、 程序期限、遮蔽及明確 OFF 清理要求。
+- 使用獨立武裝的硬體截止，將實際負載限制在最多 10 秒。 其時鐘必須不晚於 SCPI Input ON 寫入開始，而非初次 Enter。
+- 於初次確認時準備截止並確認已核准限流 Source；不需額外 Timer 就緒提示。
+- 若實際寫入時截止無法就緒則取消。
+- 10 秒截止適用於此 5 秒試驗的核准條件。
 
-規劃實機試驗確認 Input OFF、明確停用 Timer、設定 Low Range Fixed CC、
-設定／啟用 Timer、OFF 時讀取 Status，接著以 `--hardware-validation input-timer`
-搭配完整預期 `current`、`range` 與整數 `seconds` 確認 Input ON。
-Remote 轉換前後 Core 重新檢查實體 OFF、CC 設定、Short/Transient OFF 與 Timer 讀回。
-Core 在等待儀器前發出 SCPI ON 寫入開始訊號，使相同六秒期限涵蓋 ON 子程序與觀察。
-確認 ON 後，驗證腳本立即啟動單一唯讀 Python 輔助程式，開啟並識別一個 VISA Session，
-收集 Timer/Input 快照直到首次 OFF 或觀察期限。
-不為每個樣本重新開啟 VISA 或重啟 Python。
-腳本要求有時間證據的 ON 觀察，且自寫入開始六秒內首次 OFF。
-ON 查詢開始至 OFF 查詢完成的保守區間最多一秒，且不得在五秒邊界前結束。
-明確提前 OFF、缺少 ON 證據或較寬區間皆失敗；後續 OFF 查詢不可取代首次 OFF。
-這是有界功能驗收，而非精確時間校正。每次 Poll 遵守剩餘觀察視窗。
-視窗結束仍無有效觀察時，腳本失敗並開始 OFF 清理。
-若觀察程序於期限仍在執行，腳本在等待程序結束前立即提示使用獨立硬體截止。
-VISA 清理需要程序已結束且既有通訊規則允許。
-包含 Trigger 的執行中通訊失敗要求獨立操作人員行動。
-驗證腳本收集寫入、ON 確認及 Input 查詢的時間戳。
-`-DebugArtifacts` 私下儲存這些觀察。
-腳本送出並核對明確 OFF、獨立停用 Timer 並讀取最終狀態。
-依定時 ON/OFF 證據及已驗證清理自動驗收。
-操作人員須確保獨立截止不會在觀察視窗介入，除安全外不得介入；
-取樣證據不能獨立證明因果。
-可能 ON 嘗試依既有通訊規則進行一次有界 OFF 清理嘗試。
-Timer Disable 清理在確認 OFF 後執行。
+**設定與觀察**
 
-僅驗證的 Core/CLI 範圍使用 `INP:TIM:DEL <seconds>`、`INP:TIM 0|1`、
-`INP:TIM:DEL?` 與 `INP:TIM?`，來自列出 IT8812C 的
-[IT8800 Programming Guide V2.1，印刷頁碼 45–46](https://assets.testequity.com/te1/Documents/pdf/itech/ITECH_IT8800-Programming-Guide-EN.pdf)。
-DELay 語法行省略 `:DELay`，其範例及查詢包含它。
-讀回須相符。試驗回報到期後觀察到的 Enabled 值，不假定保留，
-也不建立時間準確度、VON 互動、CV/CR/CW 實體相容性或 Worker LIVE 行為。
-PlanOnly 使每個實體案例維持 NOT RUN，不能擴大 Product LIVE。
+- 規劃實機試驗確認 Input OFF、明確停用 Timer、設定 Low Range Fixed CC、 設定／啟用 Timer、OFF 時讀取 Status，接著以 `--hardware-validation input-timer` 搭配完整預期 `current`、`range` 與整數 `seconds` 確認 Input ON。
+- Remote 轉換前後 Core 重新檢查實體 OFF、CC 設定、Short/Transient OFF 與 Timer 讀回。
+- Core 在等待儀器前發出 SCPI ON 寫入開始訊號，使相同六秒期限涵蓋 ON 子程序與觀察。
+- 確認 ON 後，驗證腳本立即啟動單一唯讀 Python 輔助程式，開啟並識別一個 VISA Session， 收集 Timer/Input 快照直到首次 OFF 或觀察期限。
+- 不為每個樣本重新開啟 VISA 或重啟 Python。
+
+**時間驗收**
+
+- 腳本要求有時間證據的 ON 觀察，且自寫入開始六秒內首次 OFF。
+- ON 查詢開始至 OFF 查詢完成的保守區間最多一秒，且不得在五秒邊界前結束。
+- 明確提前 OFF、缺少 ON 證據或較寬區間皆失敗；後續 OFF 查詢不可取代首次 OFF。 這是有界功能驗收，而非精確時間校正。
+- 每次 Poll 遵守剩餘觀察視窗。
+
+**期限與通訊失敗**
+
+- 視窗結束仍無有效觀察時，腳本失敗並開始 OFF 清理。
+- 若觀察程序於期限仍在執行，腳本在等待程序結束前立即提示使用獨立硬體截止。
+- VISA 清理需要程序已結束且既有通訊規則允許。
+- 包含 Trigger 的執行中通訊失敗要求獨立操作人員行動。
+
+**證據與清理**
+
+- 驗證腳本收集寫入、ON 確認及 Input 查詢的時間戳。
+- `-DebugArtifacts` 私下儲存這些觀察。
+- 腳本送出並核對明確 OFF、獨立停用 Timer 並讀取最終狀態。
+- 依定時 ON/OFF 證據及已驗證清理自動驗收。
+
+**獨立截止與失敗清理**
+
+- 操作人員須確保獨立截止不會在觀察視窗介入，除安全外不得介入； 取樣證據不能獨立證明因果。
+- 可能 ON 嘗試依既有通訊規則進行一次有界 OFF 清理嘗試。
+- Timer Disable 清理在確認 OFF 後執行。
+
+- 僅驗證的 Core/CLI 範圍使用 `INP:TIM:DEL <seconds>`、`INP:TIM 0|1`、 `INP:TIM:DEL?` 與 `INP:TIM?`，來自列出 IT8812C 的 [IT8800 Programming Guide V2.1，印刷頁碼 45–46](https://assets.testequity.com/te1/Documents/pdf/itech/ITECH_IT8800-Programming-Guide-EN.pdf)。
+- DELay 語法行省略 `:DELay`，其範例及查詢包含它。
+- 讀回須相符。
+- 試驗回報到期後觀察到的 Enabled 值，不假定保留， 也不建立時間準確度、VON 互動、CV/CR/CW 實體相容性或 Worker LIVE 行為。
+- PlanOnly 使每個實體案例維持 NOT RUN，不能擴大 Product LIVE。
 
 <a id="contributor-transient-validation"></a>
 
 ### Contributor Transient 驗證
 
-僅 CLI 的 `--hardware-validation transient-cc|transient-cv|transient-cr|transient-cw` 路徑
-遵循[受控驗證程序](#controlled-instrument-validation)。
-需要獨立實機授權、精確身分／USB／System VISA、Input OFF 檢查、
-完整預期設定／讀回及明確 ON 確認。不授予一般 Product 或 Worker LIVE 權限。
+- 僅 CLI 的 `--hardware-validation transient-cc|transient-cv|transient-cr|transient-cw` 路徑 遵循[受控驗證程序](#controlled-instrument-validation)。
+- 需要獨立實機授權、精確身分／USB／System VISA、Input OFF 檢查、 完整預期設定／讀回及明確 ON 確認。
+- 不授予一般 Product 或 Worker LIVE 權限。
 
-既有 `preflight-cli.ps1 -TransientOnly` 離線涵蓋四個功能。
-`live-cli-check.ps1` 預設 FULL；`-Modes` 保留子集合選擇。
-`-PlanOnly` 不使用 VISA 驗證各請求，回報實體案例為 NOT RUN。
-新 Transient 試驗預設值為 `-VoltageLevelA 3`、`-VoltageLevelB 4`（V）、
-`-ResistanceLevelA 10`、`-ResistanceLevelB 1000`（Ω）、
-`-PowerLevelA 1`、`-PowerLevelB 2`（W）。
-既有 Width 參數共用；CC 保留獨立 Level/Slew。
-CV 使用 Continuous Auto / Pulse Low / Toggle High；
-CR 使用 Continuous Auto / Pulse High / Toggle High；CW 使用三者，無 Range 或 Slew。
-Auto 預期 Range 來自 Core。實體執行保留明確 Resource、互動確認、
-預設 0.8 A / 5 V 聲明 Source 限制、人工 OFF 應變及私有／遮蔽報告。
-清理使用作用中 Transient 範圍並於 Disable 前核對 OFF。
-不變的 30 秒指令及 900 秒總預算適用；預設 192 次呼叫平均每次約 4.7 秒。
-緩慢硬體可能需要選取子集合；不假定更大期限。
+- 既有 `preflight-cli.ps1 -TransientOnly` 離線涵蓋四個功能。
+- `live-cli-check.ps1` 預設 FULL；`-Modes` 保留子集合選擇。
+- `-PlanOnly` 不使用 VISA 驗證各請求，回報實體案例為 NOT RUN。
+- 新 Transient 試驗預設值為 `-VoltageLevelA 3`、`-VoltageLevelB 4`（V）、 `-ResistanceLevelA 10`、`-ResistanceLevelB 1000`（Ω）、 `-PowerLevelA 1`、`-PowerLevelB 2`（W）。
+- 既有 Width 參數共用；CC 保留獨立 Level/Slew。
+- CV 使用 Continuous Auto / Pulse Low / Toggle High； CR 使用 Continuous Auto / Pulse High / Toggle High；CW 使用三者，無 Range 或 Slew。
+- Auto 預期 Range 來自 Core。
+- 實體執行保留明確 Resource、互動確認、 預設 0.8 A / 5 V 聲明 Source 限制、人工 OFF 應變及私有／遮蔽報告。
+- 清理使用作用中 Transient 範圍並於 Disable 前核對 OFF。
+- 不變的 30 秒指令及 900 秒總預算適用；預設 192 次呼叫平均每次約 4.7 秒。
+- 緩慢硬體可能需要選取子集合；不假定更大期限。
 
-[IT8800 Programming Guide V2.1](https://assets.testequity.com/te1/Documents/pdf/itech/ITECH_IT8800-Programming-Guide-EN.pdf)
-包含 IT8812C。印刷頁碼 19–20、48 及 50–58 定義 Transient 控制：
-`FUNC:MODE FIX`、選定 `FUNC CURR|VOLT|RES|POW`、各功能的
-`:TRAN:MODE`、`:TRAN:ALEV`、`:TRAN:BLEV`、`:TRAN:AWID/BWID`、
-獨立 `TRAN ON/OFF`、`TRIG:SOUR HOLD` 與 `TRIG:IMM`。
-Pulse 使用 AWID；Toggle 不寫入任一 Width。
-CV 停用硬體 Auto Range 並選擇 18/120 V；CR 選擇 10/7500 Ω。
-無法辨識的讀回 fail closed。CW 不寫入 Range 或 Slew。
-手冊語法與離線／Fake 測試不證明實機接受度。
+- [IT8800 Programming Guide V2.1](https://assets.testequity.com/te1/Documents/pdf/itech/ITECH_IT8800-Programming-Guide-EN.pdf) 包含 IT8812C。
+- 印刷頁碼 19–20、48 及 50–58 定義 Transient 控制： `FUNC:MODE FIX`、選定 `FUNC CURR|VOLT|RES|POW`、各功能的 `:TRAN:MODE`、`:TRAN:ALEV`、`:TRAN:BLEV`、`:TRAN:AWID/BWID`、 獨立 `TRAN ON/OFF`、`TRIG:SOUR HOLD` 與 `TRIG:IMM`。
+- Pulse 使用 AWID；Toggle 不寫入任一 Width。
+- CV 停用硬體 Auto Range 並選擇 18/120 V；CR 選擇 10/7500 Ω。
+- 無法辨識的讀回 fail closed。
+- CW 不寫入 Range 或 Slew。
+- 手冊語法與離線／Fake 測試不證明實機接受度。
 
 <a id="contributor-software-sequence-validation"></a>
 
 ### Contributor Software Sequence 驗證
 
-另行授權的實機執行選取 `-Modes sequence`，或將 Sequence 納入使用專用 5 V / 0.8 A Source 的組合執行。
-腳本使用 `sequence --file <file> --hardware-validation sequence --resource <USB-INSTR> --backend system --confirm --json`，
-透過 System VISA 使用註冊的 IT8812C。ASRL 使用明確 [Contributor 傳輸選項](#asrl-contributor-validation)。
-每次試驗使用一個 Session。Fixed 設定與 Input 切換核對適用互鎖及設定。
-使用獨占儀器及獨立人工 OFF 方法。一般 CLI 與 Worker 使用共用 Product Sequence 政策；Contributor 試驗仍有獨立界線。
+- 另行授權的實機執行選取 `-Modes sequence`，或將 Sequence 納入使用專用 5 V / 0.8 A Source 的組合執行。
+- 腳本使用 `sequence --file <file> --hardware-validation sequence --resource <USB-INSTR> --backend system --confirm --json`， 透過 System VISA 使用註冊的 IT8812C。
+- ASRL 使用明確 [Contributor 傳輸選項](#asrl-contributor-validation)。
+- 每次試驗使用一個 Session。
+- Fixed 設定與 Input 切換核對適用互鎖及設定。
+- 使用獨占儀器及獨立人工 OFF 方法。
+- 一般 CLI 與 Worker 使用共用 Product Sequence 政策；Contributor 試驗仍有獨立界線。
 
-Contributor 範圍僅接受四份 Fixed 文件，分別為 0.1 A CC、3 V CV、1000 Ω CR 與 0.10 W CW。
-各含一次 ON、0.25 s Wait、量測及核對 OFF。初次 Enter 授權四次試驗 Sequence 批次，
-不另提示操作人員，保留每請求 CLI 確認、30 s 指令期限與 900 s 總期限。
-Core 在既有 Session 處理可信清理。設定或 Input ON 期間的 Remote 轉換結束時若沒有新 OFF 讀回，
-或初始 OFF 檢查成功後執行失敗且觀察到 Input ON，CLI 指示操作人員獨立關閉電子負載。
-儀器識別後，失去可信通訊即停止後續指令。CLI 回報 Input `UNKNOWN`，
-記錄 `session_untrusted` 為清理原因，保留原始錯誤並給予相同獨立 OFF 指示。
-程序逾時或 Input OFF 未確認時腳本亦給予獨立 OFF 指示。清理維持於原始 Session。
+- Contributor 範圍僅接受四份 Fixed 文件，分別為 0.1 A CC、3 V CV、1000 Ω CR 與 0.10 W CW。
+- 各含一次 ON、0.25 s Wait、量測及核對 OFF。
+- 初次 Enter 授權四次試驗 Sequence 批次， 不另提示操作人員，保留每請求 CLI 確認、30 s 指令期限與 900 s 總期限。
+- Core 在既有 Session 處理可信清理。
+- 設定或 Input ON 期間的 Remote 轉換結束時若沒有新 OFF 讀回， 或初始 OFF 檢查成功後執行失敗且觀察到 Input ON，CLI 指示操作人員獨立關閉電子負載。
+- 儀器識別後，失去可信通訊即停止後續指令。
+- CLI 回報 Input `UNKNOWN`， 記錄 `session_untrusted` 為清理原因，保留原始錯誤並給予相同獨立 OFF 指示。
+- 程序逾時或 Input OFF 未確認時腳本亦給予獨立 OFF 指示。
+- 清理維持於原始 Session。
 
 <a id="contributor-protection-validation"></a>
 
 ### Contributor Protection 驗證
 
-使用另行核准的 `live-cli-check.ps1 -Modes protection` 程序，搭配精確 IT8812C 型號、
-操作人員提供 USB 或 ASRL INSTR Resource 與 System VISA。
-加上 `-PlanOnly` 取得離線指令計畫。起始 Input OFF、專用 Source 本身設定 5 V、
-0.8 A 限流，以及獨立人工截止。腳本檢查目前模式及互鎖、
-儲存並還原原始 Fixed CC 與 Protection 設定，在第一次失敗試驗時停止。
-暫時 Fixed CC 設定值為 0.20 A。初次 Enter 授權專用 Source 就緒的有載試驗。
-每次有載試驗前，Python 驗證輔助程式沿用 Core 的明確確認與儀器互鎖。Software Trip 要求實體 Source 隔離後，
-操作人員於下一個有載試驗提示時重新連接並啟用同一 Source。
-實體配置未變更時不要求額外確認。
+- 使用另行核准的 `live-cli-check.ps1 -Modes protection` 程序，搭配精確 IT8812C 型號、 操作人員提供 USB 或 ASRL INSTR Resource 與 System VISA。
+- 加上 `-PlanOnly` 取得離線指令計畫。
+- 起始 Input OFF、專用 Source 本身設定 5 V、 0.8 A 限流，以及獨立人工截止。
+- 腳本檢查目前模式及互鎖、 儲存並還原原始 Fixed CC 與 Protection 設定，在第一次失敗試驗時停止。
+- 暫時 Fixed CC 設定值為 0.20 A。
+- 初次 Enter 授權專用 Source 就緒的有載試驗。
+- 每次有載試驗前，Python 驗證輔助程式沿用 Core 的明確確認與儀器互鎖。
+- Software Trip 要求實體 Source 隔離後， 操作人員於下一個有載試驗提示時重新連接並啟用同一 Source。
+- 實體配置未變更時不要求額外確認。
 
-只有在其間未執行變更模式的 Workflow 時，腳本才重用可用的獨立 Readback 快照；
-否則讀取目前狀態。從 Fixed CV 或 CW 開始時，確認 Input 與 Short 皆 OFF，
-準備 Fixed CC 0.20 A Low，並在取得第一個 Protection 快照前，
-於 Input OFF 時獨立核對設定。準備後 Fixed CC 設定成為試驗還原基準。
-從 Fixed CC 開始時，初始設定為基準。設定已符合試驗時略過設定寫入。
-若起始為其他模式，開始驗證前於面板選取 Fixed CC。
+- 只有在其間未執行變更模式的 Workflow 時，腳本才重用可用的獨立 Readback 快照； 否則讀取目前狀態。
+- 從 Fixed CV 或 CW 開始時，確認 Input 與 Short 皆 OFF， 準備 Fixed CC 0.20 A Low，並在取得第一個 Protection 快照前， 於 Input OFF 時獨立核對設定。
+- 準備後 Fixed CC 設定成為試驗還原基準。
+- 從 Fixed CC 開始時，初始設定為基準。
+- 設定已符合試驗時略過設定寫入。
+- 若起始為其他模式，開始驗證前於面板選取 Fixed CC。
 
 | 試驗 | 暫時設定 | 實機驗收 |
 | --- | --- | --- |
@@ -1696,134 +1753,157 @@ Core 在既有 Session 處理可信清理。設定或 Input ON 期間的 Remote 
 | Software Power | 0.50 W、1 s | 暴露於超過 0.50 W 後，OP 與 PS，Input OFF |
 | Hardware Power | 0.50 W | Input ON 且無 PS，將約 0.20 A 的基準與限制下 V×I 0.45–0.55 W 比較。兩次觀察均須 4.75–5.25 V 及明確 OFF。 |
 
-Hardware Power 先以儲存 Protection 設定量測基準。
-腳本要求基準期間電子負載為 0.18–0.22 A，以建立 Source 與配線可維持預期電流的證據。
-確認 Input OFF 後，腳本套用暫時 0.50 W 限制。
-維持相同 Source 設定與配線；限功率觀察自動進行。
-報告記錄每次觀察的 V×I，並包含儲存的 `FETC:POW?` 讀值供參考。
-儲存讀值不觸發新的功率量測，電子負載功率讀回精度不支援 0.50 W 的狹窄視窗。
+- Hardware Power 先以儲存 Protection 設定量測基準。
+- 腳本要求基準期間電子負載為 0.18–0.22 A，以建立 Source 與配線可維持預期電流的證據。
+- 確認 Input OFF 後，腳本套用暫時 0.50 W 限制。
+- 維持相同 Source 設定與配線；限功率觀察自動進行。
+- 報告記錄每次觀察的 V×I，並包含儲存的 `FETC:POW?` 讀值供參考。
+- 儲存讀值不觸發新的功率量測，電子負載功率讀回精度不支援 0.50 W 的狹窄視窗。
 
-腳本自動核對 Software Trip 與 Input OFF。每次 Software Trip 時，
-依指示關閉並隔離外部 Source，確認實體故障已移除。
-確認 Input OFF 且通訊可信時，腳本還原原始 Protection 門檻與 Fixed CC 設定，
-接著自動執行一次 Clear，輪詢 Condition 並重複 OFF 檢查。
-核對最終還原設定及無 Protection 故障。電子負載可能在 Clear 期間短暫重新啟用 Input；
-即使有界 OFF 嘗試成功，非預期 ON 仍為失敗。
-若狀態或通訊不確定，使用獨立人工截止。
-腳本獨立檢查 Software 與 Hardware Power Defaults，還原儲存值而不重設儀器。
-可分享報告記錄 Trip、Register、量測、OFF 與還原結果，不含 VISA Resource 字串。
-失敗 Trigger 與 Workflow 觀察保留取樣證據及時間；
-隔離設定拒絕保留選定數值界線及查詢／Step 診斷。
-Software Trigger 診斷區分嘗試寫入與經確認寫入交換，而非波形完成。
-即使獨立波形案例失敗，經確認寫入交換可通過派送案例。
-寫入前 Preflight 或基準失敗使派送維持 NOT RUN；
-失敗或未確認寫入阻擋相依波形案例。
-LIST 失敗保留選定巢狀診斷欄位、失敗的 Save/Recall 或 Automatic Readback 階段、
-第一個不同欄位及 Capture Guard 授權 LIST 比較。
-不發布私有基準、不相關 Slot 值或格式錯誤回覆文字。
-Software 派送前已知 Session／身分失敗使派送維持 NOT RUN；
-未知程序終止仍不確定。
-Workflow Discharge 失敗保留最終量測數量及經過時間。
-Current 或 Input-state 失敗將遭拒樣本與已接受樣本及積分容量分開保留。
-遲到 OFF 回覆記錄為收到回覆時間戳記，而非接受的 OFF 確認；
-失敗與人工截止要求不變。
-隔離 Low CC Readback 試驗在型號程式設定解析度內核對選取 Low Range 及電流，
-不要求候選數字 Selector 回顯設定值。原始 Selector 與設定值必須精確還原。
-任意例外文字、私有復原快照及 VISA 識別資訊不包含於可分享錯誤診斷。
-即使稍後可信 OFF Status 能核對還原設定，失敗的有界 Clear 仍保留失敗。
-CLI 回傳部分寫入進度時，報告的 `protection_write_progress` 記錄已確認設定值、
-未確認寫入及從未嘗試的設定。
-使用 `-DebugArtifacts` 時，解析為數值的 Protection MAX 回覆及其界線
-記錄於私有指令 stderr。無效回覆在 Defaults 寫入前停止試驗。
-超出允許界線的數字 MAX 使 Defaults 案例維持 `NOT RUN`，附拒絕原因，
-保留 Trip 結果，且不對未變更群組執行 Restore 寫入。
+**Trip、Clear 與還原**
+
+- 腳本自動核對 Software Trip 與 Input OFF。
+- 每次 Software Trip 時， 依指示關閉並隔離外部 Source，確認實體故障已移除。
+- 確認 Input OFF 且通訊可信時，腳本還原原始 Protection 門檻與 Fixed CC 設定， 接著自動執行一次 Clear，輪詢 Condition 並重複 OFF 檢查。
+- 核對最終還原設定及無 Protection 故障。
+- 電子負載可能在 Clear 期間短暫重新啟用 Input； 即使有界 OFF 嘗試成功，非預期 ON 仍為失敗。
+- 若狀態或通訊不確定，使用獨立人工截止。
+- 腳本獨立檢查 Software 與 Hardware Power Defaults，還原儲存值而不重設儀器。
+
+**可分享報告與 Trigger 派送**
+
+- 可分享報告記錄 Trip、Register、量測、OFF 與還原結果，不含 VISA Resource 字串。
+- 失敗 Trigger 與 Workflow 觀察保留取樣證據及時間； 隔離設定拒絕保留選定數值界線及查詢／Step 診斷。
+- Software Trigger 診斷區分嘗試寫入與經確認寫入交換，而非波形完成。
+- 即使獨立波形案例失敗，經確認寫入交換可通過派送案例。
+- 寫入前 Preflight 或基準失敗使派送維持 NOT RUN； 失敗或未確認寫入阻擋相依波形案例。
+
+**LIST 與 Session 診斷**
+
+- LIST 失敗保留選定巢狀診斷欄位、失敗的 Save/Recall 或 Automatic Readback 階段、 第一個不同欄位及 Capture Guard 授權 LIST 比較。
+- 不發布私有基準、不相關 Slot 值或格式錯誤回覆文字。
+- Software 派送前已知 Session／身分失敗使派送維持 NOT RUN； 未知程序終止仍不確定。
+
+**工作流程失敗及 OFF 證據**
+
+- Workflow Discharge 失敗保留最終量測數量及經過時間。
+- Current 或 Input-state 失敗將遭拒樣本與已接受樣本及積分容量分開保留。
+- 遲到 OFF 回覆記錄為收到回覆時間戳記，而非接受的 OFF 確認； 失敗與人工截止要求不變。
+
+**Readback、Clear 失敗與部分寫入**
+
+- 隔離 Low CC Readback 試驗在型號程式設定解析度內核對選取 Low Range 及電流， 不要求候選數字 Selector 回顯設定值。
+- 原始 Selector 與設定值必須精確還原。
+- 任意例外文字、私有復原快照及 VISA 識別資訊不包含於可分享錯誤診斷。
+- 即使稍後可信 OFF Status 能核對還原設定，失敗的有界 Clear 仍保留失敗。
+- CLI 回傳部分寫入進度時，報告的 `protection_write_progress` 記錄已確認設定值、 未確認寫入及從未嘗試的設定。
+
+**Protection MAX 與 Defaults 拒絕**
+
+- 使用 `-DebugArtifacts` 時，解析為數值的 Protection MAX 回覆及其界線 記錄於私有指令 stderr。
+- 無效回覆在 Defaults 寫入前停止試驗。
+- 超出允許界線的數字 MAX 使 Defaults 案例維持 `NOT RUN`，附拒絕原因， 保留 Trip 結果，且不對未變更群組執行 Restore 寫入。
 
 Contributor 範圍不開放 Product 或 Worker LIVE。
 
-Register 意義、Clear 行為及設定語法見
-[IT8800 Programming Guide V2.1](https://assets.testequity.com/te1/Documents/pdf/itech/ITECH_IT8800-Programming-Guide-EN.pdf)，
-印刷頁碼 15–16、47、49–50 及 58–59。
-另見第 36 頁儲存功率讀回，以及 [IT8800 User's Manual](https://www.itechate.com/uploadfiles/2019/10/20191015163409349.pdf)
-的 IT8812C 量測規格。
+- Register 意義、Clear 行為及設定語法見 [IT8800 Programming Guide V2.1](https://assets.testequity.com/te1/Documents/pdf/itech/ITECH_IT8800-Programming-Guide-EN.pdf)， 印刷頁碼 15–16、47、49–50 及 58–59。
+- 另見第 36 頁儲存功率讀回，以及 [IT8800 User's Manual](https://www.itechate.com/uploadfiles/2019/10/20191015163409349.pdf) 的 IT8812C 量測規格。
 
 <a id="contributor-trigger-validation"></a>
 
 ### Contributor Trigger 驗證
 
-選取 `live-cli-check.ps1 -Modes trigger`，搭配一般已核准型號、明確 USB 或 ASRL INSTR Resource、
-Source/DUT 限制及獨立人工 OFF 程序。加上 `-PlanOnly` 不存取 VISA 即可檢查指令計畫。
-Trigger 預設使用內建預設設定：0.1/0.2 A Level、0.1 A/µs Slew、2 s Pulse、
-5 s TIMER Interval、2/2 s LIST Dwell、一次 LIST Repeat、15 s 觀察及 60 s 試驗 ON/OFF 期限。
-這些是受控驗證預設值，不證明特定 Source 或 DUT 安全。
-原始 Transient Pulse 預設仍為 0.001 s；明確提供 `-PulseWidth` 會覆寫兩者。
-包含舊有 Transient、TRACE 或 Trigger 的 Standalone、Mixed 與 Full 選擇，
-於任何變更前儲存原始 Trigger Source 與 Timer Interval，
-且於選定連接試驗後、確認 Input OFF 及通訊可信時還原兩者。
-TRACE 在擷取前明確核對 HOLD。
-若較早試驗在可能 Source 變更後失敗，還原需要可信通訊、確認 Input OFF 及完成適用清理。
-不可信 Session、未確認 TRACE Feed Stop 或不確定安全狀態阻擋自動還原，
-需要獨立操作人員行動；執行維持 FAIL。
+- 選取 `live-cli-check.ps1 -Modes trigger`，搭配一般已核准型號、明確 USB 或 ASRL INSTR Resource、 Source/DUT 限制及獨立人工 OFF 程序。
+- 加上 `-PlanOnly` 不存取 VISA 即可檢查指令計畫。
+- Trigger 預設使用內建預設設定：0.1/0.2 A Level、0.1 A/µs Slew、2 s Pulse、 5 s TIMER Interval、2/2 s LIST Dwell、一次 LIST Repeat、15 s 觀察及 60 s 試驗 ON/OFF 期限。 這些是受控驗證預設值，不證明特定 Source 或 DUT 安全。
+- 原始 Transient Pulse 預設仍為 0.001 s；明確提供 `-PulseWidth` 會覆寫兩者。
+- 包含舊有 Transient、TRACE 或 Trigger 的 Standalone、Mixed 與 Full 選擇， 於任何變更前儲存原始 Trigger Source 與 Timer Interval， 且於選定連接試驗後、確認 Input OFF 及通訊可信時還原兩者。
+- TRACE 在擷取前明確核對 HOLD。
+- 若較早試驗在可能 Source 變更後失敗，還原需要可信通訊、確認 Input OFF 及完成適用清理。
+- 不可信 Session、未確認 TRACE Feed Stop 或不確定安全狀態阻擋自動還原， 需要獨立操作人員行動；執行維持 FAIL。
 
 | 參數 | 用途 |
 | --- | --- |
-| `-TriggerObservationSeconds`, `-TriggerMaxOnSeconds` | 整數秒的觀察時間及較大的每試驗期限（從 Input ON 前至 OFF 確認），在 900 s 總期限內。擷取另受單一 30 s 指令減去既有 500 ms 回傳保留時間限制。計畫須使所需事件及最小查詢成本符合較小視窗。僅 TIMER 在既有指令及試驗限制內配置最多 5 s Guard/Startup 容許時間，不減少 OFF／終止保留時間；實際取樣限制於請求觀察視窗。實際 VISA 延遲仍可能限制證據。腳本保留部分差額供 OFF 及任何程序終止。 |
+| `-TriggerObservationSeconds`, `-TriggerMaxOnSeconds` | 整數秒的觀察時間及較大的每試驗期限（從 Input ON 前至 OFF 確認），在 900 s 總期限內。 |
 | `-LevelA`, `-LevelB`, `-RiseSlew`, `-FallSlew`, `-PulseWidth` | 相異且有界 Low-range CC Level、A/μs Slew Rate 與秒為單位的 Transient Pulse Width。兩個電流 Level 均須符合聲明 Source 限制。 |
 | `-TriggerIntervalSeconds` | 秒為單位的 TIMER Interval。觀察須容納兩個週期加 Pulse Width。 |
 | `-TriggerListWidthA`, `-TriggerListWidthB`, `-TriggerListRepeat` | 秒為單位的 LIST CC Dwell Time 與有限 Repeat Count。LIST 須符合觀察視窗。 |
 | `-TriggerExternalSetup` | 初始授權前及 EXTERNAL 設備就緒確認時顯示的選用說明備註。 |
 
-驗證 Python 輔助程式在一個 Session 取樣儀器電流，
-僅對 HOLD 或 BUS 在觀察到基準及重新檢查 Input ON 後派送 Software Trigger。
-Pulse 或 Dwell 太短而不符合設定 VISA 查詢延遲的計畫遭拒絕。
-檢查有序電流穩態與有界時間區間；樣本解析度不足、缺少 Pulse 或錯誤順序使試驗失敗。
-有限 BUS/EXTERNAL LIST 另要求 Clear-to-Set-to-Clear RUN Condition
-（既有唯讀 `STAT:QUES:COND?` 的 bit 7，IT8800 Programming Guide V2.1 印刷頁碼 15、29），
-最終 Dwell 區間於首次停止 Condition 結束。卡在最終 Level 且無 RUN 完成證據即失敗，
-即使持續預期 Dwell。不假定終端電流。這是取樣功能證據，而非獨立 Pulse Width 或振幅校正。
-HOLD 使用已驗證零 Fixed CC 基準，接著為 A 的 Pulse（設定 Width）再至 B。
-第一個 Trigger 試驗前，Runner 必要時於 Input OFF 選取 Fixed CC，
-私下儲存其精確設定值及數字 Selector，建立並核對零值。
-從 LED ON 的 Fixed CR 開始時，先停用 CR-LED 並核對 LED OFF，再選取 Fixed CC。
-PlanOnly 列出此條件寫入與 LED Status 查詢；操作人員於初始確認前授權此可能變更。
-原始設定值超過 2 A 驗證上限或無法精確還原時，在設定值／Selector 變更前遭拒絕。
-Runner 在啟用 Transient 前、Input ON 及派送前再核對零基準。
-四次試驗後，或可信失敗且確認 OFF 及完成清理後，還原並獨立核對儲存設定值及 Selector。
-若還原不安全，保留失敗結果並要求以私有快照人工復原。
-TIMER 使用從 B 到 A 再返回 B 的週期性 Transient CC Pulse；
-不完整初始 Pulse 不計入兩個完整 Pulse。
-BUS 與 EXTERNAL 使用零 Fixed Current 基準的兩 Step LIST CC。
-USB 與 ASRL 使用相同的 250 ms 目標取樣週期。查詢超過取樣時段時，從當下時間恢復取樣。
-驗收採用實際查詢時間戳及既有觀察期限。
-Current 與 RUN 為獨立觀察：僅一個首 A 樣本可先於相鄰 RUN Assertion，
-其後須有已確認 A 樣本，以及符合有限 LIST 持續時間的有界共用起／終點回報偏移。
-缺少、遲到、提前 Clear 或卡住 RUN 證據仍失敗。
-測試取代作用中 CC Transient 與 LIST 設定；不還原原始 CR-LED 狀態、
-操作模式及 Dynamic 設定。
-MANUAL 仍實作於離線 Trigger Setup，亦可作為驗證後讀取或還原的原始 Source；
-但無有載 Contributor 試驗，不需要 Local 或前面板 Trigger 行動。
-EXTERNAL 使用後方 TRIG 端子及其共用負端子，TTL Low Pulse 大於 10 μs。
-使用前依儀器與訊號設備核對實際 Source 電壓 Level、共用參考與配線。
-確認 External On/Off 與 Analog Programming 停用。
-[IT8800 User’s Manual V2.7，§§3.1, 3.4, 3.19.2](https://mm.digikey.com/Volume0/opasdata/d220001/medias/docus/5562/IT8800%20User%20Manual.pdf)
+**Trigger 觀察時間預算**
 
-腳本於 Input OFF 時儲存原始 Trigger Source 與 Interval。
-初始批次安全授權後，HOLD、BUS 及 TIMER 不需操作人員觀察提示。
-EXTERNAL 設備就緒須在成功設定／讀回且 Input OFF 後、Input ON 前獨立 Enter。
-保持訊號不作用，直至 Capture-ready 訊息，再施加實體 Pulse。
-腳本於標記波形驗收前嘗試並核對 Input OFF。
-既有 900 s 總限制及每試驗 ON/OFF 預算維持。
-缺少證據、取消、期限或還原不成功使驗證失敗；無手動 Yes/No Override。
-確認 OFF 且通訊可信後，腳本還原並回報各原始 Trigger 設定讀回。
-通訊變得不可信時立即使用獨立人工 OFF 程序。
-此狀況下腳本略過後續 VISA 指令。將 TIMER 觀察視為功能測試。
+- 擷取另受單一 30 s 指令減去既有 500 ms 回傳保留時間限制。
+- 計畫須使所需事件及最小查詢成本符合較小視窗。
+- 僅 TIMER 在既有指令及試驗限制內配置最多 5 s Guard/Startup 容許時間，不減少 OFF／終止保留時間；實際取樣限制於請求觀察視窗。
+- 實際 VISA 延遲仍可能限制證據。
+- 腳本保留部分差額供 OFF 及任何程序終止。
 
-Standalone Contributor 範圍 `--hardware-validation trigger` 限 IT8812C USB/ASRL System VISA。
-該範圍中 Enable、Input ON 及 Software Trigger 比較預期功能、完整 Dynamic 設定及 Trigger Setup
-與實體讀回。Input ON 另須 `--confirm`。
-還原快照時 Contributor `trigger-configure` 可對任意 Source 同時提供 Source 與 Interval。
-一般 Product 與 Worker Trigger Setup 使用共用 Core 政策。
-驗證腳本依已授權的設定與觀察期限，在單一已識別的 VISA Session 中擷取 Trigger 波形。
-Input 切換由獨立且明確確認的控制流程執行。
+**取樣與 RUN 驗收**
+
+- 驗證 Python 輔助程式在一個 Session 取樣儀器電流， 僅對 HOLD 或 BUS 在觀察到基準及重新檢查 Input ON 後派送 Software Trigger。
+- Pulse 或 Dwell 太短而不符合設定 VISA 查詢延遲的計畫遭拒絕。
+- 檢查有序電流穩態與有界時間區間；樣本解析度不足、缺少 Pulse 或錯誤順序使試驗失敗。
+- 有限 BUS/EXTERNAL LIST 另要求 Clear-to-Set-to-Clear RUN Condition （既有唯讀 `STAT:QUES:COND?` 的 bit 7，IT8800 Programming Guide V2.1 印刷頁碼 15、29）， 最終 Dwell 區間於首次停止 Condition 結束。
+- 卡在最終 Level 且無 RUN 完成證據即失敗， 即使持續預期 Dwell。
+- 不假定終端電流。 這是取樣功能證據，而非獨立 Pulse Width 或振幅校正。
+
+**HOLD 基準、交接與還原**
+
+- HOLD 使用已驗證零 Fixed CC 基準，接著為 A 的 Pulse（設定 Width）再至 B。
+- 第一個 Trigger 試驗前，Runner 必要時於 Input OFF 選取 Fixed CC， 私下儲存其精確設定值及數字 Selector，建立並核對零值。
+- 從 LED ON 的 Fixed CR 開始時，先停用 CR-LED 並核對 LED OFF，再選取 Fixed CC。
+- PlanOnly 列出此條件寫入與 LED Status 查詢；操作人員於初始確認前授權此可能變更。
+- 原始設定值超過 2 A 驗證上限或無法精確還原時，在設定值／Selector 變更前遭拒絕。
+- Runner 在啟用 Transient 前、Input ON 及派送前再核對零基準。
+- 四次試驗後，或可信失敗且確認 OFF 及完成清理後，還原並獨立核對儲存設定值及 Selector。
+- 若還原不安全，保留失敗結果並要求以私有快照人工復原。
+
+**TIMER、BUS 與 EXTERNAL 波形**
+
+- TIMER 使用從 B 到 A 再返回 B 的週期性 Transient CC Pulse； 不完整初始 Pulse 不計入兩個完整 Pulse。
+- BUS 與 EXTERNAL 使用零 Fixed Current 基準的兩 Step LIST CC。
+
+**LIST 取樣及 RUN 證據**
+
+- USB 與 ASRL 使用相同的 250 ms 目標取樣週期。
+- 查詢超過取樣時段時，從當下時間恢復取樣。
+- 驗收採用實際查詢時間戳及既有觀察期限。
+- Current 與 RUN 為獨立觀察：僅一個首 A 樣本可先於相鄰 RUN Assertion， 其後須有已確認 A 樣本，以及符合有限 LIST 持續時間的有界共用起／終點回報偏移。
+- 缺少、遲到、提前 Clear 或卡住 RUN 證據仍失敗。
+
+**保留設定及 MANUAL 範圍**
+
+- 測試取代作用中 CC Transient 與 LIST 設定；不還原原始 CR-LED 狀態、 操作模式及 Dynamic 設定。
+- MANUAL 仍實作於離線 Trigger Setup，亦可作為驗證後讀取或還原的原始 Source； 但無有載 Contributor 試驗，不需要 Local 或前面板 Trigger 行動。
+
+**EXTERNAL 配線與訊號**
+
+- EXTERNAL 使用後方 TRIG 端子及其共用負端子，TTL Low Pulse 大於 10 μs。
+- 使用前依儀器與訊號設備核對實際 Source 電壓 Level、共用參考與配線。
+- 確認 External On/Off 與 Analog Programming 停用。
+- [IT8800 User’s Manual V2.7，§§3.1, 3.4, 3.19.2](https://mm.digikey.com/Volume0/opasdata/d220001/medias/docus/5562/IT8800%20User%20Manual.pdf)
+
+**Trigger 執行與還原**
+
+- 腳本於 Input OFF 時儲存原始 Trigger Source 與 Interval。
+- 初始批次安全授權後，HOLD、BUS 及 TIMER 不需操作人員觀察提示。
+- EXTERNAL 設備就緒須在成功設定／讀回且 Input OFF 後、Input ON 前獨立 Enter。
+- 保持訊號不作用，直至 Capture-ready 訊息，再施加實體 Pulse。
+- 腳本於標記波形驗收前嘗試並核對 Input OFF。
+- 既有 900 s 總限制及每試驗 ON/OFF 預算維持。
+- 缺少證據、取消、期限或還原不成功使驗證失敗；無手動 Yes/No Override。
+- 確認 OFF 且通訊可信後，腳本還原並回報各原始 Trigger 設定讀回。
+- 通訊變得不可信時立即使用獨立人工 OFF 程序。 此狀況下腳本略過後續 VISA 指令。
+- 將 TIMER 觀察視為功能測試。
+
+**Standalone Contributor 範圍**
+
+- Standalone Contributor 範圍 `--hardware-validation trigger` 限 IT8812C USB/ASRL System VISA。 該範圍中 Enable、Input ON 及 Software Trigger 比較預期功能、完整 Dynamic 設定及 Trigger Setup 與實體讀回。
+- Input ON 另須 `--confirm`。
+- 還原快照時 Contributor `trigger-configure` 可對任意 Source 同時提供 Source 與 Interval。
+- 一般 Product 與 Worker Trigger Setup 使用共用 Core 政策。
+- 驗證腳本依已授權的設定與觀察期限，在單一已識別的 VISA Session 中擷取 Trigger 波形。
+- Input 切換由獨立且明確確認的控制流程執行。
 
 <a id="reports"></a>
 

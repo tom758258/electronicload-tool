@@ -9,14 +9,19 @@ Core 是電子負載的共用、vendor-neutral 執行環境及硬體介面套件
 
 ## 用途與權責
 
-Core 負責型號身分、型號限制、請求驗證、精確 LIVE 支援決策、儀器操作與回覆解析、
-VISA Session 生命週期、模擬，以及工作流程中面向電子負載的行為。
-CLI 與隨附 Common v3 Worker 是 `electronicload_tool_cli` 中的 Adapter。
-它們使用 Core，不平行實作型號專屬規則。CLI 負責參數解析及呈現；
-Worker 負責協定、Job 接受、狀態及生命週期。本機 WebUI 是
-`electronicload_tool_webui` 中獨立的 Adapter，負責瀏覽器呈現、HTTP 請求及 Job 管理。
-CLI 與 WebUI 不得互相匯入。Core 不得匯入 CLI 或 WebUI。
-WebUI 已實作工作區使用共用 LIVE 政策並支援離線操作；Desktop 重用相同 WebUI 與 Core，不另行開放 LIVE 功能。
+| 元件 | 權責 |
+| --- | --- |
+| Core | 型號身分與限制、請求驗證、精確 LIVE 支援決策、儀器操作與回覆解析、VISA Session 生命週期、模擬及工作流程中面向電子負載的行為 |
+| CLI | `electronicload_tool_cli` 中的參數解析及呈現 |
+| 隨附 Common v3 Worker | `electronicload_tool_cli` 中的協定、Job 接受、狀態及生命週期 |
+| 本機 WebUI | `electronicload_tool_webui` 中獨立的 Adapter；瀏覽器呈現、HTTP 請求及 Job 管理 |
+| Desktop | 重用相同 WebUI 與 Core，不另行開放 LIVE 功能 |
+
+依賴與支援邊界：
+
+- CLI 與隨附 Worker 使用 Core，不平行實作型號專屬規則。
+- CLI 與 WebUI 不得互相匯入。Core 不得匯入 CLI 或 WebUI。
+- WebUI 已實作工作區使用共用 LIVE 政策並支援離線操作。
 
 精確支援矩陣請參閱[支援型號](supported-models.zh-TW.md)。
 安裝及建置說明屬於[專案 README](../../README.zh-TW.md#install)。
@@ -104,22 +109,21 @@ CLI、Worker 與 WebUI 使用 Core 結果；不選取替代 Driver 以繞過身�
 
 ## LIVE 支援政策
 
-LIVE 授權獨立於模擬、dry-run、能力限制與 Driver 重用。
-僅明確允許的型號、指令、傳輸、VISA Backend、執行範圍及必要功能組合可執行。
-Product、Worker 與 Contributor 權限分開評估；參閱
-[支援型號](supported-models.zh-TW.md#product-live-support)。
-明確授權的 Standalone 基本 System Query 是實體功能驗證前置條件的狹窄診斷例外，
-而非 Worker LIVE 擴充。Contributor 執行須適用明確範圍及操作人員授權；
-絕不擴大 Product 或 Worker 支援。
+- LIVE 授權獨立於模擬、dry-run、能力限制與 Driver 重用。
+- 僅明確允許的型號、指令、傳輸、VISA Backend、執行範圍及必要功能組合可執行。
+- Product、Worker 與 Contributor 權限分開評估；參閱 [支援型號](supported-models.zh-TW.md#product-live-support)。
+- 明確授權的 Standalone 基本 System Query 是實體功能驗證前置條件的狹窄診斷例外， 而非 Worker LIVE 擴充。
+- Contributor 執行須適用明確範圍及操作人員授權； 絕不擴大 Product 或 Worker 支援。
 
 <a id="runtime-and-safety"></a>
 
 ## 執行環境與安全
 
-Core 驗證連線選項，負責 USB 與 ASRL Session 生命週期及型號專屬 SCPI。
-System VISA 使用 PyVISA `@ivi`，無自動 Backend fallback。
-逾時與 Framing 請參閱 [CLI 連線參考](../cli/README.zh-TW.md#visa-connection-behavior)。
-唯讀身分識別及量測不進入 Remote 或變更 Input。Error Queue 消耗須明確操作。
+- Core 驗證連線選項，負責 USB 與 ASRL Session 生命週期及型號專屬 SCPI。
+- System VISA 使用 PyVISA `@ivi`，無自動 Backend fallback。
+- 逾時與 Framing 請參閱 [CLI 連線參考](../cli/README.zh-TW.md#visa-connection-behavior)。
+- 唯讀身分識別及量測不進入 Remote 或變更 Input。
+- Error Queue 消耗須明確操作。
 
 設定及控制遵循相關實體模式、Range、讀回與 Input OFF Guard。
 Input ON 需要明確確認及適用額外 Worker Gate。
@@ -141,22 +145,19 @@ Dry-run 驗證輸入並預覽操作，不存取實體 VISA 或變更模擬器。
 
 ## 套件介面
 
-Core 透過模組層級函式及類別提供已實作功能，而非獨立發行套件或頂層 Facade。
-Adapter 使用 `readonly`、`control`、`readback`、`protection`、`trace`、`sequence`
-與 `workflows` 中的操作入口、`discovery` 的探索，以及獨立範圍的 Contributor Dispatcher。
-這些模組亦提供驗證及模擬器 Helper。
-公開整合合約記載於 CLI、Worker 與 WebUI 文件；
-可匯入本身不構成穩定外部 Python API 或 LIVE 權限。
+- Core 透過模組層級函式及類別提供已實作功能，而非獨立發行套件或頂層 Facade。
+- Adapter 使用 `readonly`、`control`、`readback`、`protection`、`trace`、`sequence` 與 `workflows` 中的操作入口、`discovery` 的探索，以及獨立範圍的 Contributor Dispatcher。 這些模組亦提供驗證及模擬器 Helper。
+- 公開整合合約記載於 CLI、Worker 與 WebUI 文件； 可匯入本身不構成穩定外部 Python API 或 LIVE 權限。
 
 <a id="validation"></a>
 
 ## 驗證
 
-遵循 [AGENTS.md](../../AGENTS.md) 及 [Testing Guidelines](../testing-guidelines.md)。
-於權責所在層使用最窄相關無硬體檢查。Fake VISA 與模擬在不存取實體 VISA 的情況下
-驗證身分、驗證、查詢、控制、清理與拒絕。
-已核准實機驗證與離線檢查分開，使用 [CLI 驗證程序](../cli/README.zh-TW.md#controlled-instrument-validation)。
-文件變更本身不授權硬體操作。
+- 遵循 [AGENTS.md](../../AGENTS.md) 及 [Testing Guidelines](../testing-guidelines.md)。
+- 於權責所在層使用最窄相關無硬體檢查。
+- Fake VISA 與模擬在不存取實體 VISA 的情況下 驗證身分、驗證、查詢、控制、清理與拒絕。
+- 已核准實機驗證與離線檢查分開，使用 [CLI 驗證程序](../cli/README.zh-TW.md#controlled-instrument-validation)。
+- 文件變更本身不授權硬體操作。
 
 <a id="documentation"></a>
 

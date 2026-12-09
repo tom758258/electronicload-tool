@@ -20,6 +20,11 @@
       <a href="#first-run-and-connection-check">First Run And Connection Check</a>
       <a href="#basic-commands">Basic Commands</a>
       <a href="#live-data">Live Data</a>
+      <a href="#once-only-readings" class="level-3">Once-only readings</a>
+      <a href="#start-stop-and-refresh-monitoring" class="level-3">Start, stop and refresh monitoring</a>
+      <a href="#trend-chart-statistics-and-recent-samples" class="level-3">Trend Chart, Statistics and Recent Samples</a>
+      <a href="#csv-recording-settings-and-files" class="level-3">CSV recording settings and files</a>
+      <a href="#read-communication-and-file-failures" class="level-3">Read, communication and file failures</a>
       <a href="#command-workbench">Command Workbench</a>
       <a href="#system" class="level-3">System</a>
       <a href="#input-fixed" class="level-3">Input / Fixed</a>
@@ -68,8 +73,20 @@
 <table><thead><tr><th>Interface</th><th>How to start</th></tr></thead><tbody><tr><td>Desktop</td><td>Double-click <code>Electronic Load Tool.exe</code> and wait for its application window</td></tr>
 <tr><td>Browser WebUI</td><td>Double-click <code>electronicload-tool-webui-launcher.exe</code> and wait for the browser</td></tr>
 <tr><td>Installed Python package</td><td>Run <code>electronicload-tool-webui-launcher</code>; see the <a href="https://github.com/tom758258/electronicload-tool/blob/main/README.md">project README</a> for installation</td></tr></tbody></table>
-<p>Alternatively run <code>electronicload-tool-webui</code> and open <code>http://127.0.0.1:8450</code>. Both entry points accept <code>--port</code> and <code>--version</code>. The launcher requires a graphical Python/Tk environment. It starts the server automatically, opens the browser after verifying its own server is ready, and keeps the running window available for Quit. With no explicit port, the launcher tries up to 100 local ports starting at 8450 (8450–8549). Use the displayed URL. If all candidates are unavailable, it shows the attempted range and enables manual port entry. An occupied explicit port is reported instead of silently changed. After the owned server has stopped, enter another port and select Start to try only the selected port. The WebUI binds only to numeric IPv4 loopback. Remote hosting is unsupported.</p>
-<p>For the Windows Desktop bundle, keep the full application directory together and open <code>Electronic Load Tool.exe</code>. It starts its own local server and displays the same WebUI in an independent window. Alternatively open <code>electronicload-tool-webui-launcher.exe</code> for browser operation. The Desktop remembers its appearance and language across restarts; its settings are separate from the system browser. Do not control the same instrument from multiple processes at once.</p>
+<ul><li>Alternatively run <code>electronicload-tool-webui</code> and open <code>http://127.0.0.1:8450</code>.</li>
+<li>Both entry points accept <code>--port</code> and <code>--version</code>.</li>
+<li>The launcher requires a graphical Python/Tk environment. It starts the server automatically, opens the browser after verifying its own server is ready, and keeps the running window available for Quit.</li>
+<li>With no explicit port, the launcher tries up to 100 local ports starting at 8450 (8450–8549).</li>
+<li>Use the displayed URL.</li>
+<li>If all candidates are unavailable, it shows the attempted range and enables manual port entry.</li>
+<li>An occupied explicit port is reported instead of silently changed.</li>
+<li>After the owned server has stopped, enter another port and select Start to try only the selected port.</li>
+<li>The WebUI binds only to numeric IPv4 loopback.</li>
+<li>Remote hosting is unsupported.</li></ul>
+<ul><li>For the Windows Desktop bundle, keep the full application directory together and open <code>Electronic Load Tool.exe</code>. It starts its own local server and displays the same WebUI in an independent window.</li>
+<li>Alternatively open <code>electronicload-tool-webui-launcher.exe</code> for browser operation.</li>
+<li>The Desktop remembers its appearance and language across restarts; its settings are separate from the system browser.</li>
+<li>Do not control the same instrument from multiple processes at once.</li></ul>
 <h2 id="screen-overview">Screen Overview</h2>
 <table><thead><tr><th>Area</th><th>Purpose</th></tr></thead><tbody><tr><td>Device / Resource</td><td>Select execution mode, planning model or physical resource</td></tr>
 <tr><td>Basic Commands</td><td>Fixed Mode, Average Setup and Input Control</td></tr>
@@ -82,7 +99,16 @@
 <table><thead><tr><th>Execution mode</th><th>Purpose</th></tr></thead><tbody><tr><td>Simulate</td><td>Learn and operate the simulator without hardware</td></tr>
 <tr><td>Dry-run</td><td>Preview commands without actual readings</td></tr>
 <tr><td>Live</td><td>Explicit resource and applicable Core support and safety checks</td></tr></tbody></table>
-<p>Dry-run returns a command plan, not a reading. Simulate uses a shared simulator for the lifetime of the server; its Input starts OFF. Live mode is the initial mode; no resource is selected and Hardware Writes remain locked until one is supplied. Each LIVE request checks exact identity and safety in Core; Core Checked after supplying a resource is not blanket permission to write. Scan Device explicitly probes USB/ASRL INSTR resources with <code>*IDN?</code> and lists only valid responders, showing the VISA resource, manufacturer and model. Other responding models may appear; a scan result is not Product LIVE authorization. An explicitly requested successful scan selects the first result and requests Identify when permitted. Select another resource or type a resource and press Enter outside IME composition to request Identify. Tabbing or clicking elsewhere does not submit the typed address. The detected identity is shown separately from the expected or planning model; Input ON requires operator confirmation.</p>
+<ul><li>Dry-run returns a command plan, not a reading.</li>
+<li>Simulate uses a shared simulator for the lifetime of the server; its Input starts OFF.</li>
+<li>Live mode is the initial mode; no resource is selected and Hardware Writes remain locked until one is supplied.</li>
+<li>Each LIVE request checks exact identity and safety in Core; Core Checked after supplying a resource is not blanket permission to write.</li>
+<li>Scan Device explicitly probes USB/ASRL INSTR resources with <code>*IDN?</code> and lists only valid responders, showing the VISA resource, manufacturer and model.</li>
+<li>Other responding models may appear; a scan result is not Product LIVE authorization.</li>
+<li>An explicitly requested successful scan selects the first result and requests Identify when permitted.</li>
+<li>Select another resource or type a resource and press Enter outside IME composition to request Identify.</li>
+<li>Tabbing or clicking elsewhere does not submit the typed address.</li>
+<li>The detected identity is shown separately from the expected or planning model; Input ON requires operator confirmation.</li></ul>
 <h2 id="first-run-and-connection-check">First Run And Connection Check</h2>
 <ul><li>Open the Device Options gear, select Simulate and the registered planning model.</li>
 <li>Choose Show more commands, select Measurement, and press Read.</li>
@@ -90,37 +116,200 @@
 <li>For a physical instrument, confirm physical Input OFF, System VISA, the known resource and safety conditions before selecting Live and identifying the instrument. Begin with read-only checks of the actual identity and Input state.</li></ul>
 <h2 id="basic-commands">Basic Commands</h2>
 <p>The three cards are Fixed Mode, Average Setup and Input Control, in that order. Input ON and Input OFF remain separate actions.</p>
-<p>Select Live with an explicit USB INSTR or ASRL INSTR resource, or Simulate or Dry-run with the registered planning model. Read System Information, Fixed Mode, Input Control or Measurement. Basic Controls and the Fixed Mode workspace share the function, setpoint and range draft. CC, CV, CR and CW are supported; CW displays a disabled range field. Only the Fixed Mode workspace can apply the optional paired CC slew settings. Read does not overwrite the draft; Use Readback explicitly copies the last readback. Apply never turns Input ON. Input ON and OFF are independent explicit actions. Timed Load, Discharge Test and Sequence Editor (when a sequence includes an Input ON step) can enable the load after confirmation and applicable checks. Measure Log and Measure Until can also enable the load when automatic control is selected in Simulate or LIVE. Other commands do not automatically enable the load; use Input ON/OFF manually when loading is needed. The input timer and instrument protection may switch the load off; verify the actual Input state.</p>
+<ul><li>Select Live with an explicit USB INSTR or ASRL INSTR resource, or Simulate or Dry-run with the registered planning model.</li>
+<li>Read System Information, Fixed Mode, Input Control or Measurement.</li>
+<li>Basic Controls and the Fixed Mode workspace share the function, setpoint and range draft.</li>
+<li>CC, CV, CR and CW are supported; CW displays a disabled range field.</li>
+<li>Only the Fixed Mode workspace can apply the optional paired CC slew settings.</li>
+<li>Read does not overwrite the draft; Use Readback explicitly copies the last readback.</li>
+<li>Apply never turns Input ON.</li>
+<li>Input ON and OFF are independent explicit actions.</li>
+<li>Timed Load, Discharge Test and Sequence Editor (when a sequence includes an Input ON step) can enable the load after confirmation and applicable checks.</li>
+<li>Measure Log and Measure Until can also enable the load when automatic control is selected in Simulate or LIVE.</li>
+<li>Other commands do not automatically enable the load; use Input ON/OFF manually when loading is needed.</li>
+<li>The input timer and instrument protection may switch the load off; verify the actual Input state.</li></ul>
 <p>The PC output folder is a browser-session setting; blank means <code>data</code>. Type the path or use Select Folder on Windows. Cancel leaves the setting unchanged. Open Folder explicitly creates a missing directory and opens it in Windows Explorer. No files are created by this setting alone.</p>
 <h2 id="live-data">Live Data</h2>
-<p>After successful explicit LIVE resource identification or an explicit change to Simulate, the WebUI reads Input State and V/A/W once when permitted. A successful ordinary foreground command refreshes the missing readings in the same context; the read-only jobs are visible in History. Failed, cancelled, long-running or recovery-restricted jobs do not trigger extra reads. An active Monitor resumes normally after foreground work; no extra preview is inserted. No preview is requested by page load, theme, language or navigation. Dry-run never reads hardware. Trend Chart, Statistics and Recent Samples are collapsed and locked until monitoring is active. Start Monitor unlocks them without expanding them; open each section as needed. Stopping monitoring collapses and locks them again. The latest V/A/W and Input State remain visible. Only Monitor samples contribute to these three sections; one-shot reads do not. The current retained window, not lifetime averages, determines Monitor statistics.</p>
-<p>Start Monitor explicitly in Live or Simulate. The monitor waits one second after each completed read pair, yields to foreground jobs, and retains at most 5000 samples. The trend chart, statistics and sample table use Core voltage, current and power. Select the Voltage, Current and Power checkboxes in Trend Chart to show or hide the independent plots; hover over a plot to inspect the nearest original sample. Display sampling retains extrema and does not change the stored samples, statistics or monitoring. Failures preserve the last successful values with stale status. A LIVE communication failure stops monitoring and fails a foreground job waiting on that read pair; no automatic retry or Input OFF is implied. Inspect the instrument before a new request. Stop Monitor stops sampling, not Input. Refresh reconnects to an existing monitor without starting another. Changing device context discards the old monitor. Monitoring creates no foreground job history entries. CSV Recording is off by default. Open Output Settings beside Start Monitor to enable it and set an optional filename. The floating panel does not move the measurement area; the highlighted folder note refers to the shared output folder. The filename is disabled when recording is unchecked and recording settings are locked while monitoring. Clear Data resets the displayed trends, statistics and recent samples without stopping the monitor, changing its latest reading or touching the CSV. Each accepted sample is written directly to CSV without the 5000-row display limit. Stop, context changes or shutdown close the file. A file failure stops monitoring; it does not imply Input OFF.</p>
+<h3 id="once-only-readings">Once-only readings</h3>
+<ul><li>After successful explicit LIVE resource identification or an explicit change to Simulate, the WebUI reads Input State and V/A/W once when permitted.</li>
+<li>A successful ordinary foreground command refreshes the missing readings in the same context; the read-only jobs are visible in History.</li>
+<li>Failed, cancelled, long-running or recovery-restricted jobs do not trigger extra reads.</li>
+<li>An active Monitor resumes normally after foreground work; no extra preview is inserted.</li>
+<li>No preview is requested by page load, theme, language or navigation.</li>
+<li>Dry-run never reads hardware.</li></ul>
+<h3 id="start-stop-and-refresh-monitoring">Start, stop and refresh monitoring</h3>
+<ul><li>Start Monitor explicitly in Live or Simulate.</li>
+<li>The monitor waits one second after each completed read pair, yields to foreground jobs, and retains at most 5000 samples.</li>
+<li>Stop Monitor stops sampling, not Input.</li>
+<li>Refresh reconnects to an existing monitor without starting another.</li>
+<li>Changing device context discards the old monitor.</li>
+<li>Monitoring creates no foreground job history entries.</li></ul>
+<h3 id="trend-chart-statistics-and-recent-samples">Trend Chart, Statistics and Recent Samples</h3>
+<ul><li>Trend Chart, Statistics and Recent Samples are collapsed and locked until monitoring is active.</li>
+<li>Start Monitor unlocks them without expanding them; open each section as needed.</li>
+<li>Stopping monitoring collapses and locks them again.</li>
+<li>The latest V/A/W and Input State remain visible.</li>
+<li>Only Monitor samples contribute to these three sections; one-shot reads do not.</li>
+<li>The current retained window, not lifetime averages, determines Monitor statistics.</li>
+<li>The trend chart, statistics and sample table use Core voltage, current and power.</li>
+<li>Select the Voltage, Current and Power checkboxes in Trend Chart to show or hide the independent plots; hover over a plot to inspect the nearest original sample.</li>
+<li>Display sampling retains extrema and does not change the stored samples, statistics or monitoring.</li>
+<li>Clear Data resets the displayed trends, statistics and recent samples without stopping the monitor, changing its latest reading or touching the CSV.</li></ul>
+<h3 id="csv-recording-settings-and-files">CSV recording settings and files</h3>
+<ul><li>CSV Recording is off by default.</li>
+<li>Open Output Settings beside Start Monitor to enable it and set an optional filename.</li>
+<li>The floating panel does not move the measurement area; the highlighted folder note refers to the shared output folder.</li>
+<li>The filename is disabled when recording is unchecked and recording settings are locked while monitoring.</li>
+<li>Each accepted sample is written directly to CSV without the 5000-row display limit.</li>
+<li>Stop, context changes or shutdown close the file.</li></ul>
+<h3 id="read-communication-and-file-failures">Read, communication and file failures</h3>
+<ul><li>Failures preserve the last successful values with stale status.</li>
+<li>A LIVE communication failure stops monitoring and fails a foreground job waiting on that read pair; no automatic retry or Input OFF is implied.</li>
+<li>Inspect the instrument before a new request.</li>
+<li>A file failure stops monitoring; it does not imply Input OFF.</li></ul>
 <h2 id="command-workbench">Command Workbench</h2>
-<p>Open Show more commands in Basic Commands (the workbench starts hidden), then select a category and workspace. The description below the title explains the command; field help explains parameters and applicable constraints. Results use labeled values and tables; complete raw JSON remains available in Result Detail. Read observes settings; Apply submits edited values; Run / Start initiates work; TRACE and workflows replace the start action with Cancel / Stop during an active job. Input ON and Input OFF remain separate. Missing applicable fields are named in the validation message; optional fields may be left empty. View Result Detail opens the associated failed job when its history is retained. Navigation, panel collapse, language and theme do not themselves operate the instrument. Follow displayed support, interlocks, guidance and Core results.</p>
+<ul><li>Open Show more commands in Basic Commands (the workbench starts hidden), then select a category and workspace.</li>
+<li>The description below the title explains the command; field help explains parameters and applicable constraints.</li>
+<li>Results use labeled values and tables; complete raw JSON remains available in Result Detail.</li></ul>
+<table><thead><tr><th>Control</th><th>Purpose</th></tr></thead><tbody><tr><td>Read</td><td>Observe settings</td></tr>
+<tr><td>Apply</td><td>Submit edited values</td></tr>
+<tr><td>Run / Start</td><td>Initiate work</td></tr>
+<tr><td>Cancel / Stop</td><td>TRACE and workflows replace the start action with Cancel / Stop during an active job</td></tr>
+<tr><td>Input ON / Input OFF</td><td>Remain separate actions</td></tr></tbody></table>
+<ul><li>Missing applicable fields are named in the validation message; optional fields may be left empty.</li>
+<li>View Result Detail opens the associated failed job when its history is retained.</li>
+<li>Navigation, panel collapse, language and theme do not themselves operate the instrument.</li>
+<li>Follow displayed support, interlocks, guidance and Core results.</li></ul>
 <h3 id="system">System</h3>
 <p>System Information reads identity, SCPI Version and Display Mode in one foreground job. Configuration Readback shows the actual selected Fixed, Transient or LIST configuration summary. Error Queue Read Next/Read All consume entries only on explicit action; Read All is bounded to 20 reads. A limit or failed reply does not establish an empty queue.</p>
 <h3 id="input-fixed">Input / Fixed</h3>
-<p>Input Control and Fixed Mode share state and actions with Basic Commands. Average Setup in Measurement shares its draft and readback with Basic Average. Read observes; Use Readback copies to the draft without operating hardware. VON sets the startup voltage threshold; Latch controls unloading on voltage fall and CV ignores VON. Short is a short-circuit protection test feature, but LIVE only permits Input-OFF configuration/readback. CR-LED models LED forward voltage and resistance; Slow Rise enables gradual current rise independently of Fixed CC slew. Input Timer sets duration; Apply, Enable and Input ON are distinct. Simulation stores settings, not physical ramps, LED curves or timer expiry. VON, CR-LED and Input Timer have Read/Apply with separate drafts and readback. Short, Slow Rise, Input Timer and Transient each use one state-dependent control in Simulate and LIVE: read the state, then the button offers the opposite action only when the current state is confirmed. When state is unknown or stale, read again. Dry-run retains separate enable/disable actions for explicit previews without inventing device state. Input ON/OFF remain separate. Input Timer Duration is applied separately from Enable/Disable. For LIVE, VON and Short setup require Fixed CC and Input OFF with the applicable Core guards; Short ON does not enable Input. Simulated Short ON requires Input ON. CR-LED Vdrop is verified by Core; no separate LED OFF action is provided. Apply never starts the timer or Input automatically; the simulator does not implement timer expiry.</p>
+<p>Shared drafts and readback:</p>
+<ul><li>Input Control and Fixed Mode share state and actions with Basic Commands.</li>
+<li>Average Setup in Measurement shares its draft and readback with Basic Average.</li>
+<li>Read observes; Use Readback copies to the draft without operating hardware.</li></ul>
+<p>Feature purposes:</p>
+<ul><li>VON sets the startup voltage threshold; Latch controls unloading on voltage fall and CV ignores VON.</li>
+<li>Short is a short-circuit protection test feature, but LIVE only permits Input-OFF configuration/readback.</li>
+<li>CR-LED models LED forward voltage and resistance; Slow Rise enables gradual current rise independently of Fixed CC slew.</li>
+<li>Input Timer sets duration; Apply, Enable and Input ON are distinct.</li>
+<li>Simulation stores settings, not physical ramps, LED curves or timer expiry.</li></ul>
+<p>Controls and state:</p>
+<ul><li>VON, CR-LED and Input Timer have Read/Apply with separate drafts and readback.</li>
+<li>Short, Slow Rise, Input Timer and Transient each use one state-dependent control in Simulate and LIVE: read the state, then the button offers the opposite action only when the current state is confirmed.</li>
+<li>When state is unknown or stale, read again.</li>
+<li>Dry-run retains separate enable/disable actions for explicit previews without inventing device state.</li>
+<li>Input ON/OFF remain separate.</li>
+<li>Input Timer Duration is applied separately from Enable/Disable.</li></ul>
+<p>LIVE and simulation limits:</p>
+<ul><li>For LIVE, VON and Short setup require Fixed CC and Input OFF with the applicable Core guards; Short ON does not enable Input.</li>
+<li>Simulated Short ON requires Input ON.</li>
+<li>CR-LED Vdrop is verified by Core; no separate LED OFF action is provided.</li>
+<li>Apply never starts the timer or Input automatically; the simulator does not implement timer expiry.</li></ul>
 <h3 id="measurement">Measurement</h3>
-<p>Measurement reads V/A/W. Power is the value returned by Core, not a calculated voltage-current product. Discharge Readback does not start, stop or reset a test; use Discharge Test in Workflows for execution. The instrument's reset window is not inferred; simulated capacity/time are fixed fixture values. Min/Max and Discharge Readback read native instrument metrics, not PC monitoring statistics. Average Setup has Read/Apply with separate drafts and readback; Average is an instrument setting, not software averaging. TRACE Capture is also in this category, described below.</p>
+<ul><li>Measurement reads V/A/W.</li>
+<li>Power is the value returned by Core, not a calculated voltage-current product.</li>
+<li>Discharge Readback does not start, stop or reset a test; use Discharge Test in Workflows for execution.</li>
+<li>The instrument's reset window is not inferred; simulated capacity/time are fixed fixture values.</li>
+<li>Min/Max and Discharge Readback read native instrument metrics, not PC monitoring statistics.</li>
+<li>Average Setup has Read/Apply with separate drafts and readback; Average is an instrument setting, not software averaging.</li>
+<li>TRACE Capture is also in this category, described below.</li></ul>
 <a id="trace-and-protection"></a>
 <h3 id="trace-capture">TRACE Capture</h3>
-<p>TRACE Read observes the configuration; Apply validates and configures it with Input OFF. Start Capture uses the actual instrument or simulated settings, not the draft. Choose VOLT, CURR or TWO, 2–1000 points (even for TWO) and an interval of 0.001–3600 s, within the Core duration limit. The complete batch and estimated elapsed-time plot are shown after acquisition; no intermediate samples or physical completion estimates are invented. Readback may exceed programming limits. CSV output is optional, enabled by default, with Data/Full and optional elapsed/delta columns. Choose one filename ending in .csv or leave it blank for automatic naming. Files are not overwritten; failures may retain an incomplete file. Dry-run creates no files. Cancel Capture signals the running TRACE only; wait for the terminal result, not merely acceptance. Cancel does not turn Input OFF. Unconfirmed Feed stop requires the original resource, confirmed Input OFF and successful TRACE Configure; lost communication requires manual independent safety action. Monitor and ordinary operations are blocked during recovery. Restarting the server is not evidence of recovery or safe OFF.</p>
+<p>Settings and acquisition:</p>
+<ul><li>TRACE Read observes the configuration; Apply validates and configures it with Input OFF.</li>
+<li>Start Capture uses the actual instrument or simulated settings, not the draft.</li>
+<li>Choose VOLT, CURR or TWO, 2–1000 points (even for TWO) and an interval of 0.001–3600 s, within the Core duration limit.</li>
+<li>The complete batch and estimated elapsed-time plot are shown after acquisition; no intermediate samples or physical completion estimates are invented.</li>
+<li>Readback may exceed programming limits.</li></ul>
+<p>CSV output:</p>
+<ul><li>CSV output is optional, enabled by default, with Data/Full and optional elapsed/delta columns.</li>
+<li>Choose one filename ending in .csv or leave it blank for automatic naming.</li>
+<li>Files are not overwritten; failures may retain an incomplete file.</li>
+<li>Dry-run creates no files.</li></ul>
+<p>Stop and recovery:</p>
+<ul><li>Cancel Capture signals the running TRACE only; wait for the terminal result, not merely acceptance.</li>
+<li>Cancel does not turn Input OFF.</li>
+<li>Unconfirmed Feed stop requires the original resource, confirmed Input OFF and successful TRACE Configure; lost communication requires manual independent safety action.</li>
+<li>Monitor and ordinary operations are blocked during recovery.</li>
+<li>Restarting the server is not evidence of recovery or safe OFF.</li></ul>
 <a id="transient-list-and-trigger"></a>
 <h3 id="advanced-load-transient">Advanced Load — Transient</h3>
-<p>Transient Setup supports CC/CV/CR/CW and Continuous/Pulse/Toggle. Apply the complete settings with Input OFF and Transient disabled; Enable, Input ON, software Trigger, Input OFF and Disable are separate actions. Exit LIST explicitly before selecting Transient. CC requires paired rise/fall slew, CC/CV/CR use one range, and CW has no range. Only the applicable widths are submitted. Conceptual previews are based on validated drafts; they do not measure physical timing, trigger activity or waveform completion. LIST limits and software-trigger eligibility come from Core; draft validation does not operate hardware. If validation is temporarily unavailable, Refresh retries the draft.</p>
+<ul><li>Transient Setup supports CC/CV/CR/CW and Continuous/Pulse/Toggle.</li>
+<li>Apply the complete settings with Input OFF and Transient disabled; Enable, Input ON, software Trigger, Input OFF and Disable are separate actions.</li>
+<li>Exit LIST explicitly before selecting Transient.</li>
+<li>CC requires paired rise/fall slew, CC/CV/CR use one range, and CW has no range.</li>
+<li>Only the applicable widths are submitted.</li>
+<li>Conceptual previews are based on validated drafts; they do not measure physical timing, trigger activity or waveform completion.</li>
+<li>LIST limits and software-trigger eligibility come from Core; draft validation does not operate hardware.</li>
+<li>If validation is temporarily unavailable, Refresh retries the draft.</li></ul>
 <h3 id="list">LIST</h3>
-<p>LIST Editor supports native CC with 2–84 steps, per-step current, slew and width, and repeat count 1–65536 (65536 denotes infinite). Add, delete, move or duplicate steps in the PC draft. LIVE Apply and Recall require finite repeats. Nominal cycle/total duration is not a completion guarantee. Load/Save JSON use the browser file chooser/download and preserve decimal numbers in the existing LIST schema; they neither Apply nor access the CSV output folder or instrument slots. Instrument Save Slot/Recall Slot (1–7) are separate explicit confirmed actions. Save uses the working buffer, not the draft; Recall may replace that buffer and select LIST. A successful LIVE save dispatch does not independently verify the slot's contents. Use Readback copies the last complete readback without rounding; a readable value need not be programmable. Input OFF and Exit LIST are separate; Exit does not restore a previous Fixed setpoint. Simulated slots last only for the server lifetime.</p>
+<p>Settings and drafts:</p>
+<ul><li>LIST Editor supports native CC with 2–84 steps, per-step current, slew and width, and repeat count 1–65536 (65536 denotes infinite).</li>
+<li>Add, delete, move or duplicate steps in the PC draft.</li>
+<li>LIVE Apply and Recall require finite repeats.</li>
+<li>Nominal cycle/total duration is not a completion guarantee.</li></ul>
+<p>JSON and instrument slots:</p>
+<ul><li>Load/Save JSON use the browser file chooser/download and preserve decimal numbers in the existing LIST schema; they neither Apply nor access the CSV output folder or instrument slots.</li>
+<li>Instrument Save Slot/Recall Slot (1–7) are separate explicit confirmed actions.</li>
+<li>Save uses the working buffer, not the draft; Recall may replace that buffer and select LIST.</li>
+<li>A successful LIVE save dispatch does not independently verify the slot's contents.</li></ul>
+<p>Readback and exit:</p>
+<ul><li>Use Readback copies the last complete readback without rounding; a readable value need not be programmable.</li>
+<li>Input OFF and Exit LIST are separate; Exit does not restore a previous Fixed setpoint.</li>
+<li>Simulated slots last only for the server lifetime.</li></ul>
 <h3 id="trigger">Trigger</h3>
-<p>Trigger Setup is shared by Transient and LIST. Apply BUS, HOLD, TIMER or EXTERNAL; interval applies only to TIMER. MANUAL may appear in instrument readback but is not an editable WebUI source. Apply requires Input OFF. Trigger Timer is separate from Input Timer. Product LIVE powered Transient supports HOLD for CC/CV/CR/CW and TIMER for CC; native finite CC LIST supports BUS or EXTERNAL. Software Trigger is available only for the applicable HOLD or BUS combination; TIMER and EXTERNAL are instrument/external events. LIVE Transient Apply establishes HOLD except when CC already uses TIMER; read Trigger Setup to confirm the source. Readback, applied settings and draft remain distinct. A software trigger dispatch or completed HTTP job does not establish a physical waveform or LIST completion, and no Current Step or completion progress is inferred.</p>
+<ul><li>Trigger Setup is shared by Transient and LIST.</li>
+<li>Apply BUS, HOLD, TIMER or EXTERNAL; interval applies only to TIMER.</li>
+<li>MANUAL may appear in instrument readback but is not an editable WebUI source.</li>
+<li>Apply requires Input OFF.</li>
+<li>Trigger Timer is separate from Input Timer.</li>
+<li>Product LIVE powered Transient supports HOLD for CC/CV/CR/CW and TIMER for CC; native finite CC LIST supports BUS or EXTERNAL.</li>
+<li>Software Trigger is available only for the applicable HOLD or BUS combination; TIMER and EXTERNAL are instrument/external events.</li>
+<li>LIVE Transient Apply establishes HOLD except when CC already uses TIMER; read Trigger Setup to confirm the source.</li>
+<li>Readback, applied settings and draft remain distinct.</li>
+<li>A software trigger dispatch or completed HTTP job does not establish a physical waveform or LIST completion, and no Current Step or completion progress is inferred.</li></ul>
 <h3 id="protection">Protection</h3>
-<p>Protection Read observes settings and condition. Apply changes only explicitly edited nonempty fields. Use Readback copies values into the draft without submitting them. Apply, independent Software/Hardware Power Restore Defaults, and Clear Protection require explicit confirmation and Core safety checks. Ordinary Hardware Power writes are limited to 250 W, even when MAX reads 260 W. Read Events consumes the event register; normal Read and Monitor do not. Empty events do not establish absence of a current fault. Failed or partial operations preserve confirmed, unconfirmed and not-attempted evidence. Do not infer Input OFF from a failed Clear or shutdown.</p>
+<ul><li>Protection Read observes settings and condition.</li>
+<li>Apply changes only explicitly edited nonempty fields.</li>
+<li>Use Readback copies values into the draft without submitting them.</li>
+<li>Apply, independent Software/Hardware Power Restore Defaults, and Clear Protection require explicit confirmation and Core safety checks.</li>
+<li>Ordinary Hardware Power writes are limited to 250 W, even when MAX reads 260 W.</li>
+<li>Read Events consumes the event register; normal Read and Monitor do not.</li>
+<li>Empty events do not establish absence of a current fault.</li>
+<li>Failed or partial operations preserve confirmed, unconfirmed and not-attempted evidence.</li>
+<li>Do not infer Input OFF from a failed Clear or shutdown.</li></ul>
 <a id="sequence-and-workflows"></a>
 <h3 id="sequence">Sequence</h3>
-<p>Sequence Editor is in Workflows and uses version 1 JSON files and individual step cards. Load, Save and Validate work on the PC draft without executing it. Run uses the validated document; each real or simulated run containing Input ON requires explicit confirmation. Every loop begins with Input OFF and requires a new Fixed setup before each ON and OFF before the loop ends. LIVE combined slew setup is not supported. Core checks the actual device state at execution.</p>
+<ul><li>Sequence Editor is in Workflows and uses version 1 JSON files and individual step cards.</li>
+<li>Load, Save and Validate work on the PC draft without executing it.</li>
+<li>Run uses the validated document; each real or simulated run containing Input ON requires explicit confirmation.</li>
+<li>Every loop begins with Input OFF and requires a new Fixed setup before each ON and OFF before the loop ends.</li>
+<li>LIVE combined slew setup is not supported.</li>
+<li>Core checks the actual device state at execution.</li></ul>
 <h3 id="workflows">Workflows</h3>
-<p>Measure Log accepts Count, Duration or Manual Stop. Measure Until accepts a quantity, operator, threshold, interval, Window Size, Required Match Ratio and an optional timeout. Maintain Existing preserves Input; LIVE permits existing ON with or without CSV. Automatic uses existing Fixed settings in Simulate and existing Fixed CC in LIVE, with initial OFF and explicit confirmation. The initial observation is not proof of final OFF; older shared Input state becomes UNKNOWN until a newer confirmation. Timed Load and Discharge Test require initial OFF and explicit confirmation. They automatically set CC and enable Input when the applicable checks permit, then attempt OFF cleanup and confirmation. The warning inside Settings distinguishes LIVE, Simulate and Dry-run. LIVE powered settings use the requested values within Core model limits. Before each powered LIVE run, confirm suitable source, DUT and independent hardware cutoff. Fixed Contributor trial values are not Product limits. Discharge calculates capacity from actual samples; an initial voltage at or below the cutoff prevents enabling the load.</p>
-<p>Stop cooperatively signals the active job and waits for I/O and cleanup. It is not an emergency cutoff, and Stop or closing a session does not confirm Input OFF. Results show actual terminal summaries and partial evidence, not synthetic per-step or per-sample progress. While a Job is active, an indeterminate progress bar indicates execution or a pending Stop; it does not estimate a completion percentage. All four workflows offer optional CSV in Simulate using the shared folder. Dry-run previews without creating files. All four workflows support optional CSV in Product LIVE; Timed Load requires an explicit interval for CSV. The Result area shows retained samples in a scrollable table. Copy the retained rows and keep your reading position when changing language or theme.</p>
+<p>Measure Log and Measure Until:</p>
+<ul><li>Measure Log accepts Count, Duration or Manual Stop.</li>
+<li>Measure Until accepts a quantity, operator, threshold, interval, Window Size, Required Match Ratio and an optional timeout.</li>
+<li>Maintain Existing preserves Input; LIVE permits existing ON with or without CSV.</li>
+<li>Automatic uses existing Fixed settings in Simulate and existing Fixed CC in LIVE, with initial OFF and explicit confirmation.</li>
+<li>The initial observation is not proof of final OFF; older shared Input state becomes UNKNOWN until a newer confirmation.</li></ul>
+<p>Timed Load and Discharge Test:</p>
+<ul><li>Timed Load and Discharge Test require initial OFF and explicit confirmation. They automatically set CC and enable Input when the applicable checks permit, then attempt OFF cleanup and confirmation.</li>
+<li>The warning inside Settings distinguishes LIVE, Simulate and Dry-run.</li>
+<li>LIVE powered settings use the requested values within Core model limits.</li>
+<li>Before each powered LIVE run, confirm suitable source, DUT and independent hardware cutoff.</li>
+<li>Fixed Contributor trial values are not Product limits.</li>
+<li>Discharge calculates capacity from actual samples; an initial voltage at or below the cutoff prevents enabling the load.</li></ul>
+<p>Stop and progress:</p>
+<ul><li>Stop cooperatively signals the active job and waits for I/O and cleanup. It is not an emergency cutoff, and Stop or closing a session does not confirm Input OFF.</li>
+<li>Results show actual terminal summaries and partial evidence, not synthetic per-step or per-sample progress.</li>
+<li>While a Job is active, an indeterminate progress bar indicates execution or a pending Stop; it does not estimate a completion percentage.</li></ul>
+<p>CSV and results:</p>
+<ul><li>All four workflows offer optional CSV in Simulate using the shared folder.</li>
+<li>Dry-run previews without creating files.</li>
+<li>All four workflows support optional CSV in Product LIVE; Timed Load requires an explicit interval for CSV.</li>
+<li>The Result area shows retained samples in a scrollable table.</li>
+<li>Copy the retained rows and keep your reading position when changing language or theme.</li></ul>
 <p>If load cleanup is unconfirmed, independently make the DUT safe. Trusted recovery permits explicit Input State and Input OFF on the original resource; untrusted communication blocks further operation. No automatic OFF retry or reconnection is performed. A new server session is not proof of safe OFF.</p>
 <h2 id="detailed-operating-recipes">Detailed operating recipes</h2>
 <p>These recipes use the graphical interface. Model limits are not DUT safety ratings; see <a href="supported-models.html">Supported Models</a>.</p>
@@ -129,30 +318,82 @@
 <li>Configuration Readback: select Read after setting up the load or when investigating unexpected behavior. It reports active mode, Input state, applicable function and configuration; a readback is evidence, not a new draft or authorization to write. For LIST it is a bounded summary. Use the dedicated LIST/Transient editors for complete applicable readback.</li>
 <li>SCPI Error Queue: choose Read Next to remove one entry, or Read All to consume at most 20 entries. Zero confirms an empty queue at the time of that reply. Nonzero is instrument diagnostic data, not itself a communication failure. An interrupted or bounded read may leave other entries; do not consume another controller's queue.</li></ul>
 <h3 id="input-control-and-fixed-mode">Input Control and Fixed Mode</h3>
-<p>Choose the function according to the quantity the load regulates. CC draws the selected current; CV adjusts loading to regulate voltage; CR behaves as a selected resistance; CW regulates absorbed power. For a nominal 12 V source, 1 A CC would ideally absorb about 12 W; the actual source, load and protection limits determine what happens. Do not treat this calculation as permission to use a given setpoint.</p>
+<ul><li>Choose the function according to the quantity the load regulates.</li>
+<li>CC draws the selected current; CV adjusts loading to regulate voltage; CR behaves as a selected resistance; CW regulates absorbed power.</li>
+<li>For a nominal 12 V source, 1 A CC would ideally absorb about 12 W; the actual source, load and protection limits determine what happens.</li>
+<li>Do not treat this calculation as permission to use a given setpoint.</li></ul>
 <table><thead><tr><th>Function</th><th>Setpoint</th><th>Low range</th><th>High or single range</th></tr></thead><tbody><tr><td>CC</td><td>A</td><td>0–6 A, 0.0001 A step</td><td>0–60 A, 0.001 A step</td></tr>
 <tr><td>CV</td><td>V</td><td>0.1–18 V, 0.001 V step</td><td>0.1–120 V, 0.01 V step</td></tr>
 <tr><td>CR</td><td>Ω</td><td>0.05–10 Ω</td><td>10–7500 Ω</td></tr>
 <tr><td>CW</td><td>W</td><td>Not applicable</td><td>0–250 W, 0.01 W step</td></tr></tbody></table>
-<p>Auto selects the first valid range before setup, not while loading. CR has no fixed decimal step; 10 Ω fits both explicit ranges. For Fixed CC, optional paired Rise/Fall Slew specify A/µs; Low 0.0001–0.25, High 0.001–2.5 for programming, not the larger readable ranges. Standalone paired Fixed CC slew is supported within the exact Product LIVE setup guards; Sequence has separate restrictions.</p>
-<p>In WebUI, establish Input OFF, choose function, setpoint and range, Apply, then Read to check the actual Fixed setting. Use Readback if you wish to replace the draft. Input ON is a separate explicit action; check the DUT, power limits and interlocks first. Input OFF and confirmed OFF end loading; UNKNOWN is not OFF. Mode changes, closing the browser or switching to simulation do not independently turn a real load OFF.</p>
+<ul><li>Auto selects the first valid range before setup, not while loading.</li>
+<li>CR has no fixed decimal step; 10 Ω fits both explicit ranges.</li>
+<li>For Fixed CC, optional paired Rise/Fall Slew specify A/µs; Low 0.0001–0.25, High 0.001–2.5 for programming, not the larger readable ranges.</li>
+<li>Standalone paired Fixed CC slew is supported within the exact Product LIVE setup guards; Sequence has separate restrictions.</li></ul>
+<ul><li>In WebUI, establish Input OFF, choose function, setpoint and range, Apply, then Read to check the actual Fixed setting.</li>
+<li>Use Readback if you wish to replace the draft.</li>
+<li>Input ON is a separate explicit action; check the DUT, power limits and interlocks first.</li>
+<li>Input OFF and confirmed OFF end loading; UNKNOWN is not OFF.</li>
+<li>Mode changes, closing the browser or switching to simulation do not independently turn a real load OFF.</li></ul>
 <h3 id="von-short-cr-led-current-slow-rise-and-input-timer">VON, Short, CR-LED, Current Slow Rise and Input Timer</h3>
-<ul><li>VON (Voltage ON): for startup observation, a 12 V source with a 10 V VON threshold starts loading only when the threshold condition is met and Input has been enabled. Latch ON retains loading when voltage subsequently falls below the VON condition; Latch OFF follows the applicable voltage thresholds. Other protections still apply; VON is ineffective in CV. Read, set threshold (0–120 V model bound) and Latch, Apply with Input OFF and the applicable Fixed CC guard, then Read. VON is not a replacement for a discharge cutoff.</li>
-<li>Short Control: intended to simulate short-circuit load conditions for protection evaluation. Read reports short state. The current LIVE setting path is limited to Fixed CC, Input OFF, Transient OFF and Timer OFF, and does not allow Input ON with Short ON. It is not a powered short test. In simulation, Short ON requires a configured Fixed mode with Input ON and Short OFF. Short OFF removes short mode, not normal loading. Verify Input OFF separately.</li>
-<li>CR-LED: useful when evaluating LED driver behavior; equivalent resistance and forward voltage drop describe the load characteristic. Set resistance in Ω, range and Vdrop in V, Apply with Input OFF and the applicable Core interlocks. Read back the actual mode, LED enabled state and values. The simulator stores settings, not a physical LED curve. No independent LED OFF button is provided; ordinary Fixed CR setup requires verified LED OFF.</li>
-<li>Current Slow Rise: gradually establishes load current rather than an abrupt load change. It is separate from programmable Fixed CC Rise/Fall Slew; it is an enable state, not a time field. Read; Enable in Fixed CC with Input OFF, or Disable with Input OFF. Disable before a non-CC operation that requires it. Simulation stores state, not the waveform.</li>
-<li>Input Timer: an instrument-native duration (1–60000 integer seconds). Read; enter duration, Apply, Enable separately, then use explicit Input ON if supported. Timer expiry can switch the actual load off; confirm OFF rather than assuming expiry. Disable changes the timer enable state, not Input state. Simulation does not count down or automatically switch Input OFF. This is independent of Trigger Timer and the PC Timed Load Workflow.</li></ul>
+<p>VON (Voltage ON):</p>
+<ul><li>For startup observation, a 12 V source with a 10 V VON threshold starts loading only when the threshold condition is met and Input has been enabled.</li>
+<li>Latch ON retains loading when voltage subsequently falls below the VON condition; Latch OFF follows the applicable voltage thresholds.</li>
+<li>Other protections still apply; VON is ineffective in CV.</li>
+<li>Read, set threshold (0–120 V model bound) and Latch, Apply with Input OFF and the applicable Fixed CC guard, then Read.</li>
+<li>VON is not a replacement for a discharge cutoff.</li></ul>
+<p>Short Control:</p>
+<ul><li>Intended to simulate short-circuit load conditions for protection evaluation.</li>
+<li>Read reports short state.</li>
+<li>The current LIVE setting path is limited to Fixed CC, Input OFF, Transient OFF and Timer OFF, and does not allow Input ON with Short ON. It is not a powered short test.</li>
+<li>In simulation, Short ON requires a configured Fixed mode with Input ON and Short OFF.</li>
+<li>Short OFF removes short mode, not normal loading.</li>
+<li>Verify Input OFF separately.</li></ul>
+<p>CR-LED:</p>
+<ul><li>Useful when evaluating LED driver behavior; equivalent resistance and forward voltage drop describe the load characteristic.</li>
+<li>Set resistance in Ω, range and Vdrop in V, Apply with Input OFF and the applicable Core interlocks.</li>
+<li>Read back the actual mode, LED enabled state and values.</li>
+<li>The simulator stores settings, not a physical LED curve.</li>
+<li>No independent LED OFF button is provided; ordinary Fixed CR setup requires verified LED OFF.</li></ul>
+<p>Current Slow Rise:</p>
+<ul><li>Gradually establishes load current rather than an abrupt load change. It is separate from programmable Fixed CC Rise/Fall Slew; it is an enable state, not a time field.</li>
+<li>Read; Enable in Fixed CC with Input OFF, or Disable with Input OFF.</li>
+<li>Disable before a non-CC operation that requires it.</li>
+<li>Simulation stores state, not the waveform.</li></ul>
+<p>Input Timer:</p>
+<ul><li>An instrument-native duration (1–60000 integer seconds).</li>
+<li>Read; enter duration, Apply, Enable separately, then use explicit Input ON if supported.</li>
+<li>Timer expiry can switch the actual load off; confirm OFF rather than assuming expiry.</li>
+<li>Disable changes the timer enable state, not Input state.</li>
+<li>Simulation does not count down or automatically switch Input OFF. This is independent of Trigger Timer and the PC Timed Load Workflow.</li></ul>
 <h3 id="measurement-minmax-discharge-readback-and-average">Measurement, Min/Max, Discharge Readback and Average</h3>
 <ul><li>Measurement: Read obtains voltage, current and latest instrument power in V, A and W. Power is fetched, not calculated from the displayed V and A; values are not guaranteed simultaneous. A failed or partial query is not zero. Use Monitor for ongoing observation.</li>
 <li>Min/Max: choose a voltage/current minimum or maximum, or all. These are instrument-native stored extrema, not the Monitor statistics or a new software measurement interval. Do not assume the register reset window.</li>
 <li>Discharge Readback: choose Capacity (Ah), Time (s) or both and Read. This queries instrument records; no start, stop, reset or PC integration occurs. In simulation, fixed fixture values 0.25 Ah and 1800 s are not elapsed test evidence. Use Discharge Test for a controlled discharge.</li>
 <li>Average: set an integer 2–16 for the instrument-native average and Apply with Input OFF; Read confirms it. This is not the mean of the PC's retained Monitor samples.</li></ul>
 <h3 id="trace-capture-1">TRACE Capture</h3>
-<p>TRACE is an instrument-native batch acquisition, not Monitor or Measure Log. Select VOLT (voltage), CURR (current) or TWO (paired source selection, even points). Choose 2–1000 points and 0.001–3600 s interval within the 86400 s capture-time bound. Read, edit, Apply with Input OFF, and Start Capture to use the actual applied setup. Start does not use unapplied drafts. The elapsed-time plot is an estimate based on acquisition settings, not independent timing calibration.</p>
-<p>For CSV, choose Data or Full, optionally elapsed/delta columns, and the shared PC output folder; the highlighted note shows the effective folder. Filename blank generates a name. Cancel requests cooperative termination of the acquisition, not load OFF; wait for terminal evidence. If feed stop or communication is uncertain, follow the original-resource recovery instructions above.</p>
+<ul><li>TRACE is an instrument-native batch acquisition, not Monitor or Measure Log.</li>
+<li>Select VOLT (voltage), CURR (current) or TWO (paired source selection, even points).</li>
+<li>Choose 2–1000 points and 0.001–3600 s interval within the 86400 s capture-time bound.</li>
+<li>Read, edit, Apply with Input OFF, and Start Capture to use the actual applied setup.</li>
+<li>Start does not use unapplied drafts.</li>
+<li>The elapsed-time plot is an estimate based on acquisition settings, not independent timing calibration.</li></ul>
+<ul><li>For CSV, choose Data or Full, optionally elapsed/delta columns, and the shared PC output folder; the highlighted note shows the effective folder.</li>
+<li>Filename blank generates a name.</li>
+<li>Cancel requests cooperative termination of the acquisition, not load OFF; wait for terminal evidence.</li>
+<li>If feed stop or communication is uncertain, follow the original-resource recovery instructions above.</li></ul>
 <h3 id="transient-setup-and-trigger-setup">Transient Setup and Trigger Setup</h3>
-<p>Transient alternates between Level A and Level B in the selected function. Continuous uses Width A and Width B; Pulse uses Pulse Width (Level A duration); Toggle changes level at triggers without width settings. CC uses paired Rise/Fall Slew and one common range for both levels; CV/CR use one range without slew, CW no range or slew. Width bounds are 0.00002–3600 s, with 0.000001 s CC width increments. Use the Fixed function limits above for levels, and do not interpret the concept preview as a measured waveform.</p>
-<p>Read the existing setup; with Input OFF and Transient disabled, choose function, mode, levels, timing and range, Apply, then Read. Enable, explicit Input ON, applicable software trigger, Input OFF and Disable are distinct actions. Trigger Source is shared between LIST and Transient, not reset by merely switching off Input. Only Trigger Setup in Advanced Load edits the shared source. Read does not overwrite a draft. TIMER interval is 0.01–999.99 s, only applicable to TIMER.</p>
+<ul><li>Transient alternates between Level A and Level B in the selected function.</li>
+<li>Continuous uses Width A and Width B; Pulse uses Pulse Width (Level A duration); Toggle changes level at triggers without width settings.</li>
+<li>CC uses paired Rise/Fall Slew and one common range for both levels; CV/CR use one range without slew, CW no range or slew.</li>
+<li>Width bounds are 0.00002–3600 s, with 0.000001 s CC width increments.</li>
+<li>Use the Fixed function limits above for levels, and do not interpret the concept preview as a measured waveform.</li></ul>
+<ul><li>Read the existing setup; with Input OFF and Transient disabled, choose function, mode, levels, timing and range, Apply, then Read.</li>
+<li>Enable, explicit Input ON, applicable software trigger, Input OFF and Disable are distinct actions.</li>
+<li>Trigger Source is shared between LIST and Transient, not reset by merely switching off Input.</li>
+<li>Only Trigger Setup in Advanced Load edits the shared source.</li>
+<li>Read does not overwrite a draft.</li>
+<li>TIMER interval is 0.01–999.99 s, only applicable to TIMER.</li></ul>
 <table><thead><tr><th>Source</th><th>Meaning</th></tr></thead><tbody><tr><td>BUS</td><td>Applicable bus trigger</td></tr>
 <tr><td>HOLD</td><td>Explicit software trigger</td></tr>
 <tr><td>TIMER</td><td>Instrument internal periodic trigger</td></tr>
@@ -162,40 +403,144 @@
 <p>For a programmed multi-step native CC load, edit each current (A), slew (A/µs) and width (s). The single range must satisfy every step. Width 0.00002–3600 s, 2–84 steps, repeat 1–65536; 65536 denotes infinite but LIVE Apply/Recall require finite repetitions. Example offline document <code>list.json</code>:</p>
 <pre><code>{&quot;range&quot;:&quot;auto&quot;,&quot;repeat_count&quot;:1,&quot;steps&quot;:[{&quot;current_a&quot;:0.5,&quot;slew_a_per_us&quot;:0.1,&quot;width_s&quot;:1},{&quot;current_a&quot;:1,&quot;slew_a_per_us&quot;:0.2,&quot;width_s&quot;:2}]}
 </code></pre>
-<p>Use Load JSON or create the draft, then Apply with Input OFF, Read, configure a supported Trigger and explicitly enable Input only if the Core permits. Save JSON is a PC download; Save Slot overwrites a selected instrument slot (1–7) after confirmation, using the working buffer, not draft. Recall changes the instrument buffer; use Read to verify. Trigger dispatch does not report actual current step; stop loading with Input OFF and use Exit LIST separately.</p>
+<ul><li>Use Load JSON or create the draft, then Apply with Input OFF, Read, configure a supported Trigger and explicitly enable Input only if the Core permits.</li>
+<li>Save JSON is a PC download; Save Slot overwrites a selected instrument slot (1–7) after confirmation, using the working buffer, not draft.</li>
+<li>Recall changes the instrument buffer; use Read to verify.</li>
+<li>Trigger dispatch does not report actual current step; stop loading with Input OFF and use Exit LIST separately.</li></ul>
 <h3 id="protection-setup">Protection Setup</h3>
-<p>Use Read to inspect settings and current condition. Software Current protection has enable and 0–60 A limit; software current/power delays are 0–60 s, software power 0–260 W. Hardware Power ordinary setting is 0–250 W; a 260 W MAX reading does not permit an ordinary write above 250 W. Edit only intended fields, Apply with explicit confirmation and Core checks, then inspect confirmed and unconfirmed values. Restore Software Power or Hardware Power defaults separately; Read Events consumes latched events, while Read does not. Clear requires confirmed OFF and appropriate fault handling; clear is not an emergency cutoff. Never rely on a failed clear or a reset to prove OFF.</p>
+<ul><li>Use Read to inspect settings and current condition.</li>
+<li>Software Current protection has enable and 0–60 A limit; software current/power delays are 0–60 s, software power 0–260 W.</li>
+<li>Hardware Power ordinary setting is 0–250 W; a 260 W MAX reading does not permit an ordinary write above 250 W.</li>
+<li>Edit only intended fields, Apply with explicit confirmation and Core checks, then inspect confirmed and unconfirmed values.</li>
+<li>Restore Software Power or Hardware Power defaults separately; Read Events consumes latched events, while Read does not.</li>
+<li>Clear requires confirmed OFF and appropriate fault handling; clear is not an emergency cutoff.</li>
+<li>Never rely on a failed clear or a reset to prove OFF.</li></ul>
 <h3 id="sequence-editor">Sequence Editor</h3>
 <p>Sequence orchestrates multiple explicit actions on the PC. Example UTF-8 <code>sequence.json</code> for an offline rehearsal:</p>
 <pre><code>{&quot;version&quot;:1,&quot;loop_count&quot;:1,&quot;steps&quot;:[{&quot;action&quot;:&quot;set-cc&quot;,&quot;arguments&quot;:{&quot;current&quot;:0.1,&quot;range&quot;:&quot;auto&quot;}},{&quot;action&quot;:&quot;input-on&quot;,&quot;arguments&quot;:{}},{&quot;action&quot;:&quot;wait&quot;,&quot;arguments&quot;:{&quot;seconds&quot;:0.25}},{&quot;action&quot;:&quot;measure&quot;,&quot;arguments&quot;:{}},{&quot;action&quot;:&quot;input-off&quot;,&quot;arguments&quot;:{}},{&quot;action&quot;:&quot;input-state&quot;,&quot;arguments&quot;:{}}]}
 </code></pre>
-<p>Set loop count 1–255, 1–255 steps and no more than 10000 expanded steps. Supported actions: set-cc/cv/cr/cw (setpoint and applicable range), input-on/off, measure, input-state (empty arguments), wait (0–3600 s). Fresh Fixed setup before every ON, OFF at loop end. Validate before Run; JSON load/save is not execution. The example starts from OFF, applies 0.1 A, enables for a short wait, reads, disables and checks OFF. Simulation is not a recommendation to energize a real DUT. On Stop wait for terminal evidence; if OFF is unconfirmed make the DUT safe independently. An initial or intermediate OFF observation is not a final confirmation.</p>
+<ul><li>Set loop count 1–255, 1–255 steps and no more than 10000 expanded steps.</li>
+<li>Supported actions: set-cc/cv/cr/cw (setpoint and applicable range), input-on/off, measure, input-state (empty arguments), wait (0–3600 s).</li>
+<li>Fresh Fixed setup before every ON, OFF at loop end.</li>
+<li>Validate before Run; JSON load/save is not execution.</li>
+<li>The example starts from OFF, applies 0.1 A, enables for a short wait, reads, disables and checks OFF.</li>
+<li>Simulation is not a recommendation to energize a real DUT.</li>
+<li>On Stop wait for terminal evidence; if OFF is unconfirmed make the DUT safe independently.</li>
+<li>An initial or intermediate OFF observation is not a final confirmation.</li></ul>
 <h3 id="workflows-measure-log-measure-until-timed-load-and-discharge-test">Workflows: Measure Log, Measure Until, Timed Load and Discharge Test</h3>
 <table><thead><tr><th>Workflow</th><th>Parameters</th><th>Purpose and completion</th></tr></thead><tbody><tr><td>Measure Log</td><td>interval 0.001–3600 s, one of count, positive duration or Manual Stop, optional CSV</td><td>Record V/A/W at scheduled ticks; stop at count, duration, manual stop or sample limit</td></tr>
 <tr><td>Measure Until</td><td>interval, metric voltage/current/power, operator lt/le/gt/ge, threshold V/A/W, window size, required match ratio, optional timeout and CSV</td><td>End sampling when condition holds, timeout or sample limit</td></tr>
 <tr><td>Timed Load</td><td>positive current A, range, positive duration s, confirmation, interval and CSV</td><td>Establish CC, enable Input, sample, then verify OFF</td></tr>
 <tr><td>Discharge Test</td><td>positive current A, range, positive cutoff voltage V, timeout s, interval (default 1 s), optional positive capacity Ah, confirmation, applicable CSV</td><td>Stop on cutoff, timeout, capacity or sample limit and verify OFF</td></tr></tbody></table>
-<p>Choose the workflow in Show more commands / Workflows; enter settings, optionally enable CSV, select the shared folder and filename, validate applicable conditions, then Start. Stop requests cooperative termination; it is not an independent cutoff. Current Run Samples updates during execution regardless of CSV. Read the final reason, latest measurement and cleanup. Clear Result removes the workspace display and keeps the CSV and Job Detail. Clear History releases the server’s completed-job records. TRACE is a native batch capture. Clear Result also clears its displayed capture graph and rows. Sampling begins immediately and skips missed ticks. In Measure Until, lt/le mean less than/less than or equal, gt/ge greater than/greater than or equal; the threshold unit follows the quantity. In Maintain mode, Measure Log and Measure Until preserve Input. LIVE defaults to initial OFF; explicit Maintain permits existing ON with or without CSV. Automatic uses existing Fixed settings in Simulate and existing Fixed CC in LIVE, with confirmation and verified OFF cleanup. Product LIVE Automatic supports optional CSV. In Simulate, Timed Load samples V/A/W at the selected interval (default 1 s); after 10000 samples it still waits until the requested duration. LIVE Timed Load without an interval returns current samples; with an explicit interval it collects V/A/W and supports CSV. LIVE Discharge also supports CSV. Discharge calculates Ah from consecutive current readings and their times, starts at 0 Ah, and may stop before the next current or power query. The powered LIVE scope and independent cutoff described above remain mandatory. Simulation's fixed source may never reach a low-voltage cutoff.</p>
-<p>Measure Log accepts a sample count, a duration or Manual Stop. Manual Stop samples until you stop it, a limit is reached or an error occurs. Measure Until evaluates the selected threshold once it has a full window of recent samples. Window Size is 1–1,000 and Required Match Ratio is a whole percentage from 1 to 100. The defaults are 1 and 100%, so one matching sample completes the condition. At 100%, every sample in the window must match. Measurement ends when the condition is met or the timeout is reached, whichever occurs first. Leave Timeout blank for no time limit. Stop, the sample limit and errors still end sampling. Only <code>condition_met</code> indicates that the threshold condition was reached.</p>
+<p>Start, stop and inspect a workflow:</p>
+<ul><li>Choose the workflow in Show more commands / Workflows; enter settings, optionally enable CSV, select the shared folder and filename, validate applicable conditions, then Start.</li>
+<li>Stop requests cooperative termination; it is not an independent cutoff.</li>
+<li>Current Run Samples updates during execution regardless of CSV.</li>
+<li>Read the final reason, latest measurement and cleanup.</li></ul>
+<p>Clear results and sample timing:</p>
+<ul><li>Clear Result removes the workspace display and keeps the CSV and Job Detail.</li>
+<li>Clear History releases the server’s completed-job records.</li>
+<li>TRACE is a native batch capture.</li>
+<li>Clear Result also clears its displayed capture graph and rows.</li>
+<li>Sampling begins immediately and skips missed ticks.</li></ul>
+<p>Measure Log and Measure Until:</p>
+<ul><li>In Measure Until, lt/le mean less than/less than or equal, gt/ge greater than/greater than or equal; the threshold unit follows the quantity.</li>
+<li>In Maintain mode, Measure Log and Measure Until preserve Input.</li>
+<li>LIVE defaults to initial OFF; explicit Maintain permits existing ON with or without CSV.</li>
+<li>Automatic uses existing Fixed settings in Simulate and existing Fixed CC in LIVE, with confirmation and verified OFF cleanup.</li>
+<li>Product LIVE Automatic supports optional CSV.</li></ul>
+<p>Timed Load:</p>
+<ul><li>In Simulate, Timed Load samples V/A/W at the selected interval (default 1 s); after 10000 samples it still waits until the requested duration.</li>
+<li>LIVE Timed Load without an interval returns current samples; with an explicit interval it collects V/A/W and supports CSV.</li></ul>
+<p>Discharge Test and powered-operation safety:</p>
+<ul><li>LIVE Discharge also supports CSV.</li>
+<li>Discharge calculates Ah from consecutive current readings and their times, starts at 0 Ah, and may stop before the next current or power query.</li>
+<li>The powered LIVE scope and independent cutoff described above remain mandatory.</li>
+<li>Simulation's fixed source may never reach a low-voltage cutoff.</li></ul>
+<p>Measure Log stop choices:</p>
+<ul><li>Measure Log accepts a sample count, a duration or Manual Stop.</li>
+<li>Manual Stop samples until you stop it, a limit is reached or an error occurs.</li></ul>
+<p>Measure Until window and stop conditions:</p>
+<ul><li>Measure Until evaluates the selected threshold once it has a full window of recent samples.</li>
+<li>Window Size is 1–1,000 and Required Match Ratio is a whole percentage from 1 to 100.</li>
+<li>The defaults are 1 and 100%, so one matching sample completes the condition.</li>
+<li>At 100%, every sample in the window must match.</li>
+<li>Measurement ends when the condition is met or the timeout is reached, whichever occurs first.</li>
+<li>Leave Timeout blank for no time limit.</li>
+<li>Stop, the sample limit and errors still end sampling.</li>
+<li>Only <code>condition_met</code> indicates that the threshold condition was reached.</li></ul>
 <p>During Measure Until, the progress panel shows the current window count, matching samples, required matches, and the observed and required percentages. Sampling continues until a full window meets the requirement or the workflow reaches another stop condition.</p>
-<p>Measure Log and Measure Until can collect up to 1,000,000 samples in Simulate and Product LIVE, in Maintain or Automatic, with or without CSV. Measure Log supports count, duration or Manual Stop, and Measure Until has an optional timeout. Results and partial results keep at most the most recent 10,000 samples with their original indices. Check the total and retained sample counts. A complete CSV includes all samples. Check free disk space before long recordings and allow time to open or process large files. Without CSV, older rows are discarded.</p>
+<p>Sample retention and complete CSV:</p>
+<ul><li>Measure Log and Measure Until can collect up to 1,000,000 samples in Simulate and Product LIVE, in Maintain or Automatic, with or without CSV.</li>
+<li>Measure Log supports count, duration or Manual Stop, and Measure Until has an optional timeout.</li>
+<li>Results and partial results keep at most the most recent 10,000 samples with their original indices.</li>
+<li>Check the total and retained sample counts.</li>
+<li>A complete CSV includes all samples.</li>
+<li>Check free disk space before long recordings and allow time to open or process large files.</li>
+<li>Without CSV, older rows are discarded.</li></ul>
 <p>CSV records sample index, elapsed seconds and applicable measurements; discharge adds capacity. Sampling CSVs may retain incomplete records on failure; powered export is subject to confirmed cleanup. No overwrite, and Dry-run never creates files. Monitor can record CSV continuously; its 5000 retained-sample window is separate from these workflow limits.</p>
 <h3 id="shared-average-setup">Shared Average setup</h3>
-<p>Basic Commands and Measurement / Average Setup share the draft and readback. Read observes the count, Use Readback explicitly copies it, and Apply requires Input OFF. Count is 2–16; higher counts may smooth readings and slow response. This native shared setting may affect Measurement, Live Data, Measure Log, Measure Until, Sequence measurement and Discharge Test decisions or capacity calculations; it is not the PC statistics window. Do not infer exact effects on native extrema, discharge registers or TRACE, which has a separate Filter. Read again after instrument restart; do not assume power-cycle persistence. The simulator restarts at 2.</p>
+<ul><li>Basic Commands and Measurement / Average Setup share the draft and readback.</li>
+<li>Read observes the count, Use Readback explicitly copies it, and Apply requires Input OFF.</li>
+<li>Count is 2–16; higher counts may smooth readings and slow response. This native shared setting may affect Measurement, Live Data, Measure Log, Measure Until, Sequence measurement and Discharge Test decisions or capacity calculations; it is not the PC statistics window.</li>
+<li>Do not infer exact effects on native extrema, discharge registers or TRACE, which has a separate Filter.</li>
+<li>Read again after instrument restart; do not assume power-cycle persistence.</li>
+<li>The simulator restarts at 2.</li></ul>
 <h3 id="trace-operating-steps">TRACE operating steps</h3>
-<p>Confirm Input OFF, choose Fixed CC/CV/CR/CW and disable Transient, Short and Input Timer. Set source, points and interval, then Apply. If powered readings are needed, explicitly enable Input separately; Start Capture uses applied instrument settings. Start, Cancel and completion do not switch Input; confirm OFF separately. TWO with 1000 points gives 500 pairs; at 0.01 s estimated time is 4.99 s excluding communications. TRACE is instrument-buffer batch acquisition, not PC Monitor.</p>
+<ul><li>Step 1: Confirm Input OFF, choose Fixed CC/CV/CR/CW and disable Transient, Short and Input Timer.</li>
+<li>Step 2: Set source, points and interval, then Apply.</li>
+<li>Step 3: If powered readings are needed, explicitly enable Input separately; Start Capture uses applied instrument settings.</li></ul>
+<ul><li>Start, Cancel and completion do not switch Input; confirm OFF separately.</li>
+<li>TWO with 1000 points gives 500 pairs; at 0.01 s estimated time is 4.99 s excluding communications.</li>
+<li>TRACE is instrument-buffer batch acquisition, not PC Monitor.</li></ul>
 <h3 id="shared-advanced-load-trigger">Shared Advanced Load trigger</h3>
-<p>Transient Setup, LIST Editor and Trigger Setup are in Advanced Load. The first two show the current shared source and navigation to Trigger Setup; only Trigger Setup edits it. With Input OFF configure the mode, verify Trigger Source, then explicitly enable Input under supported conditions. Transient Apply may establish HOLD (CC preserves an existing TIMER); read back the source. HOLD is Transient software triggering, TIMER is CC timed triggering, finite CC LIST uses BUS software trigger or EXTERNAL signals. Trigger only dispatches an applicable software event, not evidence of completion. Changing the source affects both modes. Apply, Enable Transient, Disable Transient, slot Save/Recall, Software Trigger and Exit LIST do not automatically turn Input ON. Disable Transient or Exit LIST is not Input OFF; use the separate Input Control and verify the actual state.</p>
+<ul><li>Transient Setup, LIST Editor and Trigger Setup are in Advanced Load.</li>
+<li>The first two show the current shared source and navigation to Trigger Setup; only Trigger Setup edits it.</li>
+<li>With Input OFF configure the mode, verify Trigger Source, then explicitly enable Input under supported conditions.</li>
+<li>Transient Apply may establish HOLD (CC preserves an existing TIMER); read back the source.</li>
+<li>HOLD is Transient software triggering, TIMER is CC timed triggering, finite CC LIST uses BUS software trigger or EXTERNAL signals.</li>
+<li>Trigger only dispatches an applicable software event, not evidence of completion.</li>
+<li>Changing the source affects both modes.</li>
+<li>Apply, Enable Transient, Disable Transient, slot Save/Recall, Software Trigger and Exit LIST do not automatically turn Input ON.</li>
+<li>Disable Transient or Exit LIST is not Input OFF; use the separate Input Control and verify the actual state.</li></ul>
 <h3 id="clear-protection">Clear Protection</h3>
 <p>Protection Setup configures limits and restores defaults. The separate Clear Protection workspace reads Condition, explicitly consumes Events and clears protection. Resolve the fault and confirm Input OFF before confirmed Clear. No events does not mean no active fault; clearing does not turn Input ON.</p>
 <h3 id="workflow-operating-examples">Workflow operating examples</h3>
-<p>Start in Simulate. Measure Log: interval 1 s, count 5, select Start to collect five readings; optionally CSV. Measure Until: Voltage, less than or equal to 12.5 V, interval 1 s, timeout 6 s, then select Start; the fixed 12 V simulated source meets the condition immediately, while 4.5 V demonstrates expected timeout. Neither switches Input in Maintain mode; explicit LIVE Maintain supports CSV with Input OFF or ON. Timed Load: choose CC and duration, select Start and confirm to enable Input automatically; in Simulate it samples at the selected interval with optional CSV and attempts and verifies OFF at completion. Discharge Test: set CC, voltage cutoff, timeout, interval and optional capacity, select Start and confirm to enable Input automatically; cutoff leads to OFF cleanup. A simulated source may never reach a low voltage threshold. Both powered workflows retain exact LIVE limits and independent cutoff requirements; acceptance of Stop is not proof of OFF.</p>
+<p>Execution mode:</p>
+<ul><li>Start in Simulate.</li></ul>
+<p>Read-only examples:</p>
+<ul><li>Measure Log: interval 1 s, count 5, select Start to collect five readings; optionally CSV.</li>
+<li>Measure Until: Voltage, less than or equal to 12.5 V, interval 1 s, timeout 6 s, then select Start; the fixed 12 V simulated source meets the condition immediately, while 4.5 V demonstrates expected timeout. Neither switches Input in Maintain mode; explicit LIVE Maintain supports CSV with Input OFF or ON.</li></ul>
+<p>Powered workflow examples:</p>
+<ul><li>Timed Load: choose CC and duration, select Start and confirm to enable Input automatically; in Simulate it samples at the selected interval with optional CSV and attempts and verifies OFF at completion.</li>
+<li>Discharge Test: set CC, voltage cutoff, timeout, interval and optional capacity, select Start and confirm to enable Input automatically; cutoff leads to OFF cleanup.</li>
+<li>A simulated source may never reach a low voltage threshold.</li></ul>
+<p>Safety:</p>
+<ul><li>Both powered workflows retain exact LIVE limits and independent cutoff requirements; acceptance of Stop is not proof of OFF.</li></ul>
 <h2 id="job-history-and-result-detail">Job History and Result Detail</h2>
-<p>Job History retains up to 100 finished jobs in memory and any active job. Select a row's Result Detail to inspect or copy its structured result. Changing workspace, language or theme does not operate the instrument. Refresh recovers job state after an interrupted SSE connection without submitting the command again. Foreground jobs use session-protected SSE snapshots with HTTP status recovery; Live Data retains its independent SSE stream. Clear History removes finished jobs, not an active operation. Restarting the server clears the job history and simulator state. There is no persistent log or implicit file output.</p>
+<ul><li>Job History retains up to 100 finished jobs in memory and any active job.</li>
+<li>Select a row's Result Detail to inspect or copy its structured result.</li>
+<li>Changing workspace, language or theme does not operate the instrument.</li>
+<li>Refresh recovers job state after an interrupted SSE connection without submitting the command again.</li>
+<li>Foreground jobs use session-protected SSE snapshots with HTTP status recovery; Live Data retains its independent SSE stream.</li>
+<li>Clear History removes finished jobs, not an active operation.</li>
+<li>Restarting the server clears the job history and simulator state.</li>
+<li>There is no persistent log or implicit file output.</li></ul>
 <h2 id="stop-shutdown-and-safety">Stop, shutdown and safety</h2>
-<p>Close the Desktop window or use the launcher's Quit control to stop monitoring, drain the active job and stop the server. A shutdown timeout is reported rather than terminating an active Core call. An unresolved TRACE, Sequence or Workflow cleanup, VISA cleanup failure or CSV close failure of the job drained during Quit reports Shutdown incomplete and leaves the Desktop or launcher and server available for recovery while the server remains running. Use the applicable recovery steps before retrying Quit, or inspect a CSV-only or VISA close failure and independently make the DUT safe if needed. Lost communication requires independent manual safety action; no recovery override is provided. An already-exiting standalone server reports cleanup failure rather than claiming successful shutdown. Closing the browser tab does not stop the server or turn an instrument OFF. A Desktop close or unexpected process exit is not Input OFF evidence.</p>
+<ul><li>Close the Desktop window or use the launcher's Quit control to stop monitoring, drain the active job and stop the server.</li>
+<li>A shutdown timeout is reported rather than terminating an active Core call.</li>
+<li>An unresolved TRACE, Sequence or Workflow cleanup, VISA cleanup failure or CSV close failure of the job drained during Quit reports Shutdown incomplete and leaves the Desktop or launcher and server available for recovery while the server remains running.</li>
+<li>Use the applicable recovery steps before retrying Quit, or inspect a CSV-only or VISA close failure and independently make the DUT safe if needed.</li>
+<li>Lost communication requires independent manual safety action; no recovery override is provided.</li>
+<li>An already-exiting standalone server reports cleanup failure rather than claiming successful shutdown.</li>
+<li>Closing the browser tab does not stop the server or turn an instrument OFF.</li>
+<li>A Desktop close or unexpected process exit is not Input OFF evidence.</li></ul>
 <h3 id="desktop-recovery">Desktop Recovery</h3>
-<p>If the Desktop window is unavailable, use the recovery dialog or notification-area controls to open the existing WebUI or explicitly retry Quit. If the notification area is unavailable, use the native Recovery window menu. Dismiss/Esc does not request shutdown. Do not substitute force termination for safe cleanup. Relative GUI output paths resolve against the process working directory; explicitly select a folder when needed.</p>
+<ul><li>If the Desktop window is unavailable, use the recovery dialog or notification-area controls to open the existing WebUI or explicitly retry Quit.</li>
+<li>If the notification area is unavailable, use the native Recovery window menu.</li>
+<li>Dismiss/Esc does not request shutdown.</li>
+<li>Do not substitute force termination for safe cleanup.</li>
+<li>Relative GUI output paths resolve against the process working directory; explicitly select a folder when needed.</li></ul>
 <h2 id="supported-devices">Supported devices</h2>
 <p>ITECH IT8812C (<code>itech-it8812c</code>) is supported with an explicit USB INSTR or ASRL INSTR (RS-232) resource and System VISA. Capability or simulator support does not authorize arbitrary LIVE combinations. See <a href="supported-models.html">Supported Models</a> and the Supported Devices control.</p>
 <h2 id="troubleshooting">Troubleshooting</h2>

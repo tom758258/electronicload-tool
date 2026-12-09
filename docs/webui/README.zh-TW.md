@@ -2,15 +2,22 @@
 
 # Electronic Load Tool WebUI
 
-WebUI 是 Electronic Load Tool 的本機瀏覽器介面，與 CLI 共用 Core，
-不透過 CLI 子程序執行。System Information、Configuration Readback、SCPI Error Queue、
-Fixed Mode、Input Control、VON、Short、CR-LED、Current Slow Rise、Input Timer、
-Measurement、Min/Max、Discharge Readback、Average、Transient Setup、LIST Editor、Trigger Setup、TRACE Capture 及 Protection Setup
-在共用 Core 政策範圍內支援 Live、Simulate 與 Dry-run；
-即時監控支援 Live 與 Simulate。WebUI Resource 探索須明確啟動，並以 `*IDN?` 驗證 USB／ASRL INSTR 回應。
-Sequence Editor、Measure Log、Measure Until、Timed Load 與 Discharge Test
-亦遵守共用 Core 政策。
-模擬資料不是實機量測結果。
+WebUI 是 Electronic Load Tool 的本機瀏覽器介面，與 CLI 共用 Core，不透過 CLI 子程序執行。
+
+以下工作區在共用 Core 政策範圍內支援 Live、Simulate 與 Dry-run：
+
+| 功能分類 | 工作區 |
+| --- | --- |
+| System | System Information、Configuration Readback、SCPI Error Queue |
+| Input / Fixed | Fixed Mode、Input Control、VON、Short、CR-LED、Current Slow Rise、Input Timer |
+| Measurement | Measurement、Min/Max、Discharge Readback、Average、TRACE Capture |
+| Advanced Load | Transient Setup、LIST Editor、Trigger Setup |
+| Protection | Protection Setup |
+| Workflows | Sequence Editor、Measure Log、Measure Until、Timed Load、Discharge Test |
+
+- 即時監控支援 Live 與 Simulate。
+- WebUI Resource 探索須明確啟動，並以 `*IDN?` 驗證 USB／ASRL INSTR 回應。
+- 模擬資料不是實機量測結果。
 
 <a id="documentation-set"></a>
 
@@ -39,23 +46,23 @@ python -m pip install "./electronicload_tool-1.0.0-py3-none-any.whl[webui]"
 electronicload-tool-webui-launcher
 ```
 
-也可以執行 `electronicload-tool-webui`，開啟
-`http://127.0.0.1:8450`。兩個入口都支援 `--port` 與 `--version`。
-Launcher 需要具有圖形介面的 Python/Tk 環境。它會自動啟動 Server，
-確認自身 Server 就緒後開啟瀏覽器，並保留執行視窗供 Quit 使用。
-未明確指定 Port 時，Launcher 從 8450 開始最多嘗試 100 個本機 Port（8450–8549），
-請使用畫面所顯示的網址。若全部無法使用，會顯示已嘗試的範圍並開放手動輸入。
-明確指定的 Port 被占用時會提示錯誤，不會任意更換。待自身 Server 停止後，
-可輸入其他 Port 並按 Start，僅嘗試選定的 Port。WebUI 僅綁定數字 IPv4 loopback，
-不支援遠端主機服務。
+- 也可以執行 `electronicload-tool-webui`，開啟 `http://127.0.0.1:8450`。
+- 兩個入口都支援 `--port` 與 `--version`。
+- Launcher 需要具有圖形介面的 Python/Tk 環境。
+- 它會自動啟動 Server， 確認自身 Server 就緒後開啟瀏覽器，並保留執行視窗供 Quit 使用。
+- 未明確指定 Port 時，Launcher 從 8450 開始最多嘗試 100 個本機 Port（8450–8549）， 請使用畫面所顯示的網址。
+- 若全部無法使用，會顯示已嘗試的範圍並開放手動輸入。
+- 明確指定的 Port 被占用時會提示錯誤，不會任意更換。
+- 待自身 Server 停止後， 可輸入其他 Port 並按 Start，僅嘗試選定的 Port。
+- WebUI 僅綁定數字 IPv4 loopback， 不支援遠端主機服務。
 
 ## Windows Desktop
 
-在完整 Windows Desktop 資料夾內開啟 `Electronic Load Tool.exe`。
-Desktop 以動態 Port 啟動自己的本機 Server，在獨立視窗載入相同 WebUI。
-關閉視窗時要求與 Launcher Quit 相同的合作式 Shutdown；若清理未完成，
-依既有警示及 Recovery 規則處理後重試。關閉視窗不代表 Input OFF。
-操作復原步驟請見 [WebUI / Desktop 使用者指南](USER_GUIDE.zh-TW.md)。
+- 在完整 Windows Desktop 資料夾內開啟 `Electronic Load Tool.exe`。
+- Desktop 以動態 Port 啟動自己的本機 Server，在獨立視窗載入相同 WebUI。
+- 關閉視窗時要求與 Launcher Quit 相同的合作式 Shutdown；若清理未完成， 依既有警示及 Recovery 規則處理後重試。
+- 關閉視窗不代表 Input OFF。
+- 操作復原步驟請見 [WebUI / Desktop 使用者指南](USER_GUIDE.zh-TW.md)。
 
 ## 私有 Desktop Host 與生命週期
 

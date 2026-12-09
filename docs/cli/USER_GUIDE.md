@@ -54,7 +54,9 @@ Inspect the identity and voltage, current and power results to confirm the tool 
 
 ## Connect To An Instrument And First Live Check
 
-Confirm physical Input OFF, install System VISA, and check the model, connection and safety conditions against [Supported Models](../core/supported-models.md). Use `list-resources` to list VISA resources passively; select a known USB INSTR or ASRL INSTR resource. Begin with read-only commands such as `identify`, `input-state` or `measure` and inspect the results; do not turn simulation examples into hardware control instructions.
+- Confirm physical Input OFF, install System VISA, and check the model, connection and safety conditions against [Supported Models](../core/supported-models.md).
+- Use `list-resources` to list VISA resources passively; select a known USB INSTR or ASRL INSTR resource.
+- Begin with read-only commands such as `identify`, `input-state` or `measure` and inspect the results; do not turn simulation examples into hardware control instructions.
 
 Replace `<VISA_RESOURCE>` with the known, authorized resource before running the read-only examples. Do not copy the placeholder literally.
 
@@ -71,13 +73,25 @@ Replace `<VISA_RESOURCE>` with the known, authorized resource before running the
 | `--confirm` | Explicit confirmation where required; does not bypass safety checks |
 | `--text` | Live text table and final summary for supported workflows |
 
-Use `electronicload-tool <command> --help` for the complete arguments. Simulate runs offline; dry-run previews without I/O, waits or files. Instrument commands default to LIVE without an offline flag and require an explicitly authorized resource, System VISA and applicable safety conditions. Learn offline first; do not remove offline flags to try an instrument. Standalone CLI simulation starts fresh each invocation; use one simulated Worker to retain state across commands. See [Supported Models](../core/supported-models.md) for exact support and [CLI README](README.md) for command and integration reference. Model ratings are not DUT safety limits.
+- Use `electronicload-tool <command> --help` for the complete arguments.
+- Simulate runs offline; dry-run previews without I/O, waits or files.
+- Instrument commands default to LIVE without an offline flag and require an explicitly authorized resource, System VISA and applicable safety conditions.
+- Learn offline first; do not remove offline flags to try an instrument.
+- Standalone CLI simulation starts fresh each invocation; use one simulated Worker to retain state across commands.
+- See [Supported Models](../core/supported-models.md) for exact support and [CLI README](README.md) for command and integration reference.
+- Model ratings are not DUT safety limits.
 
 Use `capabilities --json` for offline model and parameter information; it does not authorize LIVE execution. List VISA resources passively; live-only discovery probes supported USB resource forms, not unknown COM ports. Identify an ASRL resource only after explicitly selecting it.
 
 ## Output and safety
 
-Add `--json` for structured results. Acceptance is not proof of Input OFF. Powered operation requires explicit confirmation; inspect OFF and cleanup evidence at completion. Stop is not an independent hardware cutoff. LIVE measurements default to initial OFF; explicit Maintain permits ON with or without CSV. Powered workflows require operator confirmation of suitable source, DUT and independent hardware cutoff, and use supported requested settings. Simulation is not physical evidence.
+- Add `--json` for structured results.
+- Acceptance is not proof of Input OFF.
+- Powered operation requires explicit confirmation; inspect OFF and cleanup evidence at completion.
+- Stop is not an independent hardware cutoff.
+- LIVE measurements default to initial OFF; explicit Maintain permits ON with or without CSV.
+- Powered workflows require operator confirmation of suitable source, DUT and independent hardware cutoff, and use supported requested settings.
+- Simulation is not physical evidence.
 
 ## System Information, Configuration Readback and SCPI Error Queue
 
@@ -103,7 +117,10 @@ Add `--json` for structured results. Acceptance is not proof of Input OFF. Power
 
 ## Input Control and Fixed Mode
 
-Choose the function according to the quantity the load regulates. CC draws the selected current; CV adjusts loading to regulate voltage; CR behaves as a selected resistance; CW regulates absorbed power. For a nominal 12 V source, 1 A CC would ideally absorb about 12 W; the actual source, load and protection limits determine what happens. Do not treat this calculation as permission to use a given setpoint.
+- Choose the function according to the quantity the load regulates.
+- CC draws the selected current; CV adjusts loading to regulate voltage; CR behaves as a selected resistance; CW regulates absorbed power.
+- For a nominal 12 V source, 1 A CC would ideally absorb about 12 W; the actual source, load and protection limits determine what happens.
+- Do not treat this calculation as permission to use a given setpoint.
 
 | Function | Setpoint | Low range | High or single range |
 | --- | --- | --- | --- |
@@ -143,11 +160,46 @@ Establish Input OFF, issue the appropriate set-cc/set-cv/set-cr/set-cw command, 
 
 ## VON, Short, CR-LED, Current Slow Rise and Input Timer
 
-- VON (Voltage ON): for startup observation, a 12 V source with a 10 V VON threshold starts loading only when the threshold condition is met and Input has been enabled. Latch ON retains loading when voltage subsequently falls below the VON condition; Latch OFF follows the applicable voltage thresholds. Other protections still apply; VON is ineffective in CV. Use `von-status`, then `set-von --voltage V --latch LATCH` with Input OFF and the applicable Fixed CC guard, substituting the threshold (0–120 V model bound) and `on` or `off` for LATCH; verify with `von-status`. VON is not a replacement for a discharge cutoff.
-- Short Control: intended to simulate short-circuit load conditions for protection evaluation. Use `short-status` to read the short state. The current LIVE setting path is limited to Fixed CC, Input OFF, Transient OFF and Timer OFF, and does not allow Input ON with Short ON. It is not a powered short test. In simulation, Short ON requires a configured Fixed mode with Input ON and Short OFF. `short-off` removes short mode, not normal loading. Verify Input OFF separately.
-- CR-LED: useful when evaluating LED driver behavior; equivalent resistance and forward voltage drop describe the load characteristic. Use `set-cr-led --resistance R --range RANGE --vdrop V` with Input OFF and the applicable Core interlocks, substituting resistance in Ω, the range and voltage drop in V. Use `cr-led-status` to read back the actual mode, LED enabled state and values. The simulator stores settings, not a physical LED curve. There is no standalone LED OFF command; ordinary Fixed CR setup requires verified LED OFF.
-- Current Slow Rise: gradually establishes load current rather than an abrupt load change. It is separate from programmable Fixed CC Rise/Fall Slew; it is an enable state, not a time field. Use `current-slow-rise-status` to read the state; run `current-slow-rise-enable` in Fixed CC with Input OFF, or `current-slow-rise-disable` with Input OFF. Disable before a non-CC operation that requires it. Simulation stores state, not the waveform.
-- Input Timer: an instrument-native duration (1–60000 integer seconds). Use `input-timer-status`, then `set-input-timer --seconds N` with the desired duration and `input-timer-enable` separately under the applicable safety guards. Use `input-on --confirm` only when supported and intended. Timer expiry can switch the actual load off; verify with `input-state` rather than assuming OFF. `input-timer-disable` changes the timer enable state, not Input state. Simulation does not count down or automatically switch Input OFF. This is independent of Trigger Timer and the PC Timed Load Workflow.
+VON (Voltage ON):
+
+- For startup observation, a 12 V source with a 10 V VON threshold starts loading only when the threshold condition is met and Input has been enabled.
+- Latch ON retains loading when voltage subsequently falls below the VON condition; Latch OFF follows the applicable voltage thresholds.
+- Other protections still apply; VON is ineffective in CV.
+- Use `von-status`, then `set-von --voltage V --latch LATCH` with Input OFF and the applicable Fixed CC guard, substituting the threshold (0–120 V model bound) and `on` or `off` for LATCH; verify with `von-status`.
+- VON is not a replacement for a discharge cutoff.
+
+Short Control:
+
+- Intended to simulate short-circuit load conditions for protection evaluation.
+- Use `short-status` to read the short state.
+- The current LIVE setting path is limited to Fixed CC, Input OFF, Transient OFF and Timer OFF, and does not allow Input ON with Short ON. It is not a powered short test.
+- In simulation, Short ON requires a configured Fixed mode with Input ON and Short OFF.
+- `short-off` removes short mode, not normal loading.
+- Verify Input OFF separately.
+
+CR-LED:
+
+- Useful when evaluating LED driver behavior; equivalent resistance and forward voltage drop describe the load characteristic.
+- Use `set-cr-led --resistance R --range RANGE --vdrop V` with Input OFF and the applicable Core interlocks, substituting resistance in Ω, the range and voltage drop in V.
+- Use `cr-led-status` to read back the actual mode, LED enabled state and values.
+- The simulator stores settings, not a physical LED curve.
+- There is no standalone LED OFF command; ordinary Fixed CR setup requires verified LED OFF.
+
+Current Slow Rise:
+
+- Gradually establishes load current rather than an abrupt load change. It is separate from programmable Fixed CC Rise/Fall Slew; it is an enable state, not a time field.
+- Use `current-slow-rise-status` to read the state; run `current-slow-rise-enable` in Fixed CC with Input OFF, or `current-slow-rise-disable` with Input OFF.
+- Disable before a non-CC operation that requires it.
+- Simulation stores state, not the waveform.
+
+Input Timer:
+
+- An instrument-native duration (1–60000 integer seconds).
+- Use `input-timer-status`, then `set-input-timer --seconds N` with the desired duration and `input-timer-enable` separately under the applicable safety guards.
+- Use `input-on --confirm` only when supported and intended.
+- Timer expiry can switch the actual load off; verify with `input-state` rather than assuming OFF.
+- `input-timer-disable` changes the timer enable state, not Input state.
+- Simulation does not count down or automatically switch Input OFF. This is independent of Trigger Timer and the PC Timed Load Workflow.
 
 | Command | Purpose |
 | --- | --- |
@@ -211,9 +263,16 @@ Establish Input OFF, issue the appropriate set-cc/set-cv/set-cr/set-cw command, 
 
 ## TRACE Capture
 
-TRACE is an instrument-native batch acquisition, distinct from `measure-log`. Select VOLT (voltage), CURR (current) or TWO (paired source selection, even points). Choose 2–1000 points and 0.001–3600 s interval within the 86400 s capture-time bound. Read with `trace-status`, configure with `trace-configure` with Input OFF, and run `trace-start` to use the actual applied setup. Elapsed time is estimated from acquisition settings, not independent timing calibration.
+- TRACE is an instrument-native batch acquisition, distinct from `measure-log`.
+- Select VOLT (voltage), CURR (current) or TWO (paired source selection, even points).
+- Choose 2–1000 points and 0.001–3600 s interval within the 86400 s capture-time bound.
+- Read with `trace-status`, configure with `trace-configure` with Input OFF, and run `trace-start` to use the actual applied setup.
+- Elapsed time is estimated from acquisition settings, not independent timing calibration.
 
-To export CSV, supply an explicit file path to `trace-start --csv PATH`; omitting `--csv` creates no CSV. Use `--csv-format data` or `full` and optionally `--csv-time-columns elapsed,delta`. A cancellation request is not load OFF; wait for terminal evidence. If feed stop or communication is uncertain, independently make the DUT safe and follow the applicable recovery instructions in the CLI README.
+- To export CSV, supply an explicit file path to `trace-start --csv PATH`; omitting `--csv` creates no CSV.
+- Use `--csv-format data` or `full` and optionally `--csv-time-columns elapsed,delta`.
+- A cancellation request is not load OFF; wait for terminal evidence.
+- If feed stop or communication is uncertain, independently make the DUT safe and follow the applicable recovery instructions in the CLI README.
 
 | Command | Purpose |
 | --- | --- |
@@ -229,9 +288,19 @@ To export CSV, supply an explicit file path to `trace-start --csv PATH`; omittin
 
 ## Transient Setup and Trigger Setup
 
-Transient alternates between Level A and Level B in the selected function. Continuous uses Width A and Width B; Pulse uses Pulse Width (Level A duration); Toggle changes level at triggers without width settings. CC uses paired Rise/Fall Slew and one common range for both levels; CV/CR use one range without slew, CW no range or slew. Width bounds are 0.00002–3600 s, with 0.000001 s CC width increments. Use the Fixed function limits above for levels, and do not interpret the concept preview as a measured waveform.
+- Transient alternates between Level A and Level B in the selected function.
+- Continuous uses Width A and Width B; Pulse uses Pulse Width (Level A duration); Toggle changes level at triggers without width settings.
+- CC uses paired Rise/Fall Slew and one common range for both levels; CV/CR use one range without slew, CW no range or slew.
+- Width bounds are 0.00002–3600 s, with 0.000001 s CC width increments.
+- Use the Fixed function limits above for levels, and do not interpret the concept preview as a measured waveform.
 
-Use `transient-status` to read the existing setup. With Input OFF and Transient disabled, configure the chosen function, mode, levels, timing and applicable range with `set-transient-cc`, `set-transient-cv`, `set-transient-cr` or `set-transient-cw`, then verify with `transient-status`. `transient-enable`, `input-on --confirm`, `transient-trigger` (where applicable), `input-off` and `transient-disable` are distinct actions; follow the applicable safety checks and verify OFF with `input-state`. Trigger Source is shared between LIST and Transient, not reset by merely switching off Input. Trigger Setup is a shared instrument setting. TIMER interval is 0.01–999.99 s, only applicable to TIMER.
+- Step 1: Use `transient-status` to read the existing setup.
+- Step 2: With Input OFF and Transient disabled, configure the chosen function, mode, levels, timing and applicable range with `set-transient-cc`, `set-transient-cv`, `set-transient-cr` or `set-transient-cw`, then verify with `transient-status`.
+- Step 3: `transient-enable`, `input-on --confirm`, `transient-trigger` (where applicable), `input-off` and `transient-disable` are distinct actions; follow the applicable safety checks and verify OFF with `input-state`.
+
+- Trigger Source is shared between LIST and Transient, not reset by merely switching off Input.
+- Trigger Setup is a shared instrument setting.
+- TIMER interval is 0.01–999.99 s, only applicable to TIMER.
 
 | Source | Meaning |
 | --- | --- |
@@ -273,7 +342,13 @@ For Product LIVE powered operation, Transient HOLD is supported for CC/CV/CR/CW,
 For a programmed multi-step native CC load, edit each current (A), slew (A/µs) and width (s). The single range must satisfy every step. Width 0.00002–3600 s, 2–84 steps, repeat 1–65536; 65536 denotes infinite but LIVE `set-list-cc` and `list-recall` require finite repetitions. Example offline document `list.json`:
 
 
-Create or edit a UTF-8 JSON file on the PC and supply it to `set-list-cc --file list.json`, or pass the complete configuration using `--arguments-json`. With Input OFF, apply the configuration in the intended execution mode and verify with `list-status`. Configure a supported Trigger with `trigger-configure` and explicitly enable Input with the applicable confirmation only if Core permits. Keep the JSON file for reuse. `list-save --slot N` overwrites the selected instrument slot (1–7) using the working buffer, not the PC file; verify the target before issuing the command. `list-recall --slot N` changes the instrument buffer; verify with `list-status`. `list-trigger` dispatch does not report the actual current step; use `input-off` to stop loading and `list-exit` separately.
+- Create or edit a UTF-8 JSON file on the PC and supply it to `set-list-cc --file list.json`, or pass the complete configuration using `--arguments-json`.
+- With Input OFF, apply the configuration in the intended execution mode and verify with `list-status`.
+- Configure a supported Trigger with `trigger-configure` and explicitly enable Input with the applicable confirmation only if Core permits.
+- Keep the JSON file for reuse.
+- `list-save --slot N` overwrites the selected instrument slot (1–7) using the working buffer, not the PC file; verify the target before issuing the command.
+- `list-recall --slot N` changes the instrument buffer; verify with `list-status`.
+- `list-trigger` dispatch does not report the actual current step; use `input-off` to stop loading and `list-exit` separately.
 
 ```json
 {"range":"auto","repeat_count":1,"steps":[{"current_a":0.5,"slew_a_per_us":0.1,"width_s":1},{"current_a":1,"slew_a_per_us":0.2,"width_s":2}]}
@@ -299,7 +374,14 @@ Create or edit a UTF-8 JSON file on the PC and supply it to `set-list-cc --file 
 
 ## Protection Setup
 
-Use `protection-status` to inspect settings and current condition. Software Current protection has enable and 0–60 A limit; software current/power delays are 0–60 s, software power 0–260 W. Hardware Power ordinary setting is 0–250 W; a 260 W MAX reading does not permit an ordinary write above 250 W. Supply only the intended options to `protection-set --confirm` and inspect confirmed and unconfirmed values after Core checks. Use `protection-set --restore-defaults` with the appropriate target and `--confirm` to restore Software Power or Hardware Power defaults separately. `protection-status --events` consumes latched events; ordinary `protection-status` does not. `protection-clear --confirm` requires confirmed OFF and appropriate fault handling; clear is not an emergency cutoff. Never rely on a failed clear or a reset to prove OFF.
+- Use `protection-status` to inspect settings and current condition.
+- Software Current protection has enable and 0–60 A limit; software current/power delays are 0–60 s, software power 0–260 W.
+- Hardware Power ordinary setting is 0–250 W; a 260 W MAX reading does not permit an ordinary write above 250 W.
+- Supply only the intended options to `protection-set --confirm` and inspect confirmed and unconfirmed values after Core checks.
+- Use `protection-set --restore-defaults` with the appropriate target and `--confirm` to restore Software Power or Hardware Power defaults separately.
+- `protection-status --events` consumes latched events; ordinary `protection-status` does not.
+- `protection-clear --confirm` requires confirmed OFF and appropriate fault handling; clear is not an emergency cutoff.
+- Never rely on a failed clear or a reset to prove OFF.
 
 | Command | Purpose |
 | --- | --- |
@@ -320,7 +402,14 @@ Use `protection-status` to inspect settings and current condition. Software Curr
 Sequence orchestrates multiple explicit actions on the PC. Example UTF-8 `sequence.json` for an offline rehearsal:
 
 
-Set loop count 1–255, 1–255 steps and no more than 10000 expanded steps. Supported actions: set-cc/cv/cr/cw (setpoint and applicable range), input-on/off, measure, input-state (empty arguments), wait (0–3600 s). Fresh Fixed setup before every ON, OFF at loop end. Rehearse the document using `sequence --file sequence.json --dry-run` before execution; editing the JSON file does not execute it. The example starts from OFF, applies 0.1 A, enables for a short wait, reads, disables and checks OFF. Simulation is not a recommendation to energize a real DUT. On Stop wait for terminal evidence; if OFF is unconfirmed make the DUT safe independently. An initial or intermediate OFF observation is not a final confirmation.
+- Set loop count 1–255, 1–255 steps and no more than 10000 expanded steps.
+- Supported actions: set-cc/cv/cr/cw (setpoint and applicable range), input-on/off, measure, input-state (empty arguments), wait (0–3600 s).
+- Fresh Fixed setup before every ON, OFF at loop end.
+- Rehearse the document using `sequence --file sequence.json --dry-run` before execution; editing the JSON file does not execute it.
+- The example starts from OFF, applies 0.1 A, enables for a short wait, reads, disables and checks OFF.
+- Simulation is not a recommendation to energize a real DUT.
+- On Stop wait for terminal evidence; if OFF is unconfirmed make the DUT safe independently.
+- An initial or intermediate OFF observation is not a final confirmation.
 
 ```json
 {"version":1,"loop_count":1,"steps":[{"action":"set-cc","arguments":{"current":0.1,"range":"auto"}},{"action":"input-on","arguments":{}},{"action":"wait","arguments":{"seconds":0.25}},{"action":"measure","arguments":{}},{"action":"input-off","arguments":{}},{"action":"input-state","arguments":{}}]}
@@ -344,14 +433,69 @@ Set loop count 1–255, 1–255 steps and no more than 10000 expanded steps. Sup
 | Timed Load | positive current A, range, positive duration s, confirmation, interval and CSV | Establish CC, enable Input, sample, then verify OFF |
 | Discharge Test | positive current A, range, positive cutoff voltage V, timeout s, interval (default 1 s), optional positive capacity Ah, confirmation, applicable CSV | Stop on cutoff, timeout, capacity or sample limit and verify OFF |
 
-Choose a workflow command and supply its parameters. Stop requests cooperative termination; it is not an independent cutoff. Read the final reason, latest measurement and cleanup. Sampling begins immediately and skips missed ticks. In Measure Until, lt/le mean less than/less than or equal, gt/ge greater than/greater than or equal; the threshold unit follows the quantity. In Maintain mode, Measure Log and Measure Until preserve Input. LIVE defaults to initial OFF; explicit Maintain permits existing ON with or without CSV. Automatic uses existing Fixed settings in Simulate and existing Fixed CC in LIVE, with confirmation and verified OFF cleanup. Product LIVE Automatic supports optional CSV. In Simulate, Timed Load samples V/A/W at the selected interval (default 1 s); after 10000 samples it still waits until the requested duration. LIVE Timed Load without an interval returns current samples; with an explicit interval it collects V/A/W and supports CSV. LIVE Discharge also supports CSV. Discharge calculates Ah from consecutive current readings and their times, starts at 0 Ah, and may stop before the next current or power query. The powered LIVE scope and independent cutoff described above remain mandatory. Simulation's fixed source may never reach a low-voltage cutoff.
+Run, stop and inspect:
 
-Measure Log accepts a sample count, a duration or Manual Stop (`--manual-stop` in the CLI). Manual Stop samples until you stop it, a limit is reached or an error occurs. Measure Until evaluates the selected threshold once it has a full window of recent samples. Use `--window-size` for 1–1,000 samples and `--match-ratio` for a whole percentage from 1 to 100. The defaults are 1 and 100%, so one matching sample completes the condition. At 100%, every sample in the window must match. If you omit `--timeout-s`, sampling ends when the condition is met, on Stop, at the sample limit or on error. Only `condition_met` indicates that the threshold condition was reached.
+- Choose a workflow command and supply its parameters.
+- Stop requests cooperative termination; it is not an independent cutoff.
+- Read the final reason, latest measurement and cleanup.
+- Sampling begins immediately and skips missed ticks.
 
-Measure Log and Measure Until can collect up to 1,000,000 samples in Simulate and Product LIVE, in Maintain or Automatic, with or without CSV. Measure Log supports count, duration or Manual Stop, and Measure Until has an optional timeout. Results and partial results keep at most the most recent 10,000 samples with their original indices. Check the total and retained sample counts. A complete CSV includes all samples. Check free disk space before long recordings and allow time to open or process large files. Without CSV, older rows are discarded.
+Measure Log and Measure Until:
+
+- In Measure Until, lt/le mean less than/less than or equal, gt/ge greater than/greater than or equal; the threshold unit follows the quantity.
+- In Maintain mode, Measure Log and Measure Until preserve Input.
+- LIVE defaults to initial OFF; explicit Maintain permits existing ON with or without CSV.
+- Automatic uses existing Fixed settings in Simulate and existing Fixed CC in LIVE, with confirmation and verified OFF cleanup.
+- Product LIVE Automatic supports optional CSV.
+
+Timed Load:
+
+- In Simulate, Timed Load samples V/A/W at the selected interval (default 1 s); after 10000 samples it still waits until the requested duration.
+- LIVE Timed Load without an interval returns current samples; with an explicit interval it collects V/A/W and supports CSV.
+
+Discharge Test and safety:
+
+- LIVE Discharge also supports CSV.
+- Discharge calculates Ah from consecutive current readings and their times, starts at 0 Ah, and may stop before the next current or power query.
+- The powered LIVE scope and independent cutoff described above remain mandatory.
+- Simulation's fixed source may never reach a low-voltage cutoff.
+
+Measure Log stop choices:
+
+- Measure Log accepts a sample count, a duration or Manual Stop (`--manual-stop` in the CLI).
+- Manual Stop samples until you stop it, a limit is reached or an error occurs.
+
+Measure Until window and stop conditions:
+
+- Measure Until evaluates the selected threshold once it has a full window of recent samples.
+- Use `--window-size` for 1–1,000 samples and `--match-ratio` for a whole percentage from 1 to 100.
+- The defaults are 1 and 100%, so one matching sample completes the condition.
+- At 100%, every sample in the window must match.
+- If you omit `--timeout-s`, sampling ends when the condition is met, on Stop, at the sample limit or on error.
+- Only `condition_met` indicates that the threshold condition was reached.
+
+Sample retention and complete CSV:
+
+- Measure Log and Measure Until can collect up to 1,000,000 samples in Simulate and Product LIVE, in Maintain or Automatic, with or without CSV.
+- Measure Log supports count, duration or Manual Stop, and Measure Until has an optional timeout.
+- Results and partial results keep at most the most recent 10,000 samples with their original indices.
+- Check the total and retained sample counts.
+- A complete CSV includes all samples.
+- Check free disk space before long recordings and allow time to open or process large files.
+- Without CSV, older rows are discarded.
 
 
-CSV records sample index, elapsed seconds and applicable measurements; discharge adds capacity. Sampling CSVs may retain incomplete records on failure; powered export is subject to confirmed cleanup. No overwrite, and Dry-run never creates files. For workflows supporting CSV, supply an explicit `--csv PATH`; omit that option if no file is needed. JSON (including samples) is the default; use `--text` for a live measurement table followed by the final summary. A slow or blocked terminal may omit text rows. The CLI warns on stderr, and a successful CSV still includes every sample. Machine JSON and Worker output remain terminal results. In Simulate, use `--input-control automatic --confirm` for automatic measurement control.
+CSV and terminal output:
+
+- CSV records sample index, elapsed seconds and applicable measurements; discharge adds capacity.
+- Sampling CSVs may retain incomplete records on failure; powered export is subject to confirmed cleanup.
+- No overwrite, and Dry-run never creates files.
+- For workflows supporting CSV, supply an explicit `--csv PATH`; omit that option if no file is needed.
+- JSON (including samples) is the default; use `--text` for a live measurement table followed by the final summary.
+- A slow or blocked terminal may omit text rows.
+- The CLI warns on stderr, and a successful CSV still includes every sample.
+- Machine JSON and Worker output remain terminal results.
+- In Simulate, use `--input-control automatic --confirm` for automatic measurement control.
 
 | Command | Purpose |
 | --- | --- |

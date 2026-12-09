@@ -6,16 +6,19 @@ under the import package `electronicload_tool_core`.
 
 ## Purpose and Ownership
 
-Core owns model identity, model limits, request validation, exact LIVE support
-decisions, instrument operations and reply parsing, VISA session lifetime,
-simulation, and the load-facing behavior of workflows. CLI and the bundled
-Common v3 Worker are adapters in `electronicload_tool_cli`. They use Core
-rather than implementing parallel model-specific rules. CLI owns argument
-parsing and presentation; the Worker owns its protocol, job admission,
-status and lifecycle. The local WebUI is an independent adapter in
-`electronicload_tool_webui`; it owns browser presentation, HTTP requests and
-job management. CLI and WebUI must not import each other. Core must not import
-CLI or WebUI. WebUI uses the shared LIVE policy for its implemented workspaces and supports offline operations; Desktop reuses the same WebUI and Core without expanding LIVE support.
+| Component | Ownership |
+| --- | --- |
+| Core | Model identity and limits, request validation, exact LIVE support decisions, instrument operations and reply parsing, VISA session lifetime, simulation and load-facing workflow behavior |
+| CLI | Argument parsing and presentation in `electronicload_tool_cli` |
+| Bundled Common v3 Worker | Protocol, job admission, status and lifecycle in `electronicload_tool_cli` |
+| Local WebUI | Independent adapter in `electronicload_tool_webui`; browser presentation, HTTP requests and job management |
+| Desktop | Reuses the same WebUI and Core without expanding LIVE support |
+
+Dependency and support boundaries:
+
+- CLI and the bundled Worker use Core rather than implementing parallel model-specific rules.
+- CLI and WebUI must not import each other. Core must not import CLI or WebUI.
+- WebUI uses the shared LIVE policy for its implemented workspaces and supports offline operations.
 
 See [Supported Models](supported-models.md) for the precise support matrix.
 Installation and build instructions belong to the [project README](../../README.md#install).
@@ -103,15 +106,11 @@ entries. Keep detected values, canonical tokens, aliases and stable IDs distinct
 
 ## LIVE Support Policy
 
-LIVE authorization is independent of simulation, dry-run, capability limits
-and driver reuse. Only an explicitly allowed combination of model, command,
-transport, VISA backend, execution scope and required feature may run.
-Product, Worker and Contributor permissions are evaluated separately; see
-[Supported Models](supported-models.md#product-live-support). The explicitly
-authorized standalone basic System Queries are a narrow diagnostic exception
-to the physical feature-validation prerequisite, not an extension to Worker
-LIVE. Contributor execution requires the applicable explicit scope and
-operator authorization; it never promotes Product or Worker support.
+- LIVE authorization is independent of simulation, dry-run, capability limits and driver reuse.
+- Only an explicitly allowed combination of model, command, transport, VISA backend, execution scope and required feature may run.
+- Product, Worker and Contributor permissions are evaluated separately; see [Supported Models](supported-models.md#product-live-support).
+- The explicitly authorized standalone basic System Queries are a narrow diagnostic exception to the physical feature-validation prerequisite, not an extension to Worker LIVE.
+- Contributor execution requires the applicable explicit scope and operator authorization; it never promotes Product or Worker support.
 
 ## Runtime and Safety
 
@@ -121,13 +120,11 @@ backend fallback. See the [CLI connection reference](../cli/README.md#visa-conne
 for timeouts and framing. Read-only identification and measurement do not
 enter remote mode or change Input. Error Queue consumption is explicit.
 
-Configuration and control follow the relevant physical mode, range, readback
-and Input OFF guards. Input ON requires explicit confirmation and the
-applicable additional Worker gate. Model limits do not replace source/DUT
-safety precautions. A failed query, untrusted communication, Stop, process
-exit or VISA Close is not evidence of Input OFF. Cleanup follows each owning
-operation's contract; uncertain communication requires the independent
-operator safety procedure rather than blind retries.
+- Configuration and control follow the relevant physical mode, range, readback and Input OFF guards.
+- Input ON requires explicit confirmation and the applicable additional Worker gate.
+- Model limits do not replace source/DUT safety precautions.
+- A failed query, untrusted communication, Stop, process exit or VISA Close is not evidence of Input OFF.
+- Cleanup follows each owning operation's contract; uncertain communication requires the independent operator safety procedure rather than blind retries.
 
 ## Simulation and Dry-run
 
@@ -140,24 +137,17 @@ access or simulator mutation. Neither mode grants LIVE authorization.
 
 ## Package Interfaces
 
-Core exposes its implemented functionality through module-level functions and
-classes, not a separate distribution or top-level facade. The adapters use
-the operation entry points in `readonly`, `control`, `readback`,
-`protection`, `trace`, `sequence` and `workflows`, discovery in
-`discovery`, and the separately scoped contributor dispatchers. These
-modules also provide validation and simulator helpers. The public
-integration contracts are documented for CLI, Worker and WebUI; importability alone
-does not establish a stable external Python API or LIVE permission.
+- Core exposes its implemented functionality through module-level functions and classes, not a separate distribution or top-level facade.
+- The adapters use the operation entry points in `readonly`, `control`, `readback`, `protection`, `trace`, `sequence` and `workflows`, discovery in `discovery`, and the separately scoped contributor dispatchers. These modules also provide validation and simulator helpers.
+- The public integration contracts are documented for CLI, Worker and WebUI; importability alone does not establish a stable external Python API or LIVE permission.
 
 ## Validation
 
-Follow [AGENTS.md](../../AGENTS.md) and
-[Testing Guidelines](../testing-guidelines.md). Use the narrowest relevant
-hardware-free checks at the owning layer. Fake VISA and simulation exercise
-identity, validation, queries, control, cleanup and refusal without physical
-VISA. Approved physical validation remains separate from offline checks and
-uses the [CLI validation procedure](../cli/README.md#controlled-instrument-validation).
-No documentation change itself authorizes hardware operation.
+- Follow [AGENTS.md](../../AGENTS.md) and [Testing Guidelines](../testing-guidelines.md).
+- Use the narrowest relevant hardware-free checks at the owning layer.
+- Fake VISA and simulation exercise identity, validation, queries, control, cleanup and refusal without physical VISA.
+- Approved physical validation remains separate from offline checks and uses the [CLI validation procedure](../cli/README.md#controlled-instrument-validation).
+- No documentation change itself authorizes hardware operation.
 
 ## Documentation
 
