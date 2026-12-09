@@ -14,7 +14,8 @@ references in Supported Models are online links.
 The generator accepts the operator documents' Markdown subset: headings (levels
 1–3), explicit anchors, paragraphs, single-level unordered lists, simple pipe
 tables, fenced code and inline code/links. Keep headings, links and languages
-aligned. Do not hand-edit generated HTML or its generated stylesheet.
+aligned. Do not hand-edit generated HTML or its generated stylesheet. The repository's
+`.gitattributes` keeps Help HTML and CSS line endings at LF on every platform.
 
 From the repository root with Node:
 

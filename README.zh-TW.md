@@ -27,11 +27,13 @@ Input ON 需要明確確認。模擬與 dry-run 絕不授予硬體操作權限�
 - Fixed Input Timer 設定／啟用／停用／狀態，與 Short 及 Dynamic 模式互斥。
 - Transient CC/CV/CR/CW（Continuous、Pulse、Toggle）與原生 LIST CC。
 - 依 Core 精確支援政策提供 Protection 狀態、設定及 Clear。
+- CR-LED、Current Slow Rise、Trigger Setup、TRACE Capture、Average、Min/Max 及放電讀回。
 - 目前模式的[設定讀回](docs/cli/README.zh-TW.md#configuration-readback)及專用狀態指令。
 - 無硬體模擬與 dry-run；供自動化使用 JSON/JSONL 的 Common v3 Worker。
 - 型號、指令、傳輸與 Backend 權限 fail closed；不隱式 Input ON。
 - Software Sequence，具 JSON 預覽、模擬器及每次執行一個 Worker Job。參閱 [CLI 指南](docs/cli/README.zh-TW.md#software-sequence)。
 - [工作流程](docs/cli/README.zh-TW.md#basic-workflows)：透過 CLI、Worker、Browser WebUI 或 Desktop 執行週期或條件式量測、定時 CC 負載與 CC 放電。
+- Measure Log 與 Measure Until 支援最多 1,000,000 筆、選用 CSV，以及文件定義的 Input 控制及停止選項。WebUI 亦提供 Live Data 即時監控、近期 Job History、雙語離線 Help 與 System／Light／Dark 主題。
 
 <a id="project-structure"></a>
 
@@ -90,7 +92,17 @@ Contributor 專用試驗仍獨立。
 
 ## 安裝
 
-需要 Python 3.10 或更新版本。於 PowerShell 從儲存庫根目錄視需要安裝 uv：
+從 [GitHub Releases](https://github.com/tom758258/electronicload-tool/releases)
+下載 Windows x64 ZIP、Python Wheel 或原始碼發行套件。ZIP 包含應用程式 Runtime，
+完整解壓後須保留所有檔案。LIVE 使用的 System VISA 須另行安裝。
+使用 Python 3.10 或更新版本安裝 CLI／Worker 時，於下載的 Wheel 所在目錄執行：
+
+```powershell
+python -m pip install ./electronicload_tool-1.0.0-py3-none-any.whl
+```
+
+WebUI 額外依賴請參閱 [WebUI README](docs/webui/README.zh-TW.md)。
+原始碼開發請於 PowerShell 從儲存庫根目錄視需要安裝 uv：
 
 ```powershell
 py -m pip install --user uv
@@ -209,7 +221,8 @@ Python Wheel、原始碼發行套件及 SHA-256 `checksums.txt`。ZIP 含單一
 `release-acceptance.ps1` 要求乾淨且已提交的 HEAD，在
 `.tmp_tests/release_acceptance/` 建立該次專用產物，驗證實際解壓的 ZIP、
 安裝後的 Wheel 與 sdist、離線 Preflight，並記錄 `report.json` 與
-`summary.md`；不連線實體儀器、不發布 Release。手動 Build Windows
+`summary.md`。正式發布僅使用該次成功驗收的 `release/<version>/` 目錄內四個產物，
+不要在驗收後重新建置。不連線實體儀器、不發布 Release。手動 Build Windows
 Workflow 提供 `bundle`、`desktop`、`release`（預設）及
 `release-acceptance`。只有 `main` 分支驗收通過且明確勾選
 `create_draft` 才能建立 GitHub Draft Release，正式發布仍由人工執行。

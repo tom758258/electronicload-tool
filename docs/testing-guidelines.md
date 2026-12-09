@@ -599,7 +599,9 @@ wheel and sdist, validates exactly four assets and SHA-256 coverage, compares
 archive files with the Desktop output, checks both languages of CLI/WebUI Help,
 runs the frozen CLI/Worker/Host smoke, installs both Python distributions in
 independent environments, runs the existing installed smoke and offline CLI
-preflight, and verifies the source is unchanged. Report the nine acceptance
+preflight, and verifies the source is unchanged. The frozen and independently
+installed CLI Manifest must advertise the release tool version, schema 2 and
+v3-only Worker schema 3. Report the nine acceptance
 steps and preserve failure evidence separately from release assets.
 The focused `tests/test_release_tool.py` protects archive, version, checksum
 and acceptance report refusal behavior using fixtures, not real product

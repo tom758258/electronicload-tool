@@ -1,6 +1,6 @@
 {
   "name": "electronicload-tool-desktop",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "private": true,
   "productName": "Electronic Load Tool",
   "main": "main.cjs",

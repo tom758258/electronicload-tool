@@ -32,10 +32,10 @@ uv sync --all-extras --locked --link-mode=copy
 .\.venv\Scripts\electronicload-tool-webui-launcher.exe
 ```
 
-請使用已向專案維護者取得的 wheel，於檔案所在資料夾執行以下指令（必要時替換檔名）；不假設套件已在 PyPI 發布。
+請使用從 [GitHub Releases](https://github.com/tom758258/electronicload-tool/releases) 或專案維護者取得的 wheel，於檔案所在資料夾執行以下指令（必要時替換檔名）；不假設套件已在 PyPI 發布。
 
 ```text
-python -m pip install "./electronicload_tool-0.1.0-py3-none-any.whl[webui]"
+python -m pip install "./electronicload_tool-1.0.0-py3-none-any.whl[webui]"
 electronicload-tool-webui-launcher
 ```
 
