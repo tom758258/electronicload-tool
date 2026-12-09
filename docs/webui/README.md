@@ -1,14 +1,21 @@
 # Electronic Load Tool WebUI
 
-The WebUI is a local browser interface for Electronic Load Tool. It uses the
-same Core as the CLI and does not launch CLI subprocesses. System Information,
-Configuration Readback, SCPI Error Queue, Fixed Mode, Input Control, VON,
-Short, CR-LED, Current Slow Rise, Input Timer, Measurement, Min/Max, Discharge
-Measurement, Average, Transient Setup, LIST Editor, Trigger Setup, TRACE Capture and Protection Setup support
-Live, Simulate and Dry-run within the shared Core policy. Live Data monitoring
-supports Live and Simulate. WebUI discovery explicitly verifies USB/ASRL INSTR responders via `*IDN?`.
-Sequence Editor, Measure Log, Measure Until, Timed Load and Discharge Test
-also use the shared Core policy. Simulator values are not physical measurements.
+The WebUI is a local browser interface for Electronic Load Tool. It uses the same Core as the CLI and does not launch CLI subprocesses.
+
+The following workspaces support Live, Simulate and Dry-run within the shared Core policy:
+
+| Function group | Workspaces |
+| --- | --- |
+| System | System Information, Configuration Readback, SCPI Error Queue |
+| Input / Fixed | Fixed Mode, Input Control, VON, Short, CR-LED, Current Slow Rise, Input Timer |
+| Measurement | Measurement, Min/Max, Discharge Readback, Average, TRACE Capture |
+| Advanced Load | Transient Setup, LIST Editor, Trigger Setup |
+| Protection | Protection Setup |
+| Workflows | Sequence Editor, Measure Log, Measure Until, Timed Load, Discharge Test |
+
+- Live Data monitoring supports Live and Simulate.
+- WebUI discovery explicitly verifies USB/ASRL INSTR responders via `*IDN?`.
+- Simulator values are not physical measurements.
 
 ## Documentation Set
 
@@ -33,26 +40,25 @@ python -m pip install "./electronicload_tool-1.0.0-py3-none-any.whl[webui]"
 electronicload-tool-webui-launcher
 ```
 
-Alternatively run `electronicload-tool-webui` and open
-`http://127.0.0.1:8450`. Both entry points accept `--port` and `--version`.
-The launcher requires a graphical Python/Tk environment. It starts the server
-automatically, opens the browser after verifying its own server is ready, and
-keeps the running window available for Quit. With no explicit port, the
-launcher tries up to 100 local ports starting at 8450 (8450–8549). Use the
-displayed URL. If all candidates are unavailable, it shows the attempted range
-and enables manual port entry. An occupied explicit port is reported instead
-of silently changed. After the owned server has stopped, enter another port
-and select Start to try only the selected port.
-The WebUI binds only to numeric IPv4 loopback. Remote hosting is unsupported.
+- Alternatively run `electronicload-tool-webui` and open `http://127.0.0.1:8450`.
+- Both entry points accept `--port` and `--version`.
+- The launcher requires a graphical Python/Tk environment. It starts the server automatically, opens the browser after verifying its own server is ready, and keeps the running window available for Quit.
+- With no explicit port, the launcher tries up to 100 local ports starting at 8450 (8450–8549).
+- Use the displayed URL.
+- If all candidates are unavailable, it shows the attempted range and enables manual port entry.
+- An occupied explicit port is reported instead of silently changed.
+- After the owned server has stopped, enter another port and select Start to try only the selected port.
+- The WebUI binds only to numeric IPv4 loopback.
+- Remote hosting is unsupported.
 
 ## Windows Desktop
 
-Open `Electronic Load Tool.exe` in the complete Windows Desktop directory.
-The Desktop starts its own local server with a dynamic port and loads the same
-WebUI in a standalone window. Close the window to request the same cooperative
-shutdown as Launcher Quit. If cleanup is incomplete, inspect the existing
-warnings and retry only under the existing recovery rules. Closing a window
-does not confirm Input OFF. See the [WebUI / Desktop User Guide](USER_GUIDE.md) for operator recovery.
+- Open `Electronic Load Tool.exe` in the complete Windows Desktop directory.
+- The Desktop starts its own local server with a dynamic port and loads the same WebUI in a standalone window.
+- Close the window to request the same cooperative shutdown as Launcher Quit.
+- If cleanup is incomplete, inspect the existing warnings and retry only under the existing recovery rules.
+- Closing a window does not confirm Input OFF.
+- See the [WebUI / Desktop User Guide](USER_GUIDE.md) for operator recovery.
 
 ## Private Desktop Host And Lifecycle
 

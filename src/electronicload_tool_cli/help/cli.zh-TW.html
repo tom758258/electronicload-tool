@@ -63,7 +63,9 @@
 </code></pre>
 <p>檢查識別結果及電壓、電流、功率讀值，確認程式可正常執行。這些是模擬資料，不是實機量測。每次獨立 CLI 模擬都從新狀態開始，跨指令狀態需使用同一 Worker。</p>
 <h2 id="連接儀器與首次-live-檢查">連接儀器與首次 LIVE 檢查</h2>
-<p>確認實體 Input OFF、安裝 System VISA，並確認型號、連接方式及安全條件符合 <a href="supported-models.zh-TW.html">支援型號</a>。用 <code>list-resources</code> 被動列出 VISA Resource，選擇已確認的 USB INSTR 或 ASRL INSTR 資源。第一次只執行 <code>identify</code>、<code>input-state</code> 或 <code>measure</code> 等唯讀查詢並檢查結果；不要把模擬範例直接改成實機控制。</p>
+<ul><li>確認實體 Input OFF、安裝 System VISA，並確認型號、連接方式及安全條件符合 <a href="supported-models.zh-TW.html">支援型號</a>。</li>
+<li>用 <code>list-resources</code> 被動列出 VISA Resource，選擇已確認的 USB INSTR 或 ASRL INSTR 資源。</li>
+<li>第一次只執行 <code>identify</code>、<code>input-state</code> 或 <code>measure</code> 等唯讀查詢並檢查結果；不要把模擬範例直接改成實機控制。</li></ul>
 <p>執行以下唯讀範例前，請將 <code>&lt;VISA_RESOURCE&gt;</code> 換成已確認並授權的資源，不要直接複製預留文字。</p>
 <pre><code>.\electronicload-tool.exe list-resources --json
 .\electronicload-tool.exe identify --resource &quot;&lt;VISA_RESOURCE&gt;&quot; --json
@@ -73,7 +75,13 @@
 <tr><td><code>--json</code></td><td>取得結構化結果</td></tr>
 <tr><td><code>--confirm</code></td><td>依指令要求明確確認操作；不會繞過安全限制</td></tr>
 <tr><td><code>--text</code></td><td>支援的 Workflow 顯示即時文字量測表及終態摘要</td></tr></tbody></table>
-<p>各指令的完整參數使用 <code>electronicload-tool &lt;命令&gt; --help</code> 查詢。Simulate 執行離線模擬，Dry-run 預演而不執行 I/O、等待或建立檔案。未指定離線旗標的儀器指令預設 LIVE，必須具備明確授權資源、System VISA 與適用安全條件。請先以離線方式熟悉操作；不要移除範例的離線旗標來嘗試實機。獨立 CLI 模擬每次建立新狀態；需跨指令保存設定時，使用同一個模擬 Worker。完整支援界線見 <a href="supported-models.zh-TW.html">支援型號</a>，命令與整合技術參考見 <a href="https://github.com/tom758258/electronicload-tool/blob/main/docs/cli/README.zh-TW.md">CLI README</a>。實機額定與待測物安全限制須另外確認。</p>
+<ul><li>各指令的完整參數使用 <code>electronicload-tool &lt;命令&gt; --help</code> 查詢。</li>
+<li>Simulate 執行離線模擬，Dry-run 預演而不執行 I/O、等待或建立檔案。</li>
+<li>未指定離線旗標的儀器指令預設 LIVE，必須具備明確授權資源、System VISA 與適用安全條件。</li>
+<li>請先以離線方式熟悉操作；不要移除範例的離線旗標來嘗試實機。</li>
+<li>獨立 CLI 模擬每次建立新狀態；需跨指令保存設定時，使用同一個模擬 Worker。</li>
+<li>完整支援界線見 <a href="supported-models.zh-TW.html">支援型號</a>，命令與整合技術參考見 <a href="https://github.com/tom758258/electronicload-tool/blob/main/docs/cli/README.zh-TW.md">CLI README</a>。</li>
+<li>實機額定與待測物安全限制須另外確認。</li></ul>
 <p>使用 <code>capabilities --json</code> 查詢離線型號與參數資訊；這不構成 LIVE 執行授權。先被動列舉 VISA Resource；live-only 探索僅探測支援的 USB Resource 形式，不探測未知 COM 埠。明確選定 ASRL Resource 後才執行 Identify。</p>
 <h2 id="輸出與安全">輸出與安全</h2>
 <p>加上 <code>--json</code> 取得結構化結果。成功受理不代表負載已關閉；有載操作須明確確認，結束須查核 OFF 與清理結果。Stop 不是獨立硬體截止。LIVE 量測預設需初始 OFF；明確 Maintain 可維持 ON，並可選用 CSV。有載工作流程須由操作人員確認適合的電源、DUT 及獨立硬體截止，使用支援的請求設定。不得將模擬結果視為實機證據。</p>
@@ -98,7 +106,9 @@
 <tr><td>CV</td><td>V</td><td>0.1–18 V，步進 0.001 V</td><td>0.1–120 V，步進 0.01 V</td></tr>
 <tr><td>CR</td><td>Ω</td><td>0.05–10 Ω</td><td>10–7500 Ω</td></tr>
 <tr><td>CW</td><td>W</td><td>不適用</td><td>0–250 W，步進 0.01 W</td></tr></tbody></table>
-<p>Auto 在套用前選擇首個有效量程，不會有載切換；CR 不強制小數步進，10 Ω 適用兩個明確量程。Fixed CC 選填成對升降斜率，單位 A/µs，低量程 0.0001–0.25、高量程 0.001–2.5 為寫入界線，不等於較大的讀回界線。獨立 Fixed CC 成對斜率可依精確 Product LIVE 設定互鎖使用；Sequence 另有自身限制。</p>
+<ul><li>Auto 在套用前選擇首個有效量程，不會有載切換；CR 不強制小數步進，10 Ω 適用兩個明確量程。</li>
+<li>Fixed CC 選填成對升降斜率，單位 A/µs，低量程 0.0001–0.25、高量程 0.001–2.5 為寫入界線，不等於較大的讀回界線。</li>
+<li>獨立 Fixed CC 成對斜率可依精確 Product LIVE 設定互鎖使用；Sequence 另有自身限制。</li></ul>
 <p>先確認 Input OFF，執行適用的 <code>set-cc</code>、<code>set-cv</code>、<code>set-cr</code> 或 <code>set-cw</code>，再以 <code>fixed-status</code> 核對實際設定。開啟負載為獨立明確操作，先核對電源、DUT、功率限制與互鎖。關閉負載並確認 OFF 才停止帶載，UNKNOWN 不是 OFF。切換模式、程序結束或轉為模擬不會獨立關閉實機負載。</p>
 <table><thead><tr><th>指令</th><th>用途</th></tr></thead><tbody><tr><td><code>fixed-status</code></td><td>讀回固定模式設定</td></tr>
 <tr><td><code>fixed-slew-status</code></td><td>讀回成對 Slew 設定</td></tr>
@@ -121,11 +131,33 @@
 .\electronicload-tool.exe input-off --simulate
 </code></pre>
 <h2 id="von-設定短路控制cr-led電流緩升及輸入計時器">VON 設定、短路控制、CR-LED、電流緩升及輸入計時器</h2>
-<ul><li>VON（啟載電壓）：適用電源啟動觀察。例如 12 V 電源、門檻 10 V，在 Input 已啟用且達到門檻條件後才開始帶載。Latch ON 代表電壓後續降低時不僅因 VON 條件而卸載；Latch OFF 依適用電壓門檻帶載／卸載。其他保護仍生效，CV 不適用 VON。先執行 <code>von-status</code>，在 Fixed CC 與 Input OFF 適用互鎖下以 <code>set-von --voltage V --latch LATCH</code> 設定門檻（型號界線 0–120 V）及鎖存，將 V 替換為所需電壓，LATCH 替換為 <code>on</code> 或 <code>off</code>，再以 <code>von-status</code> 確認。不能取代放電截止。</li>
-<li>短路控制：模擬短路負載條件以評估電源保護。以 <code>short-status</code> 讀取短路狀態；目前 LIVE 只允許 Fixed CC、Input OFF、Transient OFF、Timer OFF 下的設定，不允許 Short ON 狀態開啟 Input，因此不是完整有載短路測試。模擬 Short ON 需已設定 Fixed、Input ON 及 Short OFF。<code>short-off</code> 解除短路，不代表停止原負載；另行確認 Input OFF。</li>
-<li>CR-LED：用於評估 LED 驅動電源，等效電阻及導通壓降描述負載特性。在 Input OFF 及 Core 適用互鎖下以 <code>set-cr-led --resistance R --range RANGE --vdrop V</code> 設定，將 R、RANGE、V 替換為電阻（Ω）、量程及壓降（V），再以 <code>cr-led-status</code> 讀回實際模式、LED 啟用狀態及設定。模擬只保存設定，不模擬實體曲線。不提供獨立 LED OFF 指令；一般 Fixed CR 設定須確認 LED OFF。</li>
-<li>電流緩升：使負載電流逐漸建立，降低突加負載衝擊；不同於 Fixed CC 可設定的升降斜率，本功能是啟用狀態而非時間欄位。以 <code>current-slow-rise-status</code> 讀取狀態；Fixed CC、Input OFF 下使用 <code>current-slow-rise-enable</code> 啟用，Input OFF 下使用 <code>current-slow-rise-disable</code> 停用；需要停用的非 CC 操作前先停用。模擬只保存狀態，不產生波形。</li>
-<li>輸入計時器：儀器原生帶載時間，1–60000 整數秒。先執行 <code>input-timer-status</code>，再以 <code>set-input-timer --seconds N</code> 設定所需時間，並在適用安全條件下另行執行 <code>input-timer-enable</code>。僅在支援且確有需要時使用 <code>input-on --confirm</code>。計時到期可關閉實機 Input，仍應以 <code>input-state</code> 確認 OFF，不假設已關閉。<code>input-timer-disable</code> 只改計時器啟用狀態，不改 Input。模擬不倒數或自動 OFF；與 Trigger Timer 及 PC 定時負載工作流程不同。</li></ul>
+<p>VON（啟載電壓）：</p>
+<ul><li>適用電源啟動觀察。</li>
+<li>例如 12 V 電源、門檻 10 V，在 Input 已啟用且達到門檻條件後才開始帶載。</li>
+<li>Latch ON 代表電壓後續降低時不僅因 VON 條件而卸載；Latch OFF 依適用電壓門檻帶載／卸載。 其他保護仍生效，CV 不適用 VON。</li>
+<li>先執行 <code>von-status</code>，在 Fixed CC 與 Input OFF 適用互鎖下以 <code>set-von --voltage V --latch LATCH</code> 設定門檻（型號界線 0–120 V）及鎖存，將 V 替換為所需電壓，LATCH 替換為 <code>on</code> 或 <code>off</code>，再以 <code>von-status</code> 確認。</li>
+<li>不能取代放電截止。</li></ul>
+<p>短路控制：</p>
+<ul><li>模擬短路負載條件以評估電源保護。</li>
+<li>以 <code>short-status</code> 讀取短路狀態；目前 LIVE 只允許 Fixed CC、Input OFF、Transient OFF、Timer OFF 下的設定，不允許 Short ON 狀態開啟 Input，因此不是完整有載短路測試。</li>
+<li>模擬 Short ON 需已設定 Fixed、Input ON 及 Short OFF。</li>
+<li><code>short-off</code> 解除短路，不代表停止原負載；另行確認 Input OFF。</li></ul>
+<p>CR-LED：</p>
+<ul><li>用於評估 LED 驅動電源，等效電阻及導通壓降描述負載特性。</li>
+<li>在 Input OFF 及 Core 適用互鎖下以 <code>set-cr-led --resistance R --range RANGE --vdrop V</code> 設定，將 R、RANGE、V 替換為電阻（Ω）、量程及壓降（V），再以 <code>cr-led-status</code> 讀回實際模式、LED 啟用狀態及設定。</li>
+<li>模擬只保存設定，不模擬實體曲線。</li>
+<li>不提供獨立 LED OFF 指令；一般 Fixed CR 設定須確認 LED OFF。</li></ul>
+<p>電流緩升：</p>
+<ul><li>使負載電流逐漸建立，降低突加負載衝擊；不同於 Fixed CC 可設定的升降斜率，本功能是啟用狀態而非時間欄位。</li>
+<li>以 <code>current-slow-rise-status</code> 讀取狀態；Fixed CC、Input OFF 下使用 <code>current-slow-rise-enable</code> 啟用，Input OFF 下使用 <code>current-slow-rise-disable</code> 停用；需要停用的非 CC 操作前先停用。</li>
+<li>模擬只保存狀態，不產生波形。</li></ul>
+<p>輸入計時器：</p>
+<ul><li>儀器原生帶載時間，1–60000 整數秒。</li>
+<li>先執行 <code>input-timer-status</code>，再以 <code>set-input-timer --seconds N</code> 設定所需時間，並在適用安全條件下另行執行 <code>input-timer-enable</code>。</li>
+<li>僅在支援且確有需要時使用 <code>input-on --confirm</code>。</li>
+<li>計時到期可關閉實機 Input，仍應以 <code>input-state</code> 確認 OFF，不假設已關閉。</li>
+<li><code>input-timer-disable</code> 只改計時器啟用狀態，不改 Input。</li>
+<li>模擬不倒數或自動 OFF；與 Trigger Timer 及 PC 定時負載工作流程不同。</li></ul>
 <table><thead><tr><th>指令</th><th>用途</th></tr></thead><tbody><tr><td><code>set-von</code></td><td>設定 VON 電壓與鎖定</td></tr>
 <tr><td><code>von-status</code></td><td>讀回 VON 設定</td></tr>
 <tr><td><code>short-status</code></td><td>讀取短路狀態</td></tr>
@@ -175,8 +207,13 @@
 .\electronicload-tool.exe average-status --simulate
 </code></pre>
 <h2 id="trace-擷取">TRACE 擷取</h2>
-<p>TRACE 為儀器原生批次擷取，與 <code>measure-log</code> 不同。選 VOLT 電壓、CURR 電流或 TWO（雙來源，點數需偶數），2–1000 點、間隔 0.001–3600 秒且擷取時間不超過 86400 秒。以 <code>trace-status</code> 讀取，在 Input OFF 下以 <code>trace-configure</code> 設定，再執行 <code>trace-start</code> 使用實際已套用設定。累計時間依設定估算，非獨立時序校正。</p>
-<p>輸出 CSV 時須以 <code>trace-start --csv PATH</code> 提供明確檔案路徑；省略 <code>--csv</code> 不產生 CSV。使用 <code>--csv-format data</code> 或 <code>full</code>，並可選填 <code>--csv-time-columns elapsed,delta</code>。取消請求不等於關閉負載，須等待終態；Feed 停止或通訊不確定時，須獨立確保 DUT 安全，並依 CLI README 的適用復原說明處理。</p>
+<ul><li>TRACE 為儀器原生批次擷取，與 <code>measure-log</code> 不同。</li>
+<li>選 VOLT 電壓、CURR 電流或 TWO（雙來源，點數需偶數），2–1000 點、間隔 0.001–3600 秒且擷取時間不超過 86400 秒。</li>
+<li>以 <code>trace-status</code> 讀取，在 Input OFF 下以 <code>trace-configure</code> 設定，再執行 <code>trace-start</code> 使用實際已套用設定。</li>
+<li>累計時間依設定估算，非獨立時序校正。</li></ul>
+<ul><li>輸出 CSV 時須以 <code>trace-start --csv PATH</code> 提供明確檔案路徑；省略 <code>--csv</code> 不產生 CSV。</li>
+<li>使用 <code>--csv-format data</code> 或 <code>full</code>，並可選填 <code>--csv-time-columns elapsed,delta</code>。</li>
+<li>取消請求不等於關閉負載，須等待終態；Feed 停止或通訊不確定時，須獨立確保 DUT 安全，並依 CLI README 的適用復原說明處理。</li></ul>
 <table><thead><tr><th>指令</th><th>用途</th></tr></thead><tbody><tr><td><code>trace-status</code></td><td>讀取 TRACE 狀態</td></tr>
 <tr><td><code>trace-configure</code></td><td>設定 TRACE</td></tr>
 <tr><td><code>trace-start</code></td><td>開始 TRACE 擷取</td></tr></tbody></table>
@@ -185,8 +222,17 @@
 .\electronicload-tool.exe trace-start --simulate --csv data/trace.csv --csv-format full --csv-time-columns elapsed,delta
 </code></pre>
 <h2 id="動態模式及觸發設定">動態模式及觸發設定</h2>
-<p>Transient 在所選功能的 Level A/B 間變化。Continuous 使用 Width A/B；Pulse 使用 Pulse Width（Level A 持續時間）；Toggle 依觸發切換，不設定 Width。CC 需要成對升降斜率且兩個 Level 共用量程，CV/CR 共用量程但無斜率，CW 無量程與斜率。Width 為 0.00002–3600 秒，CC 步進 0.000001 秒；Level 遵守前述固定功能界線。概念預覽不是實測波形。</p>
-<p>先以 <code>transient-status</code> 讀取設定。Input OFF 且 Transient 停用時，依功能使用 <code>set-transient-cc</code>、<code>set-transient-cv</code>、<code>set-transient-cr</code> 或 <code>set-transient-cw</code> 設定模式、Level、時間及適用量程，再以 <code>transient-status</code> 確認。<code>transient-enable</code>、<code>input-on --confirm</code>、<code>transient-trigger</code>（適用時）、<code>input-off</code> 及 <code>transient-disable</code> 均為獨立操作；遵守適用安全條件，並以 <code>input-state</code> 確認 OFF。Trigger Source 為 LIST 與 Transient 共用，不因 Input OFF 即重置。Trigger Setup 是儀器共用設定。TIMER 才適用間隔 0.01–999.99 秒。</p>
+<ul><li>Transient 在所選功能的 Level A/B 間變化。</li>
+<li>Continuous 使用 Width A/B；Pulse 使用 Pulse Width（Level A 持續時間）；Toggle 依觸發切換，不設定 Width。</li>
+<li>CC 需要成對升降斜率且兩個 Level 共用量程，CV/CR 共用量程但無斜率，CW 無量程與斜率。</li>
+<li>Width 為 0.00002–3600 秒，CC 步進 0.000001 秒；Level 遵守前述固定功能界線。</li>
+<li>概念預覽不是實測波形。</li></ul>
+<ul><li>步驟 1：先以 <code>transient-status</code> 讀取設定。</li>
+<li>步驟 2：Input OFF 且 Transient 停用時，依功能使用 <code>set-transient-cc</code>、<code>set-transient-cv</code>、<code>set-transient-cr</code> 或 <code>set-transient-cw</code> 設定模式、Level、時間及適用量程，再以 <code>transient-status</code> 確認。</li>
+<li>步驟 3：<code>transient-enable</code>、<code>input-on --confirm</code>、<code>transient-trigger</code>（適用時）、<code>input-off</code> 及 <code>transient-disable</code> 均為獨立操作；遵守適用安全條件，並以 <code>input-state</code> 確認 OFF。</li></ul>
+<ul><li>Trigger Source 為 LIST 與 Transient 共用，不因 Input OFF 即重置。</li>
+<li>Trigger Setup 是儀器共用設定。</li>
+<li>TIMER 才適用間隔 0.01–999.99 秒。</li></ul>
 <table><thead><tr><th>來源</th><th>意義</th></tr></thead><tbody><tr><td>BUS</td><td>適用的通訊觸發</td></tr>
 <tr><td>HOLD</td><td>明確軟體觸發</td></tr>
 <tr><td>TIMER</td><td>儀器內部週期觸發</td></tr>
@@ -215,7 +261,13 @@
 </code></pre>
 <h2 id="list-編輯器">LIST 編輯器</h2>
 <p>儀器原生多步 CC 設定：編輯各步電流 A、斜率 A/µs、寬度 s，所有步驟必須符合單一量程。寬度 0.00002–3600 秒、2–84 步、重複 1–65536，65536 為無限次，但 LIVE <code>set-list-cc</code> 及 <code>list-recall</code> 只允許有限次。離線範例 <code>list.json</code>：</p>
-<p>在 PC 建立或編輯 UTF-8 JSON 檔，使用 <code>set-list-cc --file list.json</code> 傳入，或以 <code>--arguments-json</code> 傳入完整設定。在 Input OFF 下依所需執行模式套用，並以 <code>list-status</code> 核對。使用 <code>trigger-configure</code> 設定支援的觸發來源；僅 Core 允許且符合適用確認時明確開啟負載。保留 JSON 檔供日後使用。<code>list-save --slot N</code> 使用工作緩衝區而非 PC 檔案覆寫儀器所選 Slot（1–7），送出指令前請確認目標。<code>list-recall --slot N</code> 改變儀器緩衝區，以 <code>list-status</code> 核對。<code>list-trigger</code> 派送觸發不回報實際目前步驟；以 <code>input-off</code> 停止帶載，另行執行 <code>list-exit</code>。</p>
+<ul><li>在 PC 建立或編輯 UTF-8 JSON 檔，使用 <code>set-list-cc --file list.json</code> 傳入，或以 <code>--arguments-json</code> 傳入完整設定。</li>
+<li>在 Input OFF 下依所需執行模式套用，並以 <code>list-status</code> 核對。</li>
+<li>使用 <code>trigger-configure</code> 設定支援的觸發來源；僅 Core 允許且符合適用確認時明確開啟負載。</li>
+<li>保留 JSON 檔供日後使用。</li>
+<li><code>list-save --slot N</code> 使用工作緩衝區而非 PC 檔案覆寫儀器所選 Slot（1–7），送出指令前請確認目標。</li>
+<li><code>list-recall --slot N</code> 改變儀器緩衝區，以 <code>list-status</code> 核對。</li>
+<li><code>list-trigger</code> 派送觸發不回報實際目前步驟；以 <code>input-off</code> 停止帶載，另行執行 <code>list-exit</code>。</li></ul>
 <pre><code>{&quot;range&quot;:&quot;auto&quot;,&quot;repeat_count&quot;:1,&quot;steps&quot;:[{&quot;current_a&quot;:0.5,&quot;slew_a_per_us&quot;:0.1,&quot;width_s&quot;:1},{&quot;current_a&quot;:1,&quot;slew_a_per_us&quot;:0.2,&quot;width_s&quot;:2}]}
 </code></pre>
 <table><thead><tr><th>指令</th><th>用途</th></tr></thead><tbody><tr><td><code>set-list-cc</code></td><td>設定 CC LIST</td></tr>
@@ -232,7 +284,13 @@
 .\electronicload-tool.exe list-exit --dry-run
 </code></pre>
 <h2 id="保護設定">保護設定</h2>
-<p>以 <code>protection-status</code> 查看設定與目前 Condition。軟體電流保護具啟用及 0–60 A 上限，軟體電流／功率延遲 0–60 秒、軟體功率 0–260 W。一般硬體功率設定 0–250 W，即使 MAX 讀回 260 W 亦不放寬。以 <code>protection-set --confirm</code> 提供欲變更的選項，經 Core 檢查後查看已確認及未確認值。使用 <code>protection-set --restore-defaults</code> 指定適用目標並加上 <code>--confirm</code>，分別恢復軟體／硬體功率預設。<code>protection-status --events</code> 消耗鎖存事件，一般 <code>protection-status</code> 不消耗。<code>protection-clear --confirm</code> 需確認 OFF 及適用故障處理，不是緊急斷載；不得從清除失敗或重置推論 OFF。</p>
+<ul><li>以 <code>protection-status</code> 查看設定與目前 Condition。</li>
+<li>軟體電流保護具啟用及 0–60 A 上限，軟體電流／功率延遲 0–60 秒、軟體功率 0–260 W。</li>
+<li>一般硬體功率設定 0–250 W，即使 MAX 讀回 260 W 亦不放寬。</li>
+<li>以 <code>protection-set --confirm</code> 提供欲變更的選項，經 Core 檢查後查看已確認及未確認值。</li>
+<li>使用 <code>protection-set --restore-defaults</code> 指定適用目標並加上 <code>--confirm</code>，分別恢復軟體／硬體功率預設。</li>
+<li><code>protection-status --events</code> 消耗鎖存事件，一般 <code>protection-status</code> 不消耗。</li>
+<li><code>protection-clear --confirm</code> 需確認 OFF 及適用故障處理，不是緊急斷載；不得從清除失敗或重置推論 OFF。</li></ul>
 <table><thead><tr><th>指令</th><th>用途</th></tr></thead><tbody><tr><td><code>protection-status</code></td><td>讀取保護設定與狀態</td></tr>
 <tr><td><code>protection-set</code></td><td>設定保護限制</td></tr>
 <tr><td><code>protection-clear</code></td><td>確認安全後清除保護</td></tr></tbody></table>
@@ -244,7 +302,13 @@
 </code></pre>
 <h2 id="序列編輯器">序列編輯器</h2>
 <p>Sequence 由 PC 編排多個明確動作。離線演練的 UTF-8 <code>sequence.json</code>：</p>
-<p>循環 1–255 次、1–255 步、展開最多 10000 步。動作 set-cc/cv/cr/cw（設定值及適用量程）、input-on/off、measure、input-state（空 arguments）、wait（0–3600 秒）。每次 ON 前需新 Fixed 設定，每圈結尾 OFF。執行前以 <code>sequence --file sequence.json --dry-run</code> 預演；編輯 JSON 檔不會執行序列。本例從 OFF 開始，套用 0.1 A、啟用並短暫等待、量測、關閉並確認 OFF。模擬範例不是實機啟用建議。Stop 後等待終態；OFF 未確認時獨立確保 DUT 安全，初始或中間 OFF 不是最終確認。</p>
+<ul><li>循環 1–255 次、1–255 步、展開最多 10000 步。</li>
+<li>動作 set-cc/cv/cr/cw（設定值及適用量程）、input-on/off、measure、input-state（空 arguments）、wait（0–3600 秒）。</li>
+<li>每次 ON 前需新 Fixed 設定，每圈結尾 OFF。</li>
+<li>執行前以 <code>sequence --file sequence.json --dry-run</code> 預演；編輯 JSON 檔不會執行序列。</li>
+<li>本例從 OFF 開始，套用 0.1 A、啟用並短暫等待、量測、關閉並確認 OFF。</li>
+<li>模擬範例不是實機啟用建議。</li>
+<li>Stop 後等待終態；OFF 未確認時獨立確保 DUT 安全，初始或中間 OFF 不是最終確認。</li></ul>
 <pre><code>{&quot;version&quot;:1,&quot;loop_count&quot;:1,&quot;steps&quot;:[{&quot;action&quot;:&quot;set-cc&quot;,&quot;arguments&quot;:{&quot;current&quot;:0.1,&quot;range&quot;:&quot;auto&quot;}},{&quot;action&quot;:&quot;input-on&quot;,&quot;arguments&quot;:{}},{&quot;action&quot;:&quot;wait&quot;,&quot;arguments&quot;:{&quot;seconds&quot;:0.25}},{&quot;action&quot;:&quot;measure&quot;,&quot;arguments&quot;:{}},{&quot;action&quot;:&quot;input-off&quot;,&quot;arguments&quot;:{}},{&quot;action&quot;:&quot;input-state&quot;,&quot;arguments&quot;:{}}]}
 </code></pre>
 <table><thead><tr><th>指令</th><th>用途</th></tr></thead><tbody><tr><td><code>sequence</code></td><td>執行或預覽軟體序列</td></tr></tbody></table>
@@ -256,10 +320,48 @@
 <tr><td>條件量測</td><td>間隔、voltage/current/power、lt/le/gt/ge、門檻 V/A/W、最近取樣筆數、最低達標比例、選用逾時與 CSV</td><td>條件成立、逾時或樣本上限結束</td></tr>
 <tr><td>定時負載</td><td>正電流 A、量程、正時間、確認，間隔及 CSV</td><td>建立 CC、開啟 Input、取樣並確認 OFF</td></tr>
 <tr><td>放電測試</td><td>正電流 A、量程、正截止電壓 V、逾時、間隔（預設 1 秒）、選用正容量 Ah、確認及適用 CSV</td><td>截止、逾時、容量或樣本上限後確認 OFF</td></tr></tbody></table>
-<p>選擇工作流程指令、輸入設定及選用 CSV 路徑，核對適用條件後開始。Stop 是合作式停止，不是獨立截止。查看終態原因、最近量測及清理證據。取樣立即開始並跳過錯過的週期。Measure Until 的 lt/le 為小於／小於等於，gt/ge 為大於／大於等於，門檻單位依量測項目。Maintain 模式下，量測記錄與條件量測維持 Input 狀態；LIVE 預設需初始 OFF，明確 Maintain 可維持既有 ON，並可選用 CSV。Automatic 在 Simulate 沿用既有 Fixed 設定，在 LIVE 沿用既有 Fixed CC，須確認，結束嘗試並確認 OFF；Product LIVE Automatic 亦可選用 CSV。定時負載在 Simulate 依間隔量測 V/A/W，預設 1 秒，最多保留 10000 筆但仍等到指定時間；LIVE 定時負載省略 Interval 時回傳電流樣本，明確指定 Interval 時取樣 V/A/W 並支援 CSV；LIVE 放電亦支援 CSV。放電依相鄰電流及時間計算 Ah，初始 0 Ah，可能於下次電流或功率查詢前結束。上述 LIVE 有載限制與獨立截止措施仍強制適用。固定模擬電源可能永遠不達低電壓截止。</p>
-<p>量測記錄可選指定筆數、指定時間或手動停止（CLI 使用 <code>--manual-stop</code>）。選擇手動停止時，持續量測直到手動停止、達到取樣上限或發生錯誤。條件量測收滿最近取樣視窗後才判定門檻。以 <code>--window-size</code> 設定 1–1,000 筆，以 <code>--match-ratio</code> 設定 1–100 的整數百分比。預設為 1 筆及 100%，單筆達標即完成。比例為 100% 時，視窗內每筆都須達標。未提供 <code>--timeout-s</code> 時，取樣在條件成立、手動停止、達上限或錯誤時結束。只有 <code>condition_met</code> 表示條件成立。</p>
-<p>量測記錄及條件量測在 Simulate 與 Product LIVE 的 Maintain 或 Automatic 皆可取樣至 1,000,000 筆，並可選用 CSV。量測記錄可選指定筆數、指定時間或手動停止，條件量測的逾時為選填。終態及部分結果最多保留最近 10,000 筆及原始索引，請查看實際總筆數及保留筆數。成功匯出的 CSV 包含全部樣本，長時間量測前請確認磁碟空間充足，並預留開啟或處理大型檔案的時間。未啟用 CSV 時，超出保留範圍的樣本將不再保存。</p>
-<p>CSV 記錄樣本索引、經過秒數及適用量測值，放電另有容量欄。失敗時取樣 CSV 可能保留不完整資料，有載輸出受已確認清理條件限制；不覆寫，Dry-run 不建檔。支援 CSV 的工作流程以 <code>--csv PATH</code> 提供明確路徑；不需檔案時省略此選項。預設輸出 JSON（含 samples），<code>--text</code> 顯示即時量測表格及終態摘要。終端輸出過慢或阻塞時，文字表格可能省略部分樣本，CLI 會在標準錯誤輸出顯示警告。成功匯出的 CSV 仍包含全部樣本。機器 JSON 及 Worker 仍使用終態結果。Simulate 可使用 <code>--input-control automatic --confirm</code> 自動控制量測輸入。</p>
+<p>執行、停止及查看結果：</p>
+<ul><li>選擇工作流程指令、輸入設定及選用 CSV 路徑，核對適用條件後開始。</li>
+<li>Stop 是合作式停止，不是獨立截止。</li>
+<li>查看終態原因、最近量測及清理證據。</li>
+<li>取樣立即開始並跳過錯過的週期。</li></ul>
+<p>量測記錄與條件量測：</p>
+<ul><li>Measure Until 的 lt/le 為小於／小於等於，gt/ge 為大於／大於等於，門檻單位依量測項目。</li>
+<li>Maintain 模式下，量測記錄與條件量測維持 Input 狀態；LIVE 預設需初始 OFF，明確 Maintain 可維持既有 ON，並可選用 CSV。</li>
+<li>Automatic 在 Simulate 沿用既有 Fixed 設定，在 LIVE 沿用既有 Fixed CC，須確認，結束嘗試並確認 OFF；Product LIVE Automatic 亦可選用 CSV。</li></ul>
+<p>定時負載：</p>
+<ul><li>定時負載在 Simulate 依間隔量測 V/A/W，預設 1 秒，最多保留 10000 筆但仍等到指定時間。</li>
+<li>LIVE 定時負載省略 Interval 時回傳電流樣本，明確指定 Interval 時取樣 V/A/W 並支援 CSV。</li></ul>
+<p>放電測試與安全：</p>
+<ul><li>LIVE 放電亦支援 CSV。</li>
+<li>放電依相鄰電流及時間計算 Ah，初始 0 Ah，可能於下次電流或功率查詢前結束。</li>
+<li>上述 LIVE 有載限制與獨立截止措施仍強制適用。</li>
+<li>固定模擬電源可能永遠不達低電壓截止。</li></ul>
+<p>量測記錄停止方式：</p>
+<ul><li>量測記錄可選指定筆數、指定時間或手動停止（CLI 使用 <code>--manual-stop</code>）。</li>
+<li>選擇手動停止時，持續量測直到手動停止、達到取樣上限或發生錯誤。</li></ul>
+<p>條件量測視窗與停止條件：</p>
+<ul><li>條件量測收滿最近取樣視窗後才判定門檻。</li>
+<li>以 <code>--window-size</code> 設定 1–1,000 筆，以 <code>--match-ratio</code> 設定 1–100 的整數百分比。</li>
+<li>預設為 1 筆及 100%，單筆達標即完成。</li>
+<li>比例為 100% 時，視窗內每筆都須達標。</li>
+<li>未提供 <code>--timeout-s</code> 時，取樣在條件成立、手動停止、達上限或錯誤時結束。</li>
+<li>只有 <code>condition_met</code> 表示條件成立。</li></ul>
+<p>樣本保留與完整 CSV：</p>
+<ul><li>量測記錄及條件量測在 Simulate 與 Product LIVE 的 Maintain 或 Automatic 皆可取樣至 1,000,000 筆，並可選用 CSV。</li>
+<li>量測記錄可選指定筆數、指定時間或手動停止，條件量測的逾時為選填。</li>
+<li>終態及部分結果最多保留最近 10,000 筆及原始索引，請查看實際總筆數及保留筆數。</li>
+<li>成功匯出的 CSV 包含全部樣本，長時間量測前請確認磁碟空間充足，並預留開啟或處理大型檔案的時間。</li>
+<li>未啟用 CSV 時，超出保留範圍的樣本將不再保存。</li></ul>
+<p>CSV 與終端輸出：</p>
+<ul><li>CSV 記錄樣本索引、經過秒數及適用量測值，放電另有容量欄。</li>
+<li>失敗時取樣 CSV 可能保留不完整資料，有載輸出受已確認清理條件限制；不覆寫，Dry-run 不建檔。</li>
+<li>支援 CSV 的工作流程以 <code>--csv PATH</code> 提供明確路徑；不需檔案時省略此選項。</li>
+<li>預設輸出 JSON（含 samples），<code>--text</code> 顯示即時量測表格及終態摘要。</li>
+<li>終端輸出過慢或阻塞時，文字表格可能省略部分樣本，CLI 會在標準錯誤輸出顯示警告。</li>
+<li>成功匯出的 CSV 仍包含全部樣本。</li>
+<li>機器 JSON 及 Worker 仍使用終態結果。</li>
+<li>Simulate 可使用 <code>--input-control automatic --confirm</code> 自動控制量測輸入。</li></ul>
 <table><thead><tr><th>指令</th><th>用途</th></tr></thead><tbody><tr><td><code>measure-log</code></td><td>定期量測記錄</td></tr>
 <tr><td><code>measure-until</code></td><td>量測直到條件成立</td></tr>
 <tr><td><code>cc-timed-load</code></td><td>執行 CC 定時負載</td></tr>
@@ -272,7 +374,10 @@
 </code></pre>
 <p>條件量測範例的模擬電壓為 12 V，設定小於等於 12.5 V 可示範條件成立；若改為 4.5 V 則預期逾時。請勿將模擬門檻當作實機安全設定。</p>
 <h2 id="worker-自動化">Worker 自動化</h2>
-<p>Worker 可保留模擬狀態，適用跨指令整合。啟動後依回報的完整控制 endpoint 操作，Job 受理不等於完成，Stop 不代表 Input OFF。完整接線、JSONL、Context、Job ID 與退出契約請見 <a href="https://github.com/tom758258/electronicload-tool/blob/main/docs/cli/README.zh-TW.md">CLI README</a> 及 <a href="https://github.com/tom758258/electronicload-tool/blob/main/docs/contracts/electronicload-worker-contract.md">Worker 契約</a>。正常操作者不使用 Contributor 授權覆寫。</p>
+<ul><li>Worker 可保留模擬狀態，適用跨指令整合。</li>
+<li>啟動後依回報的完整控制 endpoint 操作，Job 受理不等於完成，Stop 不代表 Input OFF。</li>
+<li>完整接線、JSONL、Context、Job ID 與退出契約請見 <a href="https://github.com/tom758258/electronicload-tool/blob/main/docs/cli/README.zh-TW.md">CLI README</a> 及 <a href="https://github.com/tom758258/electronicload-tool/blob/main/docs/contracts/electronicload-worker-contract.md">Worker 契約</a>。</li>
+<li>正常操作者不使用 Contributor 授權覆寫。</li></ul>
 <h2 id="常見問題與停止操作">常見問題與停止操作</h2>
 <ul><li>找不到執行檔：在完整解壓目錄開啟 PowerShell，使用 <code>.\electronicload-tool.exe</code>；不要只搬移 EXE。</li>
 <li>找不到 Resource：確認 System VISA、連線及作業系統辨識，先使用被動列舉。不要猜測資源。</li>
