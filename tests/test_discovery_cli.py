@@ -22,49 +22,40 @@ def test_list_resources_json(monkeypatch, capsys):
     assert "model_id" not in payload and output.err == ""
 
 
-@pytest.mark.parametrize("include_asrl", [False, True])
-def test_live_resources_json(monkeypatch, capsys, include_asrl):
+def test_live_resources_json(monkeypatch, capsys):
     def discover(**kwargs):
-        assert kwargs == ({"live_only": True, "include_asrl": True, "probe_budget_s": 35.0} if include_asrl
-                          else {"live_only": True})
-        result = {
-            "backend": "system", "live_only": True, "count": 1,
+        assert kwargs == {"live_only": True, "include_asrl": True, "probe_budget_s": 35.0}
+        return {
+            "backend": "system", "live_only": True, "count": 2,
             "resources": [{
                 "resource": "USB0::...::INSTR", "idn": "OTHER,M,SECRET,1", "model_id": None,
                 "manufacturer": "OTHER", "model": "M", "transport": "usb",
                 "backend": "system", "product_supported": False,
-            }],
-            "probe_errors": [{"resource": "USB0::0xFFFF::0x0003::<redacted>::INSTR", "code": "probe_failed"}],
-        }
-
-        if include_asrl:
-            result["resources"].append({
+            }, {
                 "resource": "ASRL1::INSTR", "idn": "ITECH,IT8812C,SECRET,1",
                 "manufacturer": "ITECH", "model": "IT8812C", "model_id": "itech-it8812c",
                 "transport": "asrl", "backend": "system", "product_supported": True,
                 "identity_status": "identified",
-            })
-            result["count"] += 1
-            result["probe_errors"].append({"resource": "ASRL2::INSTR", "code": "discovery_budget_exhausted"})
-        return result
+            }],
+            "probe_errors": [
+                {"resource": "USB0::0xFFFF::0x0003::<redacted>::INSTR", "code": "probe_failed"},
+                {"resource": "ASRL2::INSTR", "code": "discovery_budget_exhausted"},
+            ],
+        }
 
     monkeypatch.setattr(cli, "discover_resources", discover)
-    args = ["list-resources", "--live-only", "--json"]
-    if include_asrl:
-        args.append("--include-asrl")
-    assert cli.main(args) == 0
+    assert cli.main(["list-resources", "--live-only", "--json"]) == 0
     output = capsys.readouterr()
     payload = json.loads(output.out)
     assert payload["result"]["resources"][0]["model_id"] is None and output.err == ""
     assert payload["result"]["resources"][0]["product_supported"] is False
-    assert payload["result"]["count"] == (2 if include_asrl else 1)
-    if include_asrl:
-        assert payload["result"]["resources"][1]["resource"] == "ASRL1::INSTR"
-        assert payload["result"]["resources"][1]["product_supported"] is True
-    expected_errors = [{"resource": "USB0::0xFFFF::0x0003::<redacted>::INSTR", "code": "probe_failed"}]
-    if include_asrl:
-        expected_errors.append({"resource": "ASRL2::INSTR", "code": "discovery_budget_exhausted"})
-    assert payload["result"]["probe_errors"] == expected_errors
+    assert payload["result"]["count"] == 2
+    assert payload["result"]["resources"][1]["resource"] == "ASRL1::INSTR"
+    assert payload["result"]["resources"][1]["product_supported"] is True
+    assert payload["result"]["probe_errors"] == [
+        {"resource": "USB0::0xFFFF::0x0003::<redacted>::INSTR", "code": "probe_failed"},
+        {"resource": "ASRL2::INSTR", "code": "discovery_budget_exhausted"},
+    ]
 
 
 def test_discovery_text_empty(monkeypatch, capsys):
@@ -82,7 +73,7 @@ def test_combined_discovery_text_distinguishes_incomplete_scan(monkeypatch, caps
         "backend": "system", "live_only": True, "count": 0, "resources": [],
         "probe_errors": [{"resource": "ASRL1::INSTR", "code": "discovery_budget_exhausted"}],
     })
-    assert cli.main(["list-resources", "--live-only", "--include-asrl"]) == 0
+    assert cli.main(["list-resources", "--live-only"]) == 0
     output = capsys.readouterr().out
     assert "Scan incomplete" in output
     assert "No live resources found" not in output
@@ -101,7 +92,7 @@ def test_discovery_manager_failure_json(monkeypatch, capsys):
 
 @pytest.mark.parametrize("args", [
     ["--dry-run"], ["--simulate"], ["--resource", "ABC"], ["--backend", "@py"],
-    ["--include-asrl"],
+    ["--include-asrl"], ["--live-only", "--include-asrl"],
 ])
 def test_discovery_rejects_unapproved_flags(monkeypatch, capsys, args):
     def unexpected(**kwargs):
@@ -117,4 +108,5 @@ def test_discovery_help_has_no_visa(monkeypatch, capsys):
         cli.main(["list-resources", "--help"])
     assert exc.value.code == 0
     help_text = capsys.readouterr().out
-    assert "--live-only" in help_text and "--include-asrl" in help_text
+    assert "--live-only" in help_text and "--include-asrl" not in help_text
+    assert "USB and ASRL INSTR" in help_text

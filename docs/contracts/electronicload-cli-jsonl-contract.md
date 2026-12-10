@@ -59,7 +59,7 @@ The following are additional CLI surfaces, not Worker domain commands:
 | --- | --- |
 | `manifest --json` | Static Manifest object (below). |
 | `capabilities --json` | Offline schema-2 capability object (below). |
-| `list-resources --json` | Ordinary success/error envelope; result includes `backend`, `live_only`, `count`, `resources` and `probe_errors`. Existing resource and IDN fields are retained. Passive by default; `--live-only` probes USB, and explicit `--live-only --include-asrl` additionally probes ASRL INSTR using Product serial defaults. `--include-asrl` without `--live-only` is an argument error before VISA access. |
+| `list-resources --json` | Ordinary success/error envelope; result includes `backend`, `live_only`, `count`, `resources` and `probe_errors`. Existing resource and IDN fields are retained. Passive by default; explicit `--live-only` probes USB and ASRL INSTR using Product serial defaults. |
 | `worker` | Common v3 JSONL runtime, not a one-shot result. |
 | `send-command`, `status`, `stop`, `wait-ready` | One HTTP response or CLI-owned error object; see Worker client JSON. |
 
@@ -70,10 +70,9 @@ and powered Protection trials. Their
 results belong to the validation runner.
 
 Discovery is an explicit separate operation, not a fallback from a failed LIVE
-request. Passive discovery never opens resources. `--live-only` without the
-opt-in queries eligible USB INSTR resources only. Explicit
-`--live-only --include-asrl` also probes authorized ASRL INSTR candidates with
-Product serial defaults. For that combined CLI scan, stop starting new probes
+request. Passive discovery never opens resources. Explicit `--live-only`
+queries authorized USB and ASRL INSTR candidates with Product serial defaults.
+For that CLI scan, stop starting new probes
 after 35 seconds from discovery entry; finish the current session and cleanup,
 return completed rows, and report skipped eligible candidates in `probe_errors`
 with code `discovery_budget_exhausted` (USB addresses remain redacted).

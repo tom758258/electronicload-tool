@@ -147,12 +147,11 @@ lists the implemented CLI surface, not a LIVE allowlist. See
 ### VISA resource discovery
 
 - `list-resources` lists all resource types returned by System VISA (`@ivi`), including ASRL INSTR, including possibly stale entries. It does not open devices or send SCPI.
-- `list-resources --live-only` explicitly opens **only USB INSTR** resources and sends `*IDN?`; it lists only responders with structurally valid IDN, including unregistered brands/models.
-- `list-resources --live-only --include-asrl` also opens ASRL INSTR resources using Product serial defaults and bounded identity probes. Use only for explicitly authorized scanning; do not scan unrelated COM ports. `--include-asrl` alone is rejected before VISA access.
+- `list-resources --live-only` explicitly opens **USB and ASRL INSTR** resources and sends `*IDN?`; it lists only responders with structurally valid IDN, including unregistered brands/models. ASRL uses Product serial defaults and bounded identity probes. Use only for explicitly authorized scanning; do not scan unrelated COM ports.
 - Unregistered models have `model_id: null` and are **not** authorized for Product LIVE operation. No discovery command auto-selects a resource for any other command.
 - There is no Discovery `--dry-run`, `--simulate`, or alternate backend.
 
-- All three discovery modes support `--json` (one success/error object). The combined CLI scan stops starting new probes after 35 seconds, retains completed results, and reports skipped candidates as `discovery_budget_exhausted` in `probe_errors`. This is not a hard timeout on native VISA calls.
+- Both discovery modes support `--json` (one success/error object). The live CLI scan stops starting new probes after 35 seconds, retains completed results, and reports skipped candidates as `discovery_budget_exhausted` in `probe_errors`. This is not a hard timeout on native VISA calls.
 - Text output uses `Resources:` or `Live resources:` and displays `IDN:` for live responders.
 - Discovery text and JSON may contain **real resource names and IDN serials**: use them only as local diagnostics; do not publish unredacted output.
 - To verify one explicitly operator-selected ASRL INSTR resource for Product use, run `identify --resource RESOURCE --json`.
@@ -186,7 +185,7 @@ rules and read-only command implementations.
 - The shared IT8812C Product policy permits explicit USB INSTR and ASRL INSTR (RS-232) with System VISA for CLI and Worker.
 - Use `--resource ASRL999::INSTR` with your actual resource, without a Contributor scope.
 - Explicit serial overrides and validation-only trials retain their Contributor contract.
-- Passive discovery may list ASRL resources; automatic identification queries USB resources only.
+- Passive discovery may list ASRL resources without opening them; explicit live discovery queries USB and ASRL INSTR candidates.
 - See [Supported Models](../core/supported-models.md#product-live-support) and [ASRL contributor validation](#asrl-contributor-validation).
 
 ## Results and exits
@@ -1918,7 +1917,7 @@ before an independently authorized physical run.
 
 | Symptom | Check |
 | --- | --- |
-| Resource missing or stale | Use `list-resources`; explicit `--live-only` probes USB responders. Do not auto-select a resource. |
+| Resource missing or stale | Use `list-resources`; explicit `--live-only` probes USB and ASRL responders. Do not auto-select a resource. |
 | `identity_mismatch` or unsupported model | Verify the actual instrument and expected model; do not force a driver. |
 | VISA open or query failure | Check the selected System VISA runtime, resource, cable and framing. For ASRL use the approved contributor connection options. |
 | `unsupported_live_scope` | Consult the exact model/transport/execution-scope matrix; use simulate or dry-run for unsupported features. |
