@@ -169,7 +169,7 @@ PowerShell 會在明確傳入 `--resource`（CLI）或 `-Resource`（驗證腳�
 - 探索指令皆不會為其他指令自動選擇 Resource。
 - Discovery 不支援 `--dry-run`、 `--simulate` 或替代 Backend。
 
-- 兩個指令皆支援 `--json`（一個成功／錯誤物件）。
+- 三種探索模式皆支援 `--json`（一個成功／錯誤物件）。合併掃描在 35 秒後停止啟動新探測，保留已完成結果，並在 `probe_errors` 以 `discovery_budget_exhausted` 標示未探測的候選資源。這不是原生 VISA 呼叫的硬性逾時。
 - 文字輸出使用 `Resources:` 或 `Live resources:`，並為實機回應者顯示 `IDN:`。
 - 探索的文字與 JSON 可能含有**真實 Resource 名稱及 IDN 序號**： 僅供本機診斷使用，不應發布未遮蔽的輸出。
 - 若要核對一個操作人員明確選定的 Product ASRL INSTR Resource，使用 `identify --resource RESOURCE --json`。

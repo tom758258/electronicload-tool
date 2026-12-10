@@ -70,10 +70,16 @@ and powered Protection trials. Their
 results belong to the validation runner.
 
 Discovery is an explicit separate operation, not a fallback from a failed LIVE
-request. Passive discovery never opens resources. Live-only discovery queries
-eligible USB INSTR resources only. ASRL INSTR resources are listed passively;
-use explicit operator-selected `identify --resource RESOURCE --json` to verify
-one device. Neither operation selects a resource for later jobs.
+request. Passive discovery never opens resources. `--live-only` without the
+opt-in queries eligible USB INSTR resources only. Explicit
+`--live-only --include-asrl` also probes authorized ASRL INSTR candidates with
+Product serial defaults. For that combined CLI scan, stop starting new probes
+after 35 seconds from discovery entry; finish the current session and cleanup,
+return completed rows, and report skipped eligible candidates in `probe_errors`
+with code `discovery_budget_exhausted` (USB addresses remain redacted).
+This is a cooperative scan budget, not a hard bound on native VISA calls.
+Use operator-selected `identify --resource RESOURCE --json` to verify one device.
+No discovery operation selects a resource for later jobs.
 
 Each `resources[]` row retains `resource` and, for a live responder, `idn`.
 Additive fields are `backend` (system), `transport` (usb/asrl or null outside

@@ -26,7 +26,11 @@ permissions.
    query to USB and ASRL INSTR candidates using existing bounded probes and
    Product serial defaults; passive enumeration does not send SCPI. Do not
    trigger this scan automatically or probe ports the operator has not authorized
-   for scanning. Verify one explicitly selected resource using
+   for scanning. The combined CLI scan stops starting probes after 35 seconds;
+   completed rows are retained and skipped candidates report
+   `discovery_budget_exhausted` in `probe_errors`. The caller retains its hard
+   subprocess deadline for abnormal native calls. Verify one explicitly selected
+   resource using
    `identify --resource RESOURCE --json` before saving it for LIVE operation.
    Correlate USB Identify with the selected request; its output omits the USB
    resource string to avoid disclosing the embedded serial number. ASRL Identify

@@ -25,7 +25,7 @@ def test_list_resources_json(monkeypatch, capsys):
 @pytest.mark.parametrize("include_asrl", [False, True])
 def test_live_resources_json(monkeypatch, capsys, include_asrl):
     def discover(**kwargs):
-        assert kwargs == ({"live_only": True, "include_asrl": True} if include_asrl
+        assert kwargs == ({"live_only": True, "include_asrl": True, "probe_budget_s": 35.0} if include_asrl
                           else {"live_only": True})
         result = {
             "backend": "system", "live_only": True, "count": 1,
@@ -45,6 +45,7 @@ def test_live_resources_json(monkeypatch, capsys, include_asrl):
                 "identity_status": "identified",
             })
             result["count"] += 1
+            result["probe_errors"].append({"resource": "ASRL2::INSTR", "code": "discovery_budget_exhausted"})
         return result
 
     monkeypatch.setattr(cli, "discover_resources", discover)
@@ -60,9 +61,10 @@ def test_live_resources_json(monkeypatch, capsys, include_asrl):
     if include_asrl:
         assert payload["result"]["resources"][1]["resource"] == "ASRL1::INSTR"
         assert payload["result"]["resources"][1]["product_supported"] is True
-    assert payload["result"]["probe_errors"] == [
-        {"resource": "USB0::0xFFFF::0x0003::<redacted>::INSTR", "code": "probe_failed"},
-    ]
+    expected_errors = [{"resource": "USB0::0xFFFF::0x0003::<redacted>::INSTR", "code": "probe_failed"}]
+    if include_asrl:
+        expected_errors.append({"resource": "ASRL2::INSTR", "code": "discovery_budget_exhausted"})
+    assert payload["result"]["probe_errors"] == expected_errors
 
 
 def test_discovery_text_empty(monkeypatch, capsys):
@@ -73,6 +75,17 @@ def test_discovery_text_empty(monkeypatch, capsys):
     assert "<none>" in capsys.readouterr().out
     assert cli.main(["list-resources", "--live-only"]) == 0
     assert "No live resources found" in capsys.readouterr().out
+
+
+def test_combined_discovery_text_distinguishes_incomplete_scan(monkeypatch, capsys):
+    monkeypatch.setattr(cli, "discover_resources", lambda **kw: {
+        "backend": "system", "live_only": True, "count": 0, "resources": [],
+        "probe_errors": [{"resource": "ASRL1::INSTR", "code": "discovery_budget_exhausted"}],
+    })
+    assert cli.main(["list-resources", "--live-only", "--include-asrl"]) == 0
+    output = capsys.readouterr().out
+    assert "Scan incomplete" in output
+    assert "No live resources found" not in output
 
 
 def test_discovery_manager_failure_json(monkeypatch, capsys):

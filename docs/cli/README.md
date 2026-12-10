@@ -152,7 +152,7 @@ lists the implemented CLI surface, not a LIVE allowlist. See
 - Unregistered models have `model_id: null` and are **not** authorized for Product LIVE operation. No discovery command auto-selects a resource for any other command.
 - There is no Discovery `--dry-run`, `--simulate`, or alternate backend.
 
-- Both commands support `--json` (one success/error object).
+- All three discovery modes support `--json` (one success/error object). The combined CLI scan stops starting new probes after 35 seconds, retains completed results, and reports skipped candidates as `discovery_budget_exhausted` in `probe_errors`. This is not a hard timeout on native VISA calls.
 - Text output uses `Resources:` or `Live resources:` and displays `IDN:` for live responders.
 - Discovery text and JSON may contain **real resource names and IDN serials**: use them only as local diagnostics; do not publish unredacted output.
 - To verify one explicitly operator-selected ASRL INSTR resource for Product use, run `identify --resource RESOURCE --json`.
