@@ -81,7 +81,7 @@ Windows 發行版提供三種使用者介面，皆共用相同儀器控制 Core�
 - 完整支援界線見 [支援型號](../core/supported-models.zh-TW.md)，命令與整合技術參考見 [CLI README](README.zh-TW.md)。
 - 實機額定與待測物安全限制須另外確認。
 
-使用 `capabilities --json` 查詢離線型號與參數資訊；這不構成 LIVE 執行授權。先被動列舉 VISA Resource；live-only 探索僅探測支援的 USB Resource 形式，不探測未知 COM 埠。明確選定 ASRL Resource 後才執行 Identify。
+使用 `capabilities --json` 查詢離線型號與參數資訊；這不構成 LIVE 執行授權。可被動列舉 VISA Resource，或以 `list-resources --live-only --json` 明確掃描已授權的 USB 與 ASRL INSTR 連接埠。此指令會以既有 Product 序列通訊預設值送出 `*IDN?`，請勿掃描無關 COM 埠。若掃描尚未完成，可保留回傳結果或輸入已知且獲授權的位址。實機操作前須識別選定的 Resource。
 
 ## 輸出與安全
 

@@ -177,6 +177,42 @@ def test_live_scan_includes_usb_and_asrl_responders(manager, probe, monkeypatch)
     assert scan_live_resources()["resources"] == []
 
 
+def test_combined_discovery_budget_retains_results_and_reports_unprobed_resources(manager, probe, monkeypatch):
+    serials = [f"ASRL{index}::INSTR" for index in range(1, 33)]
+    manager.resources[:] = [USB_GOOD, *serials, USB_OTHER, TCP]
+    clock = [0.0]
+    opened, closed = [], []
+    monkeypatch.setattr("electronicload_tool_core.discovery.monotonic", lambda: clock[0])
+
+    @contextmanager
+    def slow_serial(resource, overrides):
+        opened.append(resource)
+        clock[0] += 0.95
+
+        def query_idn(command):
+            assert command == "*IDN?"
+            clock[0] += 0.95
+            raise TimeoutError()
+
+        try:
+            yield SimpleNamespace(query=query_idn), None
+        finally:
+            closed.append(resource)
+
+    monkeypatch.setattr("electronicload_tool_core.discovery.open_asrl_session", slow_serial)
+    result = discover_resources(live_only=True, include_asrl=True, probe_budget_s=35.0)
+    assert result["count"] == 1
+    assert result["resources"][0]["resource"] == USB_GOOD
+    assert 0 < len(opened) < len(serials) and opened == closed
+    assert 35.0 <= clock[0] < 37.0
+    assert result["probe_errors"] == [
+        *({"resource": resource, "code": "probe_failed"} for resource in opened),
+        *({"resource": resource, "code": "discovery_budget_exhausted"} for resource in serials[len(opened):]),
+        {"resource": USB_OTHER_DIAGNOSTIC, "code": "discovery_budget_exhausted"},
+    ]
+    assert [call[1] for call in probe.calls if call[0] == "open"] == [USB_GOOD]
+
+
 def test_probe_failures_do_not_block_other_resources(manager, probe):
     probe.issues[USB_GOOD] = LoadError("visa_open_failed", "synthetic", 3)
     probe.replies[USB_BAD] = RuntimeError("private resource")

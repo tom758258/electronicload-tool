@@ -81,7 +81,7 @@ Replace `<VISA_RESOURCE>` with the known, authorized resource before running the
 - See [Supported Models](../core/supported-models.md) for exact support and [CLI README](README.md) for command and integration reference.
 - Model ratings are not DUT safety limits.
 
-Use `capabilities --json` for offline model and parameter information; it does not authorize LIVE execution. List VISA resources passively; live-only discovery probes supported USB resource forms, not unknown COM ports. Identify an ASRL resource only after explicitly selecting it.
+Use `capabilities --json` for offline model and parameter information; it does not authorize LIVE execution. List VISA resources passively or explicitly scan authorized USB and ASRL INSTR ports with `list-resources --live-only --json`. It sends `*IDN?` using existing Product serial defaults; do not scan unrelated COM ports. If the scan is incomplete, retain the returned results or enter a known authorized address. Identify the selected resource before LIVE operation.
 
 ## Output and safety
 

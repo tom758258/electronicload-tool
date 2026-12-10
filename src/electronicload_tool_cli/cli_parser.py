@@ -84,7 +84,8 @@ def build_parser(*, json_errors):
         sub = subparsers.add_parser(name, allow_abbrev=False, description=description)
         sub.json_errors = json_errors
         if name == "list-resources":
-            sub.add_argument("--live-only", action="store_true", help="Probe USB INSTR via *IDN?.")
+            sub.add_argument("--live-only", action="store_true",
+                             help="Probe authorized USB and ASRL INSTR via *IDN?.")
             sub.add_argument("--json", action="store_true")
             continue
         if name == "user-guide":

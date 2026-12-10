@@ -163,12 +163,12 @@ PowerShell 會在明確傳入 `--resource`（CLI）或 `-Resource`（驗證腳�
 
 - `list-resources` 列出 System VISA（`@ivi`）回傳的所有 Resource 類型（包括 ASRL INSTR）， 其中可能包含過期項目。
 - 不會開啟裝置或送出 SCPI。
-- `list-resources --live-only` 明確只開啟 **USB INSTR** Resource 並送出 `*IDN?`； 只列出具有結構有效 IDN 的回應者，包括未註冊的廠商／型號。
+- `list-resources --live-only` 明確開啟 **USB 與 ASRL INSTR** Resource 並送出 `*IDN?`；只列出具有結構有效 IDN 的回應者，包括未註冊的廠商／型號。ASRL 使用 Product 序列通訊預設值與有界識別探測。僅用於明確授權的掃描，不掃描無關 COM 埠。
 - 未註冊型號的 `model_id: null`，**未**獲准 Product LIVE 操作。
-- 兩個指令皆不會為其他指令自動選擇 Resource。
+- 探索指令皆不會為其他指令自動選擇 Resource。
 - Discovery 不支援 `--dry-run`、 `--simulate` 或替代 Backend。
 
-- 兩個指令皆支援 `--json`（一個成功／錯誤物件）。
+- 兩種探索模式皆支援 `--json`（一個成功／錯誤物件）。主動掃描在 35 秒後停止啟動新探測，保留已完成結果，並在 `probe_errors` 以 `discovery_budget_exhausted` 標示未探測的候選資源。這不是原生 VISA 呼叫的硬性逾時。
 - 文字輸出使用 `Resources:` 或 `Live resources:`，並為實機回應者顯示 `IDN:`。
 - 探索的文字與 JSON 可能含有**真實 Resource 名稱及 IDN 序號**： 僅供本機診斷使用，不應發布未遮蔽的輸出。
 - 若要核對一個操作人員明確選定的 Product ASRL INSTR Resource，使用 `identify --resource RESOURCE --json`。
@@ -204,7 +204,7 @@ IT8812C 透過 System VISA（`@ivi`）使用不同的 USB INSTR 與 ASRL INSTR �
 - IT8812C 的 CLI、Worker 共用 Core 政策，支援明確 USB INSTR 與 ASRL INSTR（RS-232）及 System VISA。
 - ASRL 正式操作直接指定實際 `--resource`，不需 Contributor scope。
 - 序列通訊覆寫及驗證專用試驗維持 Contributor 契約。
-- 被動探索可以列出 ASRL Resource，但自動身分查詢只查詢 USB。
+- 被動探索可以列出 ASRL Resource 而不開啟裝置；明確要求的主動掃描查詢 USB 與 ASRL INSTR 候選資源。
 - 參閱 [支援型號](../core/supported-models.zh-TW.md#product-live-support) 及 [ASRL Contributor 驗證](#asrl-contributor-validation)。
 
 <a id="results-and-exits"></a>
@@ -1944,7 +1944,7 @@ PlanOnly 實體案例維持 **NOT RUN**，絕非 PASS。
 
 | 症狀 | 檢查 |
 | --- | --- |
-| Resource 缺少或過期 | 使用 `list-resources`；明確 `--live-only` 探查 USB 回應者。不自動選取 Resource。 |
+| Resource 缺少或過期 | 使用 `list-resources`；明確 `--live-only` 探查 USB 與 ASRL 回應者。不自動選取 Resource。 |
 | `identity_mismatch` 或不支援型號 | 核對實際儀器與預期型號；不強制 Driver。 |
 | VISA 開啟或查詢失敗 | 檢查選定 System VISA 執行環境、Resource、纜線及 Framing。ASRL 使用已核准 Contributor 連線選項。 |
 | `unsupported_live_scope` | 查閱精確型號／傳輸／執行範圍矩陣；不支援功能使用模擬或 dry-run。 |

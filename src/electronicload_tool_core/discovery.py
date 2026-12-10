@@ -1,5 +1,7 @@
 """List VISA resources and verify explicitly requested live discovery."""
 
+from time import monotonic
+
 from .errors import LoadError, communication_error
 from .identity import Identity, parse_identity
 from .visa import (open_asrl_session, open_session, product_serial_options, query,
@@ -70,8 +72,10 @@ def _resource_metadata(resource, raw=None, identity=None):
     }
 
 
-def discover_resources(*, live_only: bool = False, include_asrl: bool = False) -> dict:
-    """List all resources, or verify USB and explicitly opted-in ASRL responders."""
+def discover_resources(*, live_only: bool = False, include_asrl: bool = False,
+                       probe_budget_s: float | None = None) -> dict:
+    """List resources or verify responders, optionally stopping new probes at a deadline."""
+    deadline = monotonic() + probe_budget_s if probe_budget_s is not None else None
     resources = _listed_resources()
     probe_errors = []
     if not live_only:
@@ -90,6 +94,11 @@ def discover_resources(*, live_only: bool = False, include_asrl: bool = False) -
                 parts = resource.split("::")
                 parts[3] = "<redacted>"
                 diagnostic_resource = "::".join(parts)
+            # Do not interrupt a native session or its cleanup. Retain finished rows
+            # and report every eligible candidate skipped after the scan budget.
+            if deadline is not None and monotonic() >= deadline:
+                probe_errors.append({"resource": diagnostic_resource, "code": "discovery_budget_exhausted"})
+                continue
             try:
                 connection = (open_asrl_session(resource, asrl.overrides()) if asrl is not None
                               else open_session(resource, query_delay_s=DISCOVERY_QUERY_DELAY_S))

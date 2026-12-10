@@ -82,7 +82,7 @@
 <li>獨立 CLI 模擬每次建立新狀態；需跨指令保存設定時，使用同一個模擬 Worker。</li>
 <li>完整支援界線見 <a href="supported-models.zh-TW.html">支援型號</a>，命令與整合技術參考見 <a href="https://github.com/tom758258/electronicload-tool/blob/main/docs/cli/README.zh-TW.md">CLI README</a>。</li>
 <li>實機額定與待測物安全限制須另外確認。</li></ul>
-<p>使用 <code>capabilities --json</code> 查詢離線型號與參數資訊；這不構成 LIVE 執行授權。先被動列舉 VISA Resource；live-only 探索僅探測支援的 USB Resource 形式，不探測未知 COM 埠。明確選定 ASRL Resource 後才執行 Identify。</p>
+<p>使用 <code>capabilities --json</code> 查詢離線型號與參數資訊；這不構成 LIVE 執行授權。可被動列舉 VISA Resource，或以 <code>list-resources --live-only --json</code> 明確掃描已授權的 USB 與 ASRL INSTR 連接埠。此指令會以既有 Product 序列通訊預設值送出 <code>*IDN?</code>，請勿掃描無關 COM 埠。若掃描尚未完成，可保留回傳結果或輸入已知且獲授權的位址。實機操作前須識別選定的 Resource。</p>
 <h2 id="輸出與安全">輸出與安全</h2>
 <p>加上 <code>--json</code> 取得結構化結果。成功受理不代表負載已關閉；有載操作須明確確認，結束須查核 OFF 與清理結果。Stop 不是獨立硬體截止。LIVE 量測預設需初始 OFF；明確 Maintain 可維持 ON，並可選用 CSV。有載工作流程須由操作人員確認適合的電源、DUT 及獨立硬體截止，使用支援的請求設定。不得將模擬結果視為實機證據。</p>
 <h2 id="系統資訊組態讀回與-scpi-錯誤佇列">系統資訊、組態讀回與 SCPI 錯誤佇列</h2>

@@ -248,7 +248,10 @@ def main(argv: list[str] | None = None, *, timer_on_write_started: Callable[[int
         if serial and asrl is None and scope != ASRL_READONLY_SCOPE:
             raise LoadError("argument_error", "Serial options require ASRL contributor validation.")
         if args.command == "list-resources":
-            result = discover_resources(live_only=args.live_only)
+            # Leave room within the Orchestrator 60 s subprocess deadline for an
+            # in-flight USB probe (open/write/read), cleanup, and JSON output.
+            result = (discover_resources(live_only=True, include_asrl=True, probe_budget_s=35.0)
+                      if args.live_only else discover_resources(live_only=False))
         elif args.command == SEQUENCE_COMMAND:
             try:
                 document = decode_decimal_json(Path(args.file).read_text(encoding="utf-8-sig"))
@@ -379,12 +382,15 @@ def main(argv: list[str] | None = None, *, timer_on_write_started: Callable[[int
         print(json.dumps(payload, allow_nan=False))
     elif args.command == "list-resources":
         print("Live resources:" if result["live_only"] else "Resources:")
-        if not result["resources"]:
+        incomplete = any(item["code"] == "discovery_budget_exhausted" for item in result.get("probe_errors", []))
+        if not result["resources"] and not incomplete:
             print("  No live resources found" if result["live_only"] else "  <none>")
         for item in result["resources"]:
             print(f"  {item['resource']}")
             if "idn" in item:
                 print(f"    IDN: {item['idn']}")
+        if incomplete:
+            print("Scan incomplete: time budget exhausted; some resources were not probed.")
     else:
         print(f"{args.command} ({mode})")
         if args.command == "measure" and mode != "dry-run":

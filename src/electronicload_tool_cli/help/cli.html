@@ -82,7 +82,7 @@
 <li>Standalone CLI simulation starts fresh each invocation; use one simulated Worker to retain state across commands.</li>
 <li>See <a href="supported-models.html">Supported Models</a> for exact support and <a href="https://github.com/tom758258/electronicload-tool/blob/main/docs/cli/README.md">CLI README</a> for command and integration reference.</li>
 <li>Model ratings are not DUT safety limits.</li></ul>
-<p>Use <code>capabilities --json</code> for offline model and parameter information; it does not authorize LIVE execution. List VISA resources passively; live-only discovery probes supported USB resource forms, not unknown COM ports. Identify an ASRL resource only after explicitly selecting it.</p>
+<p>Use <code>capabilities --json</code> for offline model and parameter information; it does not authorize LIVE execution. List VISA resources passively or explicitly scan authorized USB and ASRL INSTR ports with <code>list-resources --live-only --json</code>. It sends <code>*IDN?</code> using existing Product serial defaults; do not scan unrelated COM ports. If the scan is incomplete, retain the returned results or enter a known authorized address. Identify the selected resource before LIVE operation.</p>
 <h2 id="output-and-safety">Output and safety</h2>
 <ul><li>Add <code>--json</code> for structured results.</li>
 <li>Acceptance is not proof of Input OFF.</li>
