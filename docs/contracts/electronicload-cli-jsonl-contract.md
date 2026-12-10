@@ -59,7 +59,7 @@ The following are additional CLI surfaces, not Worker domain commands:
 | --- | --- |
 | `manifest --json` | Static Manifest object (below). |
 | `capabilities --json` | Offline schema-2 capability object (below). |
-| `list-resources --json` | Ordinary success/error envelope; result includes `backend`, `live_only`, `count`, `resources` and `probe_errors`. Existing resource and IDN fields are retained. |
+| `list-resources --json` | Ordinary success/error envelope; result includes `backend`, `live_only`, `count`, `resources` and `probe_errors`. Existing resource and IDN fields are retained. Passive by default; `--live-only` probes USB, and explicit `--live-only --include-asrl` additionally probes ASRL INSTR using Product serial defaults. `--include-asrl` without `--live-only` is an argument error before VISA access. |
 | `worker` | Common v3 JSONL runtime, not a one-shot result. |
 | `send-command`, `status`, `stop`, `wait-ready` | One HTTP response or CLI-owned error object; see Worker client JSON. |
 

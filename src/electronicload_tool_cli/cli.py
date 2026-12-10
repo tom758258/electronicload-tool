@@ -248,7 +248,10 @@ def main(argv: list[str] | None = None, *, timer_on_write_started: Callable[[int
         if serial and asrl is None and scope != ASRL_READONLY_SCOPE:
             raise LoadError("argument_error", "Serial options require ASRL contributor validation.")
         if args.command == "list-resources":
-            result = discover_resources(live_only=args.live_only)
+            if args.include_asrl and not args.live_only:
+                raise LoadError("argument_error", "--include-asrl requires --live-only.")
+            result = (discover_resources(live_only=True, include_asrl=True) if args.include_asrl
+                      else discover_resources(live_only=args.live_only))
         elif args.command == SEQUENCE_COMMAND:
             try:
                 document = decode_decimal_json(Path(args.file).read_text(encoding="utf-8-sig"))

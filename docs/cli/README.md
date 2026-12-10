@@ -148,7 +148,8 @@ lists the implemented CLI surface, not a LIVE allowlist. See
 
 - `list-resources` lists all resource types returned by System VISA (`@ivi`), including ASRL INSTR, including possibly stale entries. It does not open devices or send SCPI.
 - `list-resources --live-only` explicitly opens **only USB INSTR** resources and sends `*IDN?`; it lists only responders with structurally valid IDN, including unregistered brands/models.
-- Unregistered models have `model_id: null` and are **not** authorized for Product LIVE operation. Neither command auto-selects a resource for any other command.
+- `list-resources --live-only --include-asrl` also opens ASRL INSTR resources using Product serial defaults and bounded identity probes. Use only for explicitly authorized scanning; do not scan unrelated COM ports. `--include-asrl` alone is rejected before VISA access.
+- Unregistered models have `model_id: null` and are **not** authorized for Product LIVE operation. No discovery command auto-selects a resource for any other command.
 - There is no Discovery `--dry-run`, `--simulate`, or alternate backend.
 
 - Both commands support `--json` (one success/error object).

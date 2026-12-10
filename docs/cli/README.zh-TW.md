@@ -164,8 +164,9 @@ PowerShell 會在明確傳入 `--resource`（CLI）或 `-Resource`（驗證腳�
 - `list-resources` 列出 System VISA（`@ivi`）回傳的所有 Resource 類型（包括 ASRL INSTR）， 其中可能包含過期項目。
 - 不會開啟裝置或送出 SCPI。
 - `list-resources --live-only` 明確只開啟 **USB INSTR** Resource 並送出 `*IDN?`； 只列出具有結構有效 IDN 的回應者，包括未註冊的廠商／型號。
+- `list-resources --live-only --include-asrl` 也會以 Product 序列通訊預設值與有界識別探測開啟 ASRL INSTR Resource。僅用於明確授權的掃描，不掃描無關 COM 埠。單獨使用 `--include-asrl` 會在存取 VISA 前拒絕。
 - 未註冊型號的 `model_id: null`，**未**獲准 Product LIVE 操作。
-- 兩個指令皆不會為其他指令自動選擇 Resource。
+- 探索指令皆不會為其他指令自動選擇 Resource。
 - Discovery 不支援 `--dry-run`、 `--simulate` 或替代 Backend。
 
 - 兩個指令皆支援 `--json`（一個成功／錯誤物件）。

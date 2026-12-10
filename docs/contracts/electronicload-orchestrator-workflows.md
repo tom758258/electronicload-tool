@@ -20,13 +20,19 @@ permissions.
    features. An advertised command is not a LIVE allowlist.
    Read the independent offline `capabilities --json` (or explicitly select
    `--model itech-it8812c`) for model planning limits. For LIVE resource selection,
-   use passive `list-resources --json` and USB-only `list-resources --live-only --json`;
-   verify one explicitly selected resource using `identify --resource RESOURCE --json`.
+   use passive `list-resources --json` or USB-only `list-resources --live-only --json`.
+   On an explicit operator request to scan both transports, use
+   `list-resources --live-only --include-asrl --json`. This sends only the identity
+   query to USB and ASRL INSTR candidates using existing bounded probes and
+   Product serial defaults; passive enumeration does not send SCPI. Do not
+   trigger this scan automatically or probe ports the operator has not authorized
+   for scanning. Verify one explicitly selected resource using
+   `identify --resource RESOURCE --json` before saving it for LIVE operation.
    Correlate USB Identify with the selected request; its output omits the USB
    resource string to avoid disclosing the embedded serial number. ASRL Identify
-   returns the explicitly selected resource. ASRL enumeration must not send
-   SCPI to unidentified ports. Never use discovery
-   or a planning model as permission to control hardware.
+   returns the explicitly selected resource. Unsupported or failed probes are not
+   permission to control hardware. Never use discovery or a planning model as
+   permission to control hardware.
 2. Choose an explicit mode. The hardware-free example is:
 
    ```text

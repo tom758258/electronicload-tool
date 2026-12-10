@@ -85,6 +85,8 @@ def build_parser(*, json_errors):
         sub.json_errors = json_errors
         if name == "list-resources":
             sub.add_argument("--live-only", action="store_true", help="Probe USB INSTR via *IDN?.")
+            sub.add_argument("--include-asrl", action="store_true",
+                             help="With --live-only, also probe ASRL INSTR using Product serial defaults.")
             sub.add_argument("--json", action="store_true")
             continue
         if name == "user-guide":
