@@ -46,6 +46,43 @@ Use the established Scopes, Powers and Meters WebUI patterns where applicable.
   Help using [Offline Help maintenance](../help/README.md). Help uses local
   assets and the existing security policy; it must not submit instrument actions.
 
+## Localization
+
+- The maintained locales are exactly `en` and `zh-TW`. The default is
+  English; startup uses the saved `zh-TW` preference or falls back to English.
+  The current implementation does not detect the browser's preferred language.
+- `static/i18n.js` owns the paired English/Traditional Chinese message
+  dictionary and translation helpers. Keep both variants aligned. Its `t()`
+  lookup returns the key when a translation is missing; this is a diagnosable
+  fallback, not a separate English catalog lookup. Keep API-provided
+  `label` / `label_zh` presentation pairs aligned where applicable.
+- `static/appearance.js` owns the language toggle, visible locale name,
+  destination accessible label/title and selected-language Help link.
+  Locale changes update the document language and render presentation in
+  place, without page reload. Preserve selected resource and execution
+  context, form drafts, panel state, jobs, samples and results. Do not start,
+  stop, scan, poll or submit instrument actions because of locale changes.
+- `static/preferences.js` owns persistence. Browser locale is stored under
+  `eload-locale` in origin-local localStorage. In Electron, the
+  `electronicload-tool.webui.locale` cookie in its browser profile takes
+  precedence and allows persistence across changing local ports. Storage
+  access failures must not prevent normal use. Desktop reuses the same WebUI,
+  not a separate localization runtime.
+- Translate presentation (labels, help, placeholders, accessible names,
+  known status/error summaries), not command IDs, model IDs, resource
+  addresses, API keys, enum values, numbers, units, SCPI, support-policy
+  decisions, CSV/JSON/JSONL data or raw Result Detail. Known errors use
+  existing semantic codes; unknown errors use the existing generic localized
+  notice with the code when available. Preserve raw machine data and
+  diagnostics in their owning interface; translation never controls admission.
+- Insert localized strings and interpolated data as text or safe fixed
+  attributes, not executable markup. Keep Help selection synchronized with
+  locale and theme. Help content comes from the maintained localized
+  Markdown sources, not the JavaScript dictionary.
+- When localization implementation changes, use the affected workbench
+  language-switching and Desktop preference checks in the existing
+  frontend runner; do not duplicate runtime tests for wording-only edits.
+
 ## Verification
 
 Use focused WebUI API, simulator and frontend checks before the affected

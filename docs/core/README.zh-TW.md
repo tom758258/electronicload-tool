@@ -34,6 +34,8 @@ Core 是電子負載的共用、vendor-neutral 執行環境及硬體介面套件
 | 模組 | 權責 |
 | --- | --- |
 | `identity.py`, `discovery.py` | 實體身分解析及明確 Resource 探索 |
+| `model_profiles.py` | 已註冊型號的通訊設定 |
+| `support_policy.py` | 共用 Product 與 Contributor 控制／工作流程政策及限制 |
 | `capabilities.py` | 由 Core 驗證及型號政策衍生的離線 Foreground 規劃資訊 |
 | `visa.py`, `errors.py` | 連線驗證、USB/ASRL Session 生命週期、通訊及錯誤處理 |
 | `readonly.py`, `readback.py` | 身分、量測與系統查詢、設定讀回 |
@@ -42,8 +44,13 @@ Core 是電子負載的共用、vendor-neutral 執行環境及硬體介面套件
 | `trigger.py`, `trace.py` | Trigger 設定與取樣證據、TRACE 設定及擷取 |
 | `protection.py` | Protection 設定、Condition/Event 查詢及 Clear |
 | `sequence.py`, `workflows.py` | 經驗證的 Software Sequence 與量測／負載工作流程 |
-| `hardware_validation.py`, `contributor_settings.py` | 共用原生操作輔助函式及 Contributor 專屬設定試驗 |
+| `native_control.py` | 共用 IT8812C 原生操作 |
+| `product_control.py`, `contributor_control.py` | Product 原生控制及獨立範圍的 Contributor 控制派送 |
+| `workflow_csv.py` | 有載量測工作流程的有界 CSV 交接 |
 | `simulator.py` | 無硬體量測與控制狀態 |
+
+Contributor 專屬案例、Fixture、設定試驗及報告屬於 `scripts/`，包含
+`scripts/contributor_settings.py`；它們不是 Core 模組或必要的 Runtime 依賴。
 
 <a id="current-implementation"></a>
 
@@ -99,6 +106,8 @@ CLI、Worker 與 WebUI 使用 Core 結果；不選取替代 Driver 以繞過身�
 2. 依型號規格及行為註冊身分、選取或實作 Driver Family，並指定 Capability Profile。
 3. 離線核對身分解析、Driver 與 Profile 選取、型號限制及不支援範圍拒絕。
    對受影響的指令及回覆路徑使用 Fake VISA，執行聚焦 IT8812C 回歸檢查。
+   確認 dry-run、模擬、適用 Adapter 的 Metadata 與請求驗證符合已註冊能力；
+   驗證格式錯誤的回覆及相關失敗、Stop 與清理路徑。不得從共用 Driver 推論支援。
 4. 每個提出的 LIVE 範圍須取得獨立實機驗證核准。
    只有在必要驗證及核准後才授權精確範圍。
    明確授權的基本 Standalone 診斷是實體功能驗證前置條件的狹窄例外；
@@ -149,6 +158,30 @@ Dry-run 驗證輸入並預覽操作，不存取實體 VISA 或變更模擬器。
 - Adapter 使用 `readonly`、`control`、`readback`、`protection`、`trace`、`sequence` 與 `workflows` 中的操作入口、`discovery` 的探索，以及獨立範圍的 Contributor Dispatcher。 這些模組亦提供驗證及模擬器 Helper。
 - 公開整合合約記載於 CLI、Worker 與 WebUI 文件； 可匯入本身不構成穩定外部 Python API 或 LIVE 權限。
 
+<a id="adapter-integration"></a>
+
+### Adapter 整合
+
+隨附 Adapter 呼叫既有的各指令模組入口，例如
+`readonly.execute()`、`control.execute()`、`sequence.execute()` 與
+`workflows.execute()`。這些是現有隨附整合的說明，而非新的套件頂層 API。
+Parser 物件、HTTP Envelope、JSONL 事件、Exit Code 及瀏覽器呈現留在各自的 Adapter。
+將傳輸輸入正規化為操作參數；Core 仍為領域驗證、身分、能力、支援及安全檢查的最終權責。
+
+使用 `capabilities.capabilities()` 取得無硬體規劃 Metadata。
+能力 Metadata 與 Adapter 可用性不能替代執行時的接受判定。
+選定的離線型號與 LIVE 偵測的廠商／型號身分分開；身分不符或不支援的精確範圍必須拒絕。
+支援由型號專屬政策及實際操作的強制檢查決定，而非 Adapter 複製的表格。
+
+相同 Core 操作族群依所選模式執行規劃、模擬及 LIVE。
+Core 負責儀器讀寫、工作流程取樣及 CSV 產生、Input 控制與各操作必要的清理。
+Adapter 負責各自的 Job 生命週期、結果序列化及適用的產物路徑選擇。
+在已提供的範圍內重用 Core 的 Stop 及回報輸入；不得在 Adapter 的 Stop Handler
+新增獨立儀器 I/O 或重複實作工作流程迴圈。協作式停止不代表已確認 OFF。
+
+精確機器介面欄位及生命週期規則請參閱
+[CLI Adapter 整合](../cli/README.zh-TW.md#adapter-integration) 及下方連結的 CLI、Worker、WebUI 合約。
+
 <a id="validation"></a>
 
 ## 驗證
@@ -164,6 +197,8 @@ Dry-run 驗證輸入並預覽操作，不存取實體 VISA 或變更模擬器。
 ## 文件
 
 - [專案 README](../../README.zh-TW.md)
+- [Monorepo Layout](../architecture/monorepo-layout.md)
+- [Contributing](../CONTRIBUTING.md)
 - [支援型號](supported-models.zh-TW.md)
 - [CLI README](../cli/README.zh-TW.md)
 - [WebUI README](../webui/README.zh-TW.md)

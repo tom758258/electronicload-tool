@@ -31,9 +31,46 @@ This documentation does not authorize physical tests.
 
 - `src/electronicload_tool_cli/cli.py`: CLI entry point, output and Core dispatch.
 - `src/electronicload_tool_cli/cli_parser.py`: command, argument and help definitions.
-- `src/electronicload_tool_cli/worker.py` and `worker_client.py`: Common v3 Worker and client.
+- `src/electronicload_tool_cli/json_input.py`: strict decimal-preserving JSON decoding for applicable domain requests.
+- `src/electronicload_tool_cli/worker.py`: Common v3 Worker command admission, Manifest, job dispatch and lifecycle.
+- `src/electronicload_tool_cli/worker_client.py`: local HTTP client transport and readiness checks.
 - `src/electronicload_tool_core/`: identity, capabilities, SCPI, validation, VISA lifetime and simulation.
 - `scripts/preflight-cli.ps1` and `scripts/live-cli-check.ps1`: offline checks and controlled validation.
+
+## Adapter Integration
+
+The CLI maps parsed arguments and applicable JSON documents to Core's
+command-specific arguments; parser names, aliases, terminal formatting and
+process exit codes stay in the adapter. `json_input.py` preserves decimal
+values and rejects duplicate fields and non-finite constants for the
+domain requests that use its decoder. Core owns domain validation,
+capabilities, identity checks, support policy, planning, VISA sessions,
+operation execution and required cleanup. See
+[Core package interfaces](../core/README.md#package-interfaces).
+
+The Worker adapts HTTP requests and their context to the same Core operation
+families rather than invoking a second CLI subprocess or implementing another
+workflow loop. It owns request/admission handling, job and stop state,
+correlation, terminal events and in-memory status. Client commands use the
+local-only HTTP client; HTTP acceptance is not job completion. Preserve the
+existing confirmation gates, context checks and cooperative stop/cleanup
+boundary. Do not infer Input OFF from a stop or process exit.
+
+Live, simulation and dry-run select the existing Core execution paths;
+an offline plan or a selected model is not LIVE authorization. The CLI owns
+one-shot text/JSON formatting, client responses, terminal sample presentation
+and process exit mapping; Worker runtime owns Common v3 JSONL events.
+Machine-mode stdout contains only structured output, with human diagnostics
+on stderr or in text mode. Ordinary one-shot JSON, Manifest and Worker
+events have distinct existing schema rules; use the
+[CLI JSON / JSONL Contract](../contracts/electronicload-cli-jsonl-contract.md),
+[Worker Contract](../contracts/electronicload-worker-contract.md) and
+[Orchestrator Workflows](../contracts/electronicload-orchestrator-workflows.md)
+for exact fields, lifecycle, completion and artifact ownership.
+
+Contributor validation remains separately scoped, not a general Product
+override. See [Contributing](../CONTRIBUTING.md) and the controlled validation
+procedure below. Do not duplicate Core safety or support policy in adapters.
 
 ## Requirements
 
