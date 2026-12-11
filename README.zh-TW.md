@@ -56,6 +56,8 @@ Core 目前實作一個型號 ITECH IT8812C。選定第二個實體型號時才�
 架構請參閱 [Core README](docs/core/README.zh-TW.md)，精確支援範圍請參閱
 [支援型號](docs/core/supported-models.zh-TW.md)。
 
+儲存庫結構、套件邊界及文件權責請參閱 [Monorepo Layout](docs/architecture/monorepo-layout.md)。
+
 <a id="key-dependencies"></a>
 
 ## 主要依賴
@@ -252,6 +254,8 @@ New-Item -ItemType Directory -Force .tmp_tests | Out-Null
 ## 文件
 
 - [變更紀錄](CHANGELOG.md)
+- [Monorepo Layout](docs/architecture/monorepo-layout.md) — 儲存庫架構及權責
+- [Contributing](docs/CONTRIBUTING.md) — 人類開發者貢獻指南
 - [CLI 使用者指南](docs/cli/USER_GUIDE.zh-TW.md)
 - [WebUI / Desktop 使用者指南](docs/webui/USER_GUIDE.zh-TW.md)
 - [WebUI 變更規範](docs/webui/web-ui-change-rules.md)
@@ -273,7 +277,8 @@ New-Item -ItemType Directory -Force .tmp_tests | Out-Null
 
 ## 參與貢獻
 
-變更程式碼或文件前閱讀 [AGENTS.md](AGENTS.md) 與
+開發環境、測試及 Pull Request 指引請先參閱 [Contributing](docs/CONTRIBUTING.md)。
+變更程式碼或文件時遵循 [AGENTS.md](AGENTS.md) 與
 [Testing Guidelines](docs/testing-guidelines.md)。
 Core 保持為儀器行為與精確 LIVE 支援的權責所在。使用聚焦離線檢查；
 實機驗證須獨立核准，且不得揭露私有儀器資訊。

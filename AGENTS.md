@@ -13,7 +13,9 @@ to satisfy a reference, and do not describe future components as implemented.
 - Read the affected code and the relevant documentation before changing
   behavior. Use the root `README.md` and `pyproject.toml` for
   tasks concerning installation, packaging, entry points, dependencies, or
-  repository layout.
+  repository layout. Read [Monorepo Layout](docs/architecture/monorepo-layout.md)
+  for component ownership and repository structure. The human contributor
+  workflow is in [Contributing](docs/CONTRIBUTING.md).
 - Read the relevant files in `docs/contracts/` before changing
   CLI/WebUI adapter behavior, Worker or subprocess orchestration, JSON/JSONL
   schemas, or HTTP control/status contracts. Do not invent missing contracts.

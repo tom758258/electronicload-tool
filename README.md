@@ -56,6 +56,9 @@ applies when a second physical model is selected. See the
 [Core README](docs/core/README.md) for architecture and
 [Supported Models](docs/core/supported-models.md) for exact support.
 
+See [Monorepo Layout](docs/architecture/monorepo-layout.md) for repository
+structure, package boundaries and documentation ownership.
+
 ## Key Dependencies
 
 | Component | Purpose |
@@ -250,6 +253,8 @@ is implied by a documentation change.
 ## Documentation
 
 - [Changelog](CHANGELOG.md)
+- [Monorepo Layout](docs/architecture/monorepo-layout.md) — repository architecture and ownership
+- [Contributing](docs/CONTRIBUTING.md) — human contributor guide
 - [CLI User Guide](docs/cli/USER_GUIDE.md)
 - [WebUI / Desktop User Guide](docs/webui/USER_GUIDE.md)
 - [WebUI Change Rules](docs/webui/web-ui-change-rules.md)
@@ -269,8 +274,9 @@ is implied by a documentation change.
 
 ## Contributing
 
-Read [AGENTS.md](AGENTS.md) and [Testing Guidelines](docs/testing-guidelines.md)
-before changing code or documentation. Keep Core as the owner of instrument
+Start with [Contributing](docs/CONTRIBUTING.md) for development setup, testing
+and pull request guidance. Follow [AGENTS.md](AGENTS.md) and
+[Testing Guidelines](docs/testing-guidelines.md) when changing code or documentation. Keep Core as the owner of instrument
 behavior and exact LIVE support. Use focused offline checks; physical validation
 requires separate approval and must not expose private instrument information.
 

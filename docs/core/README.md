@@ -30,6 +30,8 @@ Command syntax, sequences and contributor procedures belong to the
 | Module | Responsibility |
 | --- | --- |
 | `identity.py`, `discovery.py` | Physical identity parsing and explicit resource discovery |
+| `model_profiles.py` | Registered model communication settings |
+| `support_policy.py` | Shared Product and Contributor control/workflow policy and limits |
 | `capabilities.py` | Offline foreground planning metadata derived from Core validation and model policy |
 | `visa.py`, `errors.py` | Connection validation, USB/ASRL session lifetime, communication and error handling |
 | `readonly.py`, `readback.py` | Identity, measurement and system queries, configuration readback |
@@ -38,8 +40,14 @@ Command syntax, sequences and contributor procedures belong to the
 | `trigger.py`, `trace.py` | Trigger configuration and sampled evidence, TRACE configuration and capture |
 | `protection.py` | Protection settings, condition/event queries and clear |
 | `sequence.py`, `workflows.py` | Validated Software Sequence and measurement/load workflows |
-| `hardware_validation.py`, `contributor_settings.py` | Shared native operation helpers and Contributor-specific settings trials |
+| `native_control.py` | Shared native IT8812C operations |
+| `product_control.py`, `contributor_control.py` | Product native control and separately scoped Contributor control dispatch |
+| `workflow_csv.py` | Bounded CSV handoff for powered measurement workflows |
 | `simulator.py` | Hardware-free measurement and control state |
+
+Contributor-specific cases, fixtures, settings trials and reports live in
+`scripts/`, including `scripts/contributor_settings.py`; these are not Core
+modules or required runtime dependencies.
 
 ## Current Implementation
 
@@ -96,7 +104,10 @@ entries. Keep detected values, canonical tokens, aliases and stable IDs distinct
    Capability Profile based on the model's specifications and behavior.
 3. Verify identity resolution, driver and profile selection, model limits, and
    unsupported-scope rejection offline. Use Fake VISA for affected command and
-   reply paths and run focused IT8812C regression checks.
+   reply paths and run focused IT8812C regression checks. Check that dry-run,
+   simulation, applicable adapter metadata and request validation agree with
+   the registered capabilities; exercise malformed replies and relevant
+   failure, stop and cleanup paths. Do not infer support from a shared driver.
 4. Obtain separate approval for physical validation of each proposed LIVE scope.
    Authorize only the exact scope after the required validation and approval.
    The explicitly authorized basic standalone diagnostics above are the narrow
@@ -141,6 +152,35 @@ access or simulator mutation. Neither mode grants LIVE authorization.
 - The adapters use the operation entry points in `readonly`, `control`, `readback`, `protection`, `trace`, `sequence` and `workflows`, discovery in `discovery`, and the separately scoped contributor dispatchers. These modules also provide validation and simulator helpers.
 - The public integration contracts are documented for CLI, Worker and WebUI; importability alone does not establish a stable external Python API or LIVE permission.
 
+### Adapter integration
+
+Bundled adapters call the existing command-specific module entry points,
+such as `readonly.execute()`, `control.execute()`, `sequence.execute()` and
+`workflows.execute()`. These are descriptions of current bundled integration,
+not a new package-root API. Keep parser objects, HTTP envelopes, JSONL
+events, exit codes and browser presentation in their adapters. Normalize
+transport inputs to the operation arguments; Core remains authoritative for
+domain validation, identity, capability, support and safety checks.
+
+Use `capabilities.capabilities()` for hardware-free planning metadata.
+Capability metadata and adapter availability are not substitutes for runtime
+admission. The selected offline model is distinct from LIVE detected
+manufacturer/model identity; a mismatched identity or an unsupported exact
+scope must fail closed. The model-specific policy and enforcing operation
+paths, not copied adapter tables, determine support.
+
+The same Core operation families implement planning, simulation and LIVE
+execution according to the selected mode. Core owns instrument reads/writes,
+workflow sampling and CSV generation, Input control and operation-specific
+cleanup. Adapters own their job lifecycle, result serialization and applicable
+artifact path selection. Reuse Core's supported stop and reporting inputs
+where exposed; do not add independent instrument I/O to an adapter stop
+handler or duplicate a workflow loop. A cooperative stop is not confirmed OFF.
+
+See [CLI adapter integration](../cli/README.md#adapter-integration) and the
+linked CLI, Worker and WebUI contracts below for exact machine-facing fields
+and lifecycle rules.
+
 ## Validation
 
 - Follow [AGENTS.md](../../AGENTS.md) and [Testing Guidelines](../testing-guidelines.md).
@@ -152,6 +192,8 @@ access or simulator mutation. Neither mode grants LIVE authorization.
 ## Documentation
 
 - [Project README](../../README.md)
+- [Monorepo Layout](../architecture/monorepo-layout.md)
+- [Contributing](../CONTRIBUTING.md)
 - [Supported Models](supported-models.md)
 - [CLI README](../cli/README.md)
 - [WebUI README](../webui/README.md)

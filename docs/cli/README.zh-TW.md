@@ -37,9 +37,42 @@ Contributor 驗證。精確支援範圍請參閱支援型號；指令存在不�
 
 - `src/electronicload_tool_cli/cli.py`：CLI 入口、輸出及 Core 派送。
 - `src/electronicload_tool_cli/cli_parser.py`：命令、參數及說明定義。
-- `src/electronicload_tool_cli/worker.py` 與 `worker_client.py`：Common v3 Worker 與用戶端。
+- `src/electronicload_tool_cli/json_input.py`：適用領域請求的嚴格 JSON 解碼，保留 Decimal 精度。
+- `src/electronicload_tool_cli/worker.py`：Common v3 Worker 指令接受、Manifest、Job 派送及生命週期。
+- `src/electronicload_tool_cli/worker_client.py`：本機 HTTP 用戶端通訊及就緒檢查。
 - `src/electronicload_tool_core/`：身分識別、能力、SCPI、驗證、VISA 生命週期及模擬。
 - `scripts/preflight-cli.ps1` 與 `scripts/live-cli-check.ps1`：離線檢查及受控驗證。
+
+<a id="adapter-integration"></a>
+
+## Adapter 整合
+
+CLI 將解析後的參數及適用的 JSON 文件轉換成 Core 各指令的參數；
+Parser 名稱、Alias、終端呈現及程序 Exit Code 留在 Adapter。
+`json_input.py` 對使用其解碼器的領域請求保留 Decimal 數值，並拒絕重複欄位及非有限常數。
+Core 負責領域驗證、能力、身分檢查、支援政策、規劃、VISA Session、
+操作執行及必要清理。請參閱 [Core 套件介面](../core/README.zh-TW.md#package-interfaces)。
+
+Worker 將 HTTP 請求及 Context 轉換至相同 Core 操作族群，
+不啟動另一個 CLI 子程序，也不另行實作工作流程迴圈。
+Worker 負責請求／接受處理、Job 與 Stop 狀態、關聯識別、終態事件及記憶體內狀態。
+用戶端指令使用僅限本機的 HTTP 用戶端；HTTP 接受不代表 Job 完成。
+維持既有確認關卡、Context 檢查及協作式停止／清理界線。
+不得從 Stop 或程序結束推論 Input OFF。
+
+Live、模擬及 dry-run 選用既有 Core 執行路徑；離線規劃或選定型號並非 LIVE 授權。
+CLI 負責單次指令的文字／JSON 格式、用戶端回覆、終端樣本呈現及程序 Exit Code 對應；
+Worker Runtime 負責 Common v3 JSONL 事件。
+機器模式的 stdout 只包含結構化輸出；人類診斷資訊屬於 stderr 或文字模式。
+一般單次 JSON、Manifest 與 Worker 事件各有既有 Schema 規則；
+精確欄位、生命週期、完成判定及產物權責以
+[CLI JSON / JSONL 合約](../contracts/electronicload-cli-jsonl-contract.md)、
+[Worker 合約](../contracts/electronicload-worker-contract.md) 與
+[Orchestrator 工作流程](../contracts/electronicload-orchestrator-workflows.md) 為準。
+
+Contributor 驗證維持獨立範圍，並非通用 Product 權限覆寫。
+請參閱 [Contributing](../CONTRIBUTING.md) 及下方受控驗證程序。
+Adapter 不得重複實作 Core 安全或支援政策。
 
 <a id="requirements"></a>
 
