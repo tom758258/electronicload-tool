@@ -195,7 +195,7 @@ test("Desktop metadata and lock match the Python distribution and source entry p
 });
 
 test("Windows build is manual, with downloadable bundle and Desktop ZIPs", () => {
-  const workflow = fs.readFileSync(path.join(root, ".github/workflows/build-windows.yml"), "utf8");
+  const workflow = fs.readFileSync(path.join(root, ".github/workflows/build-windows.yml"), "utf8").replace(/\r\n/g, "\n");
   assert.match(workflow, /^name: Build Windows$/m);
   assert.match(workflow, /^  workflow_dispatch:$/m);
   assert.doesNotMatch(workflow, /^  (pull_request|push):/m);
@@ -208,7 +208,7 @@ test("Windows build is manual, with downloadable bundle and Desktop ZIPs", () =>
   assert.match(workflow, /--test-mode/);
   assert.match(workflow, /--report[\s\S]*?--commit/);
   assert.match(workflow, /--draft/);
-  const testsWorkflow = fs.readFileSync(path.join(root, ".github/workflows/tests.yml"), "utf8");
+  const testsWorkflow = fs.readFileSync(path.join(root, ".github/workflows/tests.yml"), "utf8").replace(/\r\n/g, "\n");
   const packaging = testsWorkflow.split("            packaging:\n")[1].split("\n\n")[0];
   assert.match(packaging, /^\s+- 'README\.md'$/m);
 });
