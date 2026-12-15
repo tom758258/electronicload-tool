@@ -1,12 +1,15 @@
 """Focused release-gate refusal and archive behavior; real artifacts are smoked separately."""
+import importlib.metadata
 import io
 import json
 import os
 from pathlib import Path
+import runpy
 import shutil
 import subprocess
 import sys
 import tarfile
+from types import ModuleType
 import zipfile
 
 import pytest
@@ -421,3 +424,84 @@ def test_acceptance_integrates_evidence_and_preserves_runtime_results(project, m
         assert set(steps.values()) == {'PASS'}
         release.verify_accepted(report_path.parent / 'release' / VERSION, report_path,
                                 VERSION, COMMIT, 'Full')
+
+
+def test_windows_spec_keeps_installed_metadata_and_snapshot_source(project, monkeypatch):
+    # The sdist build leaves an egg-info in the tracked-source snapshot.
+    # Exercise the real spec with the installed metadata lookup and lightweight
+    # stand-ins for PyInstaller's expensive binary Analysis/EXE operations.
+    snapshot = project / '.tmp_tests/source'
+    snapshot_src = snapshot / 'src'
+    shutil.copytree(project / 'src', snapshot_src)
+    egg = snapshot_src / 'electronicload_tool.egg-info'
+    egg.mkdir()
+    (egg / 'PKG-INFO').write_bytes(METADATA)
+    venv = project / '.venv'
+    site = venv / 'Lib/site-packages'
+    installed = site / f'electronicload_tool-{VERSION}.dist-info'
+    installed.mkdir(parents=True)
+    (installed / 'METADATA').write_bytes(METADATA)
+    (venv / 'LICENSE.txt').write_text('Python notice', encoding='utf-8')
+    # Include the editable checkout path, as uv sync does.
+    monkeypatch.setattr(sys, 'path', [str(site), str(project / 'src')])
+    monkeypatch.setattr(sys, 'prefix', str(venv))
+    monkeypatch.setattr(sys, 'base_prefix', str(venv))
+    metadata_paths = []
+    analyses = []
+
+    def copy_metadata(name, recursive=False):
+        if name != release.TOOL:
+            return []
+        dist = importlib.metadata.distribution(name)
+        assert dist.read_text('METADATA') is not None
+        metadata_paths.append(dist._path)
+        return [(str(dist._path), dist._path.name)]
+
+    def analysis(entries, *, pathex, datas, hiddenimports):
+        assert str(project / 'src') not in sys.path
+        assert str(snapshot_src) in sys.path
+        assert pathex == [str(snapshot_src)]
+        assert Path(entries[0]).is_relative_to(snapshot)
+        assert (str(installed), installed.name) in datas
+        analyses.append(datas)
+        return type('AnalysisResult', (), {
+            'pure': [], 'scripts': [], 'binaries': [], 'datas': datas,
+        })()
+
+    for name, members in {
+        'PyInstaller.building.api': {'COLLECT': lambda *a, **kw: None,
+                                     'EXE': lambda *a, **kw: None,
+                                     'PYZ': lambda *a, **kw: None},
+        'PyInstaller.building.build_main': {'Analysis': analysis},
+        'PyInstaller.utils.hooks': {'copy_metadata': copy_metadata},
+    }.items():
+        module = ModuleType(name)
+        vars(module).update(members)
+        monkeypatch.setitem(sys.modules, name, module)
+    runpy.run_path(str(Path(__file__).resolve().parents[1] /
+                       'scripts/electronicload-tool-windows.spec'),
+                   init_globals={'SPECPATH': str(snapshot / 'scripts')})
+    assert metadata_paths == [installed]
+    assert len(analyses) == 3
+    assert (str(snapshot_src / 'electronicload_tool_cli/help'),
+            'electronicload_tool_cli/help') in analyses[0]
+    assert all((str(snapshot_src / 'electronicload_tool_webui/static'),
+                'electronicload_tool_webui/static') in datas for datas in analyses[1:])
+
+
+def test_actions_failure_shares_only_known_build_diagnostics(project, monkeypatch, capsys):
+    monkeypatch.setenv('GITHUB_ACTIONS', 'true')
+    log = project / 'private.log'
+    def fail(command, **kwargs):
+        return subprocess.CompletedProcess(
+            command, 1, 'Release build stage: desktop-metadata\n'
+            'Release build failure: missing-or-duplicate-metadata-electronicload_tool\n'
+            'Release build stage: PRIVATE-PATH\n', 'PRIVATE TOKEN AND PATH\n')
+    monkeypatch.setattr(release.subprocess, 'run', fail)
+    with pytest.raises(subprocess.CalledProcessError):
+        release.run('powershell.exe', 'build_desktop.ps1', log=log)
+    output = capsys.readouterr()
+    assert 'Release build stage: desktop-metadata' in output.err
+    assert 'missing-or-duplicate-metadata-electronicload_tool' in output.err
+    assert 'PRIVATE' not in output.out + output.err
+    assert 'PRIVATE TOKEN AND PATH' in log.read_text(encoding='utf-8')

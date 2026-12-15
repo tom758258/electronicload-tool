@@ -32,16 +32,20 @@ if (Test-Path -LiteralPath $DesktopDist) {
 $Npm = (Get-Command "npm.cmd" -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
 Push-Location $DesktopRoot
 try {
+    Write-Host "Release build stage: desktop-npm-ci"
     & $Npm ci
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    Write-Host "Release build stage: desktop-npm-check"
     & $Npm run check
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    Write-Host "Release build stage: desktop-electron"
     & $Npm run dist:win
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 } finally {
     Pop-Location
 }
 
+Write-Host "Release build stage: desktop-layout"
 if (-not (Test-Path -LiteralPath $DesktopDirectory -PathType Container)) {
     throw "Electron directory build did not produce: $DesktopDirectory"
 }
@@ -68,6 +72,7 @@ if ($PythonLibraries.Count -eq 0 -or @($PythonLibraries | Where-Object { $_.Dire
 if (@(Get-ChildItem -LiteralPath $DesktopDist -Filter "*portable*.exe" -File -Recurse).Count -ne 0) {
     throw "Desktop directory build must not produce a portable executable."
 }
+Write-Host "Release build stage: desktop-assets"
 foreach ($relative in @("electronicload_tool_webui\static", "electronicload_tool_cli\help")) {
     $source = Join-Path $SourceRoot "src\$relative"
     foreach ($asset in Get-ChildItem -LiteralPath $source -File -Recurse) {
@@ -88,9 +93,11 @@ if (-not (Test-Path -LiteralPath $LauncherIcon -PathType Leaf) -or
     (Get-FileHash -LiteralPath (Join-Path $DesktopRoot "assets\electronicload-icon.ico")).Hash) {
     throw "Missing or different Launcher icon."
 }
+Write-Host "Release build stage: desktop-metadata"
 foreach ($distribution in @("electronicload_tool", "pyvisa", "fastapi", "uvicorn", "starlette", "pydantic", "anyio")) {
     $MetadataDirectories = @(Get-ChildItem -LiteralPath $InternalRoot -Directory -Filter "$distribution-*.dist-info")
     if ($MetadataDirectories.Count -ne 1 -or -not (Test-Path -LiteralPath (Join-Path $MetadataDirectories[0].FullName "METADATA") -PathType Leaf)) {
+        Write-Host "Release build failure: missing-or-duplicate-metadata-$distribution"
         throw "Missing or duplicate package metadata: $distribution"
     }
 }

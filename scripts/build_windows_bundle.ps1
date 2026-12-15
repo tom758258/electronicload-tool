@@ -5,6 +5,7 @@ $ErrorActionPreference = "Stop"
 
 $RepoRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot "..")).Path
 $Python = Join-Path $RepoRoot ".venv\Scripts\python.exe"
+Write-Host "Release build stage: bundle-environment"
 if ([string]::IsNullOrWhiteSpace($SourceRoot)) { $SourceRoot = $RepoRoot }
 $SourceRoot = (Resolve-Path -LiteralPath $SourceRoot).Path
 $RepoPrefix = $RepoRoot.TrimEnd([System.IO.Path]::DirectorySeparatorChar) + [System.IO.Path]::DirectorySeparatorChar
@@ -59,14 +60,12 @@ if (-not $BundlePath.StartsWith($RepoPrefix, [System.StringComparison]::OrdinalI
 if (Test-Path -LiteralPath $BundlePath) {
     Remove-Item -LiteralPath $BundlePath -Recurse -Force
 }
-$PreviousPythonPath = $env:PYTHONPATH
-try {
-    $env:PYTHONPATH = Join-Path $SourceRoot "src"
-    & $Python -m PyInstaller --noconfirm --clean --distpath $DistRoot --workpath $WorkPath $SpecPath
-    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-} finally {
-    $env:PYTHONPATH = $PreviousPythonPath
-}
+Write-Host "Release build stage: bundle-pyinstaller"
+# The spec selects SourceRoot for code and data. Isolate the interpreter so
+# external PYTHONPATH cannot shadow the installed distribution metadata.
+& $Python -I -m PyInstaller --noconfirm --clean --distpath $DistRoot --workpath $WorkPath $SpecPath
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+Write-Host "Release build stage: bundle-notices"
 foreach ($Name in $NoticeFiles) {
     $SourceNotice = Join-Path $SourceRoot $Name
     $TargetNotice = Join-Path $BundlePath $Name

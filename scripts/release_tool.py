@@ -297,6 +297,16 @@ def run(*args, cwd=None, log=None, expected_exit=0, timeout=1800):
         log.write_text(result.stdout + '\n--- stderr ---\n' + result.stderr, encoding='utf-8')
     if result.returncode != expected_exit or (expected_exit and not result.stderr.strip()):
         if actions:
+            # Only fixed, non-sensitive builder stage/failure markers are shared.
+            # Keep raw subprocess output in the private log (when requested).
+            for line in result.stdout.splitlines():
+                if re.fullmatch(
+                        r'Release build (?:stage: (?:bundle-(?:environment|pyinstaller|notices)'
+                        r'|desktop-(?:npm-ci|npm-check|electron|layout|assets|metadata))'
+                        r'|failure: missing-or-duplicate-metadata-'
+                        r'(?:electronicload_tool|pyvisa|fastapi|uvicorn|starlette|pydantic|anyio))',
+                        line):
+                    print(line, file=sys.stderr)
             print(f'{label}: exit {result.returncode}, expected {expected_exit}', file=sys.stderr)
         else:
             print(result.stdout, result.stderr, file=sys.stderr)
@@ -373,14 +383,17 @@ def build_from_source(source, directory, version, invoke, extracted):
     invoke(sys.executable, '-m', 'build', source, '--outdir', directory)
     invoke(*powershell('build_desktop.ps1', '-SourceRoot', source))
     desktop = source / 'dist/desktop/win-unpacked'
+    print('Validate built Desktop layout', flush=True)
     check_layout(desktop, version)
     destination = extracted or safe_output(
         Path('.tmp_tests') / f'release-check-{uuid.uuid4().hex}', (ROOT / '.tmp_tests',))
+    print('Validate ZIP against built Desktop', flush=True)
     package_zip(desktop, directory / names(version)[0], f'{TOOL}-{version}', destination)
     if extracted is None:
         shutil.rmtree(destination)
     (directory / 'checksums.txt').write_text(''.join(f'{digest(directory / n)}  {n}\n'
                                                     for n in sorted(names(version))), encoding='utf-8')
+    print('Validate release hashes and distribution metadata', flush=True)
     check_files(directory, version)
     check_distributions(directory, version)
 

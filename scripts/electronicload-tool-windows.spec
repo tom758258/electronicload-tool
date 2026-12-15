@@ -4,10 +4,18 @@ import sys
 
 from PyInstaller.building.api import COLLECT, EXE, PYZ
 from PyInstaller.building.build_main import Analysis
-from PyInstaller.utils.hooks import collect_data_files, copy_metadata
+from PyInstaller.utils.hooks import copy_metadata
 
 ROOT = Path(SPECPATH).resolve().parent
 SRC = ROOT / "src"
+# The project .venv is editable. Replace its checkout source path with the
+# selected source without putting setuptools' generated .egg-info ahead of
+# the locked environment's installed .dist-info. PyInstaller's Analysis and
+# isolated hooks both see the selected source; installed metadata stays first.
+checkout_src = Path(sys.prefix).resolve().parent / "src"
+sys.path[:] = [path for path in sys.path
+               if Path(path).resolve() not in (checkout_src, SRC)]
+sys.path.append(str(SRC))
 ICON = ROOT / "desktop" / "assets" / "electronicload-icon.ico"
 METADATA = [
     *copy_metadata("electronicload-tool", recursive=True),
@@ -21,8 +29,8 @@ PYTHON_LICENSE = next((Path(sys.base_prefix) / name for name in ("LICENSE.txt", 
                        if (Path(sys.base_prefix) / name).is_file()), None)
 if PYTHON_LICENSE is None or not PYTHON_LICENSE.stat().st_size:
     raise RuntimeError("Missing Python runtime license in the base installation.")
-CLI_HELP = collect_data_files("electronicload_tool_cli", includes=["help/*"])
-STATIC = collect_data_files("electronicload_tool_webui", includes=["static/*", "static/help/*"])
+CLI_HELP = [(str(SRC / "electronicload_tool_cli" / "help"), "electronicload_tool_cli/help")]
+STATIC = [(str(SRC / "electronicload_tool_webui" / "static"), "electronicload_tool_webui/static")]
 # The product uses System VISA only. @ivi is loaded dynamically by PyVISA;
 # do not add pyvisa-py or vendor VISA DLLs to the product.
 VISA = ["pyvisa.ctwrapper"]
