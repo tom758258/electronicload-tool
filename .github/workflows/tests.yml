@@ -353,10 +353,10 @@ jobs:
       - name: Windows packaging smoke (not formal acceptance)
         if: github.event_name == 'pull_request'
         run: >-
-          .\.venv\Scripts\python.exe scripts/release_tool.py packaging-smoke
+          .\.venv\Scripts\python.exe -E -s scripts/release_tool.py packaging-smoke
           --output-root .tmp_tests/ci-packaging-smoke/${{ github.run_id }}-${{ github.run_attempt }}
       - name: Full release test evidence
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         run: >-
-          .\.venv\Scripts\python.exe scripts/release_tool.py full-tests
+          .\.venv\Scripts\python.exe -E -s scripts/release_tool.py full-tests
           --output-root .tmp_tests/ci-release-tests/${{ github.run_id }}-${{ github.run_attempt }}

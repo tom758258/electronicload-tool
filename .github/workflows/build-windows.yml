@@ -104,16 +104,16 @@ jobs:
         env:
           BUILD_MODE: ${{ inputs.build_mode }}
         run: |
-          & .\.venv\Scripts\python.exe scripts/release_tool.py ordinary-zip --build-mode $env:BUILD_MODE --destination .tmp_tests/actions-artifacts
+          & .\.venv\Scripts\python.exe -E -s scripts/release_tool.py ordinary-zip --build-mode $env:BUILD_MODE --destination .tmp_tests/actions-artifacts
           if ($LASTEXITCODE -ne 0) { throw 'Windows ZIP packaging smoke failed' }
       - name: Smoke and stage release artifacts (no hardware)
         if: inputs.build_mode == 'release'
         shell: pwsh
         run: |
           $version = '${{ steps.meta.outputs.version }}'
-          & .\.venv\Scripts\python.exe scripts/release_tool.py smoke --directory "release/$version" --destination '.tmp_tests/actions-release smoke 測試'
+          & .\.venv\Scripts\python.exe -E -s scripts/release_tool.py smoke --directory "release/$version" --destination '.tmp_tests/actions-release smoke 測試'
           if ($LASTEXITCODE -ne 0) { throw 'Release ZIP smoke failed' }
-          & .\.venv\Scripts\python.exe scripts/release_tool.py stage --directory "release/$version" --destination .tmp_tests/actions-artifacts
+          & .\.venv\Scripts\python.exe -E -s scripts/release_tool.py stage --directory "release/$version" --destination .tmp_tests/actions-artifacts
           if ($LASTEXITCODE -ne 0) { throw 'Release artifact staging failed' }
       - name: Run and verify formal release acceptance (no hardware)
         id: acceptance
@@ -127,7 +127,7 @@ jobs:
           if (Test-Path -LiteralPath $env:ACCEPTANCE_OUTPUT_ROOT) { throw 'Acceptance output must be fresh' }
           & powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/release-acceptance.ps1 -OutputRoot $env:ACCEPTANCE_OUTPUT_ROOT -TestMode $env:TEST_MODE
           if ($LASTEXITCODE -ne 0) { throw 'Release acceptance failed' }
-          & .\.venv\Scripts\python.exe scripts/release_tool.py stage --output-root $env:ACCEPTANCE_OUTPUT_ROOT --commit $env:GITHUB_SHA --test-mode $env:TEST_MODE --destination .tmp_tests/actions-artifacts
+          & .\.venv\Scripts\python.exe -E -s scripts/release_tool.py stage --output-root $env:ACCEPTANCE_OUTPUT_ROOT --commit $env:GITHUB_SHA --test-mode $env:TEST_MODE --destination .tmp_tests/actions-artifacts
           if ($LASTEXITCODE -ne 0) { throw 'Acceptance artifact verification failed' }
           'verified=true' >> $env:GITHUB_OUTPUT
           "source_commit=$env:GITHUB_SHA" >> $env:GITHUB_OUTPUT
@@ -186,7 +186,7 @@ jobs:
             echo "::error::Expected exactly one original acceptance report."
             exit 1
           fi
-          python scripts/release_tool.py verify-assets --directory release-assets --report "${reports[0]}" --commit "$GITHUB_SHA" --test-mode "$TEST_MODE"
+          python -E -s scripts/release_tool.py verify-assets --directory release-assets --report "${reports[0]}" --commit "$GITHUB_SHA" --test-mode "$TEST_MODE"
       - name: Check main freshness and unused release tag
         env:
           GH_TOKEN: ${{ github.token }}
