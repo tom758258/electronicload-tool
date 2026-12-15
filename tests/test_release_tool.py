@@ -56,6 +56,9 @@ electronicload-tool-webui-launcher = "electronicload_tool_webui.launcher:main"
         path = root / 'src' / owner
         path.mkdir(parents=True)
         (path / 'guide.html').write_bytes(b'guide')
+    icon = root / 'desktop/assets/electronicload-icon.ico'
+    icon.parent.mkdir(parents=True)
+    icon.write_bytes(b'fixture-icon')
     return root
 
 
@@ -88,12 +91,18 @@ def fake_build(root, directory):
                  'LICENSES.chromium.html', 'resources/app.asar', '_internal/python313.dll',
                  f'_internal/electronicload_tool-{VERSION}.dist-info/METADATA', '.hidden',
                  '_internal/electronicload_tool_cli/help/guide.html',
-                 '_internal/electronicload_tool_webui/static/guide.html'):
+                 '_internal/electronicload_tool_webui/static/guide.html',
+                 *(f'_internal/{name}-{VERSION}.dist-info/METADATA'
+                   for name in release.RUNTIME_DISTRIBUTIONS if name != release.DIST)):
+
         path = desktop / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes((root / name).read_bytes() if name in ('LICENSE', 'THIRD_PARTY_NOTICES.txt')
                          else METADATA if name.endswith('METADATA') else
                          b'guide' if name.endswith('guide.html') else b'fixture')
+    icon = desktop / '_internal' / release.LAUNCHER_ICON
+    icon.parent.mkdir(parents=True, exist_ok=True)
+    icon.write_bytes((root / 'desktop/assets/electronicload-icon.ico').read_bytes())
 
 
 def make_release(root, directory):
@@ -232,7 +241,7 @@ def test_failed_acceptance_retains_report(project, monkeypatch):
 def test_version_source_requires_python_and_electron_lock_alignment(project):
     (project / 'pyproject.toml').write_text('[project]\nversion = "0.1.0"\n', encoding='utf-8')
     desktop = project / 'desktop'
-    desktop.mkdir()
+    desktop.mkdir(exist_ok=True)
     (desktop / 'package.json').write_text('{"version": "0.1.0"}', encoding='utf-8')
     lock = desktop / 'package-lock.json'
     lock.write_text('{"version": "0.1.0", "packages": {"": {"version": "0.1.0"}}}', encoding='utf-8')
@@ -296,7 +305,7 @@ def test_downloaded_assets_require_original_report_and_selected_mode(project):
 
 def test_fixed_release_uses_one_tracked_snapshot(project):
     desktop = project / 'desktop'
-    desktop.mkdir()
+    desktop.mkdir(exist_ok=True)
     (desktop / 'package.json').write_text('{"version":"0.1.0"}', encoding='utf-8')
     (desktop / 'package-lock.json').write_text(
         '{"version":"0.1.0","packages":{"":{"version":"0.1.0"}}}', encoding='utf-8')
@@ -483,10 +492,10 @@ def test_windows_spec_keeps_installed_metadata_and_snapshot_source(project, monk
                    init_globals={'SPECPATH': str(snapshot / 'scripts')})
     assert metadata_paths == [installed]
     assert len(analyses) == 3
-    assert (str(snapshot_src / 'electronicload_tool_cli/help'),
-            'electronicload_tool_cli/help') in analyses[0]
-    assert all((str(snapshot_src / 'electronicload_tool_webui/static'),
-                'electronicload_tool_webui/static') in datas for datas in analyses[1:])
+    # Product resources are staged by the shared helper, not by Analysis.
+    assert all(not any('electronicload_tool_cli/help' in dest
+                       or 'electronicload_tool_webui/static' in dest
+                       for _, dest in datas) for datas in analyses)
 
 
 def test_actions_failure_shares_only_known_build_diagnostics(project, monkeypatch, capsys):
@@ -494,14 +503,72 @@ def test_actions_failure_shares_only_known_build_diagnostics(project, monkeypatc
     log = project / 'private.log'
     def fail(command, **kwargs):
         return subprocess.CompletedProcess(
-            command, 1, 'Release build stage: desktop-metadata\n'
-            'Release build failure: missing-or-duplicate-metadata-electronicload_tool\n'
-            'Release build stage: PRIVATE-PATH\n', 'PRIVATE TOKEN AND PATH\n')
+            command, 1, 'Release build stage: desktop-assets\n'
+            'Release build stage: PRIVATE-PATH\n',
+            'Release artifact failure: Invalid packaged assets: '
+            'electronicload_tool_webui/static/help/guide.html (SHA-256 mismatch)\n'
+            'PRIVATE TOKEN AND PATH\n')
     monkeypatch.setattr(release.subprocess, 'run', fail)
     with pytest.raises(subprocess.CalledProcessError):
         release.run('powershell.exe', 'build_desktop.ps1', log=log)
     output = capsys.readouterr()
-    assert 'Release build stage: desktop-metadata' in output.err
-    assert 'missing-or-duplicate-metadata-electronicload_tool' in output.err
+    assert 'Release build stage: desktop-assets' in output.err
+    assert 'static/help/guide.html (SHA-256 mismatch)' in output.err
     assert 'PRIVATE' not in output.out + output.err
     assert 'PRIVATE TOKEN AND PATH' in log.read_text(encoding='utf-8')
+
+
+def test_runtime_assembly_uses_selected_source_bytes_and_checks_final_desktop(project):
+    snapshot = project / '.tmp_tests/source with space 測試'
+    shutil.copytree(project / 'src', snapshot / 'src')
+    shutil.copytree(project / 'desktop', snapshot / 'desktop')
+    shutil.copy2(project / 'pyproject.toml', snapshot / 'pyproject.toml')
+    for name in ('LICENSE', 'THIRD_PARTY_NOTICES.txt'):
+        shutil.copy2(project / name, snapshot / name)
+    desktop_config = snapshot / 'desktop'
+    (desktop_config / 'package.json').write_text('{"version":"0.1.0"}', encoding='utf-8')
+    (desktop_config / 'package-lock.json').write_text(
+        '{"version":"0.1.0","packages":{"":{"version":"0.1.0"}}}', encoding='utf-8')
+    nested = snapshot / 'src/electronicload_tool_webui/static/help/webui.zh-TW.html'
+    nested.parent.mkdir(parents=True)
+    nested.write_bytes(b'snapshot help\r\n')
+    (snapshot / 'src/electronicload_tool_cli/help/guide.html').write_bytes(b'snapshot CLI')
+    # Model actual fresh PyInstaller and Electron outputs, then exercise the
+    # real filesystem assembly without mocking copy or hash functions.
+    bundle = snapshot / 'dist/electronicload-tool'
+    for name in release.EXES - {'Electronic Load Tool.exe'}:
+        (bundle / name).parent.mkdir(parents=True, exist_ok=True)
+        (bundle / name).write_bytes(b'exe')
+    for name in ('LICENSE', 'THIRD_PARTY_NOTICES.txt'):
+        shutil.copy2(snapshot / name, bundle / name)
+    (bundle / '_internal').mkdir()
+    (bundle / '_internal/python313.dll').write_bytes(b'dll')
+    (bundle / '_internal/.hidden').write_bytes(b'hidden')
+    for distribution in release.RUNTIME_DISTRIBUTIONS:
+        meta = bundle / '_internal' / f'{distribution}-{VERSION}.dist-info/METADATA'
+        meta.parent.mkdir()
+        meta.write_bytes(METADATA)
+    # Simulate a conflicting earlier package-data collection. The explicit
+    # staging step owns these resources and copies the selected source bytes.
+    stale = bundle / '_internal/electronicload_tool_cli/help/guide.html'
+    stale.parent.mkdir(parents=True)
+    stale.write_bytes(b'wrong source')
+    release.assemble_runtime(snapshot, 'bundle')
+    assert stale.read_bytes() == b'snapshot CLI'
+    target = snapshot / 'dist/desktop/win-unpacked'
+    for name in ('Electronic Load Tool.exe', 'LICENSE.electron.txt',
+                 'LICENSES.chromium.html', 'resources/app.asar'):
+        path = target / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b'electron')
+    release.assemble_runtime(snapshot, 'desktop')
+    assert (target / '_internal/.hidden').read_bytes() == b'hidden'
+    asset = target / '_internal/electronicload_tool_webui/static/help/webui.zh-TW.html'
+    assert asset.read_bytes() == nested.read_bytes()
+    asset.write_bytes(b'changed')
+    with pytest.raises(ValueError, match='static/help/webui.zh-TW.html'):
+        release.check_layout(target, VERSION, snapshot)
+    asset.write_bytes(nested.read_bytes())
+    (target / '_internal' / release.LAUNCHER_ICON).unlink()
+    with pytest.raises(ValueError, match='Launcher icon'):
+        release.check_layout(target, VERSION, snapshot)

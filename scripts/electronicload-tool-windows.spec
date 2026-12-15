@@ -29,8 +29,9 @@ PYTHON_LICENSE = next((Path(sys.base_prefix) / name for name in ("LICENSE.txt", 
                        if (Path(sys.base_prefix) / name).is_file()), None)
 if PYTHON_LICENSE is None or not PYTHON_LICENSE.stat().st_size:
     raise RuntimeError("Missing Python runtime license in the base installation.")
-CLI_HELP = [(str(SRC / "electronicload_tool_cli" / "help"), "electronicload_tool_cli/help")]
-STATIC = [(str(SRC / "electronicload_tool_webui" / "static"), "electronicload_tool_webui/static")]
+# Product Help, WebUI static files and the Launcher icon are staged by the
+# shared release helper after COLLECT. PyInstaller owns code and dependencies;
+# the same selected source owns all byte-for-byte product resources.
 # The product uses System VISA only. @ivi is loaded dynamically by PyVISA;
 # do not add pyvisa-py or vendor VISA DLLs to the product.
 VISA = ["pyvisa.ctwrapper"]
@@ -42,10 +43,9 @@ def analyze(entry, datas, hidden):
     return Analysis([str(ROOT / "scripts" / "windows_entries" / (entry + ".py"))],
                     pathex=[str(SRC)], datas=datas, hiddenimports=hidden)
 
-cli = analyze("cli", [*METADATA, *CLI_HELP, (str(PYTHON_LICENSE), "licenses/python")], VISA)
-launcher = analyze("launcher", [*METADATA, *STATIC,
-                                (str(ICON), "electronicload_tool_webui/assets")], VISA + UVICORN)
-host = analyze("host", [*METADATA, *STATIC], VISA + UVICORN)
+cli = analyze("cli", [*METADATA, (str(PYTHON_LICENSE), "licenses/python")], VISA)
+launcher = analyze("launcher", METADATA, VISA + UVICORN)
+host = analyze("host", METADATA, VISA + UVICORN)
 
 def executable(analysis, name, console, *, product_icon=True):
     options = {"icon": str(ICON)} if product_icon else {}

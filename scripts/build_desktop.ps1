@@ -11,7 +11,6 @@ if (-not ($SourceRoot.Equals($RepoRoot, [System.StringComparison]::OrdinalIgnore
     throw "SourceRoot must stay under the repository."
 }
 $DesktopRoot = Join-Path $SourceRoot "desktop"
-$SharedBundle = Join-Path $SourceRoot "dist\electronicload-tool"
 $DesktopDist = [System.IO.Path]::GetFullPath((Join-Path $SourceRoot "dist\desktop"))
 $DesktopDirectory = Join-Path $DesktopDist "win-unpacked"
 
@@ -45,60 +44,8 @@ try {
     Pop-Location
 }
 
-Write-Host "Release build stage: desktop-layout"
-if (-not (Test-Path -LiteralPath $DesktopDirectory -PathType Container)) {
-    throw "Electron directory build did not produce: $DesktopDirectory"
-}
-foreach ($entry in Get-ChildItem -LiteralPath $SharedBundle -Force) {
-    Copy-Item -LiteralPath $entry.FullName -Destination $DesktopDirectory -Recurse -Force
-}
-foreach ($name in @("Electronic Load Tool.exe", "electronicload-tool.exe", "electronicload-tool-webui-launcher.exe", "electronicload-tool-webui-host.exe", "resources\app.asar")) {
-    if (-not (Test-Path -LiteralPath (Join-Path $DesktopDirectory $name) -PathType Leaf)) {
-        throw "Desktop directory is missing required file: $name"
-    }
-}
-$InternalRoot = Join-Path $DesktopDirectory "_internal"
-$InternalDirectories = @(Get-ChildItem -LiteralPath $DesktopDirectory -Directory -Recurse -Force | Where-Object { $_.Name -eq "_internal" })
-if ($InternalDirectories.Count -ne 1 -or -not $InternalDirectories[0].FullName.Equals($InternalRoot, [System.StringComparison]::OrdinalIgnoreCase)) {
-    throw "Desktop must share exactly one _internal at the application root."
-}
-if (Test-Path -LiteralPath (Join-Path $DesktopDirectory "resources\backend")) {
-    throw "Desktop must not contain resources\backend."
-}
-$PythonLibraries = @(Get-ChildItem -LiteralPath $DesktopDirectory -Filter "python*.dll" -File -Recurse)
-if ($PythonLibraries.Count -eq 0 -or @($PythonLibraries | Where-Object { $_.DirectoryName -ne $InternalRoot }).Count -ne 0) {
-    throw "Python runtime libraries must exist only in the shared _internal."
-}
-if (@(Get-ChildItem -LiteralPath $DesktopDist -Filter "*portable*.exe" -File -Recurse).Count -ne 0) {
-    throw "Desktop directory build must not produce a portable executable."
-}
 Write-Host "Release build stage: desktop-assets"
-foreach ($relative in @("electronicload_tool_webui\static", "electronicload_tool_cli\help")) {
-    $source = Join-Path $SourceRoot "src\$relative"
-    foreach ($asset in Get-ChildItem -LiteralPath $source -File -Recurse) {
-        $suffix = $asset.FullName.Substring($source.Length + 1)
-        $target = Join-Path (Join-Path $InternalRoot $relative) $suffix
-        if (-not (Test-Path -LiteralPath $target -PathType Leaf) -or
-            (Get-FileHash -LiteralPath $asset.FullName).Hash -ne (Get-FileHash -LiteralPath $target).Hash) {
-            throw "Missing or different packaged asset: $relative\$suffix"
-        }
-    }
-    if (Test-Path -LiteralPath (Join-Path $DesktopDirectory $relative)) {
-        throw "Duplicate assets outside _internal: $relative"
-    }
-}
-$LauncherIcon = Join-Path $InternalRoot "electronicload_tool_webui\assets\electronicload-icon.ico"
-if (-not (Test-Path -LiteralPath $LauncherIcon -PathType Leaf) -or
-    (Get-FileHash -LiteralPath $LauncherIcon).Hash -ne
-    (Get-FileHash -LiteralPath (Join-Path $DesktopRoot "assets\electronicload-icon.ico")).Hash) {
-    throw "Missing or different Launcher icon."
-}
-Write-Host "Release build stage: desktop-metadata"
-foreach ($distribution in @("electronicload_tool", "pyvisa", "fastapi", "uvicorn", "starlette", "pydantic", "anyio")) {
-    $MetadataDirectories = @(Get-ChildItem -LiteralPath $InternalRoot -Directory -Filter "$distribution-*.dist-info")
-    if ($MetadataDirectories.Count -ne 1 -or -not (Test-Path -LiteralPath (Join-Path $MetadataDirectories[0].FullName "METADATA") -PathType Leaf)) {
-        Write-Host "Release build failure: missing-or-duplicate-metadata-$distribution"
-        throw "Missing or duplicate package metadata: $distribution"
-    }
-}
+$Python = Join-Path $RepoRoot ".venv\Scripts\python.exe"
+& $Python -E -s (Join-Path $PSScriptRoot "release_tool.py") assemble-runtime --build-mode desktop --source-root $SourceRoot
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 Write-Host "Desktop directory validated: $DesktopDirectory"

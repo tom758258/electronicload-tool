@@ -13,6 +13,7 @@ import sys
 from threading import Thread
 from tempfile import TemporaryDirectory
 from time import monotonic, sleep
+import traceback
 from urllib.request import ProxyHandler, Request, build_opener
 
 OPENER = build_opener(ProxyHandler({}))
@@ -384,4 +385,14 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except Exception as exc:
+        if os.environ.get("GITHUB_ACTIONS") == "true":
+            frames = traceback.extract_tb(exc.__traceback__)
+            frame = next((f for f in reversed(frames)
+                          if Path(f.filename).name == "desktop_bundle_smoke.py"), frames[-1])
+            print(f"Release smoke failure: {type(exc).__name__} at "
+                  f"desktop_bundle_smoke.py:{frame.lineno}", file=sys.stderr)
+            sys.exit(1)
+        raise

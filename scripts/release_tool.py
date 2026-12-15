@@ -19,6 +19,7 @@ import sys
 import tarfile
 from tempfile import TemporaryDirectory
 import time
+import traceback
 import uuid
 import zipfile
 
@@ -239,33 +240,109 @@ def extract_zip(archive_path, destination, root_name):
     return target
 
 
-def check_layout(target, version):
+ASSET_DIRS = (f'{DIST}_cli/help', f'{DIST}_webui/static')
+LAUNCHER_ICON = f'{DIST}_webui/assets/electronicload-icon.ico'
+RUNTIME_DISTRIBUTIONS = (DIST, 'pyvisa', 'fastapi', 'uvicorn', 'starlette', 'pydantic', 'anyio')
+
+
+class ArtifactError(ValueError):
+    """A public artifact-contract diagnostic, containing no local absolute paths."""
+
+
+def check_runtime_assets(target, source):
+    internal = target / '_internal'
+    for owner in ASSET_DIRS:
+        expected = file_manifest(source / 'src' / owner)
+        path = internal / owner
+        if not path.is_dir() or linked(path):
+            raise ArtifactError(f'Missing packaged assets: {owner}')
+        actual = file_manifest(path)
+        if not expected:
+            raise ArtifactError(f'Empty source assets: {owner}')
+        if expected != actual:
+            missing = sorted(expected.keys() - actual.keys())
+            extra = sorted(actual.keys() - expected.keys())
+            changed = sorted(k for k in expected.keys() & actual.keys() if expected[k] != actual[k])
+            reason, entries = next((reason, entries) for reason, entries in (
+                ('missing', missing), ('unexpected', extra), ('SHA-256 mismatch', changed)) if entries)
+            raise ArtifactError(f'Invalid packaged assets: {owner}/{entries[0]} ({reason})')
+        if (target / owner).exists() or linked(target / owner):
+            raise ArtifactError(f'Duplicate packaged assets: {owner}')
+    icon = internal / LAUNCHER_ICON
+    original = source / 'desktop/assets/electronicload-icon.ico'
+    if (not icon.is_file() or linked(icon) or not original.is_file()
+            or digest(icon) != digest(original)):
+        raise ArtifactError('Missing or different Launcher icon')
+
+
+def stage_runtime_assets(source, bundle):
+    internal = bundle / '_internal'
+    if not internal.is_dir() or linked(internal):
+        raise ArtifactError('Missing shared bundle runtime')
+    # This is the only explicit product-resource staging step. Use exact bytes
+    # from the selected source rather than PyInstaller's package-data discovery.
+    for owner in ASSET_DIRS:
+        origin = source / 'src' / owner
+        if not file_manifest(origin):
+            raise ArtifactError(f'Empty source assets: {owner}')
+        target = safe_output(internal / owner, (internal,))
+        if target.exists():
+            file_manifest(target)  # Do not follow links in an existing tree.
+        shutil.copytree(origin, target, dirs_exist_ok=True)
+    icon = safe_output(internal / LAUNCHER_ICON, (internal,))
+    icon.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(source / 'desktop/assets/electronicload-icon.ico', icon)
+    check_runtime_assets(bundle, source)
+
+
+def check_layout(target, version, source=None):
+    source = ROOT if source is None else source
     internal = target / '_internal'
     if {p.name for p in target.glob('*.exe')} != EXES:
-        raise ValueError('Desktop root must contain exactly four application EXEs')
+        raise ArtifactError('Desktop root must contain exactly four application EXEs')
     if list(target.rglob('_internal')) != [internal] or not internal.is_dir():
-        raise ValueError('Expected one shared _internal directory')
+        raise ArtifactError('Expected one shared _internal directory')
     libraries = list(target.rglob('python*.dll'))
     if (not libraries or any(p.parent != internal for p in libraries)
             or (target / 'resources/backend').exists()
             or any('portable' in p.name.lower() for p in target.rglob('*.exe'))):
-        raise ValueError('Unexpected runtime layout')
+        raise ArtifactError('Unexpected runtime layout')
     for relative in ('LICENSE', 'THIRD_PARTY_NOTICES.txt', 'LICENSE.electron.txt',
                      'LICENSES.chromium.html', 'resources/app.asar'):
         if not (target / relative).is_file():
-            raise ValueError(f'Missing {relative}')
+            raise ArtifactError(f'Missing {relative}')
     for name in ('LICENSE', 'THIRD_PARTY_NOTICES.txt'):
-        if (target / name).read_bytes() != (ROOT / name).read_bytes():
-            raise ValueError(f'Different packaged license: {name}')
-    for owner in (f'{DIST}_cli/help', f'{DIST}_webui/static'):
-        source = ROOT / 'src' / owner
-        expected = file_manifest(source)
-        if not expected or file_manifest(internal / owner) != expected or (target / owner).exists():
-            raise ValueError(f'Missing, duplicated or different packaged assets: {owner}')
-    metadata = list(internal.glob(f'{DIST}-*.dist-info/METADATA'))
-    if len(metadata) != 1:
-        raise ValueError('Missing or duplicate frozen distribution metadata')
-    check_metadata(metadata[0].read_bytes(), version)
+        if (target / name).read_bytes() != (source / name).read_bytes():
+            raise ArtifactError(f'Different packaged license: {name}')
+    check_runtime_assets(target, source)
+    for distribution in RUNTIME_DISTRIBUTIONS:
+        directories = list(internal.glob(f'{distribution}-*.dist-info'))
+        if len(directories) != 1 or not (directories[0] / 'METADATA').is_file():
+            raise ArtifactError(f'Missing or duplicate package metadata: {distribution}')
+    metadata = next(internal.glob(f'{DIST}-*.dist-info/METADATA'))
+    check_metadata(metadata.read_bytes(), version)
+
+
+def assemble_runtime(source, mode):
+    source = safe_output(source, (ROOT,))
+    bundle = safe_output(source / 'dist/electronicload-tool', (source,))
+    if mode == 'bundle':
+        stage_runtime_assets(source, bundle)
+    elif mode == 'desktop':
+        desktop_dist = safe_output(source / 'dist/desktop', (source,))
+        target = safe_output(desktop_dist / 'win-unpacked', (source,))
+        if not target.is_dir():
+            raise ArtifactError('Electron directory build did not produce win-unpacked')
+        if any('portable' in p.name.lower() for p in desktop_dist.rglob('*.exe')):
+            raise ArtifactError('Unexpected portable executable')
+        # The source bundle is already complete. Python copies its entire tree,
+        # including hidden files, with the same path semantics as ZIP validation.
+        if any(linked(path) for root in (bundle, target) for path in root.rglob('*')):
+            raise ArtifactError('Linked Desktop assembly input')
+        shutil.copytree(bundle, target, dirs_exist_ok=True)
+        check_layout(target, version_of(source), source)
+    else:
+        raise ValueError('Unknown runtime assembly mode')
 
 
 def run(*args, cwd=None, log=None, expected_exit=0, timeout=1800):
@@ -299,13 +376,17 @@ def run(*args, cwd=None, log=None, expected_exit=0, timeout=1800):
         if actions:
             # Only fixed, non-sensitive builder stage/failure markers are shared.
             # Keep raw subprocess output in the private log (when requested).
-            for line in result.stdout.splitlines():
-                if re.fullmatch(
-                        r'Release build (?:stage: (?:bundle-(?:environment|pyinstaller|notices)'
-                        r'|desktop-(?:npm-ci|npm-check|electron|layout|assets|metadata))'
+            for line in (result.stdout + '\n' + result.stderr).splitlines():
+                if (re.fullmatch(
+                        r'Release build (?:stage: (?:bundle-(?:environment|pyinstaller|notices|assets)'
+                        r'|desktop-(?:npm-ci|npm-check|electron|assets))'
                         r'|failure: missing-or-duplicate-metadata-'
                         r'(?:electronicload_tool|pyvisa|fastapi|uvicorn|starlette|pydantic|anyio))',
-                        line):
+                        line)
+                        or re.fullmatch(r'Release artifact failure: [\w .:/()_-]{1,220}', line)
+                        or re.fullmatch(r'Release smoke failure: \w+ at desktop_bundle_smoke\.py:\d+',
+                                        line)
+                        or re.fullmatch(r'Release operation failed \(\w+\) at \w+\.py:\d+', line)):
                     print(line, file=sys.stderr)
             print(f'{label}: exit {result.returncode}, expected {expected_exit}', file=sys.stderr)
         else:
@@ -383,12 +464,11 @@ def build_from_source(source, directory, version, invoke, extracted):
     invoke(sys.executable, '-m', 'build', source, '--outdir', directory)
     invoke(*powershell('build_desktop.ps1', '-SourceRoot', source))
     desktop = source / 'dist/desktop/win-unpacked'
-    print('Validate built Desktop layout', flush=True)
-    check_layout(desktop, version)
     destination = extracted or safe_output(
         Path('.tmp_tests') / f'release-check-{uuid.uuid4().hex}', (ROOT / '.tmp_tests',))
     print('Validate ZIP against built Desktop', flush=True)
-    package_zip(desktop, directory / names(version)[0], f'{TOOL}-{version}', destination)
+    target = package_zip(desktop, directory / names(version)[0], f'{TOOL}-{version}', destination)
+    check_layout(target, version, source)
     if extracted is None:
         shutil.rmtree(destination)
     (directory / 'checksums.txt').write_text(''.join(f'{digest(directory / n)}  {n}\n'
@@ -665,7 +745,7 @@ def accepted_directory(output_root, version, commit, mode=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('mode', choices=('build', 'acceptance', 'smoke', 'stage', 'verify-assets',
-                                         'full-tests', 'packaging-smoke', 'ordinary-zip'))
+                                         'full-tests', 'packaging-smoke', 'ordinary-zip', 'assemble-runtime'))
     parser.add_argument('--release-root', type=Path, default=Path('release'))
     parser.add_argument('--output-root', type=Path, default=Path('.tmp_tests/release_acceptance'))
     parser.add_argument('--directory', type=Path)
@@ -674,7 +754,13 @@ def main():
     parser.add_argument('--report', type=Path)
     parser.add_argument('--test-mode', choices=('Auto', 'Full'))
     parser.add_argument('--build-mode', choices=('bundle', 'desktop'))
+    parser.add_argument('--source-root', type=Path, default=ROOT)
     args = parser.parse_args()
+    if args.mode == 'assemble-runtime':
+        if not args.build_mode:
+            parser.error('assemble-runtime requires --build-mode')
+        assemble_runtime(args.source_root, args.build_mode)
+        return
     if args.mode in ('smoke', 'verify-assets') and args.directory is None:
         parser.error('--directory is required')
     if args.mode in ('smoke', 'stage') and args.destination is None:
@@ -747,6 +833,15 @@ if __name__ == '__main__':
         main()
     except Exception as exc:
         if os.environ.get('GITHUB_ACTIONS') == 'true':
-            print(f'Release operation failed ({type(exc).__name__}); see stage and local logs.', file=sys.stderr)
+            if isinstance(exc, ArtifactError):
+                message = str(exc)
+                if re.fullmatch(r'[\w .:/()_-]{1,220}', message):
+                    print(f'Release artifact failure: {message}', file=sys.stderr)
+                else:
+                    print('Release artifact failure: invalid artifact structure', file=sys.stderr)
+            else:
+                frame = traceback.extract_tb(exc.__traceback__)[-1]
+                print(f'Release operation failed ({type(exc).__name__}) at '
+                      f'{Path(frame.filename).name}:{frame.lineno}', file=sys.stderr)
             sys.exit(1)
         raise

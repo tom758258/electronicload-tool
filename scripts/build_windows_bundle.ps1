@@ -102,4 +102,7 @@ foreach ($Notice in @($TclNotice, $TkNotice)) {
         throw "Missing Tcl/Tk license notice: $Notice"
     }
 }
+Write-Host "Release build stage: bundle-assets"
+& $Python -E -s (Join-Path $PSScriptRoot "release_tool.py") assemble-runtime --build-mode bundle --source-root $SourceRoot
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 Write-Host "Windows onedir bundle: $BundlePath"
