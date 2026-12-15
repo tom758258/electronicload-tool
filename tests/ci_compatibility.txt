@@ -1,5 +1,6 @@
 tests/test_foundation.py
 tests/test_release_tool.py
+tests/test_release_test_evidence.py
 tests/webui
 tests/test_readonly_core.py
 tests/test_readonly_cli.py

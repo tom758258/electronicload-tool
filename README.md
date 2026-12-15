@@ -211,7 +211,7 @@ From the same locked Windows x64 environment:
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build_release.ps1
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts/release-acceptance.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/release-acceptance.ps1 -TestMode Auto
 ```
 
 `build_release.ps1` creates `release/<version>/` containing the Windows x64 ZIP,
@@ -227,9 +227,17 @@ and `summary.md`. Publish only the four assets from the successful acceptance
 run's `release/<version>/` directory; do not rebuild them after acceptance.
 It never connects to an instrument or publishes a release.
 The manual Build Windows workflow supports `bundle`, `desktop`, `release`
-(default) and `release-acceptance`. Only a successful acceptance on `main`
+(default) and `release-acceptance`. Ordinary builds (including packaging smoke)
+are not formal acceptance. Auto (default) reuses matching local test evidence
+or complete exact-commit main CI evidence in Actions; otherwise it runs the
+full no-hardware profile. Full forces fresh tests. Local acceptance needs no
+GitHub token or CLI. Actions provides the same gate with read-only CI lookup.
+Select `test_mode` only for `release-acceptance`; the local equivalent is
+`-TestMode Auto` or `-TestMode Full`. A known CI failure blocks Auto.
+Only a successful acceptance on `main`
 with `create_draft` explicitly enabled can create a GitHub Draft Release.
-Publishing remains manual. See [Formal release acceptance](docs/testing-guidelines.md#formal-release-acceptance) and
+The optional Draft uses the original accepted assets and report, and rechecks
+remote main and the unused tag/release. Publishing remains manual. See [Formal release acceptance](docs/testing-guidelines.md#formal-release-acceptance) and
 [CHANGELOG.md](CHANGELOG.md).
 
 ## Test

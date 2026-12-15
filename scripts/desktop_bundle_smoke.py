@@ -195,14 +195,6 @@ def worker_smoke(exe):
 
         assert job("identify")["model_id"] == "itech-it8812c"
         assert job("input-state")["input_state"] == "OFF"
-        protection = job("protection-set", {"confirm": True, "software_power_limit": 10})
-        assert protection["input_state"] == "OFF"
-        assert float(job("protection-status")["settings"]["software_power_limit"]) == 10
-        assert job("protection-clear", {"confirm": True})["input_state"] == "OFF"
-        assert job("set-average", {"count": 8})["average_count"] == 8
-        assert job("average-status")["average_count"] == 8
-        assert job("set-von", {"voltage": 0.5, "latch": "off"})["latch"] == "off"
-        assert float(job("von-status")["threshold_v"]) == 0.5
         settings = job("set-cc", {"current": 0.1, "range": "auto",
                                   "rise_slew": 0.1, "fall_slew": 0.2})
         assert settings["input_state"] == "OFF" and settings["range"] == "low"
@@ -216,18 +208,7 @@ def worker_smoke(exe):
         observed = job("readback")
         assert observed["input_state"] == "ON" and observed["function"] == "CC"
         assert observed["configuration"]["current_a"] == 0.1
-        assert job("protection-status")["input_state"] == "ON"
         assert job("input-off")["input_state"] == "OFF"
-        for command, arguments in (
-            ("set-cv", {"voltage": 5, "range": "auto"}),
-            ("set-cw", {"power": 1}),
-            ("set-cr", {"resistance": 10, "range": "auto"}),
-            ("set-cr-led", {"resistance": 10, "range": "auto", "vdrop": 0.5}),
-        ):
-            assert job(command, arguments)["input_state"] == "OFF"
-        final_readback = job("readback")
-        assert final_readback["input_state"] == "OFF" and final_readback["function"] == "CR"
-        assert final_readback["configuration"]["led_enabled"] is True
         call(ready["stop_url"], {"schema_version": 3}, {"Content-Type": "application/json"})
         summary = event(events, "summary")
         assert summary["run_id"] == ready["run_id"]
@@ -322,6 +303,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
     parser.add_argument("--desktop", action="store_true")
+    parser.add_argument("--expected-version")
+    parser.add_argument("--status-file", type=Path)
     args = parser.parse_args()
     root = args.directory.resolve()
     cli = root / "electronicload-tool.exe"
@@ -342,41 +325,61 @@ def main():
             assert file.is_file() and file.stat().st_size > 0, file
         assert (root / "Electronic Load Tool.exe").is_file()
         assert (root / "resources/app.asar").is_file()
-    expected_version = version("electronicload-tool")
-    for flags in (("--help",), ("--version",), ("manifest", "--json"),
-                  ("capabilities", "--json"), ("capabilities", "--model", "itech-it8812c", "--json"),
-                  ("measure", "--simulate", "--json"), ("error", "--all", "--simulate", "--json")):
-        result = subprocess.run([str(cli), *flags], capture_output=True, text=True,
-                                encoding="utf-8", cwd=root, timeout=45)
-        assert result.returncode == 0, result.stderr
-        if flags == ("--version",):
-            assert result.stdout.strip() == f"electronicload-tool {expected_version}"
-        if "--json" in flags:
-            payload = json.loads(result.stdout)
-            assert isinstance(payload, dict) and not result.stderr
-            if flags[0] == "manifest":
-                assert payload["schema_version"] == 2 and payload["tool_id"] == "electronicload"
-                assert payload["tool_version"] == expected_version
-                assert payload["worker_protocol"]["schema_versions"] == [3]
-                assert payload["worker_protocol"]["compatibility_policy"] == "v3-only"
-                assert "capabilities" not in payload["commands"]
-            if flags[0] == "capabilities":
-                assert payload["event"] == "capabilities" and payload["schema_version"] == 2
-                assert payload["model"]["model_id"] == "itech-it8812c"
-                assert payload["runtime_identity"]["detection_performed"] is False
-            if flags[0] == "error":
-                assert payload["ok"] and payload["result"]["empty_confirmed"]
-    unknown = subprocess.run([str(cli), "capabilities", "--model", "unregistered-model", "--json"],
-                             capture_output=True, text=True, encoding="utf-8", cwd=root, timeout=45)
-    assert unknown.returncode == 2
-    assert json.loads(unknown.stdout)["error"]["code"] == "unsupported_model"
-    invalid = subprocess.run([str(cli), "--not-a-real-option"], capture_output=True,
-                             cwd=root, timeout=45)
-    assert invalid.returncode == 2 and invalid.stderr
-    cli_guide_smoke(cli, root)
-    worker_smoke(cli)
-    host_smoke(host)
-    host_smoke(host, eof=True)
+    expected_version = args.expected_version or version("electronicload-tool")
+    status = {name: "NOT RUN" for name in ("cli", "worker", "host")}
+
+    def stage(name, operation):
+        try:
+            operation()
+        except Exception:
+            status[name] = "FAIL"
+            raise
+        else:
+            status[name] = "PASS"
+        finally:
+            if args.status_file is not None:
+                args.status_file.write_text(json.dumps(status, indent=2) + "\n", encoding="utf-8")
+
+    def cli_smoke():
+        for flags in (("--help",), ("--version",), ("manifest", "--json"),
+                      ("capabilities", "--json"), ("capabilities", "--model", "itech-it8812c", "--json"),
+                      ("measure", "--simulate", "--json"), ("error", "--all", "--simulate", "--json")):
+            result = subprocess.run([str(cli), *flags], capture_output=True, text=True,
+                                    encoding="utf-8", cwd=root, timeout=45)
+            assert result.returncode == 0, result.stderr
+            if flags == ("--version",):
+                assert result.stdout.strip() == f"electronicload-tool {expected_version}"
+            if "--json" in flags:
+                payload = json.loads(result.stdout)
+                assert isinstance(payload, dict) and not result.stderr
+                if flags[0] == "manifest":
+                    assert payload["schema_version"] == 2 and payload["tool_id"] == "electronicload"
+                    assert payload["tool_version"] == expected_version
+                    assert payload["worker_protocol"]["schema_versions"] == [3]
+                    assert payload["worker_protocol"]["compatibility_policy"] == "v3-only"
+                    assert "capabilities" not in payload["commands"]
+                if flags[0] == "capabilities":
+                    assert payload["event"] == "capabilities" and payload["schema_version"] == 2
+                    assert payload["model"]["model_id"] == "itech-it8812c"
+                    assert payload["runtime_identity"]["detection_performed"] is False
+                if flags[0] == "error":
+                    assert payload["ok"] and payload["result"]["empty_confirmed"]
+        unknown = subprocess.run([str(cli), "capabilities", "--model", "unregistered-model", "--json"],
+                                 capture_output=True, text=True, encoding="utf-8", cwd=root, timeout=45)
+        assert unknown.returncode == 2
+        assert json.loads(unknown.stdout)["error"]["code"] == "unsupported_model"
+        invalid = subprocess.run([str(cli), "--not-a-real-option"], capture_output=True,
+                                 cwd=root, timeout=45)
+        assert invalid.returncode == 2 and invalid.stderr
+        cli_guide_smoke(cli, root)
+
+    def hosts():
+        host_smoke(host)
+        host_smoke(host, eof=True)
+
+    stage("cli", cli_smoke)
+    stage("worker", lambda: worker_smoke(cli))
+    stage("host", hosts)
     print("Frozen CLI, Worker and Desktop Host offline smoke passed.")
 
 

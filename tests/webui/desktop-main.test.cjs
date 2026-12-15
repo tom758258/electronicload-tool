@@ -201,13 +201,13 @@ test("Windows build is manual, with downloadable bundle and Desktop ZIPs", () =>
   assert.doesNotMatch(workflow, /^  (pull_request|push):/m);
   assert.match(workflow, /build_mode:[\s\S]*?type: choice[\s\S]*?default: release[\s\S]*?- bundle[\s\S]*?- desktop[\s\S]*?- release\n[\s\S]*?- release-acceptance/);
   assert.match(workflow, /cancel-in-progress: false/);
-  assert.match(workflow, /build_windows_bundle\.ps1/);
-  assert.match(workflow, /build_desktop\.ps1/);
-  assert.match(workflow, /electronicload-tool-\$mode-windows-x64\.zip/);
+  assert.match(workflow, /test_mode:[\s\S]*?default: Auto[\s\S]*?- Auto[\s\S]*?- Full/);
+  assert.match(workflow, /create_draft:[\s\S]*?default: false/);
   assert.match(workflow, /retention-days: 30/);
   assert.match(workflow, /compression-level: 0/);
-  assert.match(workflow, /Expand-Archive/);
-  assert.match(workflow, /desktop_bundle_smoke\.py/);
+  assert.match(workflow, /--test-mode/);
+  assert.match(workflow, /--report[\s\S]*?--commit/);
+  assert.match(workflow, /--draft/);
   const testsWorkflow = fs.readFileSync(path.join(root, ".github/workflows/tests.yml"), "utf8");
   const packaging = testsWorkflow.split("            packaging:\n")[1].split("\n\n")[0];
   assert.match(packaging, /^\s+- 'README\.md'$/m);

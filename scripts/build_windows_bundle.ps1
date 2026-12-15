@@ -1,12 +1,32 @@
+param([string]$SourceRoot)
+
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 
 $RepoRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot "..")).Path
 $Python = Join-Path $RepoRoot ".venv\Scripts\python.exe"
-$DistRoot = Join-Path $RepoRoot "dist"
+if ([string]::IsNullOrWhiteSpace($SourceRoot)) { $SourceRoot = $RepoRoot }
+$SourceRoot = (Resolve-Path -LiteralPath $SourceRoot).Path
+$RepoPrefix = $RepoRoot.TrimEnd([System.IO.Path]::DirectorySeparatorChar) + [System.IO.Path]::DirectorySeparatorChar
+if (-not ($SourceRoot.Equals($RepoRoot, [System.StringComparison]::OrdinalIgnoreCase) -or $SourceRoot.StartsWith($RepoPrefix, [System.StringComparison]::OrdinalIgnoreCase))) {
+    throw "SourceRoot must stay under the repository."
+}
+$DistRoot = Join-Path $SourceRoot "dist"
 $BundlePath = [System.IO.Path]::GetFullPath((Join-Path $DistRoot "electronicload-tool"))
-$WorkPath = Join-Path $RepoRoot "build\pyinstaller-windows"
-$SpecPath = Join-Path $PSScriptRoot "electronicload-tool-windows.spec"
+$WorkPath = Join-Path $SourceRoot "build\pyinstaller-windows"
+$SpecPath = Join-Path $SourceRoot "scripts\electronicload-tool-windows.spec"
+# Guard only the source and owned build/output paths, not the entire tree.
+foreach ($path in @($SourceRoot, $DistRoot, $BundlePath, (Split-Path -Parent $WorkPath), $WorkPath)) {
+    $current = $path
+    while ($current -and $current.StartsWith($RepoRoot, [System.StringComparison]::OrdinalIgnoreCase)) {
+        if ((Test-Path -LiteralPath $current) -and
+            ((Get-Item -LiteralPath $current -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw "Build output must not traverse linked directories."
+        }
+        if ($current.Equals($RepoRoot, [System.StringComparison]::OrdinalIgnoreCase)) { break }
+        $current = Split-Path -Parent $current
+    }
+}
 
 if (-not (Test-Path -LiteralPath $Python -PathType Leaf)) {
     throw "Project Python executable not found: $Python"
@@ -33,19 +53,22 @@ if ($LASTEXITCODE -ne 0) {
 }
 
 $NoticeFiles = @("LICENSE", "THIRD_PARTY_NOTICES.txt")
-$RepoPrefix = $RepoRoot.TrimEnd([System.IO.Path]::DirectorySeparatorChar) + [System.IO.Path]::DirectorySeparatorChar
 if (-not $BundlePath.StartsWith($RepoPrefix, [System.StringComparison]::OrdinalIgnoreCase)) {
     throw "Bundle path must stay under the repository: $BundlePath"
 }
 if (Test-Path -LiteralPath $BundlePath) {
     Remove-Item -LiteralPath $BundlePath -Recurse -Force
 }
-& $Python -m PyInstaller --noconfirm --clean --distpath $DistRoot --workpath $WorkPath $SpecPath
-if ($LASTEXITCODE -ne 0) {
-    exit $LASTEXITCODE
+$PreviousPythonPath = $env:PYTHONPATH
+try {
+    $env:PYTHONPATH = Join-Path $SourceRoot "src"
+    & $Python -m PyInstaller --noconfirm --clean --distpath $DistRoot --workpath $WorkPath $SpecPath
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+} finally {
+    $env:PYTHONPATH = $PreviousPythonPath
 }
 foreach ($Name in $NoticeFiles) {
-    $SourceNotice = Join-Path $RepoRoot $Name
+    $SourceNotice = Join-Path $SourceRoot $Name
     $TargetNotice = Join-Path $BundlePath $Name
     Copy-Item -LiteralPath $SourceNotice -Destination $TargetNotice -Force
     if (-not (Test-Path -LiteralPath $TargetNotice -PathType Leaf)) {
@@ -59,7 +82,7 @@ foreach ($Name in $NoticeFiles) {
 $TclNotice = Join-Path $BundlePath "_internal\_tcl_data\license.terms"
 $TkNotice = Join-Path $BundlePath "_internal\_tk_data\license.terms"
 $KnownTclVersion = $TclVersion -match '^8\.6\.(12|13|14|15|16|17)$'
-$SourceTclNotice = Join-Path $PSScriptRoot "licenses\tcl-8.6.license.terms"
+$SourceTclNotice = Join-Path $SourceRoot "scripts\licenses\tcl-8.6.license.terms"
 if (-not (Test-Path -LiteralPath $TclNotice -PathType Leaf)) {
     if (-not $KnownTclVersion) {
         throw "Missing upstream Tcl license for runtime $TclVersion; verify and supply its original notice."

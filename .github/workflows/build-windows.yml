@@ -13,6 +13,14 @@ on:
           - desktop
           - release
           - release-acceptance
+      test_mode:
+        description: Test evidence mode (release-acceptance only)
+        type: choice
+        required: true
+        default: Auto
+        options:
+          - Auto
+          - Full
       create_draft:
         description: Create GitHub Draft Release (release-acceptance PASS only, main only)
         type: boolean
@@ -30,7 +38,10 @@ jobs:
   build:
     name: Build ${{ inputs.build_mode }}
     runs-on: windows-2025
-    timeout-minutes: 60
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      actions: read
     env:
       ACCEPTANCE_OUTPUT_ROOT: .tmp_tests/actions-release-acceptance/${{ github.run_id }}-${{ github.run_attempt }}
     outputs:
@@ -40,6 +51,8 @@ jobs:
       source_commit: ${{ steps.acceptance.outputs.source_commit }}
     steps:
       - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
       - name: Validate options
         shell: pwsh
         run: |
@@ -85,54 +98,14 @@ jobs:
           }
           & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $script
           if ($LASTEXITCODE -ne 0) { throw "$script failed ($LASTEXITCODE)" }
-      - name: Stage downloadable ZIP
+      - name: Stage and smoke downloadable ZIP (no hardware)
         if: inputs.build_mode == 'bundle' || inputs.build_mode == 'desktop'
         shell: pwsh
+        env:
+          BUILD_MODE: ${{ inputs.build_mode }}
         run: |
-          $ErrorActionPreference = 'Stop'
-          $mode = '${{ inputs.build_mode }}'
-          $source = if ($mode -eq 'bundle') { 'dist/electronicload-tool' } else { 'dist/desktop/win-unpacked' }
-          if (-not (Test-Path -LiteralPath $source -PathType Container)) { throw "Missing output: $source" }
-          $staging = '.tmp_tests/actions-stage/electronicload-tool'
-          $zip = ".tmp_tests/actions-artifacts/electronicload-tool-$mode-windows-x64.zip"
-          New-Item -ItemType Directory -Force -Path $staging | Out-Null
-          New-Item -ItemType Directory -Force -Path (Split-Path $zip -Parent) | Out-Null
-          foreach ($entry in Get-ChildItem -LiteralPath $source -Force) {
-            Copy-Item -LiteralPath $entry.FullName -Destination $staging -Recurse -Force
-          }
-          Compress-Archive -LiteralPath $staging -DestinationPath $zip
-          if (-not (Test-Path -LiteralPath $zip -PathType Leaf)) { throw "Missing ZIP: $zip" }
-      - name: Smoke extracted actual ZIP (no hardware)
-        if: inputs.build_mode == 'bundle' || inputs.build_mode == 'desktop'
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $mode = '${{ inputs.build_mode }}'
-          $zip = ".tmp_tests/actions-artifacts/electronicload-tool-$mode-windows-x64.zip"
-          $extract = '.tmp_tests/desktop smoke 測試'
-          Expand-Archive -LiteralPath $zip -DestinationPath $extract
-          $target = Join-Path $extract 'electronicload-tool'
-          $roots = @(Get-ChildItem -LiteralPath $extract -Force)
-          if ($roots.Count -ne 1 -or -not (Test-Path -LiteralPath $target -PathType Container)) {
-            throw 'ZIP must contain exactly one electronicload-tool root directory'
-          }
-          # Compression must not silently omit any staged file.
-          $staging = (Resolve-Path -LiteralPath '.tmp_tests/actions-stage/electronicload-tool').Path
-          $stagedFiles = @(Get-ChildItem -LiteralPath $staging -Recurse -File -Force)
-          $extractedFiles = @(Get-ChildItem -LiteralPath $target -Recurse -File -Force)
-          if ($stagedFiles.Count -ne $extractedFiles.Count) { throw 'ZIP file count mismatch' }
-          foreach ($file in $stagedFiles) {
-            $relative = $file.FullName.Substring($staging.Length + 1)
-            $copy = Join-Path $target $relative
-            if (-not (Test-Path -LiteralPath $copy -PathType Leaf) -or
-                (Get-Item -LiteralPath $copy).Length -ne $file.Length) {
-              throw "Missing or truncated ZIP file: $relative"
-            }
-          }
-          $arguments = @('scripts/desktop_bundle_smoke.py', $target)
-          if ($mode -eq 'desktop') { $arguments += '--desktop' }
-          & .\.venv\Scripts\python.exe @arguments
-          if ($LASTEXITCODE -ne 0) { throw "Windows packaging smoke failed ($LASTEXITCODE)" }
+          & .\.venv\Scripts\python.exe scripts/release_tool.py ordinary-zip --build-mode $env:BUILD_MODE --destination .tmp_tests/actions-artifacts
+          if ($LASTEXITCODE -ne 0) { throw 'Windows ZIP packaging smoke failed' }
       - name: Smoke and stage release artifacts (no hardware)
         if: inputs.build_mode == 'release'
         shell: pwsh
@@ -146,12 +119,15 @@ jobs:
         id: acceptance
         if: inputs.build_mode == 'release-acceptance'
         shell: pwsh
+        env:
+          ELECTRONICLOAD_RELEASE_CI_TOKEN: ${{ github.token }}
+          TEST_MODE: ${{ inputs.test_mode }}
         run: |
           $ErrorActionPreference = 'Stop'
           if (Test-Path -LiteralPath $env:ACCEPTANCE_OUTPUT_ROOT) { throw 'Acceptance output must be fresh' }
-          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/release-acceptance.ps1 -OutputRoot $env:ACCEPTANCE_OUTPUT_ROOT
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/release-acceptance.ps1 -OutputRoot $env:ACCEPTANCE_OUTPUT_ROOT -TestMode $env:TEST_MODE
           if ($LASTEXITCODE -ne 0) { throw 'Release acceptance failed' }
-          & .\.venv\Scripts\python.exe scripts/release_tool.py stage --output-root $env:ACCEPTANCE_OUTPUT_ROOT --commit $env:GITHUB_SHA --destination .tmp_tests/actions-artifacts
+          & .\.venv\Scripts\python.exe scripts/release_tool.py stage --output-root $env:ACCEPTANCE_OUTPUT_ROOT --commit $env:GITHUB_SHA --test-mode $env:TEST_MODE --destination .tmp_tests/actions-artifacts
           if ($LASTEXITCODE -ne 0) { throw 'Acceptance artifact verification failed' }
           'verified=true' >> $env:GITHUB_OUTPUT
           "source_commit=$env:GITHUB_SHA" >> $env:GITHUB_OUTPUT
@@ -163,7 +139,6 @@ jobs:
           path: |
             ${{ env.ACCEPTANCE_OUTPUT_ROOT }}/run-*/report.json
             ${{ env.ACCEPTANCE_OUTPUT_ROOT }}/run-*/summary.md
-            ${{ env.ACCEPTANCE_OUTPUT_ROOT }}/run-*/command-*.txt
           include-hidden-files: true
           if-no-files-found: warn
           retention-days: 30
@@ -195,9 +170,24 @@ jobs:
         with:
           name: ${{ needs.build.outputs.artifact_name }}
           path: release-assets
-      - name: Verify downloaded release artifacts
-        run: python scripts/release_tool.py verify-assets --directory release-assets
-      - name: Check release tag is unused
+      - name: Download original acceptance evidence
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.build.outputs.artifact_name }}-evidence
+          path: acceptance-evidence
+      - name: Verify downloaded release artifacts against original report
+        shell: bash
+        env:
+          TEST_MODE: ${{ inputs.test_mode }}
+        run: |
+          set -euo pipefail
+          mapfile -d '' -t reports < <(find acceptance-evidence -type f -name report.json -print0)
+          if [[ "${#reports[@]}" -ne 1 ]]; then
+            echo "::error::Expected exactly one original acceptance report."
+            exit 1
+          fi
+          python scripts/release_tool.py verify-assets --directory release-assets --report "${reports[0]}" --commit "$GITHUB_SHA" --test-mode "$TEST_MODE"
+      - name: Check main freshness and unused release tag
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.build.outputs.version }}
@@ -205,10 +195,19 @@ jobs:
         run: |
           set -euo pipefail
           tag="v${VERSION}"
+          main="$(git ls-remote --exit-code origin refs/heads/main)"
+          read -r main_sha main_ref <<< "$main"
+          if [[ "$main_sha" != "$GITHUB_SHA" || "$main_ref" != refs/heads/main ]]; then
+            echo "::error::Remote main changed since acceptance."
+            exit 1
+          fi
           gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[].tag_name' > existing-releases.txt
           if grep -Fxq "$tag" existing-releases.txt; then
             echo "::error::Release $tag already exists; refusing to overwrite."
             exit 1
+          else
+            status=$?
+            if [[ "$status" -ne 1 ]]; then exit "$status"; fi
           fi
           tags=$(git ls-remote --tags origin "refs/tags/$tag")
           if [[ -n "$tags" ]]; then

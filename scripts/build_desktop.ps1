@@ -1,22 +1,32 @@
+param([string]$SourceRoot)
+
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 
 $RepoRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot "..")).Path
-$DesktopRoot = Join-Path $RepoRoot "desktop"
-$SharedBundle = Join-Path $RepoRoot "dist\electronicload-tool"
-$DesktopDist = [System.IO.Path]::GetFullPath((Join-Path $RepoRoot "dist\desktop"))
+if ([string]::IsNullOrWhiteSpace($SourceRoot)) { $SourceRoot = $RepoRoot }
+$SourceRoot = (Resolve-Path -LiteralPath $SourceRoot).Path
+$RepoPrefix = $RepoRoot.TrimEnd([System.IO.Path]::DirectorySeparatorChar) + [System.IO.Path]::DirectorySeparatorChar
+if (-not ($SourceRoot.Equals($RepoRoot, [System.StringComparison]::OrdinalIgnoreCase) -or $SourceRoot.StartsWith($RepoPrefix, [System.StringComparison]::OrdinalIgnoreCase))) {
+    throw "SourceRoot must stay under the repository."
+}
+$DesktopRoot = Join-Path $SourceRoot "desktop"
+$SharedBundle = Join-Path $SourceRoot "dist\electronicload-tool"
+$DesktopDist = [System.IO.Path]::GetFullPath((Join-Path $SourceRoot "dist\desktop"))
 $DesktopDirectory = Join-Path $DesktopDist "win-unpacked"
 
-& powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot "build_windows_bundle.ps1")
+& powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot "build_windows_bundle.ps1") -SourceRoot $SourceRoot
 if ($LASTEXITCODE -ne 0) {
     exit $LASTEXITCODE
 }
 
-$RepoPrefix = $RepoRoot.TrimEnd([System.IO.Path]::DirectorySeparatorChar) + [System.IO.Path]::DirectorySeparatorChar
 if (-not $DesktopDist.StartsWith($RepoPrefix, [System.StringComparison]::OrdinalIgnoreCase)) {
     throw "Desktop build path must stay under the repository: $DesktopDist"
 }
 if (Test-Path -LiteralPath $DesktopDist) {
+    if ((Get-Item -LiteralPath $DesktopDist -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) {
+        throw "Desktop output must not be a linked directory."
+    }
     Remove-Item -LiteralPath $DesktopDist -Recurse -Force
 }
 $Npm = (Get-Command "npm.cmd" -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
@@ -59,7 +69,7 @@ if (@(Get-ChildItem -LiteralPath $DesktopDist -Filter "*portable*.exe" -File -Re
     throw "Desktop directory build must not produce a portable executable."
 }
 foreach ($relative in @("electronicload_tool_webui\static", "electronicload_tool_cli\help")) {
-    $source = Join-Path $RepoRoot "src\$relative"
+    $source = Join-Path $SourceRoot "src\$relative"
     foreach ($asset in Get-ChildItem -LiteralPath $source -File -Recurse) {
         $suffix = $asset.FullName.Substring($source.Length + 1)
         $target = Join-Path (Join-Path $InternalRoot $relative) $suffix

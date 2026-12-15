@@ -3,6 +3,7 @@ import io
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -11,19 +12,40 @@ import zipfile
 import pytest
 
 from scripts import release_tool as release
+from scripts.release_test_evidence import PROFILE
 
 VERSION = '0.1.0'
 COMMIT = 'a' * 40
 METADATA = (b'Name: electronicload-tool\nVersion: 0.1.0\nRequires-Python: >=3.10\n'
             b'License-Expression: MIT\nLicense-File: LICENSE\n'
             b'License-File: THIRD_PARTY_NOTICES.txt\nRequires-Dist: pyvisa>=1.14\n'
-            b'Provides-Extra: webui\nProvides-Extra: all\nProvides-Extra: dev\n')
+            b'Provides-Extra: webui\nProvides-Extra: all\nProvides-Extra: dev\n'
+            b'Requires-Dist: fastapi>=0.115; extra == "webui"\n'
+            b'Requires-Dist: fastapi>=0.115; extra == "all"\n'
+            b'Requires-Dist: pyinstaller>=6; sys_platform == "win32" and extra == "dev"\n')
 
 
 @pytest.fixture
 def project(tmp_path, monkeypatch):
     root = tmp_path / 'repo'
     root.mkdir()
+    (root / 'pyproject.toml').write_text('''
+[project]
+name = "electronicload-tool"
+version = "0.1.0"
+requires-python = ">=3.10"
+license = "MIT"
+license-files = ["LICENSE", "THIRD_PARTY_NOTICES.txt"]
+dependencies = ["pyvisa>=1.14"]
+[project.optional-dependencies]
+webui = ["fastapi>=0.115"]
+all = ["fastapi>=0.115"]
+dev = ["pyinstaller>=6; sys_platform == 'win32'"]
+[project.scripts]
+electronicload-tool = "electronicload_tool_cli.cli:main"
+electronicload-tool-webui = "electronicload_tool_webui.server:main"
+electronicload-tool-webui-launcher = "electronicload_tool_webui.launcher:main"
+''', encoding='utf-8')
     for name in ('LICENSE', 'THIRD_PARTY_NOTICES.txt'):
         (root / name).write_bytes(name.encode())
     monkeypatch.setattr(release, 'ROOT', root)
@@ -155,7 +177,11 @@ def accepted_fixture(project):
               'ok': True, 'hardware_touched': False, 'acceptance_mode': 'committed-clean-head',
               'source_commit': COMMIT, 'project_version': VERSION,
               'steps': [{'name': n, 'result': 'PASS', 'exit_code': 0} for n in release.STEPS],
-              'artifact_hashes': {p.name: release.digest(p) for p in directory.iterdir()}}
+              'artifact_hashes': {p.name: release.digest(p) for p in directory.iterdir()},
+              'test_mode': 'Auto',
+              'test_evidence': {'commit': COMMIT, 'profile': PROFILE, 'source': 'local',
+                                'status': 'passed', 'environment': '1' * 64},
+              'runtime_smoke': {'cli': 'PASS', 'worker': 'PASS', 'host': 'PASS'}}
     path = run / 'report.json'
     path.write_text(json.dumps(report), encoding='utf-8')
     return base, directory, path, report
@@ -163,10 +189,12 @@ def accepted_fixture(project):
 
 @pytest.mark.parametrize('change', [{'ok': False}, {'hardware_touched': True},
                                    {'source_commit': 'b' * 40}, {'project_version': '1.0.0'},
-                                   {'steps': []}, {'artifact_hashes': {}}])
+                                   {'steps': []}, {'artifact_hashes': {}},
+                                   {'test_evidence': None}, {'test_mode': 'unknown'},
+                                   {'runtime_smoke': {'cli': 'PASS'}}])
 def test_acceptance_gate_rejects_mismatched_report(project, change):
     base, directory, path, report = accepted_fixture(project)
-    assert release.accepted_directory(base, VERSION, COMMIT) == directory
+    assert release.accepted_directory(base, VERSION, COMMIT)[0] == directory
     report.update(change)
     path.write_text(json.dumps(report), encoding='utf-8')
     with pytest.raises(ValueError):
@@ -215,7 +243,181 @@ def test_unicode_command_logging_with_legacy_console():
     code = ('import sys; from scripts import release_tool as r; r.configure_console(); '
             'assert r.run(sys.executable, "-c", "pass", "\\u6e2c\\u8a66") == ""')
     result = subprocess.run([sys.executable, '-c', code], cwd=release.ROOT,
-                            env={**os.environ, 'PYTHONIOENCODING': 'cp1252'},
+                            env={**os.environ, 'PYTHONIOENCODING': 'cp1252', 'GITHUB_ACTIONS': 'false'},
                             capture_output=True, timeout=30)
     assert result.returncode == 0, result.stderr
     assert b'\\u6e2c\\u8a66' in result.stdout
+
+
+@pytest.mark.parametrize('members', [
+    ['a', 'A'],
+    ['a/file', 'A/other'],
+    ['a', 'a/child'],
+    ['NUL.txt'],
+    ['folder/file.'],
+])
+def test_zip_refuses_windows_path_conflicts(tmp_path, members):
+    archive_path = tmp_path / 'bad.zip'
+    root = f'electronicload-tool-{VERSION}'
+    with zipfile.ZipFile(archive_path, 'w') as archive:
+        for member in members:
+            archive.writestr(f'{root}/{member}', b'x')
+    with pytest.raises(ValueError):
+        release.extract_zip(archive_path, tmp_path / 'out', root)
+    assert not (tmp_path / 'out').exists()
+
+
+def test_dependency_metadata_includes_extra_and_conditional_requirements(project):
+    release.check_package_metadata(METADATA, VERSION)
+    for bad in (
+        METADATA.replace(b'fastapi>=0.115', b'fastapi>=1.0', 1),
+        METADATA.replace(b'sys_platform == "win32" and ', b''),
+    ):
+        with pytest.raises(ValueError, match='dependency metadata'):
+            release.check_package_metadata(bad, VERSION)
+
+
+def test_downloaded_assets_require_original_report_and_selected_mode(project):
+    _, directory, path, report = accepted_fixture(project)
+    assert release.verify_accepted(directory, path, VERSION, COMMIT, 'Auto') == report['artifact_hashes']
+    with pytest.raises(ValueError):
+        release.verify_accepted(directory, path, VERSION, COMMIT, 'Full')
+    checksum = directory / 'checksums.txt'
+    checksum.write_text('\n'.join(reversed(checksum.read_text(encoding='utf-8').splitlines()))
+                        + '\n', encoding='utf-8')
+    release.check_files(directory, VERSION)
+    # A changed checksum file must not pass the original four-hash gate.
+    with pytest.raises(ValueError):
+        release.verify_accepted(directory, path, VERSION, COMMIT, 'Auto')
+
+
+def test_fixed_release_uses_one_tracked_snapshot(project):
+    desktop = project / 'desktop'
+    desktop.mkdir()
+    (desktop / 'package.json').write_text('{"version":"0.1.0"}', encoding='utf-8')
+    (desktop / 'package-lock.json').write_text(
+        '{"version":"0.1.0","packages":{"":{"version":"0.1.0"}}}', encoding='utf-8')
+    subprocess.run(['git', 'init', '-q'], cwd=project, check=True)
+    subprocess.run(['git', 'add', '.'], cwd=project, check=True)
+    (project / 'not-tracked.txt').write_text('must not enter snapshot', encoding='utf-8')
+    sources = []
+
+    def invoke(*args, **kwargs):
+        if '--outdir' in args:
+            source = Path(args[3])
+            assert source != project and not (source / 'not-tracked.txt').exists()
+            sources.append(source)
+            fake_build(source, Path(args[-1]))
+        elif '-SourceRoot' in args:
+            sources.append(Path(args[-1]))
+
+    extracted = project / '.tmp_tests/Windows smoke 測試'
+    directory = release.build(project / '.tmp_tests/release', VERSION, invoke,
+                              fixed_source=True, extracted=extracted)
+    assert len(sources) == 2 and sources[0] == sources[1]
+    assert not sources[0].exists()
+    release.check_layout(extracted / f'electronicload-tool-{VERSION}', VERSION)
+    assert len(release.original_hashes(directory, VERSION)) == 4
+
+
+def test_isolated_install_uses_locked_dependencies_before_artifact(project):
+    cwd = project / 'outside'
+    work = project / '.tmp_tests/install'
+    requirements = project / '.tmp_tests/requirements.txt'
+    artifact = project / 'release' / release.names(VERSION)[1]
+    calls = []
+
+    def invoke(*args, **kwargs):
+        calls.append((args, kwargs))
+        if args[-1] == '--version':
+            return f'{Path(args[0]).stem} {VERSION}'
+        if args[-2:] == ('manifest', '--json'):
+            return json.dumps({'tool_version': VERSION, 'schema_version': 2,
+                               'worker_protocol': {'schema_versions': [3],
+                                                   'compatibility_policy': 'v3-only'}})
+        return ''
+
+    release.smoke_environment(artifact, work, cwd, VERSION, requirements, invoke)
+    installs = [args for args, _ in calls if args[:2] == ('uv', 'pip')]
+    assert len(installs) == 2
+    assert installs[0][2] == 'sync' and installs[0][-1] == requirements
+    assert installs[1][2] == 'install' and '--no-deps' in installs[1]
+    assert installs[1][-1] == artifact
+    assert all(kwargs['cwd'] == cwd for _, kwargs in calls)
+
+
+def test_stage_rechecks_copied_files_against_original_report(project, monkeypatch):
+    base, _, _, _ = accepted_fixture(project)
+    dest = project / '.tmp_tests/stage'
+    monkeypatch.setattr(release, 'version_of', lambda: VERSION)
+    monkeypatch.setattr(release, 'run', lambda *args, **kwargs: COMMIT)
+    monkeypatch.setattr(sys, 'argv', ['release_tool.py', 'stage', '--output-root',
+                                    str(base), '--commit', COMMIT, '--test-mode', 'Auto',
+                                    '--destination', str(dest)])
+    copy = shutil.copyfile
+
+    def tamper(source, destination):
+        copy(source, destination)
+        if destination.name == release.names(VERSION)[0]:
+            destination.write_bytes(b'replaced during copy')
+
+    monkeypatch.setattr(release.shutil, 'copyfile', tamper)
+    with pytest.raises(ValueError, match='SHA-256 mismatch'):
+        release.main()
+
+
+@pytest.mark.parametrize('host_fails', [False, True])
+def test_acceptance_integrates_evidence_and_preserves_runtime_results(project, monkeypatch, host_fails):
+    monkeypatch.setattr(release, 'clean_head', lambda *args: COMMIT)
+    monkeypatch.setattr(release, 'required_tools', lambda *args: None)
+    monkeypatch.setattr(release, 'version_of', lambda *args: VERSION)
+    monkeypatch.setattr(release, 'run', lambda *args, **kwargs: '')
+    evidence = {'commit': COMMIT, 'profile': PROFILE, 'source': 'local',
+                'status': 'passed', 'environment': '1' * 64}
+    builds = []
+    real_build = release.build
+
+    def select(commit, mode, cache, full, *, actions):
+        assert commit == COMMIT and mode == 'Full' and not builds
+        return evidence
+
+    def build(root, version, invoke, *, fixed_source, extracted):
+        assert fixed_source
+        builds.append(root)
+        def fake_invoke(*args, **kwargs):
+            if '--outdir' in args:
+                fake_build(project, Path(args[-1]))
+        return real_build(root, version, fake_invoke, extracted=extracted)
+
+    def runtime(target, version, invoke, *, status_path):
+        status_path.write_text(json.dumps({
+            'cli': 'PASS', 'worker': 'PASS', 'host': 'FAIL' if host_fails else 'PASS',
+        }), encoding='utf-8')
+        if host_fails:
+            raise RuntimeError('fixture Host failure')
+
+    monkeypatch.setattr(release, 'select_evidence', select)
+    monkeypatch.setattr(release, 'build', build)
+    monkeypatch.setattr(release, 'runtime_smoke', runtime)
+    monkeypatch.setattr(release, 'locked_requirements', lambda *args: None)
+    monkeypatch.setattr(release, 'installed_smoke', lambda *args: None)
+    output = project / '.tmp_tests/acceptance'
+    if host_fails:
+        with pytest.raises(RuntimeError, match='Host failure'):
+            release.acceptance(output, 'Full')
+    else:
+        release.acceptance(output, 'Full')
+    report_path, = output.glob('run-*/report.json')
+    report = json.loads(report_path.read_text(encoding='utf-8'))
+    assert len(builds) == 1 and report['test_evidence'] == evidence
+    assert report['ok'] is not host_fails
+    assert report['runtime_smoke'] == {
+        'cli': 'PASS', 'worker': 'PASS', 'host': 'FAIL' if host_fails else 'PASS'}
+    steps = {item['name']: item['result'] for item in report['steps']}
+    assert steps['tests'] == 'PASS'
+    if host_fails:
+        assert steps['release-layout'] == 'FAIL' and steps['wheel-install'] == 'NOT RUN'
+    else:
+        assert set(steps.values()) == {'PASS'}
+        release.verify_accepted(report_path.parent / 'release' / VERSION, report_path,
+                                VERSION, COMMIT, 'Full')

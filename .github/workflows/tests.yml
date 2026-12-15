@@ -120,6 +120,7 @@ jobs:
               - 'scripts/workflow_validation.py'
               - 'scripts/powered_validation.py'
               - 'scripts/release_tool.py'
+              - 'scripts/release_test_evidence.py'
               - 'tests/**'
               - 'pyproject.toml'
               - 'uv.lock'
@@ -173,10 +174,12 @@ jobs:
               - 'LICENSE'
               - 'THIRD_PARTY_NOTICES.txt'
               - 'scripts/release_tool.py'
+              - 'scripts/release_test_evidence.py'
               - 'scripts/build_release.ps1'
               - 'scripts/release-acceptance.ps1'
               - '.github/workflows/build-windows.yml'
               - 'tests/test_release_tool.py'
+              - 'tests/test_release_test_evidence.py'
               - 'src/electronicload_tool_webui/**'
               - 'src/electronicload_tool_cli/help/**'
               - 'tests/webui/installed_smoke.py'
@@ -192,6 +195,7 @@ jobs:
               - 'LICENSE'
               - 'THIRD_PARTY_NOTICES.txt'
               - 'scripts/release_tool.py'
+              - 'scripts/release_test_evidence.py'
               - 'scripts/build_release.ps1'
               - 'scripts/release-acceptance.ps1'
               - 'scripts/build_desktop.ps1'
@@ -204,7 +208,11 @@ jobs:
               - 'desktop/assets/electronicload-icon.ico'
               - 'desktop/package.json'
               - 'desktop/package-lock.json'
+              - 'desktop/main.cjs'
+              - 'pyproject.toml'
+              - 'uv.lock'
               - '.github/workflows/build-windows.yml'
+              - '.github/workflows/tests.yml'
 
   windows-validation:
     name: Windows PowerShell validation contracts
@@ -313,20 +321,24 @@ jobs:
           done
 
   windows-release-acceptance:
-    name: Windows release acceptance (release tooling only)
+    name: Release Acceptance validation
     needs: detect-validation-changes
-    if: github.event_name == 'pull_request' && needs.detect-validation-changes.outputs.release_tooling == 'true'
+    if: >-
+      (github.event_name == 'pull_request' && needs.detect-validation-changes.outputs.release_tooling == 'true') ||
+      (github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+      (needs.detect-validation-changes.outputs.fast == 'true' ||
+      needs.detect-validation-changes.outputs.validation == 'true' ||
+      needs.detect-validation-changes.outputs.packaging == 'true' ||
+      needs.detect-validation-changes.outputs.release_tooling == 'true'))
     runs-on: windows-2025
-    timeout-minutes: 60
+    timeout-minutes: 120
     permissions:
       contents: read
-    env:
-      ACCEPTANCE_OUTPUT_ROOT: .tmp_tests/ci-release-acceptance/${{ github.run_id }}-${{ github.run_attempt }}
-      ACCEPTED_COMMIT: ${{ github.event.pull_request.head.sha }}
     steps:
       - uses: actions/checkout@v6
         with:
-          ref: ${{ github.event.pull_request.head.sha }}
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
       - uses: actions/setup-python@v6
         with:
           python-version: '3.13'
@@ -338,23 +350,13 @@ jobs:
         run: python -m pip install --upgrade uv
       - name: Install locked dependencies
         run: uv sync --python 3.13 --all-extras --locked --link-mode=copy
-      - name: Run release acceptance and verify staged artifacts (no hardware)
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          if (Test-Path -LiteralPath $env:ACCEPTANCE_OUTPUT_ROOT) { throw 'Acceptance output must be fresh' }
-          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/release-acceptance.ps1 -OutputRoot $env:ACCEPTANCE_OUTPUT_ROOT
-          if ($LASTEXITCODE -ne 0) { throw 'Release acceptance failed' }
-          & .\.venv\Scripts\python.exe scripts/release_tool.py stage --output-root $env:ACCEPTANCE_OUTPUT_ROOT --commit $env:ACCEPTED_COMMIT --destination .tmp_tests/ci-release-artifacts
-          if ($LASTEXITCODE -ne 0) { throw 'Acceptance artifact verification failed' }
-      - name: Upload acceptance evidence
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: electronicload-tool-ci-release-acceptance-${{ github.run_id }}-${{ github.run_attempt }}
-          path: |
-            ${{ env.ACCEPTANCE_OUTPUT_ROOT }}/run-*/report.json
-            ${{ env.ACCEPTANCE_OUTPUT_ROOT }}/run-*/summary.md
-            ${{ env.ACCEPTANCE_OUTPUT_ROOT }}/run-*/command-*.txt
-          if-no-files-found: warn
-          retention-days: 30
+      - name: Windows packaging smoke (not formal acceptance)
+        if: github.event_name == 'pull_request'
+        run: >-
+          .\.venv\Scripts\python.exe scripts/release_tool.py packaging-smoke
+          --output-root .tmp_tests/ci-packaging-smoke/${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Full release test evidence
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: >-
+          .\.venv\Scripts\python.exe scripts/release_tool.py full-tests
+          --output-root .tmp_tests/ci-release-tests/${{ github.run_id }}-${{ github.run_attempt }}

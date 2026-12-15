@@ -108,7 +108,7 @@ sequencing and failure behavior; CI does not duplicate these
 as Linux pseudo-terminal operator simulations. Unrelated changes skip the
 PowerShell checks. The packaging filter controls the wheel/sdist installation
 smoke and includes the license and bundled CLI and WebUI Help assets.
-The separate release tooling filter runs Windows release acceptance
+The separate release tooling filter runs Windows packaging smoke
 on pull requests affecting the release workflow or its build inputs,
 including the Windows bundle entry scripts, root `LICENSE`, `THIRD_PARTY_NOTICES.txt`, Tcl notice and
 Desktop application icon. A change to the test workflow runs the Python
@@ -592,26 +592,44 @@ unchanged bundle/desktop modes.
 
 ## Formal release acceptance
 
-For changes to release build tooling and formal release candidates, run
-`scripts/release-acceptance.ps1` in the locked Windows x64 environment.
-Use a clean committed HEAD. The run builds a fresh versioned Desktop ZIP,
-wheel and sdist, validates exactly four assets and SHA-256 coverage, compares
-archive files with the Desktop output, checks both languages of CLI/WebUI Help,
-runs the frozen CLI/Worker/Host smoke, installs both Python distributions in
-independent environments, runs the existing installed smoke and offline CLI
-preflight, and verifies the source is unchanged. The frozen and independently
-installed CLI Manifest must advertise the release tool version, schema 2 and
-v3-only Worker schema 3. Report the nine acceptance
-steps and preserve failure evidence separately from release assets.
-The focused `tests/test_release_tool.py` protects archive, version, checksum
-and acceptance report refusal behavior using fixtures, not real product
-artifacts. A targeted Windows acceptance job in Tests runs only on pull
-requests changing the release build boundary, never on unrelated PRs or main
-pushes. It has read-only permissions and never creates a Draft Release.
-The manual Build Windows workflow permits draft creation only after verified
-acceptance on main with explicit opt-in; recheck assets and refuse an existing
-release or tag. Manual publication and native GUI/physical hardware validation
-remain separate.
+For release tooling changes, run focused contracts first, then the existing
+Windows packaging job for actual artifacts. It builds once, verifies the ZIP,
+wheel and sdist metadata and locked isolated installs, runs frozen runtime smoke
+and offline preflight, and checks unchanged source and original hashes. This PR
+job is packaging smoke, not formal release acceptance. The separate Linux
+packaging smoke retains CLI-only and WebUI installation coverage.
+
+For formal release candidates, run `scripts/release-acceptance.ps1` in the
+locked Windows x64 project .venv. Auto (default) reuses only matching local
+PASS evidence (commit, complete profile and environment digest), or complete
+exact-commit main push CI evidence in Actions. Missing or incomplete CI evidence
+falls back to the same full Windows no-hardware profile: pytest tests including
+PowerShell contracts, standalone Node frontend and Desktop tests. Known CI
+failure blocks Auto unless superseded by qualifying successful evidence.
+Full forces fresh tests; local failed fresh tests invalidate the old cache.
+Main CI produces the same profile in the Full release test evidence step for
+relevant changes. Do not treat a path-filtered success or skipped step as full
+evidence. Local acceptance needs no GitHub Token or CLI.
+
+Acceptance requires clean committed HEAD, actual locked environment, matching
+Python/Electron versions and test evidence before building a single source
+snapshot. It checks four assets, SHA-256, actual extracted ZIP and shared
+runtime, both languages of Help, representative CLI/Worker/Host simulator
+smoke, independent wheel and sdist installs using exported locked runtime
+requirements, and the existing offline CLI preflight. The frozen and installed
+Manifest retains schema 2 and v3-only Worker schema 3. Report the ten steps,
+test mode, provenance, actual runtime smoke states and original four hashes.
+Stage only the original accepted assets, compare hashes before and after copy,
+and upload shareable report and summary separately from release assets. Raw
+command logs remain local diagnostics. Do not rebuild after acceptance.
+
+The manual Build Windows workflow offers Auto/Full for release-acceptance only.
+Ordinary build, CI packaging smoke and formal acceptance are distinct. Draft
+creation requires explicit opt-in, main, PASS and re-verification of downloaded
+report and assets, remote main freshness and unused tag/release. Only the Draft
+job has write permissions. Publication remains manual. Native GUI and physical
+hardware validation are separate. Do not require live Draft creation or repeat
+all dispatch modes as development validation.
 
 ## Reporting
 

@@ -211,7 +211,7 @@ dist/desktop/win-unpacked/
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build_release.ps1
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts/release-acceptance.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/release-acceptance.ps1 -TestMode Auto
 ```
 
 `build_release.ps1` 建立 `release/<version>/`，內含 Windows x64 ZIP、
@@ -226,8 +226,13 @@ Python Wheel、原始碼發行套件及 SHA-256 `checksums.txt`。ZIP 含單一
 `summary.md`。正式發布僅使用該次成功驗收的 `release/<version>/` 目錄內四個產物，
 不要在驗收後重新建置。不連線實體儀器、不發布 Release。手動 Build Windows
 Workflow 提供 `bundle`、`desktop`、`release`（預設）及
-`release-acceptance`。只有 `main` 分支驗收通過且明確勾選
-`create_draft` 才能建立 GitHub Draft Release，正式發布仍由人工執行。
+`release-acceptance`。普通建置（含封裝 smoke）不等於正式驗收。
+Auto（預設）重用相符的本機測試證據，或 Actions 同一 commit 的完整 main CI
+證據；無合格證據時執行完整無硬體測試。Full 強制重新完整測試。本機不需
+GitHub Token 或 CLI；Actions 使用唯讀 CI 查詢及相同驗收門檻。已知 CI
+失敗會阻擋 Auto。只有正式驗收使用 `test_mode`，本機對應
+`-TestMode Auto` 或 `-TestMode Full`。只有 `main` 分支驗收通過且明確勾選
+`create_draft` 才能建立 GitHub Draft Release；草稿使用原驗收成品與報告，並重新核對遠端 main、未使用的 Tag 與 Release。正式發布仍由人工執行。
 見 [正式發行驗收](docs/testing-guidelines.md#formal-release-acceptance) 與 [CHANGELOG.md](CHANGELOG.md)。
 
 <a id="test"></a>
