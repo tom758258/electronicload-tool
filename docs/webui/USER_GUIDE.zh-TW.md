@@ -280,11 +280,11 @@ JSON 與儀器 Slot：
 - 觸發設定（Trigger Setup）為 Transient 與 LIST 共用。
 - MANUAL 可能出現在儀器讀回，但不是 WebUI 可編輯來源。
 - 觸發來源（Trigger Source）可套用 BUS、HOLD、TIMER、EXTERNAL；僅 TIMER 提交間隔。
-- 套用（Apply）需 Input OFF。
+- 套用設定（Apply Settings）需 Input OFF。
 - 觸發計時器間隔 (s)（Trigger Timer Interval (s)）與輸入計時器（Input Timer）獨立。
 - Product LIVE 有載 Transient CC/CV/CR/CW 支援 HOLD，CC 另支援 TIMER；原生有限 CC LIST 支援 BUS 或 EXTERNAL。
 - 軟體觸發（Software Trigger）只適用對應 HOLD 或 BUS 組合；TIMER 與 EXTERNAL 為儀器或外部事件。
-- LIVE Transient 套用（Apply）會建立 HOLD，但 CC 已使用 TIMER 時保留 TIMER；請讀取觸發設定確認來源。
+- LIVE Transient 套用設定（Apply Settings）會建立 HOLD，但 CC 已使用 TIMER 時保留 TIMER；請讀取觸發設定確認來源。
 - 讀回、已套用設定與草稿分離。
 - 軟體觸發派送或 HTTP Job 完成不代表實體波形或 LIST 完成，不推定目前步驟或完成進度。
 
@@ -292,7 +292,7 @@ JSON 與儀器 Slot：
 
 ### 保護（Protection）
 
-- 保護設定（Protection Setup）的讀取（Read）按鈕讀取設定與保護狀態（Condition）；套用（Apply）僅提交明確編輯且非空白的欄位。
+- 保護設定（Protection Setup）的讀取（Read）按鈕讀取設定與保護狀態，畫面顯示最近 Condition 暫存器（Last Condition Register）；套用（Apply）僅提交明確編輯且非空白的欄位。
 - 使用讀回值（Use Readback）僅複製至草稿，不提交。
 - 套用（Apply）、獨立軟體／硬體功率恢復預設（Restore Defaults）及清除保護（Clear Protection）均需明確確認及 Core 安全檢查。
 - 硬體功率一般寫入上限 250 W，即使 MAX 讀回 260 W 亦不放寬。
@@ -321,7 +321,7 @@ JSON 與儀器 Slot：
 
 - 量測記錄（Measure Log）的停止條件（Stop Condition）可選筆數（Count）、持續時間 (s)（Duration (s)）或手動停止（Manual Stop）。
 - 條件量測（Measure Until）設定量測項目（Quantity）、運算子（Operator）、門檻（Threshold）、間隔 (s)（Interval (s)）、最近取樣筆數（Window Size）、最低達標比例 (%)（Required Match Ratio (%)）及逾時 (s，選填)（Timeout (s, optional)）。
-- 維持現有 Input（Maintain Existing Input）保留 Input 狀態。
+- 負載控制（Input Control）選擇維持現有 Input（Maintain Existing Input）時，保留 Input 狀態。
 - LIVE 可維持既有 ON，並可選用 CSV。
 - 自動 Input ON/OFF（Automatic Input ON/OFF）在模擬（Simulate）沿用既有 Fixed 設定、LIVE 沿用既有 Fixed CC，需初始 OFF 並明確確認；初始觀測不代表終態 OFF，較舊的共用 Input 狀態標為 UNKNOWN，直到有較新的確認。
 
@@ -372,7 +372,7 @@ CSV 與結果：
 | CW | W | 不適用 | 0–250 W，步進 0.01 W |
 
 - 自動（Auto）在套用前選擇首個有效量程，不會有載切換；CR 不強制小數步進，10 Ω 適用兩個明確量程。
-- Fixed CC 選填成對升降斜率，單位 A/µs，低量程 0.0001–0.25、高量程 0.001–2.5 為寫入界線，不等於較大的讀回界線。
+- Fixed CC 選填成對上升斜率 (A/µs)（Rise Slew (A/µs)）與下降斜率 (A/µs)（Fall Slew (A/µs)），低量程 0.0001–0.25、高量程 0.001–2.5 為寫入界線，不等於較大的讀回界線。
 - 獨立 Fixed CC 成對斜率可依精確 Product LIVE 設定互鎖使用；Sequence 另有自身限制。
 
 WebUI 先確認 Input OFF，選功能（Function）、設定值（Setpoint）、量程（Range），套用後讀取核對；若要將讀值填入草稿才按使用讀回值（Use Readback）。開啟負載為獨立明確操作，先核對電源、DUT、功率限制與互鎖。關閉負載並確認 OFF 才停止帶載，UNKNOWN 不是 OFF。切換模式、關閉瀏覽器或轉為模擬不會獨立關閉實機負載。
@@ -419,7 +419,7 @@ CR-LED 設定（CR-LED Setup）：
 
 - 量測（Measurement）：按讀取（Read）取得電壓、電流與儀器最近可用功率，單位 V、A、W。功率為儀器回傳而非畫面 V×A，不保證同步；失敗或部分回覆不是零。持續觀察使用 Monitor。
 - 最小 / 最大值（Min / Max）：在量測項目（Quantity）選最小電壓 (V)（Voltage Min (V)）、最大電壓 (V)（Voltage Max (V)）、最小電流 (A)（Current Min (A)）、最大電流 (A)（Current Max (A)）或全部（All）。這是儀器內部記錄極值，不是 Monitor 統計或新的 PC 量測期間，不推定重置時機。
-- 放電資訊讀取（Discharge Readback）：選容量 Ah、時間 s 或全部後讀取；僅查儀器內部記錄，不啟動、停止、重置或由 PC 積分。模擬固定資料 0.25 Ah、1800 s 不是實際經過的測試證據；受控放電使用放電測試。
+- 放電資訊讀取（Discharge Readback）：在量測項目（Quantity）選容量 (Ah)（Capacity (Ah)）、放電時間 (s)（Discharge Time (s)）或全部（All）後讀取（Read）；僅查儀器內部記錄，不啟動、停止、重置或由 PC 積分。模擬固定資料 0.25 Ah、1800 s 不是實際經過的測試證據；受控放電使用放電測試。
 - 平均設定（Average Setup）：平均次數（Average Count）設定 2–16 整數，Input OFF 下套用並讀取確認；這是儀器原生平均，不是 PC 保留樣本的平均。
 
 ### TRACE 擷取（TRACE Capture）
@@ -435,7 +435,7 @@ CSV 選資料（Data）或完整（Full），選填累計時間（Elapsed）／�
 
 - 動態模式在所選功能的電平 A（Level A）／電平 B（Level B）間變化。
 - 連續（Continuous）使用寬度 A (s)（Width A (s)）／寬度 B (s)（Width B (s)）；脈衝（Pulse）使用脈衝寬度 (s)（Pulse Width (s)），即電平 A 持續時間；切換（Toggle）依觸發切換，不設定 Width。
-- CC 需要成對升降斜率且兩個 Level 共用量程，CV/CR 共用量程但無斜率，CW 無量程與斜率。
+- CC 需要成對上升斜率 (A/µs)（Rise Slew (A/µs)）與下降斜率 (A/µs)（Fall Slew (A/µs)），且兩個 Level 共用量程，CV/CR 共用量程但無斜率，CW 無量程與斜率。
 - Width 為 0.00002–3600 秒，CC 步進 0.000001 秒；Level 遵守前述固定功能界線。
 - 概念預覽不是實測波形。
 
@@ -469,7 +469,7 @@ Product LIVE 有載 Transient CC/CV/CR/CW 支援 HOLD，CC 另支援 TIMER；原
 
 ### 保護設定（Protection Setup）
 
-- 讀取（Read）查看設定與目前 Condition。
+- 讀取（Read）查看設定與目前 Condition（畫面欄位：最近 Condition 暫存器（Last Condition Register））。
 - 軟體電流保護（Software Current Protection）具啟用及 0–60 A 上限，軟體電流／功率延遲 0–60 秒、軟體功率保護（Software Power Protection）0–260 W。
 - 一般硬體功率保護（Hardware Power Protection）設定 0–250 W，即使 MAX 讀回 260 W 亦不放寬。
 - 只編輯欲變更欄位，明確確認並經 Core 檢查後套用，查看已確認及未確認值。
@@ -518,7 +518,7 @@ Sequence 由 PC 編排多個明確動作。離線演練的 UTF-8 `sequence.json`
 量測記錄與條件量測：
 
 - 條件量測（Measure Until）的 lt/le 為小於／小於等於，gt/ge 為大於／大於等於，門檻單位依量測項目。
-- 維持現有 Input（Maintain Existing Input）模式下，量測記錄與條件量測維持 Input 狀態；LIVE 預設需初始 OFF，明確維持現有 Input 可維持既有 ON，並可選用 CSV。
+- 負載控制（Input Control）選擇維持現有 Input（Maintain Existing Input）時，量測記錄與條件量測維持 Input 狀態；LIVE 預設需初始 OFF，明確維持現有 Input 可維持既有 ON，並可選用 CSV。
 - 自動 Input ON/OFF（Automatic Input ON/OFF）在模擬（Simulate）沿用既有 Fixed 設定，在 LIVE 沿用既有 Fixed CC，須確認，結束嘗試並確認 OFF；Product LIVE 自動 Input ON/OFF 亦可選用 CSV。
 
 定時負載：
@@ -582,9 +582,9 @@ CSV 記錄樣本索引、經過秒數及適用量測值，放電另有容量欄�
 ### 進階負載（Advanced Load）共用觸發
 
 - 動態模式設定（Transient Setup）、LIST 編輯器（LIST Editor）、觸發設定（Trigger Setup）同屬進階負載（Advanced Load）。
-- 前兩者只顯示目前共用來源及前往設定入口，不直接編輯來源；觸發設定的讀取（Read）、套用（Apply）獨立。
+- 前兩者只顯示目前共用來源，並提供前往觸發設定（Open Trigger Setup）按鈕，不直接編輯來源；觸發設定的讀取（Read）、套用設定（Apply Settings）獨立。
 - 先在 Input OFF 設定動態／LIST 參數，核對觸發來源（Trigger Source），再依支援模式明確開啟 Input。
-- Transient 套用（Apply）可能建立 HOLD（CC 已選 TIMER 時保留 TIMER），因此應再讀取確認。
+- Transient 套用設定（Apply Settings）可能建立 HOLD（CC 已選 TIMER 時保留 TIMER），因此應再讀取確認。
 - HOLD 用於 Transient 軟體觸發，TIMER 用於 CC 定時觸發；有限 CC LIST 使用 BUS 軟體觸發或 EXTERNAL 外部訊號。
 - 軟體觸發（Software Trigger）按鈕只派送適用軟體事件，不證明波形完成。
 - 切換來源同時影響兩者。
@@ -593,7 +593,7 @@ CSV 記錄樣本索引、經過秒數及適用量測值，放電另有容量欄�
 
 ### 清除保護（Clear Protection）
 
-保護設定（Protection Setup）設定保護限制及恢復預設。獨立清除保護（Clear Protection）工作區讀取 Condition、消耗式讀取事件（Read Events）及清除保護。先排除故障並確認 Input OFF，再明確確認清除；無事件不等於無現行故障，清除不開啟負載。
+保護設定（Protection Setup）設定保護限制及恢復預設。獨立清除保護（Clear Protection）工作區讀取 Condition（畫面欄位：最近 Condition 暫存器（Last Condition Register））、消耗式讀取事件（Read Events）及清除保護。先排除故障並確認 Input OFF，再明確確認清除；無事件不等於無現行故障，清除不開啟負載。
 
 ### 工作流程（Workflows）操作範例
 
