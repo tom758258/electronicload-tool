@@ -254,10 +254,14 @@ def run(*args, cwd=ROOT, log=None, expected_exit=0, env=None, timeout=1800):
     return result.stdout
 
 
-def powershell(script, *args, source_root=None):
-    source = ROOT if source_root is None else Path(source_root)
+def powershell(script, *args):
+    # Validation scripts run from the clean checkout, as in the Meters
+    # Golden Standard: they locate the project .venv relative to their own
+    # path, which the source snapshot does not contain.  The snapshot is
+    # for building the artifacts; clean-HEAD checks before and after the
+    # acceptance keep the checkout identical to the accepted commit.
     return ('powershell.exe', '-NoProfile', '-ExecutionPolicy', 'Bypass',
-            '-File', source / 'scripts' / script, *args)
+            '-File', ROOT / 'scripts' / script, *args)
 
 
 def archive_directory(directory, destination, root_name):
@@ -594,9 +598,8 @@ def acceptance(output_root):
             installed_smoke(directory / 'release' / version / artifact, path, version,
                             invoke, requirements, source_root=snapshot)
         elif name == 'preflight':
-            invoke(*powershell('preflight-cli.ps1', source_root=snapshot))
-            invoke(*powershell('live-cli-check.ps1', *PLAN_ONLY,
-                               source_root=snapshot))
+            invoke(*powershell('preflight-cli.ps1'))
+            invoke(*powershell('live-cli-check.ps1', *PLAN_ONLY))
         elif name == 'source-unchanged':
             invoke('git', 'diff', '--check')
             if clean_head() != report['source_commit']:

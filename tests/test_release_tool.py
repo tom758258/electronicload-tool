@@ -408,8 +408,13 @@ def acceptance_fixture(project, monkeypatch, *, fail_pytest=False):
     monkeypatch.setattr(builders, 'require_windows_x64', lambda: None)
     monkeypatch.setattr(builders, 'require_project_python', lambda root=None: None)
     monkeypatch.setattr(builders, 'npm_command', lambda *args: ('npm', *args))
+    snapshot = project / 'snapshot'
+    (snapshot / 'desktop').mkdir(parents=True)
+    for relative in ('pyproject.toml', 'desktop/package.json',
+                     'desktop/package-lock.json'):
+        (snapshot / relative).write_bytes((project / relative).read_bytes())
     monkeypatch.setattr(release, 'create_snapshot',
-                        lambda directory, commit, invoke: project)
+                        lambda directory, commit, invoke: snapshot)
     built = []
     def fake_build(release_root, version, invoke, source_root=None):
         built.append(source_root)
@@ -454,10 +459,15 @@ def test_formal_acceptance_runs_full_suite_once_then_builds(project, monkeypatch
     assert ('tests/webui/test_frontend.mjs',) in node
     assert ('--test', 'tests/webui/desktop-main.test.cjs') in node
     assert any(args[:4] == ('uv', 'sync', '--check', '--locked') for args in calls)
-    assert any('preflight-cli.ps1' in str(args) for args in calls)
+    # Meters Golden Standard boundary: artifacts build from the snapshot,
+    # but the validation scripts run from the clean checkout, where their
+    # .venv lookup works; the snapshot has no .venv.
+    assert len(built) == 1 and built[0] != project
+    preflight = next(args for args in calls if 'preflight-cli.ps1' in str(args))
+    assert Path(preflight[-1]) == project / 'scripts/preflight-cli.ps1'
     plan = next(args for args in calls if 'live-cli-check.ps1' in str(args))
+    assert Path(plan[5]) == project / 'scripts/live-cli-check.ps1'
     assert plan[-len(release.PLAN_ONLY):] == release.PLAN_ONLY
-    assert built == [project]
     path, = (project / '.tmp_tests/acceptance').glob('run-*/report.json')
     report = json.loads(path.read_text(encoding='utf-8'))
     assert report['ok'] is True and report['pytest']['status'] == 'PASS'
