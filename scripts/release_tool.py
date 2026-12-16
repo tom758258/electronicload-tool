@@ -239,7 +239,13 @@ def run(*args, cwd=ROOT, log=None, expected_exit=0, env=None, timeout=1800):
             log.write_bytes((exc.stdout or b'') + b'\n--- stderr ---\n' + (exc.stderr or b''))
             print(f'Command timed out; raw output saved to local {log.name}.',
                   file=sys.stderr)
-        raise
+        # Never let the raw TimeoutExpired escape: its message carries the
+        # full argv and local paths into the outer traceback.  The raw
+        # output stays in the local log; callers get a safe summary only.
+        raise RuntimeError(
+            f'Command timed out after {timeout} seconds'
+            + (f'; raw output saved to local {log.name}.' if log is not None
+               else '.')) from None
     if log is not None:
         log.write_text(result.stdout + '\n--- stderr ---\n' + result.stderr, encoding='utf-8')
     if result.returncode != expected_exit or (expected_exit and not result.stderr.strip()):
@@ -250,7 +256,9 @@ def run(*args, cwd=ROOT, log=None, expected_exit=0, env=None, timeout=1800):
                   f'raw output saved to local {log.name}.', file=sys.stderr)
         if result.returncode and result.returncode != expected_exit:
             raise subprocess.CalledProcessError(result.returncode, command)
-        raise RuntimeError(f'Unexpected exit {result.returncode}, expected {expected_exit}: {command}')
+        detail = '' if log is not None else f': {command}'
+        raise RuntimeError(f'Unexpected exit {result.returncode}, '
+                           f'expected {expected_exit}{detail}')
     return result.stdout
 
 
@@ -281,14 +289,14 @@ def archive_directory(directory, destination, root_name):
     return destination
 
 
-def build(release_root, version, invoke=run, source_root=None):
+def build(release_root, version, invoke=run, source_root=None, *, formal=False):
     """Ordinary/formal release build; formal passes its one source snapshot."""
     source = ROOT if source_root is None else Path(source_root)
     release_root = safe_output(release_root, (ROOT / 'release', ROOT / '.tmp_tests'))
     directory = release_root / version
     directory.mkdir(parents=True, exist_ok=False)
     invoke(sys.executable, '-m', 'build', '--outdir', directory, cwd=source)
-    desktop = builders.build_desktop(source, invoke)
+    desktop = builders.build_desktop(source, invoke, formal=formal)
     check_layout(desktop, version, source)
     before = file_manifest(desktop)
     zip_name, _, _ = names(version)
@@ -308,7 +316,8 @@ def build(release_root, version, invoke=run, source_root=None):
                                              encoding='utf-8')
     check_files(directory, version)
     check_distributions(directory, version, source)
-    print(f'Release artifacts: {directory}', flush=True)
+    print('Release artifacts built.' if formal
+          else f'Release artifacts: {directory}', flush=True)
     return directory
 
 
@@ -580,7 +589,7 @@ def acceptance(output_root):
             if version_of(snapshot) != report['project_version']:
                 raise ValueError('Source snapshot version mismatch')
             build(directory / 'release', report['project_version'], invoke,
-                  source_root=snapshot)
+                  source_root=snapshot, formal=True)
         elif name == 'release-layout':
             smoke_release(directory / 'release' / report['project_version'],
                           report['project_version'],
@@ -816,7 +825,13 @@ def main(argv=None):
         print(f'Release tooling failed: command exited {exc.returncode}', file=sys.stderr)
         return exc.returncode or 1
     except (ValueError, RuntimeError, OSError) as exc:
-        print(f'Release tooling failed: {exc}', file=sys.stderr)
+        if args.mode == 'acceptance':
+            # Formal outer log: exception text may embed local paths or
+            # command details; those stay in the local report/logs.
+            print('Release tooling failed: see the local acceptance '
+                  'report and command logs.', file=sys.stderr)
+        else:
+            print(f'Release tooling failed: {exc}', file=sys.stderr)
         return 1
     return 0
 

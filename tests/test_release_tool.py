@@ -398,6 +398,70 @@ def test_remove_owned_refuses_linked_ancestor_and_target(tmp_path, monkeypatch):
     assert sentinel.read_text(encoding='utf-8') == 'keep'
 
 
+def test_bundle_refuses_linked_work_ancestor_and_child(tmp_path, monkeypatch):
+    # PyInstaller --clean must never run when its work path (or the child
+    # directory it adds itself) could redirect deletion outside the source.
+    source = builder_source(tmp_path)
+    external = tmp_path / 'external'
+    external.mkdir()
+    sentinel = external / 'keep.txt'
+    sentinel.write_text('keep', encoding='utf-8')
+    work = source / 'build/pyinstaller-windows'
+    work.mkdir(parents=True)
+    (work / 'linked-child').mkdir()
+    calls = []
+    monkeypatch.setattr(builders, 'linked',
+                        lambda path: Path(path).name in ('build', 'linked-child'))
+    with pytest.raises(ValueError, match='through a link|linked build output'):
+        builders.build_bundle(source, fake_builder_invoke(source, calls),
+                              require_windows=False)
+    assert not any('--clean' in args for args, _ in calls)
+    assert sentinel.read_text(encoding='utf-8') == 'keep'
+    monkeypatch.undo()
+    # Real linked build ancestor where the platform allows it.
+    shutil.rmtree(source / 'build')
+    try:
+        (source / 'build').symlink_to(external, target_is_directory=True)
+    except OSError:
+        if os.name != 'nt':
+            return
+        subprocess.run(['cmd', '/c', 'mklink', '/J', str(source / 'build'),
+                        str(external)], check=True, capture_output=True)
+    calls.clear()
+    with pytest.raises(ValueError, match='through a link'):
+        builders.build_bundle(source, fake_builder_invoke(source, calls),
+                              require_windows=False)
+    assert not any('--clean' in args for args, _ in calls)
+    assert sentinel.read_text(encoding='utf-8') == 'keep'
+
+
+def test_formal_timeout_and_builder_progress_hide_paths(tmp_path, capsys,
+                                                        monkeypatch):
+    log = tmp_path / 'command-001.txt'
+    with pytest.raises(RuntimeError) as caught:
+        release.run(sys.executable, '-c', 'import time; time.sleep(5)',
+                    '--private-argument', str(tmp_path), log=log, timeout=0.2)
+    captured = capsys.readouterr()
+    outer = captured.out + captured.err + str(caught.value)
+    assert 'private-argument' not in outer
+    assert str(tmp_path) not in outer
+    assert 'command-001.txt' in outer
+    # Formal builder progress carries no absolute output path; ordinary
+    # progress keeps showing where the bundle was built.
+    source = builder_source(tmp_path / 'formal')
+    builders.build_bundle(source, fake_builder_invoke(source, []),
+                          require_windows=False, formal=True)
+    captured = capsys.readouterr()
+    assert str(source) not in captured.out + captured.err
+    assert 'Windows onedir bundle built.' in captured.out
+    monkeypatch.setattr(release, 'acceptance',
+                        lambda root: (_ for _ in ()).throw(
+                            RuntimeError(f'failed under {tmp_path}')))
+    assert release.main(['acceptance']) == 1
+    captured = capsys.readouterr()
+    assert str(tmp_path) not in captured.out + captured.err
+
+
 def acceptance_fixture(project, monkeypatch, *, fail_pytest=False):
     (project / 'pyproject.toml').write_text('[project]\nversion = "0.1.0"\n', encoding='utf-8')
     desktop = project / 'desktop'
@@ -416,7 +480,8 @@ def acceptance_fixture(project, monkeypatch, *, fail_pytest=False):
     monkeypatch.setattr(release, 'create_snapshot',
                         lambda directory, commit, invoke: snapshot)
     built = []
-    def fake_build(release_root, version, invoke, source_root=None):
+    def fake_build(release_root, version, invoke, source_root=None, *, formal=False):
+        assert formal is True
         built.append(source_root)
         directory = Path(release_root) / version
         directory.mkdir(parents=True)

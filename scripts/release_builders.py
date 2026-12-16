@@ -64,8 +64,14 @@ def run_command(*args, cwd=None, expected_exit=0, env=None):
     """Default invoke callable; release acceptance passes its logging runner."""
     command = [str(arg) for arg in args]
     print('Run:', subprocess.list2cmdline(command), flush=True)
-    result = subprocess.run(command, cwd=cwd, env=env, check=False, capture_output=True,
-                            encoding='utf-8', errors='replace', timeout=1800)
+    try:
+        result = subprocess.run(command, cwd=cwd, env=env, check=False,
+                                capture_output=True, encoding='utf-8',
+                                errors='replace', timeout=1800)
+    except subprocess.TimeoutExpired:
+        # Never let the raw TimeoutExpired escape: its message carries the
+        # full command line into any outer traceback.
+        raise RuntimeError('Command timed out after 1800 seconds.') from None
     if result.stdout:
         print(result.stdout, end='', flush=True)
     if result.returncode != expected_exit:
@@ -74,12 +80,14 @@ def run_command(*args, cwd=None, expected_exit=0, env=None):
     return result.stdout
 
 
-def safe_remove_owned(path, owner):
-    """Remove a builder-owned output without ever deleting through a link.
+def require_unlinked_owned(path, owner, *, children=True):
+    """Refuse a builder-owned path that a link could redirect outside.
 
-    Every existing component from the target up to the owning root is checked
-    before anything is deleted, so a symlinked or junction ancestor cannot
-    redirect the removal outside the build tree.
+    Every existing component from the target up to the owning root, and
+    every existing child, is checked before an external tool (PyInstaller
+    --clean, electron-builder, npm) or our own removal can delete through
+    a symlinked or junction ancestor or child.  This mirrors the Scopes
+    Golden Standard check for retained --clean cleanup.
     """
     path = Path(os.path.abspath(path))
     owner = Path(os.path.abspath(owner))
@@ -87,9 +95,19 @@ def safe_remove_owned(path, owner):
         raise ValueError(f'Build output must stay under its source root: {path}')
     for item in (path, *path.parents):
         if (item.exists() or item.is_symlink()) and linked(item):
-            raise ValueError(f'Refusing to remove build output through a link: {item}')
+            raise ValueError(f'Refusing to use build output through a link: {item}')
         if item == owner:
             break
+    if children and path.is_dir():
+        for child in path.rglob('*'):
+            if linked(child):
+                raise ValueError(f'Refusing to use linked build output: {child}')
+    return path
+
+
+def safe_remove_owned(path, owner):
+    """Remove a builder-owned output without ever deleting through a link."""
+    path = require_unlinked_owned(path, owner)
     if path.is_dir():
         shutil.rmtree(path)
     elif path.exists():
@@ -141,7 +159,7 @@ def _tcl_notices(source, bundle, tcl_version):
             raise ValueError(f'Missing Tcl/Tk license notice: {notice}')
 
 
-def build_bundle(source=None, invoke=None, *, require_windows=True):
+def build_bundle(source=None, invoke=None, *, require_windows=True, formal=False):
     """Build the shared PyInstaller onedir bundle from ``source``."""
     source = ROOT if source is None else Path(source)
     invoke = run_command if invoke is None else invoke
@@ -155,6 +173,11 @@ def build_bundle(source=None, invoke=None, *, require_windows=True):
     spec = source / 'scripts' / 'electronicload-tool-windows.spec'
     if not spec.is_file():
         raise ValueError(f'PyInstaller spec not found: {spec}')
+    # PyInstaller --noconfirm/--clean replaces its dist/work directories,
+    # including the work subdirectory it adds itself; validate linked
+    # ancestors and existing children before it can delete anything.
+    for owned in (bundle, work_path):
+        require_unlinked_owned(owned, source)
     try:
         invoke(sys.executable, '-m', 'PyInstaller', '--version', cwd=source)
     except subprocess.CalledProcessError as exc:
@@ -184,7 +207,8 @@ def build_bundle(source=None, invoke=None, *, require_windows=True):
         if not target.is_file():
             raise ValueError(f'License notice was not copied into the Windows bundle: {target}')
     _tcl_notices(source, bundle, tcl_version)
-    print(f'Windows onedir bundle: {bundle}', flush=True)
+    print('Windows onedir bundle built.' if formal
+          else f'Windows onedir bundle: {bundle}', flush=True)
     return bundle
 
 
@@ -225,7 +249,8 @@ def validate_desktop(source, desktop):
             raise ValueError(f'Missing or duplicate package metadata: {distribution}')
 
 
-def build_desktop(source=None, invoke=None, *, require_windows=True, bundle_builder=None):
+def build_desktop(source=None, invoke=None, *, require_windows=True, bundle_builder=None,
+                  formal=False):
     """Build the shared bundle plus the Electron Desktop directory."""
     source = ROOT if source is None else Path(source)
     invoke = run_command if invoke is None else invoke
@@ -236,17 +261,22 @@ def build_desktop(source=None, invoke=None, *, require_windows=True, bundle_buil
     desktop = desktop_dist / 'win-unpacked'
     shared_bundle = source / 'dist' / 'electronicload-tool'
     if bundle_builder is None:
-        build_bundle(source, invoke, require_windows=require_windows)
+        build_bundle(source, invoke, require_windows=require_windows, formal=formal)
     else:
         bundle_builder(source, invoke)
     if not shared_bundle.is_dir():
         raise ValueError(f'Shared Windows bundle not found: {shared_bundle}')
+    # electron-builder replaces dist/desktop and npm ci replaces
+    # desktop/node_modules; refuse linked ancestors/targets first.
+    require_unlinked_owned(desktop_root, source, children=False)
+    require_unlinked_owned(desktop_root / 'node_modules', source, children=False)
     safe_remove_owned(desktop_dist, source)
     invoke(*npm_command('ci'), cwd=desktop_root)
     invoke(*npm_command('run', 'check'), cwd=desktop_root)
     invoke(*npm_command('run', 'dist:win'), cwd=desktop_root)
     if not desktop.is_dir():
         raise ValueError(f'Electron directory build did not produce: {desktop}')
+    require_unlinked_owned(shared_bundle, source)
     for entry in sorted(shared_bundle.iterdir()):
         if linked(entry):
             raise ValueError(f'Linked build output: {entry}')
@@ -256,5 +286,6 @@ def build_desktop(source=None, invoke=None, *, require_windows=True, bundle_buil
         else:
             shutil.copyfile(entry, target)
     validate_desktop(source, desktop)
-    print(f'Desktop directory validated: {desktop}', flush=True)
+    print('Desktop directory validated.' if formal
+          else f'Desktop directory validated: {desktop}', flush=True)
     return desktop
