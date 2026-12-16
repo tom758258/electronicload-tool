@@ -3,6 +3,7 @@ import io
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -131,6 +132,42 @@ def test_release_rejects_missing_help_and_duplicate_runtime(project):
     guide.write_bytes(b'guide')
     (target / 'resources/backend').mkdir()
     with pytest.raises(ValueError, match='runtime layout'):
+        release.check_layout(target, VERSION)
+
+
+@pytest.mark.parametrize('script', ['build_windows_bundle.ps1', 'build_desktop.ps1',
+                                    'build_release.ps1', 'release-acceptance.ps1'])
+def test_powershell_entries_reject_unknown_parameters(script):
+    # [CmdletBinding()] is what makes an unknown parameter a binding error;
+    # without it the argument lands in $args and the build starts anyway.
+    text = (release.ROOT / 'scripts' / script).read_text(encoding='utf-8')
+    assert text.startswith('[CmdletBinding()]\nparam(')
+    powershell = shutil.which('pwsh') or shutil.which('powershell')
+    if powershell is None:
+        return
+    result = subprocess.run(
+        [powershell, '-NoProfile', '-File', str(release.ROOT / 'scripts' / script),
+         '-UnknownParameterXYZ'],
+        capture_output=True, encoding='utf-8', errors='replace', timeout=60)
+    assert result.returncode != 0
+    assert 'UnknownParameterXYZ' in result.stdout + result.stderr
+
+
+@pytest.mark.parametrize('change', ['missing', 'duplicate', 'wrong-version'])
+def test_layout_rejects_bad_frozen_metadata(project, change):
+    directory = make_release(project, project / 'release')
+    target = release.extract_zip(directory / release.names(VERSION)[0],
+                                 project / '.tmp_tests/extract', f'electronicload-tool-{VERSION}')
+    metadata = target / f'_internal/electronicload_tool-{VERSION}.dist-info/METADATA'
+    if change == 'missing':
+        metadata.unlink()
+    elif change == 'duplicate':
+        other = target / '_internal/electronicload_tool-9.9.9.dist-info/METADATA'
+        other.parent.mkdir(parents=True)
+        other.write_bytes(METADATA)
+    else:
+        metadata.write_bytes(METADATA.replace(b'Version: 0.1.0', b'Version: 0+unknown'))
+    with pytest.raises(ValueError):
         release.check_layout(target, VERSION)
 
 
@@ -288,6 +325,10 @@ def fake_builder_invoke(source, calls, *, tcl_version='8.6.15', tcl_notice=None)
 
 def test_python_builders_chain_without_powershell(tmp_path, monkeypatch):
     source = builder_source(tmp_path)
+    # Even an inherited PYTHONPATH pointing at the snapshot src must not reach
+    # PyInstaller: the wheel/sdist build leaves a *.egg-info there that would
+    # shadow the installed dist-info in copy_metadata.
+    monkeypatch.setenv('PYTHONPATH', str(source / 'src'))
     monkeypatch.setattr(builders, 'npm_command', lambda *args: ('npm', *args))
     calls = []
     desktop = builders.build_desktop(
@@ -298,7 +339,8 @@ def test_python_builders_chain_without_powershell(tmp_path, monkeypatch):
     pyinstaller = next(args for args in commands if '--distpath' in args)
     assert str(source / 'scripts/electronicload-tool-windows.spec') in map(str, pyinstaller)
     env = next(kwargs['env'] for args, kwargs in calls if '--distpath' in args)
-    assert env['PYTHONPATH'] == str(source / 'src')
+    assert 'PYTHONPATH' not in env
+    assert env['PYTHONNOUSERSITE'] == '1'
     npm = [args[1:] for args in commands if args[0] == 'npm']
     assert npm == [('ci',), ('run', 'check'), ('run', 'dist:win')]
     assert (desktop / '_internal/_tcl_data/license.terms').read_bytes() == b'upstream tcl notice\n'

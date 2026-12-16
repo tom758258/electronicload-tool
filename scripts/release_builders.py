@@ -165,9 +165,14 @@ def build_bundle(source=None, invoke=None, *, require_windows=True):
     except subprocess.CalledProcessError as exc:
         raise ValueError('The WebUI Launcher requires a working Tkinter / Tcl/Tk runtime.') from exc
     safe_remove_owned(bundle, source)
-    # The snapshot source must win over the repository editable install when
-    # PyInstaller resolves packages and their data files.
-    env = {**os.environ, 'PYTHONPATH': str(source / 'src'), 'PYTHONNOUSERSITE': '1'}
+    # The spec's pathex points Analysis at the snapshot source, so do not put
+    # that src on PYTHONPATH: building the wheel/sdist first leaves a
+    # *.egg-info there, and copy_metadata would prefer it over the installed
+    # dist-info, packaging metadata without a METADATA file.  Drop any
+    # inherited PYTHONPATH for the same reason; distribution metadata comes
+    # from the locked project .venv.
+    env = {key: value for key, value in os.environ.items() if key != 'PYTHONPATH'}
+    env['PYTHONNOUSERSITE'] = '1'
     invoke(sys.executable, '-m', 'PyInstaller', '--noconfirm', '--clean',
            '--distpath', dist_root, '--workpath', work_path, spec,
            cwd=source, env=env)
