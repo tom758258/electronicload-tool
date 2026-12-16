@@ -842,6 +842,34 @@ def test_snapshot_extraction_keeps_modes_without_warning(tmp_path):
         assert mode & stat.S_IXUSR
 
 
+def test_snapshot_extraction_on_python_without_tar_filter(tmp_path, monkeypatch):
+    # Older supported Python patch releases reject the filter keyword
+    # (and emit no deprecation warning without it).  Simulate that API
+    # surface: passing filter would raise TypeError here.
+    import warnings
+    original = tarfile.TarFile.extractall
+
+    def old_extractall(self, path='.', members=None, *, numeric_owner=False):
+        with warnings.catch_warnings():
+            warnings.simplefilter('ignore', DeprecationWarning)
+            return original(self, path, members,
+                            numeric_owner=numeric_owner)
+
+    monkeypatch.setattr(tarfile.TarFile, 'extractall', old_extractall)
+    archive_path = tmp_path / 'source.tar'
+    with tarfile.open(archive_path, 'w') as archive:
+        entry = tarfile.TarInfo('tool.sh')
+        entry.size = 3
+        entry.mode = 0o755
+        archive.addfile(entry, io.BytesIO(b'#!/bin/sh\n'[:3]))
+    with warnings.catch_warnings():
+        warnings.simplefilter('error')
+        release.extract_snapshot(archive_path, tmp_path / 'source')
+    assert (tmp_path / 'source/tool.sh').read_bytes() == b'#!/'
+    if os.name != 'nt':
+        assert (tmp_path / 'source/tool.sh').stat().st_mode & 0o100
+
+
 def test_damaged_artifacts_and_report_fail_cleanly(project, tmp_path, capsys):
     directory = make_release(project, project / 'release')
     _, wheel, sdist = release.names(VERSION)

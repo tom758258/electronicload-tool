@@ -5,6 +5,7 @@ import argparse
 import configparser
 from email.parser import BytesParser
 import hashlib
+import inspect
 import json
 import os
 from pathlib import Path
@@ -520,11 +521,17 @@ def extract_snapshot(archive_path, destination):
                                or '\\' in part for part in parts)):
                     raise ValueError(
                         f'Invalid source snapshot member: {member.name}')
-            # Explicit filter: members are already validated above, and
-            # 'tar' keeps the git archive modes (including executable
-            # bits) without the deprecation warning an unfiltered
-            # extractall emits into the outer log.
-            archive.extractall(destination, filter='tar')
+            # Explicit filter where supported: members are already
+            # validated above, and 'tar' keeps the git archive modes
+            # (including executable bits) without the deprecation
+            # warning an unfiltered extractall emits into the outer
+            # log.  Older supported Python patch releases have no
+            # filter parameter (and no such warning), so detect the
+            # capability instead of guessing from the version.
+            if 'filter' in inspect.signature(archive.extractall).parameters:
+                archive.extractall(destination, filter='tar')
+            else:
+                archive.extractall(destination)
     except (tarfile.TarError, EOFError) as exc:
         raise ValueError('Invalid source snapshot archive') from exc
     return destination
