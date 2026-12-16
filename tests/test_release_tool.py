@@ -10,6 +10,7 @@ import zipfile
 
 import pytest
 
+from scripts import release_builders as builders
 from scripts import release_tool as release
 
 VERSION = '0.1.0'
@@ -27,6 +28,11 @@ def project(tmp_path, monkeypatch):
     for name in ('LICENSE', 'THIRD_PARTY_NOTICES.txt'):
         (root / name).write_bytes(name.encode())
     monkeypatch.setattr(release, 'ROOT', root)
+    # The fake distribution build also creates the Desktop output; the real
+    # Desktop builder is covered by its own tests below.
+    monkeypatch.setattr(builders, 'build_desktop',
+                        lambda source, invoke=None, **kwargs:
+                        Path(source) / 'dist/desktop/win-unpacked')
     for owner in ('electronicload_tool_cli/help', 'electronicload_tool_webui/static'):
         path = root / 'src' / owner
         path.mkdir(parents=True)
@@ -154,6 +160,7 @@ def accepted_fixture(project):
     report = {'schema_version': 1, 'kind': 'electronicload-tool-release-acceptance',
               'ok': True, 'hardware_touched': False, 'acceptance_mode': 'committed-clean-head',
               'source_commit': COMMIT, 'project_version': VERSION,
+              'pytest': {'status': 'PASS'},
               'steps': [{'name': n, 'result': 'PASS', 'exit_code': 0} for n in release.STEPS],
               'artifact_hashes': {p.name: release.digest(p) for p in directory.iterdir()}}
     path = run / 'report.json'
@@ -219,3 +226,326 @@ def test_unicode_command_logging_with_legacy_console():
                             capture_output=True, timeout=30)
     assert result.returncode == 0, result.stderr
     assert b'\\u6e2c\\u8a66' in result.stdout
+
+
+def builder_source(tmp_path):
+    source = tmp_path / 'source'
+    for name in ('LICENSE', 'THIRD_PARTY_NOTICES.txt'):
+        path = source / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(name.encode())
+    spec = source / 'scripts/electronicload-tool-windows.spec'
+    spec.parent.mkdir(parents=True, exist_ok=True)
+    spec.write_text('# spec', encoding='utf-8')
+    notice = source / 'scripts/licenses/tcl-8.6.license.terms'
+    notice.parent.mkdir(parents=True, exist_ok=True)
+    notice.write_bytes(b'upstream tcl notice\n')
+    icon = source / 'desktop/assets/electronicload-icon.ico'
+    icon.parent.mkdir(parents=True, exist_ok=True)
+    icon.write_bytes(b'icon')
+    for owner in ('electronicload_tool_cli/help', 'electronicload_tool_webui/static'):
+        path = source / 'src' / owner
+        path.mkdir(parents=True)
+        (path / 'guide.html').write_bytes(b'guide')
+    return source
+
+
+def fake_builder_invoke(source, calls, *, tcl_version='8.6.15', tcl_notice=None):
+    def invoke(*args, **kwargs):
+        calls.append((args, kwargs))
+        if builders.TK_PROBE in args:
+            return tcl_version + '\n'
+        if '--distpath' in args:
+            bundle = source / 'dist/electronicload-tool'
+            files = {
+                'electronicload-tool.exe': b'cli',
+                'electronicload-tool-webui-launcher.exe': b'launcher',
+                'electronicload-tool-webui-host.exe': b'host',
+                '_internal/python313.dll': b'dll',
+                '_internal/_tk_data/license.terms': b'tk notice',
+                '_internal/electronicload_tool_cli/help/guide.html': b'guide',
+                '_internal/electronicload_tool_webui/static/guide.html': b'guide',
+                '_internal/electronicload_tool_webui/assets/electronicload-icon.ico': b'icon',
+            }
+            if tcl_notice is not None:
+                files['_internal/_tcl_data/license.terms'] = tcl_notice
+            for distribution in builders.METADATA_DISTRIBUTIONS:
+                files[f'_internal/{distribution}-1.dist-info/METADATA'] = b'metadata'
+            for name, data in files.items():
+                path = bundle / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(data)
+        if 'dist:win' in args:
+            desktop = source / 'dist/desktop/win-unpacked'
+            for name in ('Electronic Load Tool.exe', 'resources/app.asar',
+                         'LICENSE.electron.txt', 'LICENSES.chromium.html'):
+                path = desktop / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(b'fixture')
+        return ''
+    return invoke
+
+
+def test_python_builders_chain_without_powershell(tmp_path, monkeypatch):
+    source = builder_source(tmp_path)
+    monkeypatch.setattr(builders, 'npm_command', lambda *args: ('npm', *args))
+    calls = []
+    desktop = builders.build_desktop(
+        source, fake_builder_invoke(source, calls), require_windows=False)
+    assert desktop == source / 'dist/desktop/win-unpacked'
+    commands = [args for args, _ in calls]
+    assert not any('powershell' in str(arg).lower() for args in commands for arg in args)
+    pyinstaller = next(args for args in commands if '--distpath' in args)
+    assert str(source / 'scripts/electronicload-tool-windows.spec') in map(str, pyinstaller)
+    env = next(kwargs['env'] for args, kwargs in calls if '--distpath' in args)
+    assert env['PYTHONPATH'] == str(source / 'src')
+    npm = [args[1:] for args in commands if args[0] == 'npm']
+    assert npm == [('ci',), ('run', 'check'), ('run', 'dist:win')]
+    assert (desktop / '_internal/_tcl_data/license.terms').read_bytes() == b'upstream tcl notice\n'
+    assert (desktop / 'LICENSE').read_bytes() == b'LICENSE'
+
+
+@pytest.mark.parametrize('version,notice,match', [
+    ('8.6.15', b'different notice', 'differs from upstream'),
+    ('8.7.0', None, 'Missing upstream Tcl license'),
+])
+def test_bundle_tcl_notice_rules(tmp_path, version, notice, match):
+    source = builder_source(tmp_path)
+    with pytest.raises(ValueError, match=match):
+        builders.build_bundle(
+            source, fake_builder_invoke(source, [], tcl_version=version, tcl_notice=notice),
+            require_windows=False)
+
+
+def test_remove_owned_refuses_linked_ancestor_and_target(tmp_path):
+    source = tmp_path / 'source'
+    external = tmp_path / 'external'
+    external.mkdir()
+    sentinel = external / 'keep.txt'
+    sentinel.write_text('keep', encoding='utf-8')
+    source.mkdir()
+    try:
+        (source / 'dist').symlink_to(external, target_is_directory=True)
+    except OSError:
+        pytest.skip('symlinks are not available')
+    with pytest.raises(ValueError, match='through a link'):
+        builders.safe_remove_owned(source / 'dist/electronicload-tool', source)
+    assert sentinel.read_text(encoding='utf-8') == 'keep'
+    with pytest.raises(ValueError, match='through a link'):
+        builders.safe_remove_owned(source / 'dist', source)
+    assert sentinel.read_text(encoding='utf-8') == 'keep'
+
+
+def acceptance_fixture(project, monkeypatch, *, fail_pytest=False):
+    (project / 'pyproject.toml').write_text('[project]\nversion = "0.1.0"\n', encoding='utf-8')
+    desktop = project / 'desktop'
+    desktop.mkdir(exist_ok=True)
+    (desktop / 'package.json').write_text('{"version": "0.1.0"}', encoding='utf-8')
+    (desktop / 'package-lock.json').write_text(
+        '{"version": "0.1.0", "packages": {"": {"version": "0.1.0"}}}', encoding='utf-8')
+    monkeypatch.setattr(builders, 'require_windows_x64', lambda: None)
+    monkeypatch.setattr(builders, 'require_project_python', lambda root=None: None)
+    monkeypatch.setattr(builders, 'npm_command', lambda *args: ('npm', *args))
+    monkeypatch.setattr(release, 'create_snapshot',
+                        lambda directory, commit, invoke: project)
+    built = []
+    def fake_build(release_root, version, invoke, source_root=None):
+        built.append(source_root)
+        directory = Path(release_root) / version
+        directory.mkdir(parents=True)
+        for name in release.names(version):
+            (directory / name).write_bytes(name.encode())
+        (directory / 'checksums.txt').write_text(''.join(
+            f'{release.digest(directory / name)}  {name}\n'
+            for name in release.names(version)), encoding='utf-8')
+        return directory
+    monkeypatch.setattr(release, 'build', fake_build)
+    monkeypatch.setattr(release, 'smoke_release', lambda *args, **kwargs: None)
+    monkeypatch.setattr(release, 'locked_requirements',
+                        lambda directory, invoke: (directory / 'r.txt', directory / 'b.txt'))
+    monkeypatch.setattr(release, 'installed_smoke', lambda *args, **kwargs: None)
+    calls = []
+    def fake_run(*args, **kwargs):
+        calls.append(args)
+        if 'pytest' in args and fail_pytest:
+            raise subprocess.CalledProcessError(3, [str(arg) for arg in args])
+        if args[:3] == ('git', 'rev-parse', 'HEAD'):
+            return COMMIT + '\n'
+        if args[:2] == ('git', 'ls-files'):
+            return 'H file\n'
+        return ''
+    monkeypatch.setattr(release, 'run', fake_run)
+    return calls, built
+
+
+def test_formal_acceptance_runs_full_suite_once_then_builds(project, monkeypatch):
+    calls, built = acceptance_fixture(project, monkeypatch)
+    release.acceptance(project / '.tmp_tests/acceptance')
+    pytest_calls = [args for args in calls if 'pytest' in args]
+    assert len(pytest_calls) == 1
+    assert pytest_calls[0][1:1 + len(release.FULL_TEST_COMMAND)] == release.FULL_TEST_COMMAND
+    assert '--basetemp' in pytest_calls[0]
+    node = [args[1:] for args in calls if args[0] == 'node' and len(args) > 1
+            and str(args[1]).endswith(('.mjs', '.cjs')) or '--test' in args]
+    assert ('tests/webui/test_frontend.mjs',) in node
+    assert ('--test', 'tests/webui/desktop-main.test.cjs') in node
+    assert any(args[:4] == ('uv', 'sync', '--check', '--locked') for args in calls)
+    assert any('preflight-cli.ps1' in str(args) for args in calls)
+    plan = next(args for args in calls if 'live-cli-check.ps1' in str(args))
+    assert plan[-len(release.PLAN_ONLY):] == release.PLAN_ONLY
+    assert built == [project]
+    path, = (project / '.tmp_tests/acceptance').glob('run-*/report.json')
+    report = json.loads(path.read_text(encoding='utf-8'))
+    assert report['ok'] is True and report['pytest']['status'] == 'PASS'
+    assert [step['result'] for step in report['steps']] == ['PASS'] * len(release.STEPS)
+    assert set(report['artifact_hashes']) == {*release.names(VERSION), 'checksums.txt'}
+
+
+def test_formal_acceptance_pytest_failure_stops_build(project, monkeypatch):
+    calls, built = acceptance_fixture(project, monkeypatch, fail_pytest=True)
+    with pytest.raises(subprocess.CalledProcessError):
+        release.acceptance(project / '.tmp_tests/acceptance')
+    assert built == []
+    assert not any(str(args[0]) == 'node' and '--test' in args for args in calls)
+    path, = (project / '.tmp_tests/acceptance').glob('run-*/report.json')
+    report = json.loads(path.read_text(encoding='utf-8'))
+    results = {step['name']: step['result'] for step in report['steps']}
+    assert results['tests'] == 'FAIL'
+    assert all(results[name] == 'NOT RUN' for name in release.STEPS[4:])
+    assert report['pytest']['status'] == 'FAIL' and report['ok'] is False
+    assert str(project) not in path.read_text(encoding='utf-8')
+
+
+def test_locked_install_never_reresolves(tmp_path):
+    for artifact, backend_expected in (('electronicload_tool-0.1.0-py3-none-any.whl', False),
+                                       ('electronicload_tool-0.1.0.tar.gz', True)):
+        calls = []
+        def invoke(*args, **kwargs):
+            calls.append(args)
+            if 'manifest' in args:
+                return json.dumps({'tool_version': VERSION, 'schema_version': 2,
+                                   'worker_protocol': {'schema_versions': [3],
+                                                       'compatibility_policy': 'v3-only'}})
+            if '--version' in args:
+                return f"{Path(args[0]).stem} {VERSION}\n"
+            return ''
+        directory = tmp_path / artifact
+        directory.mkdir()
+        requirements = (tmp_path / 'requirements.txt', tmp_path / 'backend.txt')
+        release.smoke_environment(Path(artifact), directory, tmp_path, VERSION, invoke,
+                                  requirements)
+        sync = next(args for args in calls if args[:3] == ('uv', 'pip', 'sync'))
+        assert '--require-hashes' in sync
+        assert any(str(arg).endswith('requirements.txt') for arg in sync)
+        installs = [args for args in calls if args[:3] == ('uv', 'pip', 'install')]
+        artifact_install = installs[-1]
+        assert '--no-deps' in artifact_install and any(str(arg).endswith(artifact) for arg in artifact_install)
+        assert not any('[webui]' in str(arg) for args in calls for arg in args)
+        if backend_expected:
+            assert '--no-build-isolation' in artifact_install
+            assert any(any(str(arg).endswith('backend.txt') for arg in args) and '-r' in args and '--require-hashes' in args
+                       for args in installs[:-1])
+        else:
+            assert '--no-build-isolation' not in artifact_install
+            assert len(installs) == 1
+
+
+def test_setuptools_requirement_extraction():
+    exported = ('other==1 \\\n    --hash=sha256:' + 'a' * 64 + '\n'
+                "setuptools==84.2.1 ; sys_platform == 'win32' \\\n"
+                '    --hash=sha256:' + 'b' * 64 + ' \\\n'
+                '    --hash=sha256:' + 'c' * 64 + '\n    # via pyinstaller\n')
+    stanza = release.setuptools_requirement(exported)
+    assert stanza.startswith('setuptools==84.2.1 \\\n')
+    assert 'sys_platform' not in stanza and stanza.count('--hash=sha256:') == 2
+    with pytest.raises(ValueError, match='not found'):
+        release.setuptools_requirement('other==1\n')
+
+
+def test_downloaded_and_staged_assets_must_match_same_run_report(project):
+    base, directory, report_path, _ = accepted_fixture(project)
+    downloaded = project / '.tmp_tests/downloaded'
+    downloaded.mkdir(parents=True)
+    for path in directory.iterdir():
+        (downloaded / path.name).write_bytes(path.read_bytes())
+    release.verify_downloaded(downloaded, report_path, VERSION, COMMIT)
+    staged = project / '.tmp_tests/staged'
+    release.stage_accepted(base, staged, VERSION, COMMIT)
+    assert {p.name: release.digest(p) for p in staged.iterdir()} == \
+        {p.name: release.digest(p) for p in directory.iterdir()}
+    # Rewriting the artifact and its checksums cannot replace the report.
+    (downloaded / release.names(VERSION)[0]).write_bytes(b'replaced')
+    (downloaded / 'checksums.txt').write_text(''.join(
+        f'{release.digest(downloaded / name)}  {name}\n' for name in release.names(VERSION)),
+        encoding='utf-8')
+    with pytest.raises(ValueError, match='changed after acceptance'):
+        release.verify_downloaded(downloaded, report_path, VERSION, COMMIT)
+    # Changing only checksums.txt is also refused.
+    for path in directory.iterdir():
+        (downloaded / path.name).write_bytes(path.read_bytes())
+    (downloaded / 'checksums.txt').write_bytes(
+        (downloaded / 'checksums.txt').read_bytes() + b'\n')
+    with pytest.raises(ValueError):
+        release.verify_downloaded(downloaded, report_path, VERSION, COMMIT)
+    # A second run makes the handoff ambiguous.
+    (base / 'run-second').mkdir()
+    with pytest.raises(ValueError, match='exactly one'):
+        release.accepted_directory(base, VERSION, COMMIT)
+
+
+def test_basic_smoke_is_not_the_deep_formal_smoke(project):
+    directory = make_release(project, project / 'release')
+    for basic in (True, False):
+        calls = []
+        def invoke(*args, **kwargs):
+            calls.append(args)
+            return f'electronicload-tool {VERSION}\n' if '--version' in args else ''
+        release.smoke_release(directory, VERSION,
+                              project / f'.tmp_tests/smoke-{basic}', invoke, basic=basic)
+        deep = any('desktop_bundle_smoke.py' in str(args) for args in calls)
+        assert deep is not basic
+        assert any('webui-launcher' in str(args[0]) and '--version' in args for args in calls)
+        if basic:
+            assert any('--help' in args for args in calls)
+
+
+def test_archive_round_trip_and_source_comparison(tmp_path):
+    source = tmp_path / 'bundle'
+    (source / '_internal').mkdir(parents=True)
+    (source / 'electronicload-tool.exe').write_bytes(b'cli')
+    (source / '_internal/data.txt').write_bytes(b'data')
+    archive = release.archive_directory(source, tmp_path / 'out/bundle.zip', 'electronicload-tool')
+    calls = []
+    target = release.smoke_archive(archive, source, tmp_path / 'extract',
+                                   'electronicload-tool',
+                                   lambda *args, **kwargs: calls.append(args) or '')
+    assert (target / '_internal/data.txt').read_bytes() == b'data'
+    assert any('desktop_bundle_smoke.py' in str(args) for args in calls)
+    (source / '_internal/data.txt').write_bytes(b'changed')
+    with pytest.raises(ValueError, match='differ'):
+        release.smoke_archive(archive, source, tmp_path / 'extract-2',
+                              'electronicload-tool', lambda *args, **kwargs: '')
+
+
+def test_snapshot_extraction_rejects_escaping_members(tmp_path):
+    archive_path = tmp_path / 'bad.tar'
+    with tarfile.open(archive_path, 'w') as archive:
+        entry = tarfile.TarInfo('../outside.txt')
+        entry.size = 1
+        archive.addfile(entry, io.BytesIO(b'x'))
+    with pytest.raises(ValueError, match='Invalid source snapshot'):
+        release.extract_snapshot(archive_path, tmp_path / 'source')
+    assert not (tmp_path / 'outside.txt').exists()
+
+
+def test_daily_ci_and_draft_workflow_boundaries():
+    tests = (release.ROOT / '.github/workflows/tests.yml').read_text(encoding='utf-8')
+    job = tests[tests.index('  windows-release-acceptance:'):]
+    assert 'build_release.ps1' in job and 'smoke --basic' in job
+    assert 'release-acceptance.ps1' not in job
+    assert tests.count("'scripts/release_builders.py'") == 3
+    build = (release.ROOT / '.github/workflows/build-windows.yml').read_text(encoding='utf-8')
+    draft = build[build.index('  draft-release:'):]
+    assert 'download-artifact' in draft and '-evidence' in draft
+    assert 'verify-assets' in draft and '--report' in draft and '--commit' in draft
+    assert 'command-*.txt' not in build

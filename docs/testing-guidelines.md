@@ -108,11 +108,14 @@ sequencing and failure behavior; CI does not duplicate these
 as Linux pseudo-terminal operator simulations. Unrelated changes skip the
 PowerShell checks. The packaging filter controls the wheel/sdist installation
 smoke and includes the license and bundled CLI and WebUI Help assets.
-The separate release tooling filter runs Windows release acceptance
-on pull requests affecting the release workflow or its build inputs,
-including the Windows bundle entry scripts, root `LICENSE`, `THIRD_PARTY_NOTICES.txt`, Tcl notice and
-Desktop application icon. A change to the test workflow runs the Python
-matrix, PowerShell checks and packaging smoke.
+The separate release tooling filter runs an ordinary Windows build and basic
+packaging smoke on pull requests affecting the release workflow or its build
+inputs, including the shared Python builders, the Windows bundle entry
+scripts, root `LICENSE`, `THIRD_PARTY_NOTICES.txt`, Tcl notice and Desktop
+application icon. Daily CI never runs the complete no-hardware suite as a
+formal gate or the formal acceptance, and its artifacts are not a formal
+handoff. A change to the test workflow runs the Python matrix, PowerShell
+checks and packaging smoke.
 Code quality always runs. Run focused tests from the repository root.
 No CI job is authorized to access physical VISA.
 
@@ -593,25 +596,43 @@ unchanged bundle/desktop modes.
 ## Formal release acceptance
 
 For changes to release build tooling and formal release candidates, run
-`scripts/release-acceptance.ps1` in the locked Windows x64 environment.
-Use a clean committed HEAD. The run builds a fresh versioned Desktop ZIP,
-wheel and sdist, validates exactly four assets and SHA-256 coverage, compares
-archive files with the Desktop output, checks both languages of CLI/WebUI Help,
-runs the frozen CLI/Worker/Host smoke, installs both Python distributions in
-independent environments, runs the existing installed smoke and offline CLI
-preflight, and verifies the source is unchanged. The frozen and independently
-installed CLI Manifest must advertise the release tool version, schema 2 and
-v3-only Worker schema 3. Report the nine acceptance
-steps and preserve failure evidence separately from release assets.
-The focused `tests/test_release_tool.py` protects archive, version, checksum
-and acceptance report refusal behavior using fixtures, not real product
-artifacts. A targeted Windows acceptance job in Tests runs only on pull
-requests changing the release build boundary, never on unrelated PRs or main
-pushes. It has read-only permissions and never creates a Draft Release.
-The manual Build Windows workflow permits draft creation only after verified
-acceptance on main with explicit opt-in; recheck assets and refuse an existing
-release or tag. Manual publication and native GUI/physical hardware validation
-remain separate.
+`scripts/release-acceptance.ps1` in the locked Windows x64 environment with
+PowerShell 7 available, or the
+manual Build Windows workflow with `release-acceptance` and
+`create_draft=false`. Use a clean committed HEAD and the project `.venv`
+verified against `uv.lock`. The run first executes the complete no-hardware
+pytest suite exactly once (`-m "not hardware"`, including the fake-VISA
+PowerShell tests) plus the WebUI and Desktop Node checks; a failure stops the
+formal build and later steps are `NOT RUN`. It then builds a fresh versioned
+Desktop ZIP, wheel and sdist from one snapshot of that commit through the
+shared Python Bundle, Desktop and Release builders, validates exactly four
+assets and SHA-256 coverage, compares archive files with the Desktop output,
+checks both languages of CLI/WebUI Help, runs the frozen CLI/Worker/Host
+smoke and the Launcher `--version` exit check, installs both Python
+distributions in independent environments using the hashed dependencies
+exported from `uv.lock` (the sdist with the locked build backend), runs the
+offline CLI preflight and `live-cli-check.ps1 -PlanOnly` with the registered
+model and a synthetic resource, and verifies the source is unchanged. The
+frozen and independently installed CLI Manifest must advertise the release
+tool version, schema 2 and v3-only Worker schema 3. Report the ten acceptance
+steps, the same-run pytest result and the four artifact hashes in
+`report.json`/`summary.md`; preserve failure evidence separately from release
+assets, and keep raw command logs with local paths in the run directory.
+
+The focused `tests/test_release_tool.py` protects builder, archive, version,
+checksum, locked-install and acceptance report refusal behavior using
+fixtures, not real product artifacts. A targeted Windows job in Tests runs
+only on pull requests changing the release build boundary, never on unrelated
+PRs or main pushes; it performs an ordinary build and basic packaging smoke
+(layout, licenses, CLI and Help) with read-only permissions and never creates
+a Draft Release. Identify a formal handoff by the same run's PASS report:
+staging and the manual workflow's Draft job re-verify the original four
+files, including `checksums.txt`, against that report's hashes and refuse a
+missing or duplicate report, a different commit or version, or any changed
+asset. The manual Build Windows workflow permits draft creation only after
+verified acceptance on `main` with explicit opt-in; recheck assets and refuse
+an existing release or tag. Manual publication and native GUI/physical
+hardware validation remain separate.
 
 ## Reporting
 

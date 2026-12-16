@@ -206,8 +206,10 @@ test("Windows build is manual, with downloadable bundle and Desktop ZIPs", () =>
   assert.match(workflow, /electronicload-tool-\$mode-windows-x64\.zip/);
   assert.match(workflow, /retention-days: 30/);
   assert.match(workflow, /compression-level: 0/);
-  assert.match(workflow, /Expand-Archive/);
-  assert.match(workflow, /desktop_bundle_smoke\.py/);
+  assert.match(workflow, /release_tool\.py archive/);
+  assert.match(workflow, /'smoke-archive'/);
+  assert.doesNotMatch(workflow, /Expand-Archive|Compress-Archive/);
+  assert.match(workflow, /verify-assets[\s\S]*?--report[\s\S]*?--commit/);
   const testsWorkflow = fs.readFileSync(path.join(root, ".github/workflows/tests.yml"), "utf8");
   const packaging = testsWorkflow.split("            packaging:\n")[1].split("\n\n")[0];
   assert.match(packaging, /^\s+- 'README\.md'$/m);
