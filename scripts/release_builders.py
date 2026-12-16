@@ -170,16 +170,31 @@ def build_bundle(source=None, invoke=None, *, require_windows=True, formal=False
     dist_root = source / 'dist'
     bundle = dist_root / 'electronicload-tool'
     work_path = source / 'build' / 'pyinstaller-windows'
+    config_dir = source / 'build' / 'pyinstaller-config'
     spec = source / 'scripts' / 'electronicload-tool-windows.spec'
     if not spec.is_file():
         raise ValueError(f'PyInstaller spec not found: {spec}')
     # PyInstaller --noconfirm/--clean replaces its dist/work directories,
-    # including the work subdirectory it adds itself; validate linked
-    # ancestors and existing children before it can delete anything.
-    for owned in (bundle, work_path):
+    # including the work subdirectory it adds itself, and clears its
+    # config/cache directory; validate linked ancestors and existing
+    # children before it can delete anything.  The cache is dedicated to
+    # this source tree (PYINSTALLER_CONFIG_DIR below) so --clean can
+    # never clear the shared per-user PyInstaller cache or race a
+    # parallel build using it.
+    for owned in (bundle, work_path, config_dir):
         require_unlinked_owned(owned, source)
+    # The spec's pathex points Analysis at the snapshot source, so do not
+    # put that src on PYTHONPATH: building the wheel/sdist first leaves a
+    # *.egg-info there, and copy_metadata would prefer it over the
+    # installed dist-info, packaging metadata without a METADATA file.
+    # Drop any inherited PYTHONPATH for the same reason; distribution
+    # metadata comes from the locked project .venv.
+    env = {key: value for key, value in os.environ.items() if key != 'PYTHONPATH'}
+    env['PYTHONNOUSERSITE'] = '1'
+    env['PYINSTALLER_CONFIG_DIR'] = str(config_dir)
     try:
-        invoke(sys.executable, '-m', 'PyInstaller', '--version', cwd=source)
+        invoke(sys.executable, '-m', 'PyInstaller', '--version', cwd=source,
+               env=env)
     except subprocess.CalledProcessError as exc:
         raise ValueError('PyInstaller is required; run '
                          'uv sync --all-extras --locked --link-mode=copy.') from exc
@@ -188,14 +203,6 @@ def build_bundle(source=None, invoke=None, *, require_windows=True, formal=False
     except subprocess.CalledProcessError as exc:
         raise ValueError('The WebUI Launcher requires a working Tkinter / Tcl/Tk runtime.') from exc
     safe_remove_owned(bundle, source)
-    # The spec's pathex points Analysis at the snapshot source, so do not put
-    # that src on PYTHONPATH: building the wheel/sdist first leaves a
-    # *.egg-info there, and copy_metadata would prefer it over the installed
-    # dist-info, packaging metadata without a METADATA file.  Drop any
-    # inherited PYTHONPATH for the same reason; distribution metadata comes
-    # from the locked project .venv.
-    env = {key: value for key, value in os.environ.items() if key != 'PYTHONPATH'}
-    env['PYTHONNOUSERSITE'] = '1'
     invoke(sys.executable, '-m', 'PyInstaller', '--noconfirm', '--clean',
            '--distpath', dist_root, '--workpath', work_path, spec,
            cwd=source, env=env)

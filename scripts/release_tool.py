@@ -16,6 +16,7 @@ import sys
 import tarfile
 from tempfile import TemporaryDirectory
 import time
+import traceback
 import uuid
 import zipfile
 
@@ -46,14 +47,23 @@ EXES = {'Electronic Load Tool.exe', 'electronicload-tool.exe',
 
 def version_of(root=None):
     root = ROOT if root is None else root
-    text = (root / 'pyproject.toml').read_text(encoding='utf-8')
+    try:
+        text = (root / 'pyproject.toml').read_text(encoding='utf-8')
+    except (OSError, UnicodeDecodeError) as exc:
+        raise ValueError('Invalid project metadata: pyproject.toml') from exc
     version = re.search(r'(?m)^version\s*=\s*"([^"]+)"', text)
     if not version or not re.fullmatch(r'[0-9][A-Za-z0-9.!+_-]*', version[1]):
         raise ValueError('Invalid project version')
     value = version[1]
-    desktop = json.loads((root / 'desktop/package.json').read_text(encoding='utf-8'))
-    lock = json.loads((root / 'desktop/package-lock.json').read_text(encoding='utf-8'))
-    if any(v != value for v in (desktop['version'], lock['version'], lock['packages']['']['version'])):
+    try:
+        desktop = json.loads((root / 'desktop/package.json').read_text(encoding='utf-8'))
+        lock = json.loads((root / 'desktop/package-lock.json').read_text(encoding='utf-8'))
+        versions = (desktop['version'], lock['version'], lock['packages']['']['version'])
+    except (ValueError, KeyError, TypeError, OSError) as exc:
+        # JSON/Unicode decode errors are ValueErrors; a structurally wrong
+        # package file must fail the same clean way, without a traceback.
+        raise ValueError('Invalid desktop package metadata') from exc
+    if any(v != value for v in versions):
         raise ValueError('Python and Electron package/lock versions must match')
     return value
 
@@ -91,7 +101,12 @@ def check_files(directory, version):
             not p.is_file() or linked(p) or not p.stat().st_size for p in entries):
         raise ValueError('Release must contain exactly four non-empty regular files')
     hashes = {}
-    for line in (directory / 'checksums.txt').read_text(encoding='utf-8').splitlines():
+    try:
+        checksum_lines = (directory / 'checksums.txt').read_text(
+            encoding='utf-8').splitlines()
+    except UnicodeDecodeError as exc:
+        raise ValueError('Invalid checksums.txt encoding') from exc
+    for line in checksum_lines:
         match = re.fullmatch(r'([0-9a-fA-F]{64})  (.+)', line)
         if not match or match[2] in hashes:
             raise ValueError('Invalid or duplicate checksum entry')
@@ -128,35 +143,50 @@ def check_package_metadata(data, version):
 def check_distributions(directory, version, source_root=None):
     source = ROOT if source_root is None else Path(source_root)
     _, wheel, sdist = names(version)
-    with zipfile.ZipFile(directory / wheel) as archive:
-        metadata = f'{DIST}-{version}.dist-info/METADATA'
-        if [n for n in archive.namelist() if n.endswith('.dist-info/METADATA')] != [metadata]:
-            raise ValueError('Unexpected wheel metadata layout')
-        check_package_metadata(archive.read(metadata), version)
-        for name in ('LICENSE', 'THIRD_PARTY_NOTICES.txt'):
-            if archive.read(f'{DIST}-{version}.dist-info/licenses/{name}') != (source / name).read_bytes():
-                raise ValueError(f'Missing or different wheel license: {name}')
-        config = configparser.ConfigParser()
-        config.read_string(archive.read(f'{DIST}-{version}.dist-info/entry_points.txt').decode('utf-8'))
-        expected = {TOOL: f'{DIST}_cli.cli:main',
-                    f'{TOOL}-webui': f'{DIST}_webui.server:main',
-                    f'{TOOL}-webui-launcher': f'{DIST}_webui.launcher:main'}
-        if dict(config['console_scripts']) != expected:
-            raise ValueError('Unexpected wheel console entry points')
-        for package in (f'{DIST}_core', f'{DIST}_cli', f'{DIST}_webui'):
-            if f'{package}/__init__.py' not in archive.namelist():
-                raise ValueError(f'Missing wheel package: {package}')
-    with tarfile.open(directory / sdist) as archive:
-        root = f'{DIST}-{version}'
-        if {n.split('/')[0] for n in archive.getnames()} != {root}:
-            raise ValueError('Unexpected sdist root')
-        with archive.extractfile(f'{root}/PKG-INFO') as stream:
-            check_package_metadata(stream.read(), version)
-        for name in ('LICENSE', 'THIRD_PARTY_NOTICES.txt'):
-            with archive.extractfile(f'{root}/{name}') as stream:
-                if stream.read() != (source / name).read_bytes():
+    # A damaged artifact is a validation failure, not a crash: archive,
+    # config and decode errors become a clean ValueError naming only the
+    # file, so no traceback or local path reaches the outer log.
+    try:
+        with zipfile.ZipFile(directory / wheel) as archive:
+            metadata = f'{DIST}-{version}.dist-info/METADATA'
+            if [n for n in archive.namelist()
+                    if n.endswith('.dist-info/METADATA')] != [metadata]:
+                raise ValueError('Unexpected wheel metadata layout')
+            check_package_metadata(archive.read(metadata), version)
+            for name in ('LICENSE', 'THIRD_PARTY_NOTICES.txt'):
+                if archive.read(f'{DIST}-{version}.dist-info/licenses/{name}') != (source / name).read_bytes():
+                    raise ValueError(f'Missing or different wheel license: {name}')
+            config = configparser.ConfigParser()
+            config.read_string(archive.read(
+                f'{DIST}-{version}.dist-info/entry_points.txt').decode('utf-8'))
+            expected = {TOOL: f'{DIST}_cli.cli:main',
+                        f'{TOOL}-webui': f'{DIST}_webui.server:main',
+                        f'{TOOL}-webui-launcher': f'{DIST}_webui.launcher:main'}
+            if dict(config['console_scripts']) != expected:
+                raise ValueError('Unexpected wheel console entry points')
+            for package in (f'{DIST}_core', f'{DIST}_cli', f'{DIST}_webui'):
+                if f'{package}/__init__.py' not in archive.namelist():
+                    raise ValueError(f'Missing wheel package: {package}')
+    except (zipfile.BadZipFile, KeyError, configparser.Error,
+            UnicodeDecodeError, EOFError, OSError) as exc:
+        raise ValueError(f'Invalid distribution artifact: {wheel}') from exc
+    try:
+        with tarfile.open(directory / sdist) as archive:
+            root = f'{DIST}-{version}'
+            if {n.split('/')[0] for n in archive.getnames()} != {root}:
+                raise ValueError('Unexpected sdist root')
+            for name in ('PKG-INFO', 'LICENSE', 'THIRD_PARTY_NOTICES.txt'):
+                stream = archive.extractfile(f'{root}/{name}')
+                if stream is None:
+                    raise ValueError(f'Missing sdist member: {name}')
+                with stream:
+                    data = stream.read()
+                if name == 'PKG-INFO':
+                    check_package_metadata(data, version)
+                elif data != (source / name).read_bytes():
                     raise ValueError(f'Missing or different sdist license: {name}')
-
+    except (tarfile.TarError, KeyError, EOFError, OSError) as exc:
+        raise ValueError(f'Invalid distribution artifact: {sdist}') from exc
 
 def file_manifest(directory):
     result = {}
@@ -171,7 +201,11 @@ def file_manifest(directory):
 def extract_zip(archive_path, destination, root_name):
     if destination.exists():
         raise ValueError('Extraction directory must be fresh')
-    with zipfile.ZipFile(archive_path) as archive:
+    try:
+        archive = zipfile.ZipFile(archive_path)
+    except (zipfile.BadZipFile, EOFError, OSError) as exc:
+        raise ValueError(f'Invalid ZIP archive: {Path(archive_path).name}') from exc
+    with archive:
         seen = set()
         for member in archive.infolist():
             name = member.filename.rstrip('/')
@@ -185,7 +219,11 @@ def extract_zip(archive_path, destination, root_name):
                 raise ValueError(f'Invalid ZIP member: {member.filename}')
             seen.add(name.casefold())
         destination.mkdir(parents=True)
-        archive.extractall(destination)
+        try:
+            archive.extractall(destination)
+        except (zipfile.BadZipFile, EOFError, RuntimeError) as exc:
+            raise ValueError(
+                f'Invalid ZIP archive: {Path(archive_path).name}') from exc
     target = destination / root_name
     if list(destination.iterdir()) != [target] or not target.is_dir():
         raise ValueError('ZIP must have exactly one versioned application directory')
@@ -449,10 +487,16 @@ def smoke_environment(artifact, directory, cwd, version, invoke, requirements=No
     invoke(cli, '--not-a-real-option', cwd=cwd, expected_exit=2)
     if invoke(cli, '--version', cwd=cwd).strip() != f'{TOOL} {version}':
         raise ValueError('Installed CLI version mismatch')
-    manifest = json.loads(invoke(cli, 'manifest', '--json', cwd=cwd))
-    if (manifest.get('tool_version') != version or manifest.get('schema_version') != 2
-            or manifest['worker_protocol']['schema_versions'] != [3]
-            or manifest['worker_protocol']['compatibility_policy'] != 'v3-only'):
+    try:
+        manifest = json.loads(invoke(cli, 'manifest', '--json', cwd=cwd))
+        protocol = manifest['worker_protocol']
+        manifest_ok = (manifest.get('tool_version') == version
+                       and manifest.get('schema_version') == 2
+                       and protocol['schema_versions'] == [3]
+                       and protocol['compatibility_policy'] == 'v3-only')
+    except (ValueError, KeyError, TypeError, AttributeError) as exc:
+        raise ValueError('Installed Manifest is not valid JSON data') from exc
+    if not manifest_ok:
         raise ValueError('Installed Manifest version or contract mismatch')
     for name in (f'{TOOL}-webui', f'{TOOL}-webui-launcher'):
         exe = scripts / f'{name}{suffix}'
@@ -466,14 +510,23 @@ def smoke_environment(artifact, directory, cwd, version, invoke, requirements=No
 def extract_snapshot(archive_path, destination):
     """Extract a git archive, rejecting links and escaping members."""
     destination.mkdir(parents=True, exist_ok=False)
-    with tarfile.open(archive_path) as archive:
-        for member in archive.getmembers():
-            parts = member.name.rstrip('/').split('/')
-            if (member.issym() or member.islnk() or member.name.startswith('/')
-                    or any(part in ('', '.', '..') or ':' in part or '\\' in part
-                           for part in parts)):
-                raise ValueError(f'Invalid source snapshot member: {member.name}')
-        archive.extractall(destination)
+    try:
+        with tarfile.open(archive_path) as archive:
+            for member in archive.getmembers():
+                parts = member.name.rstrip('/').split('/')
+                if (member.issym() or member.islnk()
+                        or member.name.startswith('/')
+                        or any(part in ('', '.', '..') or ':' in part
+                               or '\\' in part for part in parts)):
+                    raise ValueError(
+                        f'Invalid source snapshot member: {member.name}')
+            # Explicit filter: members are already validated above, and
+            # 'tar' keeps the git archive modes (including executable
+            # bits) without the deprecation warning an unfiltered
+            # extractall emits into the outer log.
+            archive.extractall(destination, filter='tar')
+    except (tarfile.TarError, EOFError) as exc:
+        raise ValueError('Invalid source snapshot archive') from exc
     return destination
 
 
@@ -631,7 +684,9 @@ def acceptance(output_root):
                 step.update(result='PASS', exit_code=0)
             except Exception as exc:
                 # The shareable report carries no local paths or raw output;
-                # details stay in this run's command logs.
+                # details stay in this run's local logs, as in Meters.
+                (directory / 'failure.txt').write_text(
+                    traceback.format_exc(), encoding='utf-8')
                 step.update(result='FAIL', exit_code=getattr(exc, 'returncode', 1) or 1,
                             error=f'{step["name"]} failed ({type(exc).__name__}); '
                                   'see local command logs.')
@@ -676,7 +731,8 @@ def validate_report(report, version, commit):
             != list(STEPS)
             or any(step.get('result') != 'PASS' or type(step.get('exit_code')) is not int
                    or step.get('exit_code') != 0 for step in steps)
-            or report.get('pytest', {}).get('status') != 'PASS'):
+            or not isinstance(report.get('pytest'), dict)
+            or report['pytest'].get('status') != 'PASS'):
         raise ValueError('Acceptance report did not pass for this version and commit')
     hashes = report.get('artifact_hashes')
     if (not isinstance(hashes, dict) or set(hashes) != {*names(version), 'checksums.txt'}
@@ -692,11 +748,18 @@ def verify_against_report(directory, version, hashes):
         raise ValueError('Release artifacts changed after acceptance')
 
 
+def load_report(path):
+    try:
+        return json.loads(Path(path).read_text(encoding='utf-8'))
+    except (ValueError, OSError) as exc:
+        raise ValueError(f'Invalid acceptance report: {Path(path).name}') from exc
+
+
 def accepted_directory(output_root, version, commit):
     runs = list(output_root.iterdir())
     if len(runs) != 1 or not runs[0].is_dir() or not runs[0].name.startswith('run-'):
         raise ValueError('Expected exactly one acceptance run')
-    report = json.loads((runs[0] / 'report.json').read_text(encoding='utf-8'))
+    report = load_report(runs[0] / 'report.json')
     hashes = validate_report(report, version, commit)
     directory = runs[0] / 'release' / version
     verify_against_report(directory, version, hashes)
@@ -710,7 +773,7 @@ def verify_downloaded(directory, report_path, version, commit):
     all four files, including ``checksums.txt`` itself, are compared with
     the hashes recorded by that acceptance run.
     """
-    report = json.loads(Path(report_path).read_text(encoding='utf-8'))
+    report = load_report(report_path)
     hashes = validate_report(report, version, commit)
     verify_against_report(directory, version, hashes)
     return hashes
@@ -721,7 +784,7 @@ def stage_accepted(output_root, destination, version, commit):
     runs = list(output_root.iterdir())
     if len(runs) != 1 or not runs[0].is_dir() or not runs[0].name.startswith('run-'):
         raise ValueError('Expected exactly one acceptance run')
-    report = json.loads((runs[0] / 'report.json').read_text(encoding='utf-8'))
+    report = load_report(runs[0] / 'report.json')
     hashes = validate_report(report, version, commit)
     source = runs[0] / 'release' / version
     verify_against_report(source, version, hashes)
@@ -832,6 +895,18 @@ def main(argv=None):
                   'report and command logs.', file=sys.stderr)
         else:
             print(f'Release tooling failed: {exc}', file=sys.stderr)
+        return 1
+    except Exception as exc:
+        # Last-resort boundary for damaged inputs and other in-process
+        # errors: never leak a traceback, argv or local path to the
+        # outer log.  Known parsing boundaries above give the file name;
+        # anything unexpected is reported by exception type only.
+        if args.mode == 'acceptance':
+            print('Release tooling failed: see the local acceptance '
+                  'report and command logs.', file=sys.stderr)
+        else:
+            print(f'Release tooling failed: {type(exc).__name__}',
+                  file=sys.stderr)
         return 1
     return 0
 

@@ -341,6 +341,9 @@ def test_python_builders_chain_without_powershell(tmp_path, monkeypatch):
     env = next(kwargs['env'] for args, kwargs in calls if '--distpath' in args)
     assert 'PYTHONPATH' not in env
     assert env['PYTHONNOUSERSITE'] == '1'
+    # --clean must only clear this source tree's dedicated PyInstaller
+    # cache, never the shared per-user cache.
+    assert env['PYINSTALLER_CONFIG_DIR'] == str(source / 'build/pyinstaller-config')
     npm = [args[1:] for args in commands if args[0] == 'npm']
     assert npm == [('ci',), ('run', 'check'), ('run', 'dist:win')]
     assert (desktop / '_internal/_tcl_data/license.terms').read_bytes() == b'upstream tcl notice\n'
@@ -820,3 +823,57 @@ def test_formal_smoke_compares_against_snapshot(project, tmp_path):
     with pytest.raises(ValueError):
         release.smoke_release(directory, VERSION,
                               project / '.tmp_tests/smoke-checkout', invoke)
+
+
+def test_snapshot_extraction_keeps_modes_without_warning(tmp_path):
+    import stat
+    import warnings
+    archive_path = tmp_path / 'source.tar'
+    with tarfile.open(archive_path, 'w') as archive:
+        entry = tarfile.TarInfo('tool.sh')
+        entry.size = 3
+        entry.mode = 0o755
+        archive.addfile(entry, io.BytesIO(b'#!/bin/sh\n'[:3]))
+    with warnings.catch_warnings():
+        warnings.simplefilter('error')
+        release.extract_snapshot(archive_path, tmp_path / 'source')
+    mode = (tmp_path / 'source/tool.sh').stat().st_mode
+    if os.name != 'nt':
+        assert mode & stat.S_IXUSR
+
+
+def test_damaged_artifacts_and_report_fail_cleanly(project, tmp_path, capsys):
+    directory = make_release(project, project / 'release')
+    _, wheel, sdist = release.names(VERSION)
+    for name in (wheel, sdist):
+        original = (directory / name).read_bytes()
+        (directory / name).write_bytes(b'not an archive')
+        with pytest.raises(ValueError, match='Invalid distribution artifact'):
+            release.check_distributions(directory, VERSION)
+        (directory / name).write_bytes(original)
+    # Damaged ZIP extraction and damaged report JSON take the same clean
+    # path: exit 1 through the CLI, file name only, no traceback or path.
+    bad_zip = tmp_path / 'broken.zip'
+    bad_zip.write_bytes(b'not a zip')
+    with pytest.raises(ValueError, match='Invalid ZIP archive: broken.zip'):
+        release.extract_zip(bad_zip, tmp_path / 'out', 'electronicload-tool-0.1.0')
+    (project / 'pyproject.toml').write_text(
+        '[project]\nversion = "0.1.0"\n', encoding='utf-8')
+    (project / 'desktop').mkdir(exist_ok=True)
+    (project / 'desktop/package.json').write_text(
+        '{"version": "0.1.0"}', encoding='utf-8')
+    (project / 'desktop/package-lock.json').write_text(
+        '{"version": "0.1.0", "packages": {"": {"version": "0.1.0"}}}',
+        encoding='utf-8')
+    report = tmp_path / 'report.json'
+    report.write_text('{not json', encoding='utf-8')
+    assert release.main(['verify-assets', '--directory', str(directory),
+                         '--report', str(report), '--commit', COMMIT]) == 1
+    captured = capsys.readouterr()
+    assert 'report.json' in captured.err
+    assert 'Traceback' not in captured.err
+    assert str(tmp_path) not in captured.err
+    # A structurally wrong report (pytest not an object) is refused, not
+    # crashed on.
+    with pytest.raises(ValueError, match='did not pass'):
+        release.validate_report({'pytest': []}, VERSION, COMMIT)
