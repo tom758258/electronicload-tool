@@ -85,51 +85,20 @@ jobs:
           }
           & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $script
           if ($LASTEXITCODE -ne 0) { throw "$script failed ($LASTEXITCODE)" }
-      - name: Stage downloadable ZIP
+      - name: Stage and smoke downloadable ZIP (no hardware)
         if: inputs.build_mode == 'bundle' || inputs.build_mode == 'desktop'
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $mode = '${{ inputs.build_mode }}'
           $source = if ($mode -eq 'bundle') { 'dist/electronicload-tool' } else { 'dist/desktop/win-unpacked' }
-          if (-not (Test-Path -LiteralPath $source -PathType Container)) { throw "Missing output: $source" }
-          $staging = '.tmp_tests/actions-stage/electronicload-tool'
           $zip = ".tmp_tests/actions-artifacts/electronicload-tool-$mode-windows-x64.zip"
-          New-Item -ItemType Directory -Force -Path $staging | Out-Null
-          New-Item -ItemType Directory -Force -Path (Split-Path $zip -Parent) | Out-Null
-          foreach ($entry in Get-ChildItem -LiteralPath $source -Force) {
-            Copy-Item -LiteralPath $entry.FullName -Destination $staging -Recurse -Force
-          }
-          Compress-Archive -LiteralPath $staging -DestinationPath $zip
-          if (-not (Test-Path -LiteralPath $zip -PathType Leaf)) { throw "Missing ZIP: $zip" }
-      - name: Smoke extracted actual ZIP (no hardware)
-        if: inputs.build_mode == 'bundle' || inputs.build_mode == 'desktop'
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $mode = '${{ inputs.build_mode }}'
-          $zip = ".tmp_tests/actions-artifacts/electronicload-tool-$mode-windows-x64.zip"
-          $extract = '.tmp_tests/desktop smoke 測試'
-          Expand-Archive -LiteralPath $zip -DestinationPath $extract
-          $target = Join-Path $extract 'electronicload-tool'
-          $roots = @(Get-ChildItem -LiteralPath $extract -Force)
-          if ($roots.Count -ne 1 -or -not (Test-Path -LiteralPath $target -PathType Container)) {
-            throw 'ZIP must contain exactly one electronicload-tool root directory'
-          }
-          # Compression must not silently omit any staged file.
-          $staging = (Resolve-Path -LiteralPath '.tmp_tests/actions-stage/electronicload-tool').Path
-          $stagedFiles = @(Get-ChildItem -LiteralPath $staging -Recurse -File -Force)
-          $extractedFiles = @(Get-ChildItem -LiteralPath $target -Recurse -File -Force)
-          if ($stagedFiles.Count -ne $extractedFiles.Count) { throw 'ZIP file count mismatch' }
-          foreach ($file in $stagedFiles) {
-            $relative = $file.FullName.Substring($staging.Length + 1)
-            $copy = Join-Path $target $relative
-            if (-not (Test-Path -LiteralPath $copy -PathType Leaf) -or
-                (Get-Item -LiteralPath $copy).Length -ne $file.Length) {
-              throw "Missing or truncated ZIP file: $relative"
-            }
-          }
-          $arguments = @('scripts/desktop_bundle_smoke.py', $target)
+          & .\.venv\Scripts\python.exe -E -s scripts/release_tool.py archive --directory $source --destination $zip --root-name electronicload-tool
+          if ($LASTEXITCODE -ne 0) { throw 'ZIP staging failed' }
+          $arguments = @('-E', '-s', 'scripts/release_tool.py', 'smoke-archive',
+                         '--archive', $zip, '--directory', $source,
+                         '--destination', '.tmp_tests/desktop smoke 測試',
+                         '--root-name', 'electronicload-tool')
           if ($mode -eq 'desktop') { $arguments += '--desktop' }
           & .\.venv\Scripts\python.exe @arguments
           if ($LASTEXITCODE -ne 0) { throw "Windows packaging smoke failed ($LASTEXITCODE)" }
@@ -138,9 +107,9 @@ jobs:
         shell: pwsh
         run: |
           $version = '${{ steps.meta.outputs.version }}'
-          & .\.venv\Scripts\python.exe scripts/release_tool.py smoke --directory "release/$version" --destination '.tmp_tests/actions-release smoke 測試'
+          & .\.venv\Scripts\python.exe -E -s scripts/release_tool.py smoke --directory "release/$version" --destination '.tmp_tests/actions-release smoke 測試'
           if ($LASTEXITCODE -ne 0) { throw 'Release ZIP smoke failed' }
-          & .\.venv\Scripts\python.exe scripts/release_tool.py stage --directory "release/$version" --destination .tmp_tests/actions-artifacts
+          & .\.venv\Scripts\python.exe -E -s scripts/release_tool.py stage --directory "release/$version" --destination .tmp_tests/actions-artifacts
           if ($LASTEXITCODE -ne 0) { throw 'Release artifact staging failed' }
       - name: Run and verify formal release acceptance (no hardware)
         id: acceptance
@@ -151,7 +120,7 @@ jobs:
           if (Test-Path -LiteralPath $env:ACCEPTANCE_OUTPUT_ROOT) { throw 'Acceptance output must be fresh' }
           & powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/release-acceptance.ps1 -OutputRoot $env:ACCEPTANCE_OUTPUT_ROOT
           if ($LASTEXITCODE -ne 0) { throw 'Release acceptance failed' }
-          & .\.venv\Scripts\python.exe scripts/release_tool.py stage --output-root $env:ACCEPTANCE_OUTPUT_ROOT --commit $env:GITHUB_SHA --destination .tmp_tests/actions-artifacts
+          & .\.venv\Scripts\python.exe -E -s scripts/release_tool.py stage --output-root $env:ACCEPTANCE_OUTPUT_ROOT --commit $env:GITHUB_SHA --destination .tmp_tests/actions-artifacts
           if ($LASTEXITCODE -ne 0) { throw 'Acceptance artifact verification failed' }
           'verified=true' >> $env:GITHUB_OUTPUT
           "source_commit=$env:GITHUB_SHA" >> $env:GITHUB_OUTPUT
@@ -163,7 +132,6 @@ jobs:
           path: |
             ${{ env.ACCEPTANCE_OUTPUT_ROOT }}/run-*/report.json
             ${{ env.ACCEPTANCE_OUTPUT_ROOT }}/run-*/summary.md
-            ${{ env.ACCEPTANCE_OUTPUT_ROOT }}/run-*/command-*.txt
           include-hidden-files: true
           if-no-files-found: warn
           retention-days: 30
@@ -195,8 +163,21 @@ jobs:
         with:
           name: ${{ needs.build.outputs.artifact_name }}
           path: release-assets
-      - name: Verify downloaded release artifacts
-        run: python scripts/release_tool.py verify-assets --directory release-assets
+      - name: Download acceptance evidence from the same run
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.build.outputs.artifact_name }}-evidence
+          path: acceptance-evidence
+      - name: Verify downloaded assets against the same-run acceptance report
+        shell: bash
+        run: |
+          set -euo pipefail
+          mapfile -d '' -t reports < <(find acceptance-evidence -type f -name report.json -print0)
+          if (( ${#reports[@]} != 1 )); then
+            echo "::error::Expected exactly one acceptance report from this run."
+            exit 1
+          fi
+          python -E -s scripts/release_tool.py verify-assets --directory release-assets --report "${reports[0]}" --commit "$GITHUB_SHA"
       - name: Check release tag is unused
         env:
           GH_TOKEN: ${{ github.token }}
