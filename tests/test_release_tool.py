@@ -359,17 +359,37 @@ def test_bundle_tcl_notice_rules(tmp_path, version, notice, match):
             require_windows=False)
 
 
-def test_remove_owned_refuses_linked_ancestor_and_target(tmp_path):
+def test_remove_owned_refuses_linked_ancestor_and_target(tmp_path, monkeypatch):
     source = tmp_path / 'source'
     external = tmp_path / 'external'
     external.mkdir()
     sentinel = external / 'keep.txt'
     sentinel.write_text('keep', encoding='utf-8')
     source.mkdir()
+    (source / 'dist').mkdir()
+    # Portable refusal contract: even where the account cannot create a
+    # symlink or junction, the linked-ancestor check itself is exercised
+    # here, so the formal suite never skips this boundary.
+    monkeypatch.setattr(builders, 'linked',
+                        lambda path: Path(path).name == 'dist')
+    with pytest.raises(ValueError, match='through a link'):
+        builders.safe_remove_owned(source / 'dist/electronicload-tool', source)
+    assert sentinel.read_text(encoding='utf-8') == 'keep'
+    assert (source / 'dist').is_dir()
+    with pytest.raises(ValueError, match='through a link'):
+        builders.safe_remove_owned(source / 'dist', source)
+    assert sentinel.read_text(encoding='utf-8') == 'keep'
+    monkeypatch.undo()
+    # Real link where the platform allows it: symlink, or a Windows
+    # junction (which needs no special privilege) as the fallback.
+    shutil.rmtree(source / 'dist')
     try:
         (source / 'dist').symlink_to(external, target_is_directory=True)
     except OSError:
-        pytest.skip('symlinks are not available')
+        if os.name != 'nt':
+            return
+        subprocess.run(['cmd', '/c', 'mklink', '/J', str(source / 'dist'),
+                        str(external)], check=True, capture_output=True)
     with pytest.raises(ValueError, match='through a link'):
         builders.safe_remove_owned(source / 'dist/electronicload-tool', source)
     assert sentinel.read_text(encoding='utf-8') == 'keep'
@@ -404,7 +424,7 @@ def acceptance_fixture(project, monkeypatch, *, fail_pytest=False):
     monkeypatch.setattr(release, 'build', fake_build)
     monkeypatch.setattr(release, 'smoke_release', lambda *args, **kwargs: None)
     monkeypatch.setattr(release, 'locked_requirements',
-                        lambda directory, invoke: (directory / 'r.txt', directory / 'b.txt'))
+                        lambda directory, invoke, **kwargs: (directory / 'r.txt', directory / 'b.txt'))
     monkeypatch.setattr(release, 'installed_smoke', lambda *args, **kwargs: None)
     calls = []
     def fake_run(*args, **kwargs):
@@ -415,6 +435,8 @@ def acceptance_fixture(project, monkeypatch, *, fail_pytest=False):
             return COMMIT + '\n'
         if args[:2] == ('git', 'ls-files'):
             return 'H file\n'
+        if 'pytest' in args:
+            return '2544 passed, 3 skipped, 9 deselected in 900.00s\n'
         return ''
     monkeypatch.setattr(release, 'run', fake_run)
     return calls, built
@@ -439,6 +461,7 @@ def test_formal_acceptance_runs_full_suite_once_then_builds(project, monkeypatch
     path, = (project / '.tmp_tests/acceptance').glob('run-*/report.json')
     report = json.loads(path.read_text(encoding='utf-8'))
     assert report['ok'] is True and report['pytest']['status'] == 'PASS'
+    assert report['pytest']['summary'] == '2544 passed, 3 skipped, 9 deselected'
     assert [step['result'] for step in report['steps']] == ['PASS'] * len(release.STEPS)
     assert set(report['artifact_hashes']) == {*release.names(VERSION), 'checksums.txt'}
 
@@ -591,3 +614,134 @@ def test_daily_ci_and_draft_workflow_boundaries():
     assert 'download-artifact' in draft and '-evidence' in draft
     assert 'verify-assets' in draft and '--report' in draft and '--commit' in draft
     assert 'command-*.txt' not in build
+
+
+def test_formal_run_log_keeps_raw_output_local(tmp_path, capsys):
+    log = tmp_path / 'command-001.txt'
+    code = ("import sys; print('raw-out C:/private/place'); "
+            "print('raw-err secret-detail', file=sys.stderr); sys.exit(3)")
+    with pytest.raises(subprocess.CalledProcessError):
+        release.run(sys.executable, '-c', code, log=log)
+    captured = capsys.readouterr()
+    assert 'raw-out' not in captured.out + captured.err
+    assert 'raw-err' not in captured.out + captured.err
+    assert 'private' not in captured.out + captured.err
+    assert 'command-001.txt' in captured.err
+    saved = log.read_text(encoding='utf-8')
+    assert 'raw-out C:/private/place' in saved and 'raw-err secret-detail' in saved
+    # Ordinary mode without a log keeps showing the raw output.
+    with pytest.raises(subprocess.CalledProcessError):
+        release.run(sys.executable, '-c', code)
+    captured = capsys.readouterr()
+    assert 'raw-err secret-detail' in captured.err
+
+
+def test_pytest_summary_counts_only():
+    assert release.pytest_summary(
+        'FAILED tests/x.py::y - boom\n2 failed, 10 passed, 1 skipped in 3s\n'
+    ) == '10 passed, 2 failed, 1 skipped'
+    assert release.pytest_summary('no counts here') is None
+    assert release.pytest_summary('') is None
+
+
+def test_ordinary_bundle_desktop_skip_version_alignment(project, monkeypatch):
+    (project / 'pyproject.toml').write_text('[project]\nversion = "0.1.0"\n',
+                                            encoding='utf-8')
+    desktop = project / 'desktop'
+    desktop.mkdir()
+    (desktop / 'package.json').write_text('{"version": "0.2.0"}', encoding='utf-8')
+    (desktop / 'package-lock.json').write_text(
+        '{"version": "0.2.0", "packages": {"": {"version": "0.2.0"}}}',
+        encoding='utf-8')
+    monkeypatch.setattr(builders, 'require_windows_x64', lambda: None)
+    monkeypatch.setattr(builders, 'require_project_python', lambda root=None: None)
+    built = []
+    monkeypatch.setattr(builders, 'build_bundle', lambda root: built.append('bundle'))
+    monkeypatch.setattr(builders, 'build_desktop', lambda root: built.append('desktop'))
+    assert release.main(['bundle']) == 0
+    assert release.main(['desktop']) == 0
+    assert built == ['bundle', 'desktop']
+    # The release path keeps the alignment check and refuses before building.
+    assert release.main(['build']) == 1
+    assert built == ['bundle', 'desktop']
+
+
+def test_spec_collects_assets_from_its_own_source_tree(tmp_path, monkeypatch):
+    # The spec in a snapshot must collect Help/static from that snapshot,
+    # not through the editable install pointing at the original checkout.
+    snapshot = tmp_path / 'snapshot'
+    for relative, data in (
+            ('src/electronicload_tool_cli/help/guide.html', b'cli'),
+            ('src/electronicload_tool_webui/static/app.js', b'app'),
+            ('src/electronicload_tool_webui/static/help/webui.html', b'web')):
+        path = snapshot / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+    (snapshot / 'desktop/assets').mkdir(parents=True)
+    spec = snapshot / 'scripts/electronicload-tool-windows.spec'
+    spec.parent.mkdir(parents=True)
+    spec.write_bytes((release.ROOT / 'scripts/electronicload-tool-windows.spec')
+                     .read_bytes())
+    (tmp_path / 'LICENSE.txt').write_text('python license', encoding='utf-8')
+    monkeypatch.setattr(sys, 'base_prefix', str(tmp_path))
+    captured = {}
+
+    class FakeAnalysis:
+        def __init__(self, scripts, pathex=None, datas=None, hiddenimports=None):
+            captured.setdefault('datas', []).extend(datas or [])
+            captured['pathex'] = pathex
+            self.pure = self.scripts = self.binaries = self.datas = []
+
+    import types
+    modules = {}
+    for name in ('PyInstaller', 'PyInstaller.building', 'PyInstaller.building.api',
+                 'PyInstaller.building.build_main', 'PyInstaller.utils',
+                 'PyInstaller.utils.hooks'):
+        modules[name] = types.ModuleType(name)
+    modules['PyInstaller.building.api'].COLLECT = lambda *a, **k: None
+    modules['PyInstaller.building.api'].EXE = lambda *a, **k: None
+    modules['PyInstaller.building.api'].PYZ = lambda *a, **k: None
+    modules['PyInstaller.building.build_main'].Analysis = FakeAnalysis
+    modules['PyInstaller.utils.hooks'].copy_metadata = lambda *a, **k: []
+    saved = {name: sys.modules.get(name) for name in modules}
+    sys.modules.update(modules)
+    try:
+        code = compile(spec.read_text(encoding='utf-8'), str(spec), 'exec')
+        exec(code, {'__name__': 'spec_under_test', 'SPECPATH': str(spec.parent)})
+    finally:
+        for name, module in saved.items():
+            if module is None:
+                sys.modules.pop(name, None)
+            else:
+                sys.modules[name] = module
+    sources = {Path(source) for source, _ in captured['datas']
+               if 'electronicload_tool_' in str(source)}
+    assert sources == {snapshot / 'src/electronicload_tool_cli/help/guide.html',
+                       snapshot / 'src/electronicload_tool_webui/static/app.js',
+                       snapshot / 'src/electronicload_tool_webui/static/help/webui.html'}
+    assert captured['pathex'] == [str(snapshot / 'src')]
+
+
+def test_formal_smoke_compares_against_snapshot(project, tmp_path):
+    directory = make_release(project, project / 'release')
+    snapshot = tmp_path / 'snapshot'
+    shutil.copytree(project / 'src', snapshot / 'src')
+    for name in ('LICENSE', 'THIRD_PARTY_NOTICES.txt'):
+        (snapshot / name).write_bytes((project / name).read_bytes())
+    # The original checkout diverges after the snapshot (ignored or edited
+    # files); formal smoke must still compare against the snapshot.
+    (project / 'src/electronicload_tool_webui/static/guide.html').write_bytes(b'other')
+    (project / 'LICENSE').write_bytes(b'changed')
+    calls = []
+
+    def invoke(*args, **kwargs):
+        calls.append(args)
+        return f'electronicload-tool {VERSION}\n' if '--version' in args else ''
+
+    release.smoke_release(directory, VERSION, project / '.tmp_tests/smoke-snapshot',
+                          invoke, source_root=snapshot)
+    deep = next(args for args in calls if 'desktop_bundle_smoke.py' in str(args))
+    assert str(snapshot / 'scripts/desktop_bundle_smoke.py') in map(str, deep)
+    with pytest.raises(ValueError):
+        release.smoke_release(directory, VERSION,
+                              project / '.tmp_tests/smoke-checkout', invoke)
