@@ -102,7 +102,7 @@
 <ul><li>Dry-run returns a command plan, not a reading.</li>
 <li>Simulate uses a shared simulator for the lifetime of the server; its Input starts OFF.</li>
 <li>Live mode is the initial mode; no resource is selected and Hardware Writes remain locked until one is supplied.</li>
-<li>Each LIVE request checks exact identity and safety in Core; Core Checked after supplying a resource is not blanket permission to write.</li>
+<li>Each LIVE request checks exact identity and safety in Core; The &quot;Checked by Core per request&quot; status after supplying a resource is not blanket permission to write.</li>
 <li>Scan Device explicitly probes USB/ASRL INSTR resources with <code>*IDN?</code> and lists only valid responders, showing the VISA resource, manufacturer and model.</li>
 <li>Other responding models may appear; a scan result is not Product LIVE authorization.</li>
 <li>An explicitly requested successful scan selects the first result and requests Identify when permitted.</li>

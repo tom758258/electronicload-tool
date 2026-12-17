@@ -33,7 +33,7 @@ Simulation and dry-run never grant hardware authorization.
 - Fail-closed model, command, transport and backend permissions; no implicit Input ON.
 - Software Sequence with JSON preview, simulator and one Worker job per run. See the [CLI guide](docs/cli/README.md#software-sequence).
 - [Workflows](docs/cli/README.md#basic-workflows) for periodic or conditional measurement, timed CC load and CC discharge through CLI, Worker, Browser WebUI or Desktop.
-- Measure Log and Measure Until support up to 1,000,000 samples, optional CSV, and the documented Input control and stopping options. WebUI also provides Live Data monitoring, recent job history, bilingual offline Help and System/Light/Dark themes.
+- Measure Log and Measure Until support up to 1,000,000 samples, optional CSV, and the documented Input control and stopping options. WebUI provides 25 workspaces (System, Input/Fixed, Measurement, Advanced Load, Protection including Clear Protection, and Workflows) plus Live Data monitoring, recent job history, bilingual offline Help and System/Light/Dark themes; see the [WebUI README](docs/webui/README.md) for the workspace list.
 
 ## Project Structure
 
@@ -74,12 +74,8 @@ structure, package boundaries and documentation ownership.
 
 The single Python distribution and its dependencies are defined in
 [pyproject.toml](pyproject.toml) and [uv.lock](uv.lock).
-The WebUI supports System Information, Configuration Readback, SCPI Error Queue,
-Fixed Mode, Input Control, VON, Short, CR-LED, Current Slow Rise, Input Timer,
-Measurement, Min/Max, Discharge Measurement, Average, Transient Setup, LIST Editor,
-Trigger Setup, TRACE Capture, Protection Setup, Sequence Editor, Measure Log, Measure Until, Timed Load, Discharge Test and Live Data monitoring
-using the shared Core LIVE policy and applicable offline modes. WebUI discovery is
-explicit and verifies USB/ASRL INSTR responders via `*IDN?`. The Windows Desktop uses the same WebUI and Core.
+WebUI discovery is explicit and verifies USB/ASRL INSTR responders via `*IDN?`.
+The Windows Desktop uses the same WebUI and Core.
 
 ### VISA Connections and LIVE Support
 
@@ -239,13 +235,10 @@ staging and Draft creation re-verify them against the same run's report, and
 rebuilding or rewriting `checksums.txt` is not a substitute. It never
 connects to an instrument or publishes a release.
 
-Daily CI never runs the formal gate: a release-tooling pull request only
-builds an ordinary Windows release and runs a basic packaging smoke, whose
-artifacts are not a formal handoff. The manual Build Windows workflow
-supports `bundle`, `desktop`, `release` (default) and `release-acceptance`.
-Only a successful acceptance on `main` with `create_draft` explicitly enabled
-can create a GitHub Draft Release, after the downloaded assets are re-verified
-against the same run's report. Publishing remains manual. See
+Daily CI never runs the formal gate, and its artifacts are not a formal
+handoff. Only a successful acceptance on `main` with `create_draft`
+explicitly enabled can create a GitHub Draft Release; publishing remains
+manual. See
 [Formal release acceptance](docs/testing-guidelines.md#formal-release-acceptance) and
 [CHANGELOG.md](CHANGELOG.md).
 
@@ -286,6 +279,9 @@ is implied by a documentation change.
 - [Electronic Load Worker Contract](docs/contracts/electronicload-worker-contract.md)
 - [Common Worker Protocol](docs/contracts/common-worker-protocol.md)
 - [Common CLI JSON / JSONL Contract](docs/contracts/common-cli-jsonl-contract.md)
+- [Common Orchestrator Workflows](docs/contracts/common-orchestrator-workflows.md)
+- [Common Streaming Extension](docs/contracts/common-streaming-extension.md)
+- [Documentation Style](docs/documentation-style.md)
 - [Testing Guidelines](docs/testing-guidelines.md)
 - [AGENTS.md](AGENTS.md) — contribution and safety boundaries
 

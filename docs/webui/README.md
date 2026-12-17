@@ -2,15 +2,15 @@
 
 The WebUI is a local browser interface for Electronic Load Tool. It uses the same Core as the CLI and does not launch CLI subprocesses.
 
-The following workspaces support Live, Simulate and Dry-run within the shared Core policy:
+The following 25 workspaces support Live, Simulate and Dry-run within the shared Core policy:
 
 | Function group | Workspaces |
 | --- | --- |
 | System | System Information, Configuration Readback, SCPI Error Queue |
-| Input / Fixed | Fixed Mode, Input Control, VON, Short, CR-LED, Current Slow Rise, Input Timer |
-| Measurement | Measurement, Min/Max, Discharge Readback, Average, TRACE Capture |
+| Input / Fixed | Input Control, Fixed Mode, VON Setup, Short Control, CR-LED Setup, Current Slow Rise, Input Timer |
+| Measurement | Measurement, Min / Max, Discharge Readback, Average Setup, TRACE Capture |
 | Advanced Load | Transient Setup, LIST Editor, Trigger Setup |
-| Protection | Protection Setup |
+| Protection | Protection Setup, Clear Protection |
 | Workflows | Sequence Editor, Measure Log, Measure Until, Timed Load, Discharge Test |
 
 - Live Data monitoring supports Live and Simulate.

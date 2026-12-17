@@ -86,7 +86,7 @@ follow the result contract's links for the detailed domain fields.
 | `set-von` | `{"voltage": <number>, "latch": "on"\|"off"}` | Offline VON settings, confirmed Input OFF required |
 | `von-status` | `{}` | Read-only VON settings |
 | `short-on` | `{}` | Simulate: Input ON and Fixed CC/CV/CR/CW required; LIVE: Fixed CC, Input OFF, Transient OFF, Timer OFF |
-| `short-off` | `{}` | Confirmed simulated Short OFF, independent of Input |
+| `short-off` | `{}` | Confirmed Short OFF, independent of Input |
 | `short-status` | `{}` | Read-only Short state |
 | `set-input-timer` | `{"seconds": <integer 1–60000>}` | Offline Timer seconds and enabled state; confirmed Input OFF and Fixed mode required |
 | `input-timer-enable` | `{}` | Offline Timer state; confirmed Input OFF, Fixed mode and Short OFF required |
@@ -104,13 +104,13 @@ follow the result contract's links for the detailed domain fields.
 | `list-save` | `{"slot": <integer 1–7>}` | Save configured LIST; explicit overwrite allowed |
 | `list-recall` | `{"slot": <integer 1–7>}` | Recall stored LIST and select CC + LIST |
 | `list-trigger` | `{}` | LIST status with software-trigger record; no completion inference |
-| `list-status` | `{}` | Known simulated LIST configuration/mode/slot/trigger |
+| `list-status` | `{}` | Known LIST configuration/mode/slot/trigger |
 | `list-exit` | `{}` | Confirmed Input OFF required; select FIXED, retain LIST data |
 | `trigger-configure` | `{"source":<source>}` or `{"source":"TIMER","interval_s":<number>}` | Offline Trigger Setup |
 | `trigger-status` | `{}` | Stored Trigger Source and Timer interval |
 | `protection-status` | `{}` or `{"events":true}` | Input, settings, condition register, optional read-and-clear event register |
 | `protection-set` | `{"confirm":true,...}` | Verify and apply only the requested settings or one power defaults group |
-| `protection-clear` | `{"confirm":true}` | Clear simulated latched faults with Input OFF |
+| `protection-clear` | `{"confirm":true}` | Clear latched faults with Input OFF |
 | `input-on` | `{"confirm_input_on": true}` | Confirmed `input_state: "ON"` or failure/UNKNOWN |
 | `input-off` | `{}` | Confirmed `input_state: "OFF"` or failure/UNKNOWN |
 
@@ -527,14 +527,16 @@ simulated Worker retains the resolved settings across jobs; dry-run does not
 inspect or mutate those settings. See [bounds and examples](../cli/README.md#fixed-software-auto-range).
 
 Manifest schema 2 adds the tool-specific `range_options: ["auto", "low", "high"]`
-to these three command entries beside the unchanged `kind: "async_job"`.
+to the four command entries `set-cc`, `set-cv`, `set-cr` and `set-cr-led` beside the unchanged `kind: "async_job"`.
 Consumers may use this additive capability field for selection; it is not a
 LIVE support declaration. Common Worker protocol 3, HTTP admission/state error
 timing, result fields, JSONL envelopes, lifecycle and exits remain unchanged.
 Auto uses Core's mode-specific bounds, readbacks and Input OFF/ON gates in
 all supported execution modes.
 
-## Offline Fixed CC Slew, VON and Short
+<a id="offline-fixed-cc-slew-von-and-short"></a>
+
+## Fixed CC Slew, VON and Short
 
 For Fixed CC, supply both `rise_slew` and `fall_slew` or omit both. Auto resolves
 the range using current before checking Slew. Low accepts 0.0001–0.25 A/μs and
@@ -543,7 +545,7 @@ High accepts 0.001–2.5 A/μs. Results with the pair add
 the existing result and LIVE write sequence.
 
 VON configuration and status return `threshold_v` as a decimal string and
-`latch` as `"on"|"off"`. The offline IT8812C profile accepts 0–120 V without
+`latch` as `"on"|"off"`. The IT8812C profile accepts 0–120 V without
 an assumed programming step. The simulated setting persists across mode changes.
 Short operations return `short_state` as `"ON"|"OFF"`. Short ON also requires
 Short OFF and a Worker that is not stopping. An explicit `input-off` remains
@@ -555,9 +557,10 @@ setups. Invalid arguments are rejected before job creation. Simulator state
 checks and refusals of valid LIVE requests occur during the accepted job.
 Dry-run validates arguments and returns `hardware_access: false` without
 checking or changing simulated state. The five new commands appear as
-`kind: "async_job"` in Manifest schema 2. All five and Fixed CC with Slew are
-blocked before VISA, including on contributor validation paths. See the
-[offline CLI usage](../cli/README.md#fixed-cc-slew-von-and-short).
+`kind: "async_job"` in Manifest schema 2. All five and Fixed CC with Slew support Product LIVE within the exact
+Core guards (Fixed CC setup for paired Slew and VON; Fixed CC with Input OFF,
+Transient OFF and Timer OFF for LIVE Short), as well as simulation and
+dry-run. See the [CLI usage](../cli/README.md#fixed-cc-slew-von-and-short).
 
 ## Offline Input Timer
 
@@ -745,7 +748,7 @@ Auto/Low/High selection. Core verifies range and setpoint readback; Input ON
 requires confirmation and the physical safety checks. Simulated CV readback
 is not hardware evidence.
 
-Fixed CR supports `simulate` and `dry_run` with Auto, Low **0.05–10 Ω**
+Fixed CR supports LIVE, `simulate` and `dry_run` with Auto, Low **0.05–10 Ω**
 or High **10–7,500 Ω**. Both ranges include 10 Ω; Auto prefers Low. `resistance` must be
 a finite JSON number (not a boolean or numeric string); no decimal-place or
 fixed-step restriction or rounding is applied. The
@@ -765,11 +768,11 @@ shared Core safety checks. No circuit/DUT model or resistance-derived V/I/P
 accuracy is claimed. HTTP 202 means accepted, not successful execution.
 Invalid CR arguments are rejected with HTTP 400 before creating a job.
 
-Fixed CW supports `simulate` and `dry_run` with **0–250 W inclusive** in
+Fixed CW supports LIVE, `simulate` and `dry_run` with **0–250 W inclusive** in
 **0.01 W** steps, including 0 W. The required `power` is a finite JSON number,
 not a boolean or numeric string. Missing power, invalid types, out-of-range
 values, non-step-aligned values and extra arguments (including `range`) are
-rejected with HTTP 400 before job creation. Core owns these offline model
+rejected with HTTP 400 before job creation. Core owns these model
 limits; no rounding, clamping or range selection is applied.
 
 CW results contain `power_w`. Simulation also returns `function_mode: "FIX"`,

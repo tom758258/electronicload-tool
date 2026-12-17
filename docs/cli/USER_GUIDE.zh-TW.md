@@ -85,7 +85,7 @@ Windows 發行版提供三種使用者介面，皆共用相同儀器控制 Core�
 
 ## 輸出與安全
 
-加上 `--json` 取得結構化結果。成功受理不代表負載已關閉；有載操作須明確確認，結束須查核 OFF 與清理結果。Stop 不是獨立硬體截止。LIVE 量測預設需初始 OFF；明確 Maintain 可維持 ON，並可選用 CSV。有載工作流程須由操作人員確認適合的電源、DUT 及獨立硬體截止，使用支援的請求設定。不得將模擬結果視為實機證據。
+加上 `--json` 取得結構化結果。退出碼：`0` 成功、`2` 參數／身分／驗證／支援政策拒絕、`3` 通訊或執行失敗。加 `--json` 時失敗輸出一個含 `ok: false` 與 `error` 物件（`code`、`message` 及選填 `details`）的 JSON；未加時錯誤輸出至 stderr。常用預設：`user-guide --lang` 預設 `en`；儀器指令 `--model` 預設 `itech-it8812c`、`--backend` 預設 `system`；Fixed `--range` 無預設，須指定 `auto`、`low` 或 `high`；TRACE `--csv-format` 預設 `data`。成功受理不代表負載已關閉；有載操作須明確確認，結束須查核 OFF 與清理結果。Stop 不是獨立硬體截止。LIVE 量測預設需初始 OFF；明確 Maintain 可維持 ON，並可選用 CSV。有載工作流程須由操作人員確認適合的電源、DUT 及獨立硬體截止，使用支援的請求設定。不得將模擬結果視為實機證據。
 
 ## 系統資訊、組態讀回與 SCPI 錯誤佇列
 
@@ -259,7 +259,7 @@ CR-LED：
 
 - 輸出 CSV 時須以 `trace-start --csv PATH` 提供明確檔案路徑；省略 `--csv` 不產生 CSV。
 - 使用 `--csv-format data` 或 `full`，並可選填 `--csv-time-columns elapsed,delta`。
-- 取消請求不等於關閉負載，須等待終態；Feed 停止或通訊不確定時，須獨立確保 DUT 安全，並依 CLI README 的適用復原說明處理。
+- 取消執行中的擷取：對其 Job 送 Worker `POST /cancel`，或在 Standalone CLI 按 Ctrl+C。取消請求不等於關閉負載，須等待終態；Feed 停止或通訊不確定時，須獨立確保 DUT 安全，並依 CLI README 的適用復原說明處理。
 
 | 指令 | 用途 |
 | --- | --- |
@@ -291,6 +291,7 @@ CR-LED：
 
 | 來源 | 意義 |
 | --- | --- |
+| MANUAL | 前面板觸發（非軟體觸發；有載 Product 操作使用支援的 BUS／HOLD／TIMER／EXTERNAL 組合） |
 | BUS | 適用的通訊觸發 |
 | HOLD | 明確軟體觸發 |
 | TIMER | 儀器內部週期觸發 |
@@ -364,7 +365,7 @@ Product LIVE 有載 Transient CC/CV/CR/CW 支援 HOLD，CC 另支援 TIMER；原
 - 以 `protection-status` 查看設定與目前 Condition。
 - 軟體電流保護具啟用及 0–60 A 上限，軟體電流／功率延遲 0–60 秒、軟體功率 0–260 W。
 - 一般硬體功率設定 0–250 W，即使 MAX 讀回 260 W 亦不放寬。
-- 以 `protection-set --confirm` 提供欲變更的選項，經 Core 檢查後查看已確認及未確認值。
+- 以 `protection-set --confirm` 提供欲變更的選項（`--software-current-enabled on|off`、`--software-current-limit`、`--software-current-delay`、`--software-power-limit`、`--software-power-delay`、`--hardware-power-limit`），經 Core 檢查後查看已確認及未確認值。清除保護（Clear Protection）是下方獨立的 `protection-clear --confirm` 操作。
 - 使用 `protection-set --restore-defaults` 指定適用目標並加上 `--confirm`，分別恢復軟體／硬體功率預設。
 - `protection-status --events` 消耗鎖存事件，一般 `protection-status` 不消耗。
 - `protection-clear --confirm` 需確認 OFF 及適用故障處理，不是緊急斷載；不得從清除失敗或重置推論 OFF。
@@ -498,7 +499,7 @@ CSV 與終端輸出：
 
 - Worker 可保留模擬狀態，適用跨指令整合。
 - 啟動後依回報的完整控制 endpoint 操作，Job 受理不等於完成，Stop 不代表 Input OFF。
-- 完整接線、JSONL、Context、Job ID 與退出契約請見 [CLI README](README.zh-TW.md) 及 [Worker 契約](../contracts/electronicload-worker-contract.md)。
+- `manifest --json` 不啟動 Worker 即輸出 Worker Manifest；`send-command`、`status`、`stop`、`wait-ready` 是與執行中 Worker 通訊的用戶端指令，停止 Worker Job 使用 `stop` 用戶端指令（或 `POST /stop`）後再明確確認 Input OFF。用戶端語法、完整接線、JSONL、Context、Job ID 與退出契約請見 [CLI README](README.zh-TW.md#worker-and-automation) 及 [Worker 契約](../contracts/electronicload-worker-contract.md)。
 - 正常操作者不使用 Contributor 授權覆寫。
 
 ## 常見問題與停止操作

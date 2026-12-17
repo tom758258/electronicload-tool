@@ -38,7 +38,7 @@ to satisfy a reference, and do not describe future components as implemented.
 - Get user confirmation before changing public packaging boundaries: package
   name or version, dependencies or optional dependency groups, console scripts
   or entry points, build system, or Core/CLI/WebUI component ownership. Tool
-  configuration such as pytest, ruff, or mypy may be changed when the requested
+  configuration such as pytest or ruff may be changed when the requested
   task clearly includes it.
 - Use the import packages `electronicload_tool_core`, `electronicload_tool_cli`,
   and `electronicload_tool_webui`. Preserve those names.
@@ -105,7 +105,8 @@ to satisfy a reference, and do not describe future components as implemented.
   user approval. Do not assume mode switching or changing setpoints while
   input is ON is safe without model-appropriate verification.
 - Keep Worker stop-state signaling separate from
-  instrument I/O: `engine.stop()` should set stop state/events only; VISA I/O
+  instrument I/O: the Worker `POST /stop` endpoint and the stop callable
+  passed into Core set stop state/events only; VISA I/O
   belongs on the Worker or cleanup path. Establish and document its cleanup
   sequence before live operation. Preserve the implemented order thereafter
   unless explicitly approved; do not assume closing a VISA session or returning

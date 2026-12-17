@@ -33,7 +33,7 @@ Input ON 需要明確確認。模擬與 dry-run 絕不授予硬體操作權限�
 - 型號、指令、傳輸與 Backend 權限 fail closed；不隱式 Input ON。
 - Software Sequence，具 JSON 預覽、模擬器及每次執行一個 Worker Job。參閱 [CLI 指南](docs/cli/README.zh-TW.md#software-sequence)。
 - [工作流程](docs/cli/README.zh-TW.md#basic-workflows)：透過 CLI、Worker、Browser WebUI 或 Desktop 執行週期或條件式量測、定時 CC 負載與 CC 放電。
-- Measure Log 與 Measure Until 支援最多 1,000,000 筆、選用 CSV，以及文件定義的 Input 控制及停止選項。WebUI 亦提供 Live Data 即時監控、近期 Job History、雙語離線 Help 與 System／Light／Dark 主題。
+- Measure Log 與 Measure Until 支援最多 1,000,000 筆、選用 CSV，以及文件定義的 Input 控制及停止選項。WebUI 提供 25 個工作區（系統、輸入／固定模式、量測、進階負載、保護含清除保護、工作流程）及 Live Data 即時監控、近期 Job History、雙語離線 Help 與 System／Light／Dark 主題；工作區清單見 [WebUI README](docs/webui/README.zh-TW.md)。
 
 <a id="project-structure"></a>
 
@@ -74,10 +74,6 @@ Core 目前實作一個型號 ITECH IT8812C。選定第二個實體型號時才�
 | Node.js 22.12+ / npm / Electron | Desktop 建置與執行環境 |
 
 單一 Python 發行套件及其依賴定義於 [pyproject.toml](pyproject.toml) 與 [uv.lock](uv.lock)。
-WebUI 支援 System Information、Configuration Readback、SCPI Error Queue、Fixed Mode、
-Input Control、VON、Short、CR-LED、Current Slow Rise、Input Timer、Measurement、
-Min/Max、Discharge Measurement、Average、Transient Setup、LIST Editor、Trigger Setup、TRACE Capture、Protection Setup、Sequence Editor、Measure Log、Measure Until、Timed Load、Discharge Test
-及即時監控，使用共用 Core LIVE 政策及適用離線模式。
 WebUI Resource 探索須明確啟動，並以 `*IDN?` 驗證 USB／ASRL INSTR 回應。Windows Desktop 共用相同 WebUI 及 Core。
 
 <a id="visa-connections-and-live-support"></a>
@@ -279,6 +275,9 @@ New-Item -ItemType Directory -Force .tmp_tests | Out-Null
 - [Electronic Load Worker 合約](docs/contracts/electronicload-worker-contract.md)
 - [Common Worker Protocol](docs/contracts/common-worker-protocol.md)
 - [Common CLI JSON / JSONL 合約](docs/contracts/common-cli-jsonl-contract.md)
+- [Common Orchestrator Workflows](docs/contracts/common-orchestrator-workflows.md)
+- [Common Streaming Extension](docs/contracts/common-streaming-extension.md)
+- [文件風格](docs/documentation-style.zh-TW.md)
 - [Testing Guidelines](docs/testing-guidelines.md)
 - [AGENTS.md](AGENTS.md) — 貢獻及安全界線
 

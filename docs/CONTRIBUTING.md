@@ -16,7 +16,7 @@ groups; use the committed lock file.
 ```powershell
 uv sync --all-extras --locked --link-mode=copy
 New-Item -ItemType Directory -Force .tmp_tests | Out-Null
-uv run --no-sync python -m pytest -q tests/test_foundation.py
+.\.venv\Scripts\python.exe -m pytest -q tests/test_foundation.py
 ```
 
 The last command is a small hardware-free CLI foundation check, not the

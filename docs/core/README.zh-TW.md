@@ -110,7 +110,7 @@ CLI、Worker 與 WebUI 使用 Core 結果；不選取替代 Driver 以繞過身�
    驗證格式錯誤的回覆及相關失敗、Stop 與清理路徑。不得從共用 Driver 推論支援。
 4. 每個提出的 LIVE 範圍須取得獨立實機驗證核准。
    只有在必要驗證及核准後才授權精確範圍。
-   明確授權的基本 Standalone 診斷是實體功能驗證前置條件的狹窄例外；
+   下方 [LIVE 支援政策](#live-support-policy) 所述、明確授權的基本 Standalone System Query 診斷是實體功能驗證前置條件的狹窄例外；
    不將該權限泛化至其他型號、傳輸、Worker 或功能指令。
    將驗證證據與授權及 Git 追蹤文件分開。
 

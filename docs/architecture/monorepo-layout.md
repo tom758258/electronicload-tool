@@ -2,14 +2,20 @@
 
 ```text
 .
+|-- .github/
+|   `-- workflows/
 |-- AGENTS.md
 |-- CHANGELOG.md
+|-- LICENSE
+|-- THIRD_PARTY_NOTICES.txt
 |-- README.md
 |-- README.zh-TW.md
 |-- pyproject.toml
 |-- uv.lock
 |-- desktop/
 |-- docs/
+|   |-- documentation-style.md
+|   |-- documentation-style.zh-TW.md
 |   |-- architecture/
 |   |-- cli/
 |   |-- contracts/

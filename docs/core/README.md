@@ -110,7 +110,8 @@ entries. Keep detected values, canonical tokens, aliases and stable IDs distinct
    failure, stop and cleanup paths. Do not infer support from a shared driver.
 4. Obtain separate approval for physical validation of each proposed LIVE scope.
    Authorize only the exact scope after the required validation and approval.
-   The explicitly authorized basic standalone diagnostics above are the narrow
+   The explicitly authorized basic standalone System Query diagnostics
+   described under [LIVE Support Policy](#live-support-policy) below are the narrow
    exception to the physical feature-validation prerequisite; do not generalize
    that permission to other models, transports, Worker or functional commands.
    Keep validation evidence separate from the authorization and tracked docs.
