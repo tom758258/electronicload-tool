@@ -4,7 +4,7 @@ import sys
 
 from PyInstaller.building.api import COLLECT, EXE, PYZ
 from PyInstaller.building.build_main import Analysis
-from PyInstaller.utils.hooks import collect_data_files, copy_metadata
+from PyInstaller.utils.hooks import copy_metadata
 
 ROOT = Path(SPECPATH).resolve().parent
 SRC = ROOT / "src"
@@ -21,8 +21,19 @@ PYTHON_LICENSE = next((Path(sys.base_prefix) / name for name in ("LICENSE.txt", 
                        if (Path(sys.base_prefix) / name).is_file()), None)
 if PYTHON_LICENSE is None or not PYTHON_LICENSE.stat().st_size:
     raise RuntimeError("Missing Python runtime license in the base installation.")
-CLI_HELP = collect_data_files("electronicload_tool_cli", includes=["help/*"])
-STATIC = collect_data_files("electronicload_tool_webui", includes=["static/*", "static/help/*"])
+def package_data(package, subdir):
+    # Collect from this spec's own source tree (the formal snapshot when the
+    # spec runs there), never through the editable install, which resolves
+    # to the original checkout and could add ignored files the snapshot
+    # does not contain.
+    origin = SRC / package / subdir
+    return [(str(path), str(Path(package) / subdir / path.relative_to(origin).parent))
+            for path in sorted(origin.rglob("*"))
+            if path.is_file() and "__pycache__" not in path.parts]
+
+
+CLI_HELP = package_data("electronicload_tool_cli", "help")
+STATIC = package_data("electronicload_tool_webui", "static")
 # The product uses System VISA only. @ivi is loaded dynamically by PyVISA;
 # do not add pyvisa-py or vendor VISA DLLs to the product.
 VISA = ["pyvisa.ctwrapper"]

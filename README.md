@@ -214,22 +214,39 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build_release.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/release-acceptance.ps1
 ```
 
-`build_release.ps1` creates `release/<version>/` containing the Windows x64 ZIP,
-Python wheel, source distribution and SHA-256 `checksums.txt`. The ZIP contains
-one `electronicload-tool-<version>` directory with the complete Desktop output.
-Keep all files together. Choose a fresh release output directory for a repeated
-build of the same version (`-ReleaseRoot` under `release/` or `.tmp_tests/`).
+The four PowerShell entry points (`build_windows_bundle.ps1`,
+`build_desktop.ps1`, `build_release.ps1` and `release-acceptance.ps1`) are thin
+wrappers; the Bundle, Desktop and Release builders share one Python
+implementation. `build_release.ps1` creates `release/<version>/` containing
+the Windows x64 ZIP, Python wheel, source distribution and SHA-256
+`checksums.txt`. The ZIP contains one `electronicload-tool-<version>`
+directory with the complete Desktop output. Keep all files together. Choose a
+fresh release output directory for a repeated build of the same version
+(`-ReleaseRoot` under `release/` or `.tmp_tests/`); an existing version
+directory is never overwritten.
 
-`release-acceptance.ps1` requires a clean committed HEAD and builds its own
-artifacts under `.tmp_tests/release_acceptance/`. It checks the actual extracted
-ZIP, installed wheel and sdist, offline preflight, and records `report.json`
-and `summary.md`. Publish only the four assets from the successful acceptance
-run's `release/<version>/` directory; do not rebuild them after acceptance.
-It never connects to an instrument or publishes a release.
-The manual Build Windows workflow supports `bundle`, `desktop`, `release`
-(default) and `release-acceptance`. Only a successful acceptance on `main`
-with `create_draft` explicitly enabled can create a GitHub Draft Release.
-Publishing remains manual. See [Formal release acceptance](docs/testing-guidelines.md#formal-release-acceptance) and
+`release-acceptance.ps1` is the formal gate. It requires a clean committed
+HEAD and the locked project `.venv`, runs the complete no-hardware pytest
+suite exactly once plus the WebUI/Desktop Node checks, then builds its own
+artifacts from one snapshot of that commit under
+`.tmp_tests/release_acceptance/`. It checks the actual extracted ZIP and
+Launcher, installs the wheel and sdist into clean environments using the
+hashed dependencies exported from `uv.lock`, runs the offline Preflight and
+PlanOnly checks with a synthetic resource, and records `report.json` and
+`summary.md` with the four artifact SHA-256 hashes. Publish only the four
+original assets from that successful run's `release/<version>/` directory;
+staging and Draft creation re-verify them against the same run's report, and
+rebuilding or rewriting `checksums.txt` is not a substitute. It never
+connects to an instrument or publishes a release.
+
+Daily CI never runs the formal gate: a release-tooling pull request only
+builds an ordinary Windows release and runs a basic packaging smoke, whose
+artifacts are not a formal handoff. The manual Build Windows workflow
+supports `bundle`, `desktop`, `release` (default) and `release-acceptance`.
+Only a successful acceptance on `main` with `create_draft` explicitly enabled
+can create a GitHub Draft Release, after the downloaded assets are re-verified
+against the same run's report. Publishing remains manual. See
+[Formal release acceptance](docs/testing-guidelines.md#formal-release-acceptance) and
 [CHANGELOG.md](CHANGELOG.md).
 
 ## Test

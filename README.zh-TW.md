@@ -214,20 +214,29 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build_release.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/release-acceptance.ps1
 ```
 
-`build_release.ps1` 建立 `release/<version>/`，內含 Windows x64 ZIP、
-Python Wheel、原始碼發行套件及 SHA-256 `checksums.txt`。ZIP 含單一
-`electronicload-tool-<version>` 根目錄及完整 Desktop 產物，須保留所有檔案。
-同一版本重複建置時應選用全新輸出目錄（`-ReleaseRoot` 限於 `release/`
-或 `.tmp_tests/` 內）。
+四個 PowerShell 入口（`build_windows_bundle.ps1`、`build_desktop.ps1`、
+`build_release.ps1`、`release-acceptance.ps1`）都是薄入口；Bundle、Desktop
+與 Release 建置共用同一份 Python 實作。`build_release.ps1` 建立
+`release/<version>/`，內含 Windows x64 ZIP、Python Wheel、原始碼發行套件及
+SHA-256 `checksums.txt`。ZIP 含單一 `electronicload-tool-<version>` 根目錄
+及完整 Desktop 產物，須保留所有檔案。同一版本重複建置時應選用全新輸出目錄
+（`-ReleaseRoot` 限於 `release/` 或 `.tmp_tests/` 內），既有版本目錄永不覆寫。
 
-`release-acceptance.ps1` 要求乾淨且已提交的 HEAD，在
-`.tmp_tests/release_acceptance/` 建立該次專用產物，驗證實際解壓的 ZIP、
-安裝後的 Wheel 與 sdist、離線 Preflight，並記錄 `report.json` 與
-`summary.md`。正式發布僅使用該次成功驗收的 `release/<version>/` 目錄內四個產物，
-不要在驗收後重新建置。不連線實體儀器、不發布 Release。手動 Build Windows
-Workflow 提供 `bundle`、`desktop`、`release`（預設）及
-`release-acceptance`。只有 `main` 分支驗收通過且明確勾選
-`create_draft` 才能建立 GitHub Draft Release，正式發布仍由人工執行。
+`release-acceptance.ps1` 是正式驗收入口：要求乾淨且已提交的 HEAD 與鎖定的
+專案 `.venv`，先固定執行一次完整無硬體 pytest 與 WebUI／Desktop Node 檢查，
+再從該提交的單一來源快照在 `.tmp_tests/release_acceptance/` 建立該次專用
+產物；驗證實際解壓的 ZIP 與 Launcher、以 `uv.lock` 匯出的雜湊鎖定依賴把
+Wheel 與 sdist 安裝到乾淨環境、執行離線 Preflight 與使用合成資源的
+PlanOnly，並在 `report.json` 與 `summary.md` 記錄四個產物的 SHA-256。
+正式發布僅使用該次成功驗收的 `release/<version>/` 目錄內原始四個產物；
+staging 與 Draft 建立前會以同一次報告重新比對，重新建置或重寫
+`checksums.txt` 不能替代。不連線實體儀器、不發布 Release。
+
+日常 CI 不執行正式驗收：Release tooling PR 只做普通 Windows 建置與基本
+封裝 smoke，其產物不是正式交接。手動 Build Windows Workflow 提供
+`bundle`、`desktop`、`release`（預設）及 `release-acceptance`。只有 `main`
+分支驗收通過且明確勾選 `create_draft`，並在下載後以同一次報告複驗通過，
+才能建立 GitHub Draft Release，正式發布仍由人工執行。
 見 [正式發行驗收](docs/testing-guidelines.md#formal-release-acceptance) 與 [CHANGELOG.md](CHANGELOG.md)。
 
 <a id="test"></a>
