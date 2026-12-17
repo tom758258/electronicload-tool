@@ -65,7 +65,7 @@ Use Appearance (System / Light / Dark), Language and Help in the header. Help op
 - Dry-run returns a command plan, not a reading.
 - Simulate uses a shared simulator for the lifetime of the server; its Input starts OFF.
 - Live mode is the initial mode; no resource is selected and Hardware Writes remain locked until one is supplied.
-- Each LIVE request checks exact identity and safety in Core; Core Checked after supplying a resource is not blanket permission to write.
+- Each LIVE request checks exact identity and safety in Core; The "Checked by Core per request" status after supplying a resource is not blanket permission to write.
 - Scan Device explicitly probes USB/ASRL INSTR resources with `*IDN?` and lists only valid responders, showing the VISA resource, manufacturer and model.
 - Other responding models may appear; a scan result is not Product LIVE authorization.
 - An explicitly requested successful scan selects the first result and requests Identify when permitted.

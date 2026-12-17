@@ -84,7 +84,8 @@
 <li>Model ratings are not DUT safety limits.</li></ul>
 <p>Use <code>capabilities --json</code> for offline model and parameter information; it does not authorize LIVE execution. List VISA resources passively or explicitly scan authorized USB and ASRL INSTR ports with <code>list-resources --live-only --json</code>. It sends <code>*IDN?</code> using existing Product serial defaults; do not scan unrelated COM ports. If the scan is incomplete, retain the returned results or enter a known authorized address. Identify the selected resource before LIVE operation.</p>
 <h2 id="output-and-safety">Output and safety</h2>
-<ul><li>Add <code>--json</code> for structured results.</li>
+<ul><li>Add <code>--json</code> for structured results. Exit codes: <code>0</code> success, <code>2</code> argument, identity, validation or support-policy refusal, <code>3</code> communication or execution failure. With <code>--json</code>, a failure prints one JSON object with <code>ok: false</code> and an <code>error</code> object containing <code>code</code>, <code>message</code> and optional <code>details</code>; without <code>--json</code>, errors go to stderr.</li>
+<li>Common defaults: <code>user-guide --lang</code> defaults to <code>en</code>; <code>--model</code> defaults to <code>itech-it8812c</code> and <code>--backend</code> to <code>system</code> on instrument commands; Fixed <code>--range</code> has no default and must be given as <code>auto</code>, <code>low</code> or <code>high</code>; TRACE <code>--csv-format</code> defaults to <code>data</code>.</li>
 <li>Acceptance is not proof of Input OFF.</li>
 <li>Powered operation requires explicit confirmation; inspect OFF and cleanup evidence at completion.</li>
 <li>Stop is not an independent hardware cutoff.</li>
@@ -225,7 +226,7 @@
 <li>Elapsed time is estimated from acquisition settings, not independent timing calibration.</li></ul>
 <ul><li>To export CSV, supply an explicit file path to <code>trace-start --csv PATH</code>; omitting <code>--csv</code> creates no CSV.</li>
 <li>Use <code>--csv-format data</code> or <code>full</code> and optionally <code>--csv-time-columns elapsed,delta</code>.</li>
-<li>A cancellation request is not load OFF; wait for terminal evidence.</li>
+<li>To cancel a running capture, send the Worker <code>POST /cancel</code> for its job or press Ctrl+C in the standalone CLI. A cancellation request is not load OFF; wait for terminal evidence.</li>
 <li>If feed stop or communication is uncertain, independently make the DUT safe and follow the applicable recovery instructions in the CLI README.</li></ul>
 <table><thead><tr><th>Command</th><th>Purpose</th></tr></thead><tbody><tr><td><code>trace-status</code></td><td>Read TRACE state</td></tr>
 <tr><td><code>trace-configure</code></td><td>Configure TRACE</td></tr>
@@ -246,7 +247,8 @@
 <ul><li>Trigger Source is shared between LIST and Transient, not reset by merely switching off Input.</li>
 <li>Trigger Setup is a shared instrument setting.</li>
 <li>TIMER interval is 0.01–999.99 s, only applicable to TIMER.</li></ul>
-<table><thead><tr><th>Source</th><th>Meaning</th></tr></thead><tbody><tr><td>BUS</td><td>Applicable bus trigger</td></tr>
+<table><thead><tr><th>Source</th><th>Meaning</th></tr></thead><tbody><tr><td>MANUAL</td><td>Front-panel trigger (not a software trigger; powered Product operation uses the supported BUS/HOLD/TIMER/EXTERNAL combinations)</td></tr>
+<tr><td>BUS</td><td>Applicable bus trigger</td></tr>
 <tr><td>HOLD</td><td>Explicit software trigger</td></tr>
 <tr><td>TIMER</td><td>Instrument internal periodic trigger</td></tr>
 <tr><td>EXTERNAL</td><td>Physical external event</td></tr></tbody></table>
@@ -300,7 +302,7 @@
 <ul><li>Use <code>protection-status</code> to inspect settings and current condition.</li>
 <li>Software Current protection has enable and 0–60 A limit; software current/power delays are 0–60 s, software power 0–260 W.</li>
 <li>Hardware Power ordinary setting is 0–250 W; a 260 W MAX reading does not permit an ordinary write above 250 W.</li>
-<li>Supply only the intended options to <code>protection-set --confirm</code> and inspect confirmed and unconfirmed values after Core checks.</li>
+<li>Supply only the intended options to <code>protection-set --confirm</code> (<code>--software-current-enabled on|off</code>, <code>--software-current-limit</code>, <code>--software-current-delay</code>, <code>--software-power-limit</code>, <code>--software-power-delay</code>, <code>--hardware-power-limit</code>) and inspect confirmed and unconfirmed values after Core checks. Clear Protection is the separate <code>protection-clear --confirm</code> action below.</li>
 <li>Use <code>protection-set --restore-defaults</code> with the appropriate target and <code>--confirm</code> to restore Software Power or Hardware Power defaults separately.</li>
 <li><code>protection-status --events</code> consumes latched events; ordinary <code>protection-status</code> does not.</li>
 <li><code>protection-clear --confirm</code> requires confirmed OFF and appropriate fault handling; clear is not an emergency cutoff.</li>
@@ -394,7 +396,7 @@
 </code></pre>
 <p>The Measure Until example uses a fixed simulated 12 V source: less than or equal to 12.5 V demonstrates condition met; 4.5 V demonstrates expected timeout. Do not treat simulation thresholds as safe LIVE settings.</p>
 <h2 id="worker-automation">Worker automation</h2>
-<p>A Worker retains simulator state for multi-command integration. Use its reported complete control endpoints, inspect terminal job results, and remember that Stop is not Input OFF. For wiring, JSONL, Context, job IDs and exit semantics see <a href="https://github.com/tom758258/electronicload-tool/blob/main/docs/cli/README.md">CLI README</a> and the <a href="https://github.com/tom758258/electronicload-tool/blob/main/docs/contracts/electronicload-worker-contract.md">Worker contract</a>. Contributor overrides are not normal operator operations.</p>
+<p>A Worker retains simulator state for multi-command integration. Use its reported complete control endpoints, inspect terminal job results, and remember that Stop is not Input OFF. <code>manifest --json</code> prints the Worker Manifest without starting a Worker; <code>send-command</code>, <code>status</code>, <code>stop</code> and <code>wait-ready</code> are the client commands for a running Worker, and stopping a Worker job uses the <code>stop</code> client command (or <code>POST /stop</code>) followed by an explicit Input OFF check. For client syntax, wiring, JSONL, Context, job IDs and exit semantics see <a href="https://github.com/tom758258/electronicload-tool/blob/main/docs/cli/README.md#worker-and-automation">CLI README</a> and the <a href="https://github.com/tom758258/electronicload-tool/blob/main/docs/contracts/electronicload-worker-contract.md">Worker contract</a>. Contributor overrides are not normal operator operations.</p>
 <h2 id="common-problems-and-stopping">Common Problems And Stopping</h2>
 <ul><li>Executable not found: open PowerShell in the complete extracted folder and use <code>.\electronicload-tool.exe</code>; do not move only the executable.</li>
 <li>Resource missing: check System VISA, connection and OS recognition, and list resources passively first. Do not guess a resource.</li>

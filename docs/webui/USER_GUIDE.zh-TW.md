@@ -83,12 +83,18 @@ Windows 發行版提供三種使用者介面，皆共用相同儀器控制 Core�
 
 ## 基本命令（Basic Commands）
 
+三張卡片依序為固定模式（Fixed Mode）、平均設定（Average Setup）、輸入控制（Input Control）；開啟負載輸入（Input ON）與關閉負載輸入（Input OFF）保留獨立操作。
+
 - 選擇實機（Live）並指定明確 USB INSTR 或 ASRL INSTR 資源，或選擇模擬（Simulate）／預演（Dry-run）及已註冊的規劃型號。
 - 可讀取系統資訊（System Information）、固定模式（Fixed Mode）、輸入控制（Input Control）或量測（Measurement）。
 - 基本命令與固定模式工作區共用功能（Function）、設定值（Setpoint）及量程（Range）草稿，支援 CC、CV、CR、CW，其中 CW 的量程欄位反灰。
 - 僅固定模式工作區可套用選填的成對 CC Slew 設定。
 - 讀取（Read）不覆寫草稿；使用讀回值（Use Readback）可明確複製最近讀回值。
 - 套用（Apply）不會開啟 Input，開啟負載輸入（Input ON）與關閉負載輸入（Input OFF）為獨立的明確操作。
+- 定時負載（Timed Load）、放電測試（Discharge Test）及序列編輯器（Sequence Editor，序列含 Input ON 步驟時）可在確認及通過適用檢查後啟用負載。
+- 量測記錄（Measure Log）與條件量測（Measure Until）選用自動控制（Automatic）時，模擬或 LIVE 亦可啟用負載。
+- 其他指令不會自動啟用負載；需要帶載時手動使用 Input ON／OFF。
+- 輸入計時器（Input Timer）與儀器保護可能關閉負載；以實際 Input 狀態為準。
 
 PC 輸出資料夾（PC output folder）為瀏覽器 Session 設定，留白使用 `data`。可手動輸入路徑，
 或在 Windows 使用選擇資料夾（Select Folder），取消選擇保留原設定。明確按下開啟資料夾（Open Folder）
@@ -572,9 +578,11 @@ CSV 記錄樣本索引、經過秒數及適用量測值，放電另有容量欄�
 
 ### TRACE 擷取（TRACE Capture）操作順序
 
-- 步驟 1：確認 Input OFF，選 Fixed CC/CV/CR/CW 並停用 Transient、Short、輸入計時器（Input Timer）；設定來源、點數及間隔後套用（Apply）。
-- 步驟 2：若需要帶載，另行明確 Input ON；開始擷取（Start Capture）使用儀器已套用設定。
-- 步驟 3：開始、取消擷取（Cancel Capture）及完成皆不控制 Input，需另行確認 OFF。
+- 步驟 1：確認 Input OFF，選 Fixed CC/CV/CR/CW 並停用 Transient、Short、輸入計時器（Input Timer）。
+- 步驟 2：設定來源、點數及間隔後套用（Apply）。
+- 步驟 3：若需要帶載，另行明確 Input ON；開始擷取（Start Capture）使用儀器已套用設定。
+
+- 開始、取消擷取（Cancel Capture）及完成皆不控制 Input，需另行確認 OFF。
 
 - TWO 的 1000 點為 500 組，0.01 秒間隔預估 4.99 秒，不含額外通訊時間。
 - 擷取資料是儀器緩衝區批次讀回，非 PC Monitor。

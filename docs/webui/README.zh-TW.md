@@ -4,15 +4,15 @@
 
 WebUI 是 Electronic Load Tool 的本機瀏覽器介面，與 CLI 共用 Core，不透過 CLI 子程序執行。
 
-以下工作區在共用 Core 政策範圍內支援 Live、Simulate 與 Dry-run：
+以下 25 個工作區在共用 Core 政策範圍內支援 Live、Simulate 與 Dry-run：
 
 | 功能分類 | 工作區 |
 | --- | --- |
 | System | System Information、Configuration Readback、SCPI Error Queue |
-| Input / Fixed | Fixed Mode、Input Control、VON、Short、CR-LED、Current Slow Rise、Input Timer |
-| Measurement | Measurement、Min/Max、Discharge Readback、Average、TRACE Capture |
+| Input / Fixed | Input Control、Fixed Mode、VON Setup、Short Control、CR-LED Setup、Current Slow Rise、Input Timer |
+| Measurement | Measurement、Min / Max、Discharge Readback、Average Setup、TRACE Capture |
 | Advanced Load | Transient Setup、LIST Editor、Trigger Setup |
-| Protection | Protection Setup |
+| Protection | Protection Setup、Clear Protection |
 | Workflows | Sequence Editor、Measure Log、Measure Until、Timed Load、Discharge Test |
 
 - 即時監控支援 Live 與 Simulate。

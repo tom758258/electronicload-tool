@@ -27,6 +27,10 @@ node scripts/generate_help.mjs --check
 ```
 
 The generator validates local page/anchor links, and the existing frontend
-runner checks synchronization. Commit generated pages and stylesheet together
+runner checks synchronization. `--check` compares each expected generated
+asset after normalizing CRLF line endings to LF, so it does not by itself
+prove the committed files use LF endings (`.gitattributes` provides that);
+it also does not detect extra or stale files left in the Help directories,
+so remove obsolete assets manually when a source page is retired. Commit generated pages and stylesheet together
 with their sources. The local theme script is maintained directly in
 `src/electronicload_tool_webui/static/help/help.js`. The existing static mount serves WebUI Help. CLI opens its own bundled local file via `user-guide --lang en` or `--lang zh-TW`, without VISA or a server. CLI assets include the generated shared CSS and theme script; the CLI and WebUI runtime bundles have separate navigation and model pages.

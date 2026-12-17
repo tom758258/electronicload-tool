@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.0.0
+## v1.0.0
 
 Initial stable release.
 
@@ -35,7 +35,7 @@ Initial stable release.
   automatic port fallback and graceful shutdown.
 - Provides Windows x64 onedir packaging with Desktop, CLI/Worker, Launcher
   and private Host sharing one runtime, Python wheel and source distribution,
-  SHA-256 checksums and a nine-step no-hardware release acceptance gate.
+  SHA-256 checksums and a ten-step no-hardware release acceptance gate.
 
 ### Known Limitations
 

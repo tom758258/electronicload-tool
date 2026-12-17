@@ -9,6 +9,17 @@ describe focused verification within those boundaries.
 - [WebUI focused checks](#webui-focused-checks)
 - [CI test boundaries](#ci-test-boundaries)
 - [Local checks](#local-checks)
+- [Fixed-mode, Input and Worker focused checks](#fixed-mode-input-and-worker-focused-checks)
+- [Validation-only Core/CLI and hardware script preparation](#validation-only-corecli-and-hardware-script-preparation)
+- [Fixed Software Auto Range focused checks](#fixed-software-auto-range-focused-checks)
+- [Offline LIST CC focused checks](#offline-list-cc-focused-checks)
+- [Input Timer focused checks](#input-timer-focused-checks)
+- [Offline TRACE focused checks](#offline-trace-focused-checks)
+- [Contributor TRACE CLI hardware-validation preparation](#contributor-trace-cli-hardware-validation-preparation)
+- [Offline CR-LED and Current Slow Rise focused checks](#offline-cr-led-and-current-slow-rise-focused-checks)
+- [Trigger Setup focused checks](#trigger-setup-focused-checks)
+- [Protection focused checks](#protection-focused-checks)
+- [Configuration readback focused checks](#configuration-readback-focused-checks)
 - [Packaging checks](#packaging-checks)
 - [Desktop and Windows Onedir checks](#desktop-and-windows-onedir-checks)
 - [Formal release acceptance](#formal-release-acceptance)
@@ -16,6 +27,7 @@ describe focused verification within those boundaries.
 - [Software Sequence focused checks](#software-sequence-focused-checks)
 - [Basic Workflow focused checks](#basic-workflow-focused-checks)
 - [USB and ASRL validation matrix focused checks](#usb-and-asrl-validation-matrix-focused-checks)
+- [CLI validation extensions and Timer expiry](#cli-validation-extensions-and-timer-expiry)
 
 ## Scope
 
@@ -33,7 +45,7 @@ do not duplicate those checks in a second permanent test suite.
 
 ## WebUI focused checks
 
-Run `python -m pytest -q tests/webui` from the repository root using the locked
+Run `.\.venv\Scripts\python.exe -m pytest -q tests/webui` from the repository root using the locked
 all-extras environment. Verify admission, context, result retention, local
 session/Origin/Host restrictions, supported LIVE Fake VISA dispatch, unsupported
 scope refusal, explicit confirmation, monitor loss-of-trust handoff and
@@ -59,7 +71,7 @@ UTF-8 input, file and CSV behavior. Both platforms pass
 `@tests/ci_compatibility.txt` to locked pytest. Maintain one existing test
 path or node ID per line and update the entry when renaming a selected test.
 From the repository root, use
-`uv run --no-sync python -m pytest --collect-only -q '@tests/ci_compatibility.txt'`
+`.\.venv\Scripts\python.exe -m pytest --collect-only -q '@tests/ci_compatibility.txt'`
 to verify the selection. Changes to the list trigger the Python matrix through
 the `tests/**` filter. The complete suite retains all other cases.
 
@@ -576,7 +588,7 @@ For Desktop lifecycle or bundle changes, run the focused Host and Launcher
 tests and `node --test tests/webui/desktop-main.test.cjs`:
 
 ```powershell
-uv run --no-sync python -m pytest -q tests/webui/test_desktop_host.py tests/webui/test_launcher.py
+.\.venv\Scripts\python.exe -m pytest -q tests/webui/test_desktop_host.py tests/webui/test_launcher.py
 node --test tests/webui/desktop-main.test.cjs
 ```
 

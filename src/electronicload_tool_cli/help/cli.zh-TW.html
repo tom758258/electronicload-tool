@@ -84,7 +84,7 @@
 <li>實機額定與待測物安全限制須另外確認。</li></ul>
 <p>使用 <code>capabilities --json</code> 查詢離線型號與參數資訊；這不構成 LIVE 執行授權。可被動列舉 VISA Resource，或以 <code>list-resources --live-only --json</code> 明確掃描已授權的 USB 與 ASRL INSTR 連接埠。此指令會以既有 Product 序列通訊預設值送出 <code>*IDN?</code>，請勿掃描無關 COM 埠。若掃描尚未完成，可保留回傳結果或輸入已知且獲授權的位址。實機操作前須識別選定的 Resource。</p>
 <h2 id="輸出與安全">輸出與安全</h2>
-<p>加上 <code>--json</code> 取得結構化結果。成功受理不代表負載已關閉；有載操作須明確確認，結束須查核 OFF 與清理結果。Stop 不是獨立硬體截止。LIVE 量測預設需初始 OFF；明確 Maintain 可維持 ON，並可選用 CSV。有載工作流程須由操作人員確認適合的電源、DUT 及獨立硬體截止，使用支援的請求設定。不得將模擬結果視為實機證據。</p>
+<p>加上 <code>--json</code> 取得結構化結果。退出碼：<code>0</code> 成功、<code>2</code> 參數／身分／驗證／支援政策拒絕、<code>3</code> 通訊或執行失敗。加 <code>--json</code> 時失敗輸出一個含 <code>ok: false</code> 與 <code>error</code> 物件（<code>code</code>、<code>message</code> 及選填 <code>details</code>）的 JSON；未加時錯誤輸出至 stderr。常用預設：<code>user-guide --lang</code> 預設 <code>en</code>；儀器指令 <code>--model</code> 預設 <code>itech-it8812c</code>、<code>--backend</code> 預設 <code>system</code>；Fixed <code>--range</code> 無預設，須指定 <code>auto</code>、<code>low</code> 或 <code>high</code>；TRACE <code>--csv-format</code> 預設 <code>data</code>。成功受理不代表負載已關閉；有載操作須明確確認，結束須查核 OFF 與清理結果。Stop 不是獨立硬體截止。LIVE 量測預設需初始 OFF；明確 Maintain 可維持 ON，並可選用 CSV。有載工作流程須由操作人員確認適合的電源、DUT 及獨立硬體截止，使用支援的請求設定。不得將模擬結果視為實機證據。</p>
 <h2 id="系統資訊組態讀回與-scpi-錯誤佇列">系統資訊、組態讀回與 SCPI 錯誤佇列</h2>
 <ul><li>系統資訊：查詢身分、SCPI 版本及顯示模式。核對實際廠牌、型號及韌體，而非只看預期型號。SCPI Version 表示指令規格版本，Display Mode 表示 NORMAL 或 TEXT。均為查詢，非設定。CLI 對應獨立的 identify、scpi-version、display-mode。</li>
 <li>組態讀回：設定後或遇到非預期操作時執行 <code>readback</code>，查看作用模式、Input 狀態、功能及適用組態。讀回是實際證據，不是新草稿或寫入授權。LIST 為有界摘要，完整設定使用 <code>list-status</code> 或 <code>transient-status</code>。</li>
@@ -213,7 +213,7 @@
 <li>累計時間依設定估算，非獨立時序校正。</li></ul>
 <ul><li>輸出 CSV 時須以 <code>trace-start --csv PATH</code> 提供明確檔案路徑；省略 <code>--csv</code> 不產生 CSV。</li>
 <li>使用 <code>--csv-format data</code> 或 <code>full</code>，並可選填 <code>--csv-time-columns elapsed,delta</code>。</li>
-<li>取消請求不等於關閉負載，須等待終態；Feed 停止或通訊不確定時，須獨立確保 DUT 安全，並依 CLI README 的適用復原說明處理。</li></ul>
+<li>取消執行中的擷取：對其 Job 送 Worker <code>POST /cancel</code>，或在 Standalone CLI 按 Ctrl+C。取消請求不等於關閉負載，須等待終態；Feed 停止或通訊不確定時，須獨立確保 DUT 安全，並依 CLI README 的適用復原說明處理。</li></ul>
 <table><thead><tr><th>指令</th><th>用途</th></tr></thead><tbody><tr><td><code>trace-status</code></td><td>讀取 TRACE 狀態</td></tr>
 <tr><td><code>trace-configure</code></td><td>設定 TRACE</td></tr>
 <tr><td><code>trace-start</code></td><td>開始 TRACE 擷取</td></tr></tbody></table>
@@ -233,7 +233,8 @@
 <ul><li>Trigger Source 為 LIST 與 Transient 共用，不因 Input OFF 即重置。</li>
 <li>Trigger Setup 是儀器共用設定。</li>
 <li>TIMER 才適用間隔 0.01–999.99 秒。</li></ul>
-<table><thead><tr><th>來源</th><th>意義</th></tr></thead><tbody><tr><td>BUS</td><td>適用的通訊觸發</td></tr>
+<table><thead><tr><th>來源</th><th>意義</th></tr></thead><tbody><tr><td>MANUAL</td><td>前面板觸發（非軟體觸發；有載 Product 操作使用支援的 BUS／HOLD／TIMER／EXTERNAL 組合）</td></tr>
+<tr><td>BUS</td><td>適用的通訊觸發</td></tr>
 <tr><td>HOLD</td><td>明確軟體觸發</td></tr>
 <tr><td>TIMER</td><td>儀器內部週期觸發</td></tr>
 <tr><td>EXTERNAL</td><td>實體外部事件</td></tr></tbody></table>
@@ -287,7 +288,7 @@
 <ul><li>以 <code>protection-status</code> 查看設定與目前 Condition。</li>
 <li>軟體電流保護具啟用及 0–60 A 上限，軟體電流／功率延遲 0–60 秒、軟體功率 0–260 W。</li>
 <li>一般硬體功率設定 0–250 W，即使 MAX 讀回 260 W 亦不放寬。</li>
-<li>以 <code>protection-set --confirm</code> 提供欲變更的選項，經 Core 檢查後查看已確認及未確認值。</li>
+<li>以 <code>protection-set --confirm</code> 提供欲變更的選項（<code>--software-current-enabled on|off</code>、<code>--software-current-limit</code>、<code>--software-current-delay</code>、<code>--software-power-limit</code>、<code>--software-power-delay</code>、<code>--hardware-power-limit</code>），經 Core 檢查後查看已確認及未確認值。清除保護（Clear Protection）是下方獨立的 <code>protection-clear --confirm</code> 操作。</li>
 <li>使用 <code>protection-set --restore-defaults</code> 指定適用目標並加上 <code>--confirm</code>，分別恢復軟體／硬體功率預設。</li>
 <li><code>protection-status --events</code> 消耗鎖存事件，一般 <code>protection-status</code> 不消耗。</li>
 <li><code>protection-clear --confirm</code> 需確認 OFF 及適用故障處理，不是緊急斷載；不得從清除失敗或重置推論 OFF。</li></ul>
@@ -376,7 +377,7 @@
 <h2 id="worker-自動化">Worker 自動化</h2>
 <ul><li>Worker 可保留模擬狀態，適用跨指令整合。</li>
 <li>啟動後依回報的完整控制 endpoint 操作，Job 受理不等於完成，Stop 不代表 Input OFF。</li>
-<li>完整接線、JSONL、Context、Job ID 與退出契約請見 <a href="https://github.com/tom758258/electronicload-tool/blob/main/docs/cli/README.zh-TW.md">CLI README</a> 及 <a href="https://github.com/tom758258/electronicload-tool/blob/main/docs/contracts/electronicload-worker-contract.md">Worker 契約</a>。</li>
+<li><code>manifest --json</code> 不啟動 Worker 即輸出 Worker Manifest；<code>send-command</code>、<code>status</code>、<code>stop</code>、<code>wait-ready</code> 是與執行中 Worker 通訊的用戶端指令，停止 Worker Job 使用 <code>stop</code> 用戶端指令（或 <code>POST /stop</code>）後再明確確認 Input OFF。用戶端語法、完整接線、JSONL、Context、Job ID 與退出契約請見 <a href="https://github.com/tom758258/electronicload-tool/blob/main/docs/cli/README.zh-TW.md#worker-and-automation">CLI README</a> 及 <a href="https://github.com/tom758258/electronicload-tool/blob/main/docs/contracts/electronicload-worker-contract.md">Worker 契約</a>。</li>
 <li>正常操作者不使用 Contributor 授權覆寫。</li></ul>
 <h2 id="常見問題與停止操作">常見問題與停止操作</h2>
 <ul><li>找不到執行檔：在完整解壓目錄開啟 PowerShell，使用 <code>.\electronicload-tool.exe</code>；不要只搬移 EXE。</li>

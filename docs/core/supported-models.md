@@ -25,7 +25,8 @@ WebUI exposes only the commands implemented in its current workspaces.
 Core verifies exact identity in each session. The supported feature families
 are Fixed CC/CV/CR/CW, Transient CC/CV/CR/CW, TRACE, CR-LED, Current Slow Rise,
 Trigger, Input Timer, Protection, System Queries, Readback, Software Sequence,
-Workflows, Measurement Extensions, Auxiliary Controls and LIST CC. Read-only
+Workflows, Measurement Extensions (Min/Max, Discharge Readback and Average),
+VON, Short and LIST CC. Read-only
 queries never grant permission to enable Input. Worker Input ON (including
 Sequence and powered Workflows) retains startup `--allow-input-on` plus
 per-request `confirm_input_on: true`. CLI and WebUI retain explicit operator
@@ -62,6 +63,7 @@ Normal LIVE support remains limited to the exact Product matrix above.
 | Fixed CW | Not applicable | 0–250 W, 0.01 W step |
 | CC Slew programming | 0.0001–0.25 A/µs | 0.001–2.5 A/µs |
 | CC Slew readback | 0.0001–0.5 A/µs | 0.001–5 A/µs |
+| CR-LED resistance | 0.05–10 Ω, Vdrop ≥ 0 V | 10–7500 Ω, Vdrop ≥ 0 V |
 
 CC/CV/CR software Auto chooses Low then High before setup; CW has no Range.
 CR does not impose a decimal step. Optional CC Slew programming and the
@@ -77,9 +79,14 @@ write it. See [Fixed modes](../cli/README.md#fixed-modes-and-input-control),
 | Input Timer | Integer 1–60000 s |
 | Transient CC/CV/CR/CW | Continuous, Pulse, Toggle; widths 0.00002–3600 s, CC width step 0.000001 s |
 | Native LIST CC | 2–84 steps, width 0.00002–3600 s, repeat 1–65536 (65536 means infinite), Save/Recall slots 1–7 |
-| Trigger Setup | BUS, HOLD, TIMER, EXTERNAL; TIMER interval 0.01–999.99 s |
+| Trigger Setup | MANUAL, BUS, HOLD, TIMER, EXTERNAL; TIMER interval 0.01–999.99 s. MANUAL is a front-panel source; powered Product operation uses the supported BUS/HOLD/TIMER/EXTERNAL combinations in the CLI README |
+| Short | LIVE setup limited to Fixed CC with Input OFF, Transient OFF and Timer OFF; Input ON is not permitted while Short is ON |
 | TRACE | VOLT/CURR/TWO, 2–1000 points, even count for TWO; interval 0.001–3600 s, capture time at most 86400 s |
 | Protection | Software Current 0–60 A, Software Power 0–260 W, delays 0–60 s; ordinary Hardware Power writes 0–250 W |
+
+Transient levels follow the Fixed CC/CV/CR/CW bounds above, and native LIST CC
+step currents and slews follow the Fixed CC current and CC Slew programming
+bounds above.
 
 The Hardware Power readback maximum of 260 W and the separately scoped
 instrument-MAX defaults/restoration behavior are not permission for ordinary
@@ -97,8 +104,8 @@ combinations remain unsupported.
 Ordinary CR-to-CC handoff is refused, including in Sequence and powered Workflow.
 CR-LED exit in standalone Fixed setup requires confirmed LED OFF.
 WebUI exposes System Information, Configuration Readback, SCPI Error Queue,
-Input Control, Fixed Mode, VON, Short, CR-LED, Current Slow Rise, Input Timer,
-Measurement, Min/Max, Discharge Readback, Average, Transient Setup, LIST Editor,
+Input Control, Fixed Mode, VON Setup, Short Control, CR-LED Setup, Current Slow Rise, Input Timer,
+Measurement, Min / Max, Discharge Readback, Average Setup, Transient Setup, LIST Editor,
 Trigger Setup, TRACE Capture, Protection Setup, Clear Protection, Sequence Editor, Measure Log,
 Measure Until, Timed Load, Discharge Test and Live Data. Desktop uses the same WebUI and Core support policy.
 There is no separate physical validation requirement by entry point.

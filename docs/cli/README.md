@@ -88,8 +88,7 @@ uv sync --all-extras --locked --link-mode=copy
 ```
 
 The PowerShell examples below use `.\.venv\Scripts\electronicload-tool.exe` from the
-repository root; virtual environment activation is not required. Alternatively,
-use `uv run --no-sync electronicload-tool` with the same arguments.
+repository root; virtual environment activation is not required.
 The editable installation reflects Python source changes without reinstalling.
 Use the [Testing Guidelines](../testing-guidelines.md) for focused checks.
 
@@ -114,9 +113,24 @@ and version separately from `--json`.
 | `--simulate` | Fixed simulated identity, input ON, 12 V, 0.5 A, and 6 W; no VISA access. |
 | `--dry-run` | Validate the profile and connection options; list queries and settings without measurements or VISA access. |
 | Neither option | Instrument-operation commands are LIVE and require an explicit `--resource`; local utilities and discovery have their own arguments. |
-| `--model` | Profile or expected live model; defaults to `itech-it8812c`. |
-| `--backend` | Only `system` is accepted, mapped to PyVISA `@ivi`. |
-| `--json` | Exactly one JSON object on stdout for either success or failure. |
+| `--model` | Profile or expected live model; defaults to `itech-it8812c` on instrument-operation commands. `capabilities --model` defaults to none (the default policy is reported) and accepts only `itech-it8812c` when given. |
+| `--backend` | Only `system` is accepted, mapped to PyVISA `@ivi`, on instrument-operation commands and `worker`. |
+| `--json` | Exactly one JSON object on stdout for either success or failure, on instrument-operation commands. See the exceptions below. |
+
+`--model` and `--backend` are not accepted by `list-resources`, `manifest`,
+`user-guide`, or the Worker client commands (`send-command`, `status`, `stop`,
+`wait-ready`); `worker` accepts `--backend` but not `--model` or `--json`.
+`capabilities` and `manifest` do not use the ordinary
+`{ok, command, mode, result}` envelope: `capabilities` prints its planning
+payload (`event: "capabilities"`, `schema_version: 2`) with or without
+`--json` (compact with `--json`, indented without), and `manifest` always
+prints the Manifest JSON. `list-resources` uses the ordinary envelope
+(without `model_id`); the discovery results are nested under `result`.
+Worker client commands print the Worker's JSON response; if the Worker URL
+is invalid, unreachable or times out, they print a local error envelope
+instead. `user-guide`
+opens the bundled offline Help for `--lang {en,zh-TW}` (default `en`) in the
+browser without VISA or a server, and exits `3` if the guide cannot be opened.
 
 `--dry-run` and `--simulate` are mutually exclusive. There is no `--live` flag
 and no implicit simulation. For example, `measure` alone fails because the
@@ -149,7 +163,8 @@ For an authorized identification diagnostic:
 ## Command Family Index
 
 Use `.\.venv\Scripts\electronicload-tool.exe <command> --help` for exact argument
-syntax. This index
+syntax. Most `--help` entries list option names without explanatory text;
+this README is the reference for their meaning, defaults and limits. This index
 lists the implemented CLI surface, not a LIVE allowlist. See
 [Supported Models](../core/supported-models.md#product-live-support) for permissions.
 
@@ -168,6 +183,7 @@ lists the implemented CLI surface, not a LIVE allowlist. See
 | Protection | `protection-status`, `protection-set`, `protection-clear` | [Protection](#protection) |
 | Sequence and workflows | `sequence`, `measure-log`, `measure-until`, `cc-timed-load`, `cc-discharge` | [Software Sequence](#software-sequence), [Basic Workflows](#basic-workflows) |
 | Worker and clients | `worker`, `send-command`, `status`, `stop`, `wait-ready` | [Worker and Automation](#worker-and-automation) |
+| Offline Help | `user-guide` (`--lang {en,zh-TW}`, default `en`) | [Worker and Automation](#worker-and-automation) |
 
 ## Resource Discovery and Live Connection
 
@@ -338,7 +354,7 @@ retains its own Contributor scope and physical Input OFF precheck.
 - The standalone CLI `average-status` also supports the contributor scope described in [Configuration readback](#configuration-readback).
 - The standalone CLI also accepts `--hardware-validation measurement-extensions` for the two native measurement commands and `set-average`.
 - Use a separately authorized USB or ASRL INSTR resource with System VISA.
-- Average setup additionally requires `--confirm` and verified Input OFF and leaves the requested setting in place.
+- Average setup requires verified Input OFF and leaves the requested setting in place. `--confirm` is required only in the Contributor `--hardware-validation measurement-extensions` scope; a Product request that passes `--confirm` is rejected.
 
 ```powershell
 .\.venv\Scripts\electronicload-tool.exe measure-min-max --simulate --json
@@ -378,7 +394,7 @@ After the existing `*IDN?` identity check, the native measurement queries are:
 - The simulator supplies deterministic example measurement values and starts Average at 2.
 - One simulated Worker retains its count across jobs; standalone CLI invocations each start fresh.
 - Dry-run validates arguments without querying or changing simulator state.
-- Measurement previews list the selected queries with `live_access: "blocked"`; Average previews contain `hardware_access: false` and Set's validated `average_count`.
+- Measurement previews list the selected queries with `live_access: "product"` for ordinary Product scope (`"blocked"` only in a Contributor validation scope); Average previews contain `hardware_access: false` and Set's validated `average_count`.
 - The existing `measure` interface, fields, LIVE permissions and `MEAS:VOLT?`, `MEAS:CURR?`, `FETC:POW?` order are unchanged.
 
 ## TRACE
@@ -425,7 +441,9 @@ Estimated delta is blank for the first row and equals `interval_s` for later
 rows. The batch timestamp records the host's reading time. The estimated
 columns derive from the configured sample interval.
 
-See [TRACE contributor validation](#contributor-only-trace-hardware-validation) for the separately authorized physical procedure.
+To cancel a running TRACE capture, send the Worker `POST /cancel` request for
+its job, or press Ctrl+C in the standalone CLI; cancellation is not Input OFF
+and the terminal result must still be inspected. See [TRACE contributor validation](#contributor-only-trace-hardware-validation) for the separately authorized physical procedure.
 
 ## Fixed Modes and Input Control
 
@@ -511,17 +529,19 @@ to observe settings across commands. Dry-run previews validate arguments
 without reading settings or opening VISA. Simulation provides setting and
 state readback, with no LED curve or current ramp timing.
 
-Both features are offline in Product and Worker. Controlled hardware
-validation uses the dedicated CLI scopes `cr-led` and `current-slow-rise`
+Both features support Product LIVE in CLI and Worker within the exact Core
+guards above (Input OFF for CR-LED setup and for Slow Rise enable/disable;
+Fixed CC for Slow Rise enable). Controlled hardware
+validation additionally uses the dedicated CLI scopes `cr-led` and `current-slow-rise`
 with explicit operator approval. The corresponding script modes keep
 Input OFF and check configuration, readback, and explicit state transitions.
 Slow Rise CC setup requires a starting function other than CR. Its trial
 also verifies that Fixed CV setup is refused before any writes while
 Slow Rise is enabled.
 
-Product LIVE Input ON cannot confirm the Slow Rise state. Before resuming
-ordinary powered CLI or Worker operation after a Slow Rise trial, require
-confirmed Disable and Input OFF. If the controlled script reports unconfirmed
+Before resuming ordinary powered CLI or Worker operation after a Slow Rise
+trial, require confirmed Disable and Input OFF unless the Slow Rise state has
+been read back and is intended. If the controlled script reports unconfirmed
 cleanup, use the independent operator safety procedure and confirm both states
 before resuming.
 
@@ -599,11 +619,17 @@ Range option. These are IT8812C model limits, not DUT safety limits.
 - New status results identify simulation as `state_source: "simulate"`.
 - Dry-run validates the request without opening VISA or reading configuration values.
 
-- Physical configuration readback is available in the separately approved standalone CLI contributor scopes.
-- Use `--hardware-validation readback` for `readback`, `fixed-status`, `fixed-slew-status`, `von-status`, `short-status`, `average-status`, `transient-status`, and `list-status`.
-- Use `--hardware-validation trace` for `trace-status`.
-- CR-LED, Current Slow Rise, Input Timer, Trigger, and Protection use their existing scopes. These requests require the exact IT8812C identity and an explicit USB or ASRL INSTR Resource with System VISA.
-- The new contributor readbacks identify their source as `instrument_readback`.
+- Physical configuration readback is available in ordinary Product LIVE for
+  the commands in the Product policy (`readback`, `fixed-status`,
+  `fixed-slew-status`, `von-status`, `short-status`, `average-status`,
+  `transient-status`, `list-status`, `trace-status`, CR-LED, Current Slow
+  Rise, Input Timer, Trigger and Protection status), with the exact IT8812C
+  identity and an explicit USB or ASRL INSTR Resource with System VISA.
+- The separately approved standalone CLI contributor scopes remain available
+  for validation: `--hardware-validation readback` for the readback commands
+  above, `--hardware-validation trace` for `trace-status`, and the existing
+  scopes for CR-LED, Current Slow Rise, Input Timer, Trigger and Protection.
+- Contributor readbacks identify their source as `instrument_readback`.
 - Query failures and invalid replies return errors.
 - `fixed-slew-status` checks the positive and negative rates against the reported CC Range. It stops at the first out-of-range rate and reports the query, observed rate, range and bounds.
 - Compare those details with the instrument's current front-panel readings without changing settings.
@@ -697,7 +723,10 @@ and [controlled validation procedure](#controlled-instrument-validation).
 
 ## Fixed CC Slew, VON and Short
 
-These capabilities support simulation and dry-run. Use one simulated Worker to
+These capabilities support Product LIVE, simulation and dry-run. Paired CC
+Slew and VON setup require compatible Fixed CC with Input OFF (and Short,
+Transient and Timer OFF); LIVE Short setup requires Fixed CC with Input OFF,
+Transient OFF and Timer OFF. Use one simulated Worker to
 retain settings and Input state across commands.
 
 ```powershell
@@ -722,8 +751,7 @@ issue `input-off` and confirm OFF to stop loading.**
 
 - See the [Worker contract](../contracts/electronicload-worker-contract.md#offline-fixed-cc-slew-von-and-short) for argument and result fields.
 - ITECH documents the command mappings as `CURR:SLEW:POS` / `CURR:SLEW:NEG`, `VOLT:ON` / `VOLT:LATC` and `INP:SHOR`.
-- The offline VON bound uses the documented 0–MAX range and the rated 120 V input limit.
-- Physical VON limits and write/readback behavior require separate validation.
+- The VON bound uses the documented 0–MAX range and the rated 120 V input limit.
 - [ITECH Programming Guide](https://cdn.itechate.com/uploadfiles/%E7%94%A8%E6%88%B7%E6%89%8B%E5%86%8C/user%20manual/it8800/IT8800%20Programming%20Guide-EN.pdf) · [IT8812C specifications](https://www.itechate.com/uploadfiles/2019/06/201906211045484548.pdf) · [ITECH User Manual](https://media.digikey.com/pdf/Data%20Sheets/ITech%20Elect%20PDFs/IT8800%20User%20Manual.pdf)
 
 ## Input Timer
@@ -976,11 +1004,13 @@ envelopes, `GET /status` and Stop retain their existing semantics. See the
 - The [IT8811/12/12B/12C User Manual V2.7](https://media.digikey.com/pdf/Data%20Sheets/ITech%20Elect%20PDFs/IT8800%20User%20Manual.pdf) printed pp.31–32 describes LIST width and panel flow; pp.40–41 gives IT8812C current/slew specifications.
 - The programming guide's generic width discussion also describes values above 16383 s, outside this model's 3600 s LIST limit. This interface uses the model-specific limit.
 - The guide's `LIST:SLEW?` description and memory wording contain ambiguities; this implementation does not infer query results, NVRAM durability, or physical behavior after partial writes, repeated triggers, Input OFF or interrupted finite/infinite execution.
-- Physical LIST support is limited to the separately authorized [Trigger validation procedure](#contributor-trigger-validation).
+- Product LIVE LIST requires finite repeat count with the supported Trigger combinations (BUS or EXTERNAL for powered operation); the separately authorized [Trigger validation procedure](#contributor-trigger-validation) remains a Contributor trial, not a Product prerequisite.
 
 ## Trigger Setup
 
 Transient CC/CV/CR/CW and LIST CC use one Trigger Source and Timer interval.
+`trigger-configure` and `trigger-status` support Product LIVE with confirmed
+Input OFF for configuration, as well as simulation and dry-run.
 Configure the source with `trigger-configure --source MANUAL|BUS|HOLD|TIMER|EXTERNAL`.
 For TIMER, include `--interval-s` in seconds, from 0.01 through 999.99.
 Core preserves decimal input. Contributor configuration requires exact numeric
@@ -1076,7 +1106,7 @@ Every step has exactly `action` and `arguments`.
 
 | Action | Arguments |
 | --- | --- |
-| `set-cc` | `current` in A and `range`; optional paired `rise_slew` and `fall_slew` in A/µs for offline use |
+| `set-cc` | `current` in A and `range`; optional paired `rise_slew` and `fall_slew` in A/µs (simulation/dry-run; a LIVE Sequence step with paired slew is refused) |
 | `set-cv` | `voltage` in V and `range` |
 | `set-cr` | `resistance` in Ω and `range` |
 | `set-cw` | `power` in W |
@@ -1094,7 +1124,7 @@ Every step has exactly `action` and `arguments`.
 - `fresh_fixed_setup_required` reports which ON step needs a new setup.
 - Sequence requires Input Timer OFF before Input ON and Current Slow Rise OFF before Input ON in CV, CR or CW.
 - Fixed CR setup requires CR-LED OFF.
-- Simulation also checks that any requested CC slew pair still matches the setup before Input ON.
+- Simulation also checks that any requested CC slew pair still matches the setup before Input ON. Product LIVE Sequence supports the Fixed modes above without paired slew; use standalone `set-cc` for LIVE paired slew setup.
 
 ```powershell
 .\.venv\Scripts\electronicload-tool.exe sequence --file sequence.json --dry-run
@@ -1132,7 +1162,7 @@ See [Software Sequence contributor validation](#contributor-software-sequence-va
 ```powershell
 .\.venv\Scripts\electronicload-tool.exe measure-log --simulate --interval-s 1 --count 60
 .\.venv\Scripts\electronicload-tool.exe measure-log --simulate --interval-s 1 --duration-s 60
-.\.venv\Scripts\electronicload-tool.exe measure-until --simulate --interval-s 1 --metric voltage --operator le --threshold 4.5 --timeout-s 6
+.\.venv\Scripts\electronicload-tool.exe measure-until --simulate --interval-s 1 --metric voltage --operator le --threshold 4.5 --timeout-s 6  # expected timeout: the simulator holds 12 V, so the condition is not met
 .\.venv\Scripts\electronicload-tool.exe cc-timed-load --simulate --current 0.5 --duration-s 30 --confirm
 .\.venv\Scripts\electronicload-tool.exe cc-discharge --dry-run --current 0.5 --cutoff-voltage 3 --cutoff-capacity-ah 1 --timeout-s 7300
 ```
@@ -1213,6 +1243,36 @@ Worker, with `confirm_input_on: true` on the ON request.
 - Active CC workflows own their Input OFF cleanup.
 - For domain argument shapes and permissions, see [Electronic Load Worker Contract](../contracts/electronicload-worker-contract.md).
 
+Start a Worker with `worker --mode simulate|live` (default `simulate`),
+`--resource` and `--backend system` for LIVE, `--allow-input-on` to permit
+confirmed Input ON requests, and `--control-port` (default `0`, an ephemeral
+port reported in the JSONL startup events). `manifest --json` prints the
+Manifest without starting a Worker.
+
+The client commands talk to a running Worker. `--url` is required and must be
+the complete endpoint URL on numeric loopback, not a base URL: exactly
+`http://127.0.0.1:<port>/command` for `send-command`, `.../status` for
+`status` and `wait-ready`, and `.../stop` for `stop`, with no query, fragment
+or credentials. Use the endpoints the Worker reports at startup.
+
+| Command | Additional options |
+| --- | --- |
+| `send-command` | `--worker-command <name>` (required), `--context-json <json>` (required), `--arguments-json <json>` (default `{}`), `--job-id <id>` (optional) |
+| `status` | None |
+| `stop` | None; sends the versioned stop body. Stop is cooperative and is not Input OFF |
+| `wait-ready` | `--wait-timeout-ms <ms>` (default `10000`, range 1–120000) |
+
+All four accept `--json`; the Worker's JSON response is printed either way.
+Exit codes: `0` for a 2xx response (or a ready Worker for `wait-ready`), `2`
+for HTTP 400/409/429 admission or argument refusals, and `3` for other HTTP
+failures, an unreachable Worker, an invalid response, or a readiness timeout.
+An invalid `--url` or `--wait-timeout-ms` is an argument error (exit `2`).
+HTTP acceptance (202) is not job completion; inspect `job_finished`/`last_job`.
+
+`user-guide --lang {en,zh-TW}` (default `en`) opens the bundled offline CLI
+Help in the browser without VISA or a server and exits `3` if it cannot be
+opened.
+
 ## Examples
 
 For a hardware-free starting point, use simulation for results and dry-run for
@@ -1247,6 +1307,14 @@ and observation, isolated settings trials, timed Input Timer observation,
 and powered Protection trials. These trial entry points are not installed CLI
 commands; normal Fixed CC remains available through the CLI.
 Offline validation does not authorize physical instrument operation.
+
+Two validation-only options appear on the Contributor paths and are not
+Product operation options: `--validation-settings-json <json>` supplies the
+expected complete setup that a validation enable/ON/trigger step must match
+(on the applicable Fixed/Transient/Timer/Trigger and `list-trigger`
+commands), and `--validation-snapshot` on `protection-status` verifies Fixed
+CC readiness and includes its settings for restoration. Both are used only
+together with the matching `--hardware-validation` scope.
 
 | Script | Purpose | Real hardware |
 | --- | --- | --- |

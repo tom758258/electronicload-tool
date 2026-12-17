@@ -93,7 +93,6 @@ uv sync --all-extras --locked --link-mode=copy
 ```
 
 - 下方 PowerShell 範例從儲存庫根目錄使用 `.\.venv\Scripts\electronicload-tool.exe`， 不需要啟用虛擬環境。
-- 亦可使用 `uv run --no-sync electronicload-tool` 搭配相同參數。
 - Editable 安裝會直接反映 Python 原始碼變更，不需重新安裝。
 - 依 [Testing Guidelines](../testing-guidelines.md) 執行聚焦檢查。
 
@@ -119,14 +118,16 @@ Help 與版本查詢正常結束。不帶參數執行也會顯示 Help。
 | `--simulate` | 固定模擬身分、Input ON、12 V、0.5 A 與 6 W；不存取 VISA。 |
 | `--dry-run` | 驗證設定檔及連線選項；列出查詢與設定，不量測或存取 VISA。 |
 | 兩個選項皆未指定 | 儀器操作指令為 LIVE，須明確指定 `--resource`；本機工具與探索有各自的參數。 |
-| `--model` | 設定檔或預期的實機型號；預設為 `itech-it8812c`。 |
-| `--backend` | 僅接受 `system`，對應 PyVISA `@ivi`。 |
-| `--json` | 成功或失敗時 stdout 恰好輸出一個 JSON 物件。 |
+| `--model` | 設定檔或預期的實機型號；儀器操作指令預設為 `itech-it8812c`。`capabilities --model` 預設為無（回報預設政策），指定時僅接受 `itech-it8812c`。 |
+| `--backend` | 儀器操作指令與 `worker` 僅接受 `system`，對應 PyVISA `@ivi`。 |
+| `--json` | 儀器操作指令成功或失敗時 stdout 恰好輸出一個 JSON 物件；例外見下。 |
+
+`list-resources`、`manifest`、`user-guide` 與 Worker 用戶端指令（`send-command`、`status`、`stop`、`wait-ready`）不接受 `--model` 與 `--backend`；`worker` 接受 `--backend`，不接受 `--model` 或 `--json`。`capabilities` 與 `manifest` 不使用一般 `{ok, command, mode, result}` Envelope：`capabilities` 無論是否加 `--json` 都輸出規劃 Payload（`event: "capabilities"`、`schema_version: 2`；加 `--json` 為精簡格式、未加為縮排格式），`manifest` 一律輸出 Manifest JSON。`list-resources` 使用一般 Envelope（無 `model_id`），探索結果巢狀於 `result` 之下。Worker 用戶端指令輸出 Worker 的 JSON 回應；Worker URL 無效、不可達或逾時時，改輸出本機錯誤 Envelope。`user-guide` 以 `--lang {en,zh-TW}`（預設 `en`）在瀏覽器開啟內附離線 Help，不需 VISA 或伺服器；無法開啟時退出碼 `3`。
 
 - `--dry-run` 與 `--simulate` 互斥。
 - 沒有 `--live` 旗標，也不會隱式使用模擬。
 - 例如單獨執行 `measure` 會因缺少 Resource 而失敗。
-- Product LIVE 唯讀請求 須明確指定 USB INSTR Resource 並符合 IT8812C 身分。
+- Product LIVE 唯讀請求須明確指定 USB INSTR 或 ASRL INSTR Resource 並符合 IT8812C 身分。
 - 將操作人員選定的 VISA Resource 在 PowerShell 設定一次，再明確傳入每一個 LIVE 指令：
 
 ```powershell
@@ -154,7 +155,7 @@ PowerShell 會在明確傳入 `--resource`（CLI）或 `-Resource`（驗證腳�
 
 ## 指令族索引
 
-使用 `.\.venv\Scripts\electronicload-tool.exe <command> --help` 查詢精確參數語法。
+使用 `.\.venv\Scripts\electronicload-tool.exe <command> --help` 查詢精確參數語法。多數 `--help` 只列選項名稱、無說明文字；意義、預設與限制以本 README 為準。
 此索引列出已實作的 CLI 介面，而非 LIVE 允許清單。權限請參閱
 [支援型號](../core/supported-models.zh-TW.md#product-live-support)。
 
@@ -173,6 +174,7 @@ PowerShell 會在明確傳入 `--resource`（CLI）或 `-Resource`（驗證腳�
 | Protection | `protection-status`, `protection-set`, `protection-clear` | [Protection](#protection) |
 | Sequence 與工作流程 | `sequence`, `measure-log`, `measure-until`, `cc-timed-load`, `cc-discharge` | [Software Sequence](#software-sequence)、[基本工作流程](#basic-workflows) |
 | Worker 與用戶端 | `worker`, `send-command`, `status`, `stop`, `wait-ready` | [Worker 與自動化](#worker-and-automation) |
+| 離線 Help | `user-guide`（`--lang {en,zh-TW}`，預設 `en`） | [Worker 與自動化](#worker-and-automation) |
 
 <a id="resource-discovery-and-live-connection"></a>
 
@@ -357,7 +359,7 @@ Core 負責以下查詢順序，依據
 - Standalone CLI 的 `average-status` 亦支援[設定讀回](#configuration-readback)所述 Contributor 範圍。
 - Standalone CLI 另外接受 `--hardware-validation measurement-extensions`，適用於兩個原生量測指令與 `set-average`。
 - 使用另行授權的 USB 或 ASRL INSTR Resource 與 System VISA。
-- Average 設定另須 `--confirm` 與經確認的 Input OFF，並保留請求的設定。
+- Average 設定須經確認的 Input OFF，並保留請求的設定。`--confirm` 僅 Contributor `--hardware-validation measurement-extensions` 範圍需要；Product 請求帶 `--confirm` 會遭拒絕。
 
 ```powershell
 .\.venv\Scripts\electronicload-tool.exe measure-min-max --simulate --json
@@ -398,7 +400,7 @@ Core 負責以下查詢順序，依據
 - 模擬器提供確定性的量測範例值，Average 初始值為 2。
 - 同一模擬 Worker 跨 Job 保留 count；Standalone CLI 每次重新開始。
 - Dry-run 驗證參數，不查詢或變更模擬狀態。
-- 量測預覽列出選定查詢及 `live_access: "blocked"`； Average 預覽包含 `hardware_access: false` 與 Set 的已驗證 `average_count`。
+- 量測預覽列出選定查詢及一般 Product 範圍的 `live_access: "product"`（僅 Contributor 驗證範圍為 `"blocked"`）；Average 預覽包含 `hardware_access: false` 與 Set 的已驗證 `average_count`。
 - 既有 `measure` 介面、欄位、LIVE 權限及 `MEAS:VOLT?`、`MEAS:CURR?`、`FETC:POW?` 順序不變。
 
 <a id="trace"></a>
@@ -448,7 +450,7 @@ Core 負責以下查詢順序，依據
 估計 Delta 第一列留空，後續列等於 `interval_s`。Batch 時間戳記記錄主機讀取時間。
 估計欄位源自設定的樣本間隔。
 
-另行授權的實機程序請參閱 [TRACE Contributor 驗證](#contributor-only-trace-hardware-validation)。
+取消執行中的 TRACE 擷取：對其 Job 送 Worker `POST /cancel`，或在 Standalone CLI 按 Ctrl+C；取消不等於 Input OFF，仍須檢查最終結果。另行授權的實機程序請參閱 [TRACE Contributor 驗證](#contributor-only-trace-hardware-validation)。
 
 <a id="fixed-modes-and-input-control"></a>
 
@@ -537,14 +539,13 @@ Core 負責以下查詢順序，依據
 Dry-run 預覽驗證參數，不讀取設定或開啟 VISA。
 模擬提供設定與狀態讀回，不提供 LED 曲線或電流斜升時間。
 
-- 兩項功能在 Product 及 Worker 均為離線。
-- 受控硬體驗證使用專屬 CLI 範圍 `cr-led` 與 `current-slow-rise`，須操作人員明確核准。
+- 兩項功能在上述精確 Core 條件下支援 CLI 與 Worker Product LIVE（CR-LED 設定及 Slow Rise 啟用／停用須 Input OFF；Slow Rise 啟用須 Fixed CC）。
+- 受控硬體驗證另使用專屬 CLI 範圍 `cr-led` 與 `current-slow-rise`，須操作人員明確核准。
 - 對應腳本 Mode 維持 Input OFF 並檢查設定、讀回及明確狀態轉換。
 - Slow Rise CC 設定需要非 CR 的起始功能。
 - 試驗亦核對 Slow Rise 啟用期間 Fixed CV 設定在任何寫入前遭拒絕。
 
-Product LIVE Input ON 無法確認 Slow Rise 狀態。
-Slow Rise 試驗後恢復一般有載 CLI 或 Worker 操作前，須確認 Disable 與 Input OFF。
+Slow Rise 試驗後恢復一般有載 CLI 或 Worker 操作前，除非已讀回 Slow Rise 狀態且為預期狀態，須確認 Disable 與 Input OFF。
 若受控腳本回報清理未確認，使用獨立操作人員安全程序並在恢復前確認兩個狀態。
 
 ```powershell
@@ -560,7 +561,7 @@ Slow Rise 試驗後恢復一般有載 CLI 或 Worker 操作前，須確認 Disab
 - Fixed CW（定功率）透過 `set-cw --power <W>` 支援 **LIVE、dry-run 與模擬**。
 - 必須提供功率，範圍 **0 至 250 W（含）**，步階 **0.01 W**；允許 0 W。
 - 無效、非有限、超範圍及不符合步階的值直接拒絕，不四捨五入或夾限。
-- CW 沒有 Range 選項。 這是 IT8812C 離線限制，而非實體程式設定證據或 DUT 安全限制。
+- CW 沒有 Range 選項。這是 IT8812C 型號限制（已支援 LIVE），而非 DUT 安全限制。
 
 - CW 模擬核對 Fixed 模式及功率設定值，回報 `power_w` 並保持 Input OFF。
 - Input ON 時設定遭拒絕；模擬 ON 需要明確確認，OFF 仍須明確執行。
@@ -622,11 +623,9 @@ Slow Rise 試驗後恢復一般有載 CLI 或 Worker 操作前，須確認 Disab
 - 新的 Status 結果以 `state_source: "simulate"` 識別模擬。
 - Dry-run 驗證請求，不開啟 VISA 或讀取設定值。
 
-- 實體設定讀回可使用另行核准的 Standalone CLI Contributor 範圍。
-- `readback`、`fixed-status`、`fixed-slew-status`、`von-status`、`short-status`、 `average-status`、`transient-status` 與 `list-status` 使用 `--hardware-validation readback`。
-- `trace-status` 使用 `--hardware-validation trace`。
-- CR-LED、Current Slow Rise、Input Timer、 Trigger 及 Protection 使用既有範圍。 這些請求須精確 IT8812C 身分及明確 USB 或 ASRL INSTR Resource 與 System VISA。
-- 新的 Contributor 讀回以 `instrument_readback` 識別來源。
+- 實體設定讀回可使用一般 Product LIVE（`readback`、`fixed-status`、`fixed-slew-status`、`von-status`、`short-status`、`average-status`、`transient-status`、`list-status`、`trace-status` 及 CR-LED、Current Slow Rise、Input Timer、Trigger、Protection Status），須精確 IT8812C 身分及明確 USB 或 ASRL INSTR Resource 與 System VISA。
+- 另行核准的 Standalone CLI Contributor 範圍仍供驗證使用：上述讀回指令用 `--hardware-validation readback`，`trace-status` 用 `--hardware-validation trace`，CR-LED、Current Slow Rise、Input Timer、Trigger 及 Protection 使用既有範圍。
+- Contributor 讀回以 `instrument_readback` 識別來源。
 - 查詢失敗與無效回覆傳回錯誤。
 - `fixed-slew-status` 依回報的 CC Range 檢查正負速率。
 - 在第一個超範圍速率時停止，回報查詢、觀察速率、Range 及界線。
@@ -719,7 +718,7 @@ CLI 轉送與 Worker 驗證期間保留十進位 token，避免超出精度的�
 
 ## Fixed CC Slew、VON 與 Short
 
-這些能力支援模擬及 dry-run。使用同一模擬 Worker 跨指令保留設定及 Input 狀態。
+這些能力支援 Product LIVE、模擬及 dry-run。成對 CC Slew 與 VON 設定須相容的 Fixed CC 且 Input OFF（Short、Transient、Timer 亦 OFF）；LIVE Short 設定須 Fixed CC、Input OFF、Transient OFF、Timer OFF。使用同一模擬 Worker 跨指令保留設定及 Input 狀態。
 
 ```powershell
 .\.venv\Scripts\electronicload-tool.exe set-cc --simulate --current 1 --range auto --rise-slew 0.1 --fall-slew 0.2 --json
@@ -744,8 +743,7 @@ CLI 轉送與 Worker 驗證期間保留十進位 token，避免超出精度的�
 
 - 參數及結果欄位請參閱 [Worker 合約](../contracts/electronicload-worker-contract.md#offline-fixed-cc-slew-von-and-short)。
 - ITECH 文件的指令對應為 `CURR:SLEW:POS` / `CURR:SLEW:NEG`、`VOLT:ON` / `VOLT:LATC` 及 `INP:SHOR`。
-- 離線 VON 界線使用文件的 0–MAX 範圍與額定 120 V Input 上限。
-- 實體 VON 限制及寫入／讀回行為需要獨立驗證。
+- VON 界線使用文件的 0–MAX 範圍與額定 120 V Input 上限。
 - [ITECH Programming Guide](https://cdn.itechate.com/uploadfiles/%E7%94%A8%E6%88%B7%E6%89%8B%E5%86%8C/user%20manual/it8800/IT8800%20Programming%20Guide-EN.pdf) · [IT8812C 規格](https://www.itechate.com/uploadfiles/2019/06/201906211045484548.pdf) · [ITECH User Manual](https://media.digikey.com/pdf/Data%20Sheets/ITech%20Elect%20PDFs/IT8800%20User%20Manual.pdf)
 
 <a id="input-timer"></a>
@@ -999,13 +997,13 @@ Common Worker protocol 3、Manifest schema 2、單 Job 接受、結果封裝、
 - Programming Guide 的一般 Width 說明亦描述超過 16383 s 的值，超出本型號 3600 s LIST 上限。
 - 本介面使用型號專屬上限。
 - Guide 的 `LIST:SLEW?` 描述與記憶體措辭有歧義； 本實作不推斷查詢結果、NVRAM 持久性，或部分寫入、重複 Trigger、Input OFF、 中斷有限／無限執行後的實體行為。
-- 實體 LIST 支援限於另行授權的 [Trigger 驗證程序](#contributor-trigger-validation)。
+- Product LIVE LIST 須有限 Repeat Count 及支援的 Trigger 組合（有載操作為 BUS 或 EXTERNAL）；另行授權的 [Trigger 驗證程序](#contributor-trigger-validation) 是 Contributor 試驗，不是 Product 前置條件。
 
 <a id="trigger-setup"></a>
 
 ## Trigger 設定
 
-- Transient CC/CV/CR/CW 與 LIST CC 使用一組 Trigger Source 及 Timer 間隔。
+- Transient CC/CV/CR/CW 與 LIST CC 使用一組 Trigger Source 及 Timer 間隔。`trigger-configure` 與 `trigger-status` 支援 Product LIVE（設定須確認 Input OFF）、模擬及 dry-run。
 - 以 `trigger-configure --source MANUAL|BUS|HOLD|TIMER|EXTERNAL` 設定 Source。
 - TIMER 須提供秒為單位的 `--interval-s`，0.01 至 999.99。
 - Core 保留十進位輸入。
@@ -1100,7 +1098,7 @@ Source 語法、原生 Trigger Routing 與 Timer 範圍來自
 
 | Action | 參數 |
 | --- | --- |
-| `set-cc` | A 為單位的 `current` 及 `range`；離線使用時可選用成對的 A/µs `rise_slew` 及 `fall_slew` |
+| `set-cc` | A 為單位的 `current` 及 `range`；可選用成對的 A/µs `rise_slew` 及 `fall_slew`（模擬／dry-run；LIVE Sequence 步驟含成對 Slew 時拒絕） |
 | `set-cv` | V 為單位的 `voltage` 及 `range` |
 | `set-cr` | Ω 為單位的 `resistance` 及 `range` |
 | `set-cw` | W 為單位的 `power` |
@@ -1119,6 +1117,7 @@ Source 語法、原生 Trigger Routing 與 Timer 範圍來自
 - Sequence 要求 Input ON 前 Input Timer OFF，CV、CR 或 CW 的 Input ON 前要求 Current Slow Rise OFF。
 - Fixed CR 設定要求 CR-LED OFF。
 - 模擬也核對請求的 CC Slew Pair 在 Input ON 前仍與設定相符。
+- Product LIVE Sequence 支援上述 Fixed 模式（不含成對 Slew）；LIVE 成對 Slew 設定請使用獨立 `set-cc`。
 
 ```powershell
 .\.venv\Scripts\electronicload-tool.exe sequence --file sequence.json --dry-run
@@ -1156,7 +1155,7 @@ Source 語法、原生 Trigger Routing 與 Timer 範圍來自
 ```powershell
 .\.venv\Scripts\electronicload-tool.exe measure-log --simulate --interval-s 1 --count 60
 .\.venv\Scripts\electronicload-tool.exe measure-log --simulate --interval-s 1 --duration-s 60
-.\.venv\Scripts\electronicload-tool.exe measure-until --simulate --interval-s 1 --metric voltage --operator le --threshold 4.5 --timeout-s 6
+.\.venv\Scripts\electronicload-tool.exe measure-until --simulate --interval-s 1 --metric voltage --operator le --threshold 4.5 --timeout-s 6  # 預期 timeout：模擬器維持 12 V，條件不成立
 .\.venv\Scripts\electronicload-tool.exe cc-timed-load --simulate --current 0.5 --duration-s 30 --confirm
 .\.venv\Scripts\electronicload-tool.exe cc-discharge --dry-run --current 0.5 --cutoff-voltage 3 --cutoff-capacity-ah 1 --timeout-s 7300
 ```
@@ -1222,6 +1221,21 @@ Standalone 模擬指令每次以新狀態開始。若要執行 CV/CR/CW 設定�
 - 作用中的 CC 工作流程負責自身 Input OFF 清理。
 - Domain 參數結構與權限請參閱 [Electronic Load Worker 合約](../contracts/electronicload-worker-contract.md)。
 
+以 `worker --mode simulate|live` 啟動 Worker（預設 `simulate`）；LIVE 須 `--resource` 與 `--backend system`，`--allow-input-on` 允許經確認的 Input ON 請求，`--control-port` 預設 `0`（隨機 Port，於 JSONL 啟動事件回報）。`manifest --json` 不啟動 Worker 即輸出 Manifest。
+
+用戶端指令與執行中的 Worker 通訊。`--url` 必填，須為數字 Loopback 上的完整 Endpoint URL，不是 Base URL：`send-command` 恰為 `http://127.0.0.1:<port>/command`，`status` 與 `wait-ready` 為 `.../status`，`stop` 為 `.../stop`，且無 Query、Fragment 或憑證。使用 Worker 啟動時回報的 Endpoint。
+
+| 指令 | 其他選項 |
+| --- | --- |
+| `send-command` | `--worker-command <name>`（必填）、`--context-json <json>`（必填）、`--arguments-json <json>`（預設 `{}`）、`--job-id <id>`（選填） |
+| `status` | 無 |
+| `stop` | 無；送出含版本的 Stop Body。Stop 為協同停止，不等於 Input OFF |
+| `wait-ready` | `--wait-timeout-ms <ms>`（預設 `10000`，範圍 1–120000） |
+
+四者皆接受 `--json`；無論是否指定都輸出 Worker 的 JSON 回應。退出碼：2xx 回應（或 `wait-ready` 就緒）為 `0`，HTTP 400／409／429 的受理或參數拒絕為 `2`，其他 HTTP 失敗、Worker 無法連線、回應無效或就緒逾時為 `3`。`--url` 或 `--wait-timeout-ms` 無效為參數錯誤（退出碼 `2`）。HTTP 受理（202）不等於 Job 完成；檢查 `job_finished`／`last_job`。
+
+`user-guide --lang {en,zh-TW}`（預設 `en`）在瀏覽器開啟內附離線 CLI Help，不需 VISA 或伺服器；無法開啟時退出碼 `3`。
+
 <a id="examples"></a>
 
 ## 範例
@@ -1256,6 +1270,8 @@ ASRL 請參閱 [Contributor 連線與預覽](#asrl-contributor-validation)。
 Trigger 基準準備、還原與觀測、隔離設定試驗、Input Timer 定時觀測及 Protection 有載試驗。
 這些試驗入口不屬於正式安裝的 CLI 指令；正常 Fixed CC 仍透過 CLI 使用。
 離線驗證不構成實體儀器操作授權。
+
+兩個僅供驗證的選項出現在 Contributor 路徑，不是 Product 操作選項：`--validation-settings-json <json>` 提供驗證啟用／ON／Trigger 步驟必須符合的預期完整設定（適用於相關 Fixed／Transient／Timer／Trigger 及 `list-trigger` 指令），`protection-status` 的 `--validation-snapshot` 核對 Fixed CC 就緒狀態並附上其設定供還原。兩者僅與對應 `--hardware-validation` 範圍一起使用。
 
 | 腳本 | 用途 | 實體硬體 |
 | --- | --- | --- |

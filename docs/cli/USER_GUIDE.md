@@ -85,7 +85,8 @@ Use `capabilities --json` for offline model and parameter information; it does n
 
 ## Output and safety
 
-- Add `--json` for structured results.
+- Add `--json` for structured results. Exit codes: `0` success, `2` argument, identity, validation or support-policy refusal, `3` communication or execution failure. With `--json`, a failure prints one JSON object with `ok: false` and an `error` object containing `code`, `message` and optional `details`; without `--json`, errors go to stderr.
+- Common defaults: `user-guide --lang` defaults to `en`; `--model` defaults to `itech-it8812c` and `--backend` to `system` on instrument commands; Fixed `--range` has no default and must be given as `auto`, `low` or `high`; TRACE `--csv-format` defaults to `data`.
 - Acceptance is not proof of Input OFF.
 - Powered operation requires explicit confirmation; inspect OFF and cleanup evidence at completion.
 - Stop is not an independent hardware cutoff.
@@ -271,7 +272,7 @@ Input Timer:
 
 - To export CSV, supply an explicit file path to `trace-start --csv PATH`; omitting `--csv` creates no CSV.
 - Use `--csv-format data` or `full` and optionally `--csv-time-columns elapsed,delta`.
-- A cancellation request is not load OFF; wait for terminal evidence.
+- To cancel a running capture, send the Worker `POST /cancel` for its job or press Ctrl+C in the standalone CLI. A cancellation request is not load OFF; wait for terminal evidence.
 - If feed stop or communication is uncertain, independently make the DUT safe and follow the applicable recovery instructions in the CLI README.
 
 | Command | Purpose |
@@ -304,6 +305,7 @@ Input Timer:
 
 | Source | Meaning |
 | --- | --- |
+| MANUAL | Front-panel trigger (not a software trigger; powered Product operation uses the supported BUS/HOLD/TIMER/EXTERNAL combinations) |
 | BUS | Applicable bus trigger |
 | HOLD | Explicit software trigger |
 | TIMER | Instrument internal periodic trigger |
@@ -377,7 +379,7 @@ For a programmed multi-step native CC load, edit each current (A), slew (A/µs) 
 - Use `protection-status` to inspect settings and current condition.
 - Software Current protection has enable and 0–60 A limit; software current/power delays are 0–60 s, software power 0–260 W.
 - Hardware Power ordinary setting is 0–250 W; a 260 W MAX reading does not permit an ordinary write above 250 W.
-- Supply only the intended options to `protection-set --confirm` and inspect confirmed and unconfirmed values after Core checks.
+- Supply only the intended options to `protection-set --confirm` (`--software-current-enabled on|off`, `--software-current-limit`, `--software-current-delay`, `--software-power-limit`, `--software-power-delay`, `--hardware-power-limit`) and inspect confirmed and unconfirmed values after Core checks. Clear Protection is the separate `protection-clear --confirm` action below.
 - Use `protection-set --restore-defaults` with the appropriate target and `--confirm` to restore Software Power or Hardware Power defaults separately.
 - `protection-status --events` consumes latched events; ordinary `protection-status` does not.
 - `protection-clear --confirm` requires confirmed OFF and appropriate fault handling; clear is not an emergency cutoff.
@@ -516,7 +518,7 @@ The Measure Until example uses a fixed simulated 12 V source: less than or equal
 
 ## Worker automation
 
-A Worker retains simulator state for multi-command integration. Use its reported complete control endpoints, inspect terminal job results, and remember that Stop is not Input OFF. For wiring, JSONL, Context, job IDs and exit semantics see [CLI README](README.md) and the [Worker contract](../contracts/electronicload-worker-contract.md). Contributor overrides are not normal operator operations.
+A Worker retains simulator state for multi-command integration. Use its reported complete control endpoints, inspect terminal job results, and remember that Stop is not Input OFF. `manifest --json` prints the Worker Manifest without starting a Worker; `send-command`, `status`, `stop` and `wait-ready` are the client commands for a running Worker, and stopping a Worker job uses the `stop` client command (or `POST /stop`) followed by an explicit Input OFF check. For client syntax, wiring, JSONL, Context, job IDs and exit semantics see [CLI README](README.md#worker-and-automation) and the [Worker contract](../contracts/electronicload-worker-contract.md). Contributor overrides are not normal operator operations.
 
 ## Common Problems And Stopping
 
