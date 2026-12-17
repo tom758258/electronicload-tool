@@ -459,7 +459,16 @@ def _handler(runtime):
             command = job_id = kind = None
             try:
                 req = self._body()
-                if type(req.get("schema_version")) is not int or req["schema_version"] != 3:
+                # Common stop accepts an empty body, {} or only optional
+                # schema_version/reason; a supplied version must be valid.
+                # Commands still require schema_version 3.
+                if path == "/stop":
+                    if "schema_version" in req and (
+                            type(req["schema_version"]) is not int
+                            or req["schema_version"] != 3):
+                        raise LoadError("invalid_schema",
+                                        "Worker schema_version must be integer 3.")
+                elif type(req.get("schema_version")) is not int or req["schema_version"] != 3:
                     raise LoadError("invalid_schema", "Worker schema_version must be integer 3.")
                 if path == "/stop":
                     if set(req) - {"schema_version", "reason"} or ("reason" in req and not isinstance(req["reason"], str)):
@@ -528,6 +537,13 @@ def _handler(runtime):
                                  "job_id": job_id, "kind": kind,
                                  "worker_job_id": job["worker_job_id"], "error": None})
             except LoadError as exc:
+                if path == "/stop":
+                    # Stop failures keep the stop envelope, not the command one.
+                    self._send(400, {"schema_version": 3, "run_id": runtime.run_id,
+                                     "status": "error",
+                                     "error": _error("validation", exc.code,
+                                                     str(exc), exc.details)})
+                    return
                 rejection = exc.code in {"busy", "stopping", "input_on_not_allowed", "confirmation_required",
                                          "trace_session_untrusted", "trace_recovery_required"}
                 status = 409 if rejection else 400
@@ -569,8 +585,9 @@ def run_worker(*, mode="simulate", resource=None, backend="system",
                          **trace_shutdown, **workflow_shutdown)
             return 0 if runtime.fatal_error is None else 3
     except OSError as exc:
-        runtime.emit("error", error=_error("worker", "listen_failed", "Worker HTTP bind failed.",
-                                           {"exception_type": type(exc).__name__}))
+        runtime.emit("error", scope="worker", fatal=True,
+                     error=_error("worker", "listen_failed", "Worker HTTP bind failed.",
+                                  {"exception_type": type(exc).__name__}))
         runtime.emit("summary", ok=False,
                      fatal_error=_error("worker", "listen_failed", "Worker HTTP bind failed."),
                      exit_code=3)

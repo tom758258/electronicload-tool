@@ -521,6 +521,48 @@ def test_worker_multi_job_terminal_without_files(worker,tmp_path):
     assert not list(tmp_path.rglob('request.json')) and not list(tmp_path.rglob('result.json'))
 
 
+def test_worker_stop_accepts_empty_body_and_empty_object(worker):
+    # Common stop acknowledgement: empty body, {} and versioned body are
+    # all accepted; unknown fields and invalid versions stay rejected.
+    p, _, ready = worker
+    stop_url = ready['stop_url']
+    for payload in [{'schema_version': 2}, {'unknown': 1}, {'reason': 1}]:
+        code, rejected = http(stop_url, payload)
+        assert code == 400
+        assert rejected['status'] == 'error' and rejected['error']['code']
+        assert 'command' not in rejected
+    # A truly empty body (zero bytes) takes the same accepted path.
+    with urlopen(Request(stop_url, b'', method='POST'), timeout=3) as response:
+        code, stopped = response.status, json.load(response)
+    assert code == 202
+    assert stopped == {'schema_version': 3, 'run_id': ready['run_id'],
+                       'status': 'accepted', 'error': None}
+    assert p.wait(timeout=5) == 0
+
+
+def test_worker_bind_failure_error_event_has_scope_and_fatal():
+    import socket
+    blocker = socket.socket()
+    blocker.bind(('127.0.0.1', 0))
+    blocker.listen(1)
+    try:
+        env = os.environ.copy()
+        env['PYTHONPATH'] = str(ROOT / 'src') + os.pathsep + str(ROOT)
+        result = subprocess.run(
+            [sys.executable, '-u', '-c',
+             'from electronicload_tool_cli.cli import main; raise SystemExit(main())',
+             'worker', '--mode', 'simulate', '--control-port',
+             str(blocker.getsockname()[1])],
+            cwd=ROOT, env=env, capture_output=True, text=True, timeout=10)
+    finally:
+        blocker.close()
+    assert result.returncode == 3
+    events = [json.loads(line) for line in result.stdout.splitlines()]
+    error = next(e for e in events if e['event'] == 'error')
+    assert error['scope'] == 'worker' and error['fatal'] is True
+    assert error['error']['code'] == 'listen_failed'
+
+
 def test_worker_invalid_request_does_not_create_job(worker):
     _,_,ready=worker
     command_url=ready['command_url']
