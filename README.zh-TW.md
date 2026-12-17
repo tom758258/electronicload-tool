@@ -228,11 +228,9 @@ PlanOnly，並在 `report.json` 與 `summary.md` 記錄四個產物的 SHA-256�
 staging 與 Draft 建立前會以同一次報告重新比對，重新建置或重寫
 `checksums.txt` 不能替代。不連線實體儀器、不發布 Release。
 
-日常 CI 不執行正式驗收：Release tooling PR 只做普通 Windows 建置與基本
-封裝 smoke，其產物不是正式交接。手動 Build Windows Workflow 提供
-`bundle`、`desktop`、`release`（預設）及 `release-acceptance`。只有 `main`
-分支驗收通過且明確勾選 `create_draft`，並在下載後以同一次報告複驗通過，
-才能建立 GitHub Draft Release，正式發布仍由人工執行。
+日常 CI 不執行正式驗收，其產物不是正式交接。只有 `main` 分支驗收
+通過且明確勾選 `create_draft`，才能建立 GitHub Draft Release，正式發布
+仍由人工執行。
 見 [正式發行驗收](docs/testing-guidelines.md#formal-release-acceptance) 與 [CHANGELOG.md](CHANGELOG.md)。
 
 <a id="test"></a>

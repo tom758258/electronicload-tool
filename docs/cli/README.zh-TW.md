@@ -122,7 +122,7 @@ Help 與版本查詢正常結束。不帶參數執行也會顯示 Help。
 | `--backend` | 儀器操作指令與 `worker` 僅接受 `system`，對應 PyVISA `@ivi`。 |
 | `--json` | 儀器操作指令成功或失敗時 stdout 恰好輸出一個 JSON 物件；例外見下。 |
 
-`list-resources`、`manifest`、`user-guide` 與 Worker 用戶端指令（`send-command`、`status`、`stop`、`wait-ready`）不接受 `--model` 與 `--backend`；`worker` 接受 `--backend`，不接受 `--model` 或 `--json`。`capabilities`、`manifest`、`list-resources` 不使用一般 `{ok, command, mode, result}` Envelope：`capabilities` 無論是否加 `--json` 都輸出規劃 Payload（`event: "capabilities"`、`schema_version: 2`；加 `--json` 為精簡格式、未加為縮排格式），`manifest` 一律輸出 Manifest JSON，`list-resources` 使用探索結果結構。Worker 用戶端指令一律輸出 Worker 的 JSON 回應。`user-guide` 以 `--lang {en,zh-TW}`（預設 `en`）在瀏覽器開啟內附離線 Help，不需 VISA 或伺服器；無法開啟時退出碼 `3`。
+`list-resources`、`manifest`、`user-guide` 與 Worker 用戶端指令（`send-command`、`status`、`stop`、`wait-ready`）不接受 `--model` 與 `--backend`；`worker` 接受 `--backend`，不接受 `--model` 或 `--json`。`capabilities` 與 `manifest` 不使用一般 `{ok, command, mode, result}` Envelope：`capabilities` 無論是否加 `--json` 都輸出規劃 Payload（`event: "capabilities"`、`schema_version: 2`；加 `--json` 為精簡格式、未加為縮排格式），`manifest` 一律輸出 Manifest JSON。`list-resources` 使用一般 Envelope（無 `model_id`），探索結果巢狀於 `result` 之下。Worker 用戶端指令輸出 Worker 的 JSON 回應；Worker URL 無效、不可達或逾時時，改輸出本機錯誤 Envelope。`user-guide` 以 `--lang {en,zh-TW}`（預設 `en`）在瀏覽器開啟內附離線 Help，不需 VISA 或伺服器；無法開啟時退出碼 `3`。
 
 - `--dry-run` 與 `--simulate` 互斥。
 - 沒有 `--live` 旗標，也不會隱式使用模擬。
@@ -1117,6 +1117,7 @@ Source 語法、原生 Trigger Routing 與 Timer 範圍來自
 - Sequence 要求 Input ON 前 Input Timer OFF，CV、CR 或 CW 的 Input ON 前要求 Current Slow Rise OFF。
 - Fixed CR 設定要求 CR-LED OFF。
 - 模擬也核對請求的 CC Slew Pair 在 Input ON 前仍與設定相符。
+- Product LIVE Sequence 支援上述 Fixed 模式（不含成對 Slew）；LIVE 成對 Slew 設定請使用獨立 `set-cc`。
 
 ```powershell
 .\.venv\Scripts\electronicload-tool.exe sequence --file sequence.json --dry-run

@@ -120,12 +120,15 @@ and version separately from `--json`.
 `--model` and `--backend` are not accepted by `list-resources`, `manifest`,
 `user-guide`, or the Worker client commands (`send-command`, `status`, `stop`,
 `wait-ready`); `worker` accepts `--backend` but not `--model` or `--json`.
-`capabilities`, `manifest` and `list-resources` do not use the ordinary
+`capabilities` and `manifest` do not use the ordinary
 `{ok, command, mode, result}` envelope: `capabilities` prints its planning
 payload (`event: "capabilities"`, `schema_version: 2`) with or without
-`--json` (compact with `--json`, indented without), `manifest` always prints
-the Manifest JSON, and `list-resources` uses its discovery result shape.
-Worker client commands always print the Worker's JSON response. `user-guide`
+`--json` (compact with `--json`, indented without), and `manifest` always
+prints the Manifest JSON. `list-resources` uses the ordinary envelope
+(without `model_id`); the discovery results are nested under `result`.
+Worker client commands print the Worker's JSON response; if the Worker URL
+is invalid, unreachable or times out, they print a local error envelope
+instead. `user-guide`
 opens the bundled offline Help for `--lang {en,zh-TW}` (default `en`) in the
 browser without VISA or a server, and exits `3` if the guide cannot be opened.
 

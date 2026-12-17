@@ -48,4 +48,4 @@
 ## 連結與 Help
 
 - 內部連結與錨點必須可解析；編輯後檢查。
-- `docs/help/` 與內附 Help HTML 由操作指南與支援型號產生。編輯 Markdown 來源後依 [Offline Help 維護](help/README.md) 以 `node scripts/generate_help.mjs` 重新產生；不手改產生的 Help。
+- `docs/help/` 為 Help 來源（範本、樣式與維護說明）；`src/` 下內附 Help HTML 由操作指南與支援型號產生。編輯 Markdown 來源後依 [Offline Help 維護](help/README.md) 以 `node scripts/generate_help.mjs` 重新產生；不手改產生的 Help。

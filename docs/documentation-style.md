@@ -64,7 +64,8 @@ instrument behavior.
 ## Links and Help
 
 - Internal links and anchors must resolve; check them after editing.
-- `docs/help/` and the bundled Help HTML are generated from the operator
+- `docs/help/` holds the Help sources (template, styles and maintenance
+  notes); the bundled Help HTML under `src/` is generated from the operator
   guides and Supported Models. Edit the Markdown sources and regenerate with
   `node scripts/generate_help.mjs` as described in
   [Offline Help maintenance](help/README.md); never hand-edit generated Help.
