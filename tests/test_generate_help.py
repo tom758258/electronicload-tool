@@ -1,0 +1,140 @@
+"""Focused checks for the Python offline Help generator."""
+
+from __future__ import annotations
+
+import importlib.util
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+_spec = importlib.util.spec_from_file_location(
+    "generate_help", ROOT / "scripts" / "generate_help.py"
+)
+generate_help = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(generate_help)
+
+GUIDES = {
+    "docs/cli/USER_GUIDE.md": (
+        "# CLI Guide\n\n## Start\n\nSee [Supported Models](../core/supported-models.md), "
+        "[CLI README](README.md#worker) and [site](https://example.com).\n\n"
+        "| Mode | Value |\n| --- | --- |\n| CC | `1 A` |\n\n"
+        "```powershell\nrun --check\n```\n"
+    ),
+    "docs/cli/USER_GUIDE.zh-TW.md": "# CLI 指南\n\n## 開始\n\n內容。\n",
+    "docs/webui/USER_GUIDE.md": "# WebUI Guide\n\n## Start\n\n- one\n- two\n",
+    "docs/webui/USER_GUIDE.zh-TW.md": "# WebUI 指南\n\n## 開始\n\n內容。\n",
+    "docs/core/supported-models.md": (
+        '# Supported Models\n\n<a id="models"></a>\n\n## Models\n\n'
+        "See [CLI README](../cli/README.md).\n"
+    ),
+    "docs/core/supported-models.zh-TW.md": "# 支援型號\n\n## 型號\n\n內容。\n",
+}
+
+
+@pytest.fixture()
+def help_root(tmp_path: Path) -> Path:
+    files = {
+        **GUIDES,
+        "docs/help/template.html": (
+            '<html lang="{{lang}}"><head><title>{{title}}</title>'
+            '<link rel="stylesheet" href="help.css">'
+            '<script defer src="help.js"></script></head><body>'
+            "<aside>{{contents}}<nav>{{navigation}}</nav></aside>"
+            "<main>{{content}}</main></body></html>\n"
+        ),
+        "docs/help/help.css": "body {}\n",
+        "src/electronicload_tool_webui/static/help/help.js": "// theme\n",
+    }
+    for relative, content in files.items():
+        path = tmp_path / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding="utf-8", newline="\n")
+    return tmp_path
+
+
+def test_bundles_render_bilingual_pages_links_and_assets(help_root: Path) -> None:
+    bundles = generate_help.build_bundles(help_root)
+
+    assert set(bundles) == {"cli", "webui"}
+    for assets in bundles.values():
+        assert len(assets) == 6
+        assert assets["help.css"] == "body {}\n"
+        assert assets["help.js"] == "// theme\n"
+    cli = bundles["cli"]["cli.html"]
+    assert '<html lang="en">' in cli
+    assert "<title>CLI Guide</title>" in cli
+    assert 'href="supported-models.html"' in cli
+    assert (
+        'href="https://github.com/tom758258/electronicload-tool/blob/main/'
+        'docs/cli/README.md#worker"' in cli
+    )
+    assert 'href="https://example.com"' in cli
+    assert "<table>" in cli and "<code>1 A</code>" in cli
+    assert 'class="language-powershell"' in cli
+    assert 'href="#start"' in cli  # chapter navigation
+    assert 'href="supported-models.html">Supported Models</a>' in cli
+    models = bundles["webui"]["supported-models.html"]
+    assert "optional online references" in models
+    assert '<a id="models"></a>' in models
+    # The explicit anchor keeps its id; the colliding heading is suffixed.
+    assert '<h2 id="models_1">Models</h2>' in models
+    assert 'href="#models_1"' in models
+    assert 'href="webui.html">User Guide</a>' in models
+    assert "章節導覽" in bundles["webui"]["webui.zh-TW.html"]
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        ('\n<a id="dup"></a>\n\n<a id="dup"></a>\n', "Duplicate anchor"),
+        ("\n[broken](#missing)\n", "Broken Help link"),
+        ("\n[mail](mailto:a@example.com)\n", "Unsupported link"),
+        ("\n[escape](../../../outside.md)\n", "Link escapes repository"),
+        ("\n![diagram](diagram.png)\n", "Unsupported Help resource"),
+    ],
+)
+def test_invalid_help_sources_fail(help_root: Path, change: str, message: str) -> None:
+    guide = help_root / "docs/cli/USER_GUIDE.md"
+    guide.write_text(guide.read_text(encoding="utf-8") + change, encoding="utf-8")
+
+    with pytest.raises(generate_help.HelpError, match=message):
+        generate_help.build_bundles(help_root)
+
+
+def test_preview_write_and_check_modes(help_root: Path, monkeypatch) -> None:
+    runtime = help_root / "src/electronicload_tool_cli/help/cli.html"
+    runtime.parent.mkdir(parents=True, exist_ok=True)
+    runtime.write_text("sentinel\n", encoding="utf-8")
+
+    assert generate_help.main([], root=help_root) == 0
+    preview = help_root / ".tmp_tests/generated_help"
+    assert (preview / "cli/cli.html").is_file()
+    assert (preview / "webui/webui.html").is_file()
+    assert runtime.read_text(encoding="utf-8") == "sentinel\n"
+
+    monkeypatch.chdir(help_root)
+    assert generate_help.main(["--output-dir", "preview-out"], root=help_root) == 0
+    assert (help_root / "preview-out/cli/cli.html").is_file()
+    assert runtime.read_text(encoding="utf-8") == "sentinel\n"
+
+    assert generate_help.main(["--check"], root=help_root) == 1
+    assert runtime.read_text(encoding="utf-8") == "sentinel\n"
+
+    assert generate_help.main(["--write"], root=help_root) == 0
+    assert "CLI Guide" in runtime.read_text(encoding="utf-8")
+    assert generate_help.main(["--check"], root=help_root) == 0
+
+    runtime.unlink()
+    assert generate_help.main(["--check"], root=help_root) == 1
+
+
+def test_modes_are_mutually_exclusive(help_root: Path) -> None:
+    with pytest.raises(SystemExit) as excinfo:
+        generate_help.main(["--write", "--check"], root=help_root)
+    assert excinfo.value.code == 2
+
+
+def test_bundled_help_is_synchronized() -> None:
+    # The release Full pytest run relies on this check for Help synchronization.
+    assert generate_help.main(["--check"]) == 0

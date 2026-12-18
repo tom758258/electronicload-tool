@@ -67,5 +67,5 @@ instrument behavior.
 - `docs/help/` holds the Help sources (template, styles and maintenance
   notes); the bundled Help HTML under `src/` is generated from the operator
   guides and Supported Models. Edit the Markdown sources and regenerate with
-  `node scripts/generate_help.mjs` as described in
+  `uv run --no-sync python scripts/generate_help.py --write` as described in
   [Offline Help maintenance](help/README.md); never hand-edit generated Help.

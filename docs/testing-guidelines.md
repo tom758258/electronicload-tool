@@ -52,7 +52,11 @@ scope refusal, explicit confirmation, monitor loss-of-trust handoff and
 owned-server shutdown. Use the existing no-hardware fixture. Check modified
 JavaScript modules with `node --input-type=module --check` on standard input.
 Run the workbench interaction checks with
-`node tests/webui/test_frontend.mjs`.
+`node tests/webui/test_frontend.mjs`. Offline Help synchronization is a
+Python responsibility: run
+`uv run --no-sync python scripts/generate_help.py --check` (also covered by
+`tests/test_generate_help.py` in the full pytest suite and by the Code
+quality CI job); the Node frontend runner no longer checks Help.
 These checks exercise deferred HTTP replies without a graphical browser.
 For packaging changes, install the actual wheel and sdist into isolated
 environments with the WebUI extra and run `tests/webui/installed_smoke.py`

@@ -7,30 +7,48 @@ The CLI Help sources are [English CLI User Guide](../cli/USER_GUIDE.md) and [Tra
 
 The template and stylesheet follow the other Tool projects. Help uses a local
 external script under the WebUI's existing Content Security Policy; it uses the
-current theme preference, including OS changes for System. No network or new
-dependency is needed for generation or normal Help reading. Optional repository
+current theme preference, including OS changes for System. No network is
+needed for generation or normal Help reading. Optional repository
 references in Supported Models are online links.
 
-The generator accepts the operator documents' Markdown subset: headings (levels
-1–3), explicit anchors, paragraphs, single-level unordered lists, simple pipe
-tables, fenced code and inline code/links. Keep headings, links and languages
-aligned. Do not hand-edit generated HTML or its generated stylesheet. The repository's
-`.gitattributes` keeps Help HTML and CSS line endings at LF on every platform.
+Generation uses Python-Markdown (the `Markdown` development dependency, as in
+the Meters, Powers and Scopes tools) with fenced code, tables, sane lists and
+Unicode heading anchors. Keep headings (levels 1–3 for chapter navigation),
+links and languages aligned. Do not hand-edit generated HTML or its generated
+stylesheet. The repository's `.gitattributes` keeps Help HTML and CSS line
+endings at LF on every platform.
 
-From the repository root with Node:
+From the repository root, in the locked all-extras environment:
 
 ```powershell
-node scripts/generate_help.mjs
-Copy-Item .tmp_tests/generated_help/webui/* src/electronicload_tool_webui/static/help/
-Copy-Item .tmp_tests/generated_help/cli/* src/electronicload_tool_cli/help/
-node scripts/generate_help.mjs --check
+uv run --no-sync python scripts/generate_help.py
+uv run --no-sync python scripts/generate_help.py --output-dir .tmp_tests/help-preview
+uv run --no-sync python scripts/generate_help.py --write
+uv run --no-sync python scripts/generate_help.py --check
 ```
 
-The generator validates local page/anchor links, and the existing frontend
-runner checks synchronization. `--check` compares each expected generated
-asset after normalizing CRLF line endings to LF, so it does not by itself
-prove the committed files use LF endings (`.gitattributes` provides that);
-it also does not detect extra or stale files left in the Help directories,
-so remove obsolete assets manually when a source page is retired. Commit generated pages and stylesheet together
+With no arguments the generator previews both bundles under
+`.tmp_tests/generated_help/` (`cli/` and `webui/`, six files each) without
+touching the bundled Help. `--output-dir PATH` previews to a chosen directory
+instead; a relative path resolves from the current directory. `--write`
+updates the bundled Help under `src/electronicload_tool_cli/help/` and
+`src/electronicload_tool_webui/static/help/` directly. `--check` verifies the
+bundled Help is synchronized without writing, and returns a non-zero exit
+code when an expected asset is missing or outdated. The three options are
+mutually exclusive.
+
+The generator validates local page/anchor links and duplicate anchors.
+Synchronization is checked by the Code quality CI job and by
+`tests/test_generate_help.py` in the full pytest suite, which also covers
+Release verification; the Node frontend runner no longer checks Help.
+`--check` compares each expected generated asset after normalizing CRLF line
+endings to LF, so it does not by itself prove the committed files use LF
+endings (`.gitattributes` provides that); it also does not detect extra or
+stale files left in the Help directories, so remove obsolete assets manually
+when a source page is retired. Commit generated pages and stylesheet together
 with their sources. The local theme script is maintained directly in
-`src/electronicload_tool_webui/static/help/help.js`. The existing static mount serves WebUI Help. CLI opens its own bundled local file via `user-guide --lang en` or `--lang zh-TW`, without VISA or a server. CLI assets include the generated shared CSS and theme script; the CLI and WebUI runtime bundles have separate navigation and model pages.
+`src/electronicload_tool_webui/static/help/help.js`; the CLI bundle carries a
+generated copy. The existing static mount serves WebUI Help. CLI opens its own
+bundled local file via `user-guide --lang en` or `--lang zh-TW`, without VISA
+or a server. CLI assets include the generated shared CSS and theme script; the
+CLI and WebUI runtime bundles have separate navigation and model pages.
