@@ -31,7 +31,7 @@ jobs:
       - name: Run Ruff
         run: uv run --no-sync python -m ruff check src tests scripts
       - name: Check offline Help synchronization
-      run: uv run --no-sync python scripts/generate_help.py --check
+        run: uv run --no-sync python scripts/generate_help.py --check
       - name: Collect PowerShell validation tests without executing scripts
         run: uv run --no-sync python -m pytest --collect-only --strict-markers -q tests/live_validation
       - name: Check WebUI JavaScript modules
