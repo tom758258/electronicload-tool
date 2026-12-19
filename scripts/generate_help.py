@@ -45,7 +45,6 @@ STYLESHEET_PATH = "docs/help/help.css"
 SCRIPT_PATH = "src/electronicload_tool_webui/static/help/help.js"
 PLACEHOLDERS = ("lang", "title", "contents", "navigation", "content")
 
-HREF_RE = re.compile(r'href="([^"]*)"')
 ID_RE = re.compile(r'\bid="([^"]+)"')
 SCHEME_RE = re.compile(r"^[a-z][a-z0-9+.-]*:", re.IGNORECASE)
 ANCHOR_PARAGRAPH_RE = re.compile(r'<p>(<a id="[a-z0-9-]+"></a>)</p>')
@@ -180,14 +179,7 @@ def render_page(
     # Explicit anchors are block-level markers, not paragraphs.
     content = ANCHOR_PARAGRAPH_RE.sub(r"\1", content)
     targets = {item[0]: item[1] for item in sources}
-    content = HREF_RE.sub(
-        lambda match: 'href="{}"'.format(
-            html.escape(
-                rewrite_link(source, html.unescape(match.group(1)), targets), quote=True
-            )
-        ),
-        content,
-    )
+    content = rewrite_links(content, source, targets)
     zh = lang == "zh-TW"
     guide = (
         ("cli.zh-TW.html" if zh else "cli.html")
@@ -231,6 +223,67 @@ def render_page(
     return PLACEHOLDER_RE.sub(lambda match: values[match.group(1)], template)
 
 
+class _LinkRewriter(HTMLParser):
+    """Rewrite href attributes of actual <a> tags only.
+
+    Everything else -- prose, inline code and code examples that merely
+    mention href="..." -- is reproduced byte for byte.
+    """
+
+    def __init__(self, source: str, targets: dict[str, str]) -> None:
+        super().__init__(convert_charrefs=False)
+        self.source = source
+        self.targets = targets
+        self.parts: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag != "a" or not any(name == "href" for name, _v in attrs):
+            self.parts.append(self.get_starttag_text())
+            return
+        rendered = []
+        for name, value in attrs:
+            if name == "href" and value is not None:
+                value = rewrite_link(self.source, value, self.targets)
+            rendered.append(
+                name if value is None else f'{name}="{html.escape(value, quote=True)}"'
+            )
+        self.parts.append("<a " + " ".join(rendered) + ">")
+
+    def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        self.parts.append(self.get_starttag_text())
+
+    def handle_endtag(self, tag: str) -> None:
+        self.parts.append(f"</{tag}>")
+
+    def handle_data(self, data: str) -> None:
+        self.parts.append(data)
+
+    def handle_entityref(self, name: str) -> None:
+        self.parts.append(f"&{name};")
+
+    def handle_charref(self, name: str) -> None:
+        self.parts.append(f"&#{name};")
+
+    def handle_comment(self, data: str) -> None:
+        self.parts.append(f"<!--{data}-->")
+
+    def handle_decl(self, decl: str) -> None:
+        self.parts.append(f"<!{decl}>")
+
+    def handle_pi(self, data: str) -> None:
+        self.parts.append(f"<?{data}>")
+
+    def unknown_decl(self, data: str) -> None:
+        self.parts.append(f"<![{data}]>")
+
+
+def rewrite_links(content: str, source: str, targets: dict[str, str]) -> str:
+    rewriter = _LinkRewriter(source, targets)
+    rewriter.feed(content)
+    rewriter.close()
+    return "".join(rewriter.parts)
+
+
 class _AnchorCollector(HTMLParser):
     """Collect ids of explicit anchors (<a id="..."> without href)."""
 
@@ -264,6 +317,7 @@ class _PageValidator(HTMLParser):
         self.ids: list[str] = []
         self.hrefs: list[str] = []
         self.counts: dict[str, int] = {}
+        self.stack: list[str] = []
 
     def _fail(self, detail: str) -> None:
         raise HelpError(f"Unsupported Help markup in {self.name}: {detail}")
@@ -278,6 +332,11 @@ class _PageValidator(HTMLParser):
     def handle_pi(self, data: str) -> None:
         self._fail("processing instruction")
 
+    def unknown_decl(self, data: str) -> None:
+        # Marked sections (e.g. CDATA) are bogus comments to a browser, so
+        # markup after them would be real; reject them outright.
+        self._fail("marked section")
+
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         if tag not in ALLOWED_ATTRIBUTES:
             self._fail(f"<{tag}>")
@@ -289,12 +348,21 @@ class _PageValidator(HTMLParser):
         if unsupported:
             self._fail(f"<{tag}> attribute {sorted(unsupported)[0]}")
         self.counts[tag] = self.counts.get(tag, 0) + 1
+        if tag not in ("meta", "link", "hr", "br"):
+            self.stack.append(tag)
         if attributes.get("id"):
             self.ids.append(attributes["id"])
         self._validate_values(tag, attributes)
 
     def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         self.handle_starttag(tag, attrs)
+        if tag not in ("meta", "link", "hr", "br"):
+            self.stack.pop()
+
+    def handle_endtag(self, tag: str) -> None:
+        if not self.stack or self.stack[-1] != tag:
+            self._fail(f"unmatched </{tag}>")
+        self.stack.pop()
 
     def _validate_values(self, tag: str, attributes: dict[str, str | None]) -> None:
         if tag == "meta" and attributes not in (
@@ -312,7 +380,7 @@ class _PageValidator(HTMLParser):
             if attributes.get("href") is not None:
                 self.hrefs.append(attributes["href"])
         elif tag == "code" and attributes.get("class") is not None:
-            if not re.fullmatch(r"language-[\w-]+", attributes["class"]):
+            if not re.fullmatch(r"language-[\w+#./-]+", attributes["class"]):
                 self._fail("<code> class other than a language class")
         elif tag in ("th", "td") and attributes.get("style") is not None:
             if not re.fullmatch(
@@ -324,6 +392,8 @@ class _PageValidator(HTMLParser):
                 self._fail("<ol> start other than a number")
 
     def finish(self) -> None:
+        if self.stack:
+            self._fail(f"unclosed <{self.stack[-1]}>")
         for tag, expected in STRUCTURE_COUNTS.items():
             if self.counts.get(tag, 0) != expected:
                 self._fail(

@@ -38,8 +38,9 @@ code when an expected asset is missing or outdated. The three options are
 mutually exclusive.
 
 The generator validates local page/anchor links and duplicate anchors, and
-rejects raw HTML beyond explicit anchors and safe links (script, event
-handlers and auto-loading resources cannot enter the offline pages).
+rejects script, event handlers and auto-loading resources, so raw HTML in a
+source is limited to inert layout markup, explicit anchors and safe links
+and cannot make the offline pages load or execute anything.
 Synchronization is checked by the Code quality CI job and by
 `tests/test_generate_help.py` in the full pytest suite, which also covers
 Release verification; the Node frontend runner no longer checks Help.

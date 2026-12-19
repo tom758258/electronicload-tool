@@ -116,9 +116,16 @@ def test_bundles_render_bilingual_pages_links_and_assets(help_root: Path) -> Non
         ('\n<div style="background:url(https://example.com/x)">y</div>\n', "Unsupported Help markup"),
         ('\n<form action="https://example.com"></form>\n', "Unsupported Help markup"),
         ('\n<iframe src="https://example.com"></iframe>\n', "Unsupported Help markup"),
-        ("\n<a href='../core/supported-models.md'>x</a>\n", "Broken Help link"),
         ("\n<!-- comment -->\n", "Unsupported Help markup"),
         ('\n<a href="supported-models.html" title="a" title="b">x</a>\n', "Unsupported Help markup"),
+        # Marked sections are bogus comments to a browser; markup after
+        # them would be real, so they are rejected outright.
+        ("\n<![CDATA[><script>alert(1)</script>]]>\n", "Unsupported Help markup"),
+        ("\n<![CDATA[><img src=x onerror=alert(1)>]]>\n", "Unsupported Help markup"),
+        ("\n<![CDATA[><a href='javascript:alert(1)'>x</a>]]>\n", "Unsupported Help markup"),
+        ("\n<![CDATA[hello]]>\n", "Unsupported Help markup"),
+        ("\ntext </main> more\n", "Unsupported Help markup"),
+        ("\n<p>layout\n", "Unsupported Help markup"),
     ],
 )
 def test_invalid_help_sources_fail(help_root: Path, change: str, message: str) -> None:
@@ -198,18 +205,53 @@ def test_titled_and_raw_safe_links(help_root: Path) -> None:
     guide.write_text(
         guide.read_text(encoding="utf-8")
         + '\n[Titled](../core/supported-models.md "Models") and '
-        + "<a href='https://example.com'>raw</a> <a id='start'></a>\n",
+        + "<a href='https://example.com'>raw</a> "
+        + "<a href='../core/supported-models.md'>models</a> <a id='start'></a>\n",
         encoding="utf-8",
     )
 
     cli = generate_help.build_bundles(help_root)["cli"]["cli.html"]
 
     assert 'href="supported-models.html" title="Models"' in cli
-    assert "href='https://example.com'" in cli
+    assert 'href="https://example.com"' in cli
+    assert '<a href="supported-models.html">models</a>' in cli
     # A single-quoted explicit anchor is still an anchor: it keeps the id
     # and the colliding heading is suffixed, leaving no duplicate id.
     assert cli.count('id="start"') + cli.count("id='start'") == 1
     assert '<h2 id="start_1">Start</h2>' in cli
+
+
+def test_href_literal_text_is_not_rewritten(help_root: Path) -> None:
+    guide = help_root / "docs/cli/USER_GUIDE.md"
+    guide.write_text(
+        guide.read_text(encoding="utf-8")
+        + '\nSet href="docs.md" or `href="../core/supported-models.md"` literally.\n'
+        + "\n```html\n<a href=\"docs.md\">x</a>\n```\n",
+        encoding="utf-8",
+    )
+
+    cli = generate_help.build_bundles(help_root)["cli"]["cli.html"]
+
+    assert 'href="docs.md"' in cli
+    assert "blob/main" not in cli.split("Set href=")[1].split("</p>")[0]
+    assert "&lt;a href=" in cli  # fenced example stays visible as code
+
+
+def test_code_language_names_and_inert_raw_html(help_root: Path) -> None:
+    guide = help_root / "docs/cli/USER_GUIDE.md"
+    guide.write_text(
+        guide.read_text(encoding="utf-8")
+        + "\n```c++\nint main() {}\n```\n\n```c#\nclass X {}\n```\n"
+        + "\n```python3.11\nx = 1\n```\n\n<p>layout</p>\n",
+        encoding="utf-8",
+    )
+
+    cli = generate_help.build_bundles(help_root)["cli"]["cli.html"]
+
+    assert 'class="language-c++"' in cli
+    assert 'class="language-c#"' in cli
+    assert 'class="language-python3.11"' in cli
+    assert "<p>layout</p>" in cli
 
 
 def test_bundled_help_is_synchronized() -> None:
