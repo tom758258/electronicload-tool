@@ -126,6 +126,8 @@ def test_bundles_render_bilingual_pages_links_and_assets(help_root: Path) -> Non
         ("\n<![CDATA[hello]]>\n", "Unsupported Help markup"),
         ("\ntext </main> more\n", "Unsupported Help markup"),
         ("\n<p>layout\n", "Unsupported Help markup"),
+        ("\n<p/>after\n", "Unsupported Help markup"),
+        ("\n<a href='https://example.com'/>after\n", "Unsupported Help markup"),
     ],
 )
 def test_invalid_help_sources_fail(help_root: Path, change: str, message: str) -> None:
@@ -252,6 +254,21 @@ def test_code_language_names_and_inert_raw_html(help_root: Path) -> None:
     assert 'class="language-c#"' in cli
     assert 'class="language-python3.11"' in cli
     assert "<p>layout</p>" in cli
+
+
+def test_raw_html_text_is_preserved_byte_for_byte(help_root: Path) -> None:
+    guide = help_root / "docs/cli/USER_GUIDE.md"
+    guide.write_text(
+        guide.read_text(encoding="utf-8")
+        + "\n<p>R&D, AT&T, fish &amp chips, caf\u00e9</p>\n"
+        + "\n[Models](../core/supported-models.md) next to R&D.\n",
+        encoding="utf-8",
+    )
+
+    cli = generate_help.build_bundles(help_root)["cli"]["cli.html"]
+
+    assert "<p>R&D, AT&T, fish &amp chips, caf\u00e9</p>" in cli
+    assert '<a href="supported-models.html">Models</a> next to R&amp;D.' in cli
 
 
 def test_bundled_help_is_synchronized() -> None:

@@ -224,21 +224,26 @@ def render_page(
 
 
 class _LinkRewriter(HTMLParser):
-    """Rewrite href attributes of actual <a> tags only.
+    """Locate actual <a> tags whose href needs rewriting.
 
-    Everything else -- prose, inline code and code examples that merely
-    mention href="..." -- is reproduced byte for byte.
+    Only those tag ranges are replaced in the original text, so prose,
+    inline code, code examples and entity spellings elsewhere are
+    reproduced byte for byte.
     """
 
-    def __init__(self, source: str, targets: dict[str, str]) -> None:
+    def __init__(self, content: str, source: str, targets: dict[str, str]) -> None:
         super().__init__(convert_charrefs=False)
+        self.content = content
         self.source = source
         self.targets = targets
-        self.parts: list[str] = []
+        self.line_starts = [0]
+        self.line_starts.extend(
+            index + 1 for index, char in enumerate(content) if char == "\n"
+        )
+        self.edits: list[tuple[int, int, str]] = []
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         if tag != "a" or not any(name == "href" for name, _v in attrs):
-            self.parts.append(self.get_starttag_text())
             return
         rendered = []
         for name, value in attrs:
@@ -247,41 +252,21 @@ class _LinkRewriter(HTMLParser):
             rendered.append(
                 name if value is None else f'{name}="{html.escape(value, quote=True)}"'
             )
-        self.parts.append("<a " + " ".join(rendered) + ">")
-
-    def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        self.parts.append(self.get_starttag_text())
-
-    def handle_endtag(self, tag: str) -> None:
-        self.parts.append(f"</{tag}>")
-
-    def handle_data(self, data: str) -> None:
-        self.parts.append(data)
-
-    def handle_entityref(self, name: str) -> None:
-        self.parts.append(f"&{name};")
-
-    def handle_charref(self, name: str) -> None:
-        self.parts.append(f"&#{name};")
-
-    def handle_comment(self, data: str) -> None:
-        self.parts.append(f"<!--{data}-->")
-
-    def handle_decl(self, decl: str) -> None:
-        self.parts.append(f"<!{decl}>")
-
-    def handle_pi(self, data: str) -> None:
-        self.parts.append(f"<?{data}>")
-
-    def unknown_decl(self, data: str) -> None:
-        self.parts.append(f"<![{data}]>")
+        line, column = self.getpos()
+        start = self.line_starts[line - 1] + column
+        self.edits.append(
+            (start, start + len(self.get_starttag_text()),
+             "<a " + " ".join(rendered) + ">")
+        )
 
 
 def rewrite_links(content: str, source: str, targets: dict[str, str]) -> str:
-    rewriter = _LinkRewriter(source, targets)
+    rewriter = _LinkRewriter(content, source, targets)
     rewriter.feed(content)
     rewriter.close()
-    return "".join(rewriter.parts)
+    for start, end, replacement in reversed(rewriter.edits):
+        content = content[:start] + replacement + content[end:]
+    return content
 
 
 class _AnchorCollector(HTMLParser):
@@ -355,9 +340,11 @@ class _PageValidator(HTMLParser):
         self._validate_values(tag, attributes)
 
     def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        self.handle_starttag(tag, attrs)
         if tag not in ("meta", "link", "hr", "br"):
-            self.stack.pop()
+            # Browsers ignore the slash on non-void tags and treat them as
+            # unclosed; reject instead of silently changing the structure.
+            self._fail(f"self-closing <{tag}/>")
+        self.handle_starttag(tag, attrs)
 
     def handle_endtag(self, tag: str) -> None:
         if not self.stack or self.stack[-1] != tag:
