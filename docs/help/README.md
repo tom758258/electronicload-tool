@@ -37,7 +37,9 @@ bundled Help is synchronized without writing, and returns a non-zero exit
 code when an expected asset is missing or outdated. The three options are
 mutually exclusive.
 
-The generator validates local page/anchor links and duplicate anchors.
+The generator validates local page/anchor links and duplicate anchors, and
+rejects raw HTML beyond explicit anchors and safe links (script, event
+handlers and auto-loading resources cannot enter the offline pages).
 Synchronization is checked by the Code quality CI job and by
 `tests/test_generate_help.py` in the full pytest suite, which also covers
 Release verification; the Node frontend runner no longer checks Help.

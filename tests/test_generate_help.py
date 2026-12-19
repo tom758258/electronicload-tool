@@ -37,11 +37,17 @@ def help_root(tmp_path: Path) -> Path:
     files = {
         **GUIDES,
         "docs/help/template.html": (
-            '<html lang="{{lang}}"><head><title>{{title}}</title>'
+            '<!doctype html>\n<html lang="{{lang}}" data-theme="system"><head>'
+            '<meta charset="utf-8">'
+            '<meta name="viewport" content="width=device-width, initial-scale=1">'
+            "<title>{{title}}</title>"
             '<link rel="stylesheet" href="help.css">'
             '<script defer src="help.js"></script></head><body>'
-            "<aside>{{contents}}<nav>{{navigation}}</nav></aside>"
-            "<main>{{content}}</main></body></html>\n"
+            '<aside class="help-sidebar">'
+            '<div class="help-sidebar-title" id="toc-title">{{contents}}</div>'
+            '<nav id="toc" aria-labelledby="toc-title">{{navigation}}</nav></aside>'
+            '<main class="help-content" id="help-content">{{content}}</main>'
+            "</body></html>\n"
         ),
         "docs/help/help.css": "body {}\n",
         "src/electronicload_tool_webui/static/help/help.js": "// theme\n",
@@ -62,7 +68,7 @@ def test_bundles_render_bilingual_pages_links_and_assets(help_root: Path) -> Non
         assert assets["help.css"] == "body {}\n"
         assert assets["help.js"] == "// theme\n"
     cli = bundles["cli"]["cli.html"]
-    assert '<html lang="en">' in cli
+    assert '<html lang="en" data-theme="system">' in cli
     assert "<title>CLI Guide</title>" in cli
     assert 'href="supported-models.html"' in cli
     assert (
@@ -91,7 +97,28 @@ def test_bundles_render_bilingual_pages_links_and_assets(help_root: Path) -> Non
         ("\n[broken](#missing)\n", "Broken Help link"),
         ("\n[mail](mailto:a@example.com)\n", "Unsupported link"),
         ("\n[escape](../../../outside.md)\n", "Link escapes repository"),
-        ("\n![diagram](diagram.png)\n", "Unsupported Help resource"),
+        ("\n![diagram](diagram.png)\n", "Unsupported Help markup"),
+        # Raw HTML must not bypass link/resource validation, whatever quote
+        # style, letter case or spacing the attributes use.
+        ("\n<script>alert(1)</script>\n", "Unsupported Help markup"),
+        ('\n<span onclick="x()">y</span>\n', "Unsupported Help markup"),
+        ('\n<svg onload="alert(1)"></svg>\n', "Unsupported Help markup"),
+        ("\n<a href='javascript:alert(1)'>x</a>\n", "Unsupported link"),
+        ("\n<img src='https://example.com/x.png'>\n", "Unsupported Help markup"),
+        ("\n<img src=https://example.com/x.png>\n", "Unsupported Help markup"),
+        ('\n<img SRC="https://example.com/x.png">\n', "Unsupported Help markup"),
+        ('\n<img src = "https://example.com/x.png">\n', "Unsupported Help markup"),
+        ('\n<img srcset="https://example.com/x.png 1x">\n', "Unsupported Help markup"),
+        ('\n<video poster="https://example.com/x.png"></video>\n', "Unsupported Help markup"),
+        ('\n<object data="https://example.com/x"></object>\n', "Unsupported Help markup"),
+        ('\n<link rel="stylesheet" href="https://example.com/x.css">\n', "Unsupported Help markup"),
+        ('\n<meta http-equiv="refresh" content="0; url=https://example.com">\n', "Unsupported Help markup"),
+        ('\n<div style="background:url(https://example.com/x)">y</div>\n', "Unsupported Help markup"),
+        ('\n<form action="https://example.com"></form>\n', "Unsupported Help markup"),
+        ('\n<iframe src="https://example.com"></iframe>\n', "Unsupported Help markup"),
+        ("\n<a href='../core/supported-models.md'>x</a>\n", "Broken Help link"),
+        ("\n<!-- comment -->\n", "Unsupported Help markup"),
+        ('\n<a href="supported-models.html" title="a" title="b">x</a>\n', "Unsupported Help markup"),
     ],
 )
 def test_invalid_help_sources_fail(help_root: Path, change: str, message: str) -> None:
@@ -133,6 +160,56 @@ def test_modes_are_mutually_exclusive(help_root: Path) -> None:
     with pytest.raises(SystemExit) as excinfo:
         generate_help.main(["--write", "--check"], root=help_root)
     assert excinfo.value.code == 2
+
+
+def test_placeholder_shaped_text_stays_literal(help_root: Path) -> None:
+    guide = help_root / "docs/cli/USER_GUIDE.md"
+    guide.write_text(
+        guide.read_text(encoding="utf-8")
+        .replace("# CLI Guide", "# Guide {{navigation}}")
+        .replace("## Start", "## {{content}}")
+        + "\nBody {{title}} and {{lang}}.\n",
+        encoding="utf-8",
+    )
+
+    cli = generate_help.build_bundles(help_root)["cli"]["cli.html"]
+
+    assert "<title>Guide {{navigation}}</title>" in cli
+    assert ">{{content}}</a>" in cli  # navigation label stays literal
+    assert "Body {{title}} and {{lang}}." in cli
+
+
+def test_anchor_inside_code_example_is_not_an_anchor(help_root: Path) -> None:
+    guide = help_root / "docs/cli/USER_GUIDE.md"
+    guide.write_text(
+        guide.read_text(encoding="utf-8")
+        + '\n<a id="demo"></a>\n\n```html\n<a id="demo"></a>\n<a id="demo"></a>\n```\n',
+        encoding="utf-8",
+    )
+
+    cli = generate_help.build_bundles(help_root)["cli"]["cli.html"]
+
+    assert cli.count('<a id="demo"></a>') == 1
+    assert "&lt;a id=" in cli  # the example stays visible as code text
+
+
+def test_titled_and_raw_safe_links(help_root: Path) -> None:
+    guide = help_root / "docs/cli/USER_GUIDE.md"
+    guide.write_text(
+        guide.read_text(encoding="utf-8")
+        + '\n[Titled](../core/supported-models.md "Models") and '
+        + "<a href='https://example.com'>raw</a> <a id='start'></a>\n",
+        encoding="utf-8",
+    )
+
+    cli = generate_help.build_bundles(help_root)["cli"]["cli.html"]
+
+    assert 'href="supported-models.html" title="Models"' in cli
+    assert "href='https://example.com'" in cli
+    # A single-quoted explicit anchor is still an anchor: it keeps the id
+    # and the colliding heading is suffixed, leaving no duplicate id.
+    assert cli.count('id="start"') + cli.count("id='start'") == 1
+    assert '<h2 id="start_1">Start</h2>' in cli
 
 
 def test_bundled_help_is_synchronized() -> None:

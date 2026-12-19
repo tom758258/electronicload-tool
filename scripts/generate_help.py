@@ -13,7 +13,9 @@ import html
 import posixpath
 import re
 import sys
+from html.parser import HTMLParser
 from pathlib import Path
+from urllib.parse import unquote
 
 import markdown
 from markdown.extensions.toc import TocExtension, slugify_unicode
@@ -47,8 +49,51 @@ HREF_RE = re.compile(r'href="([^"]*)"')
 ID_RE = re.compile(r'\bid="([^"]+)"')
 SCHEME_RE = re.compile(r"^[a-z][a-z0-9+.-]*:", re.IGNORECASE)
 ANCHOR_PARAGRAPH_RE = re.compile(r'<p>(<a id="[a-z0-9-]+"></a>)</p>')
-EXPLICIT_ANCHOR_RE = re.compile(r'^<a id="([a-z0-9-]+)"></a>$', re.MULTILINE)
-SRC_RE = re.compile(r'\bsrc="([^"]*)"')
+PLACEHOLDER_RE = re.compile(r"\{\{(" + "|".join(PLACEHOLDERS) + r")\}\}")
+
+# The generated pages may contain only the template structure and the markup
+# Python-Markdown produces for operator documents. Anything else in a source
+# (script, event handlers, auto-loading resources, forms, ...) is rejected so
+# the bundled Help stays offline and inert, as with the previous generator.
+ALLOWED_ATTRIBUTES = {
+    "html": {"lang", "data-theme"},
+    "head": set(),
+    "meta": {"charset", "name", "content"},
+    "title": set(),
+    "link": {"rel", "href"},
+    "script": {"defer", "src"},
+    "body": set(),
+    "aside": {"class"},
+    "div": {"class", "id"},
+    "nav": {"id", "aria-labelledby"},
+    "main": {"class", "id"},
+    "a": {"href", "id", "title", "class"},
+    "p": set(),
+    "h1": {"id"}, "h2": {"id"}, "h3": {"id"},
+    "h4": {"id"}, "h5": {"id"}, "h6": {"id"},
+    "ul": set(),
+    "ol": {"start"},
+    "li": set(),
+    "table": set(),
+    "thead": set(),
+    "tbody": set(),
+    "tr": set(),
+    "th": {"style"},
+    "td": {"style"},
+    "pre": set(),
+    "code": {"class"},
+    "strong": set(),
+    "em": set(),
+    "blockquote": set(),
+    "hr": set(),
+    "br": set(),
+}
+# Template-owned structure appears exactly this many times per page; a source
+# document cannot add another copy.
+STRUCTURE_COUNTS = {
+    "html": 1, "head": 1, "meta": 2, "title": 1, "link": 1, "script": 1,
+    "body": 1, "aside": 1, "div": 1, "nav": 1, "main": 1,
+}
 
 
 class HelpError(Exception):
@@ -113,10 +158,9 @@ def render_page(
         raise HelpError(f"Missing title: {source}")
     # Explicit anchors keep their id; a heading that would reuse an explicit
     # or template id is suffixed instead, as the previous generator did.
-    explicit_ids = EXPLICIT_ANCHOR_RE.findall(text)
-    if len(explicit_ids) != len(set(explicit_ids)):
-        raise HelpError(f"Duplicate anchor in {source}")
-    reserved = set(explicit_ids) | set(ID_RE.findall(template))
+    # Read explicit anchors from the rendered content so an anchor shown
+    # inside a code example stays example text, not a real anchor.
+    reserved = explicit_anchor_ids(content) | set(ID_RE.findall(template))
     heading_ids = {heading["id"] for heading in headings}
     for heading in headings:
         if heading["id"] not in reserved:
@@ -182,31 +226,137 @@ def render_page(
         "navigation": "\n".join(navigation),
         "content": content,
     }
-    page = template
-    for name in PLACEHOLDERS:
-        page = page.replace("{{" + name + "}}", values[name])
-    return page
+    # Single-pass substitution: placeholder-shaped text in a title, heading
+    # or body stays literal instead of being substituted again.
+    return PLACEHOLDER_RE.sub(lambda match: values[match.group(1)], template)
+
+
+class _AnchorCollector(HTMLParser):
+    """Collect ids of explicit anchors (<a id="..."> without href)."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.ids: set[str] = set()
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        attributes = dict(attrs)
+        if tag == "a" and "href" not in attributes and attributes.get("id"):
+            self.ids.add(attributes["id"])
+
+
+def explicit_anchor_ids(content: str) -> set[str]:
+    collector = _AnchorCollector()
+    collector.feed(content)
+    collector.close()
+    return collector.ids
+
+
+class _PageValidator(HTMLParser):
+    """Validate one generated page against the offline Help allowlist.
+
+    Parsing (instead of pattern matching) means quote style, letter case and
+    spacing around "=" cannot smuggle attributes past the checks.
+    """
+
+    def __init__(self, name: str) -> None:
+        super().__init__(convert_charrefs=True)
+        self.name = name
+        self.ids: list[str] = []
+        self.hrefs: list[str] = []
+        self.counts: dict[str, int] = {}
+
+    def _fail(self, detail: str) -> None:
+        raise HelpError(f"Unsupported Help markup in {self.name}: {detail}")
+
+    def handle_decl(self, decl: str) -> None:
+        if decl.lower() != "doctype html":
+            self._fail(f"<!{decl}>")
+
+    def handle_comment(self, data: str) -> None:
+        self._fail("HTML comment")
+
+    def handle_pi(self, data: str) -> None:
+        self._fail("processing instruction")
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag not in ALLOWED_ATTRIBUTES:
+            self._fail(f"<{tag}>")
+        names = [name for name, _value in attrs]
+        if len(names) != len(set(names)):
+            self._fail(f"duplicate attribute on <{tag}>")
+        attributes = dict(attrs)
+        unsupported = set(attributes) - ALLOWED_ATTRIBUTES[tag]
+        if unsupported:
+            self._fail(f"<{tag}> attribute {sorted(unsupported)[0]}")
+        self.counts[tag] = self.counts.get(tag, 0) + 1
+        if attributes.get("id"):
+            self.ids.append(attributes["id"])
+        self._validate_values(tag, attributes)
+
+    def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        self.handle_starttag(tag, attrs)
+
+    def _validate_values(self, tag: str, attributes: dict[str, str | None]) -> None:
+        if tag == "meta" and attributes not in (
+            {"charset": "utf-8"},
+            {"name": "viewport", "content": "width=device-width, initial-scale=1"},
+        ):
+            self._fail("<meta> other than the template charset/viewport")
+        elif tag == "link" and attributes != {"rel": "stylesheet", "href": "help.css"}:
+            self._fail("<link> other than the bundled stylesheet")
+        elif tag == "script" and attributes.get("src") != "help.js":
+            self._fail("<script> other than the bundled theme script")
+        elif tag == "a":
+            if attributes.get("class") not in (None, "level-3"):
+                self._fail('<a> class other than "level-3"')
+            if attributes.get("href") is not None:
+                self.hrefs.append(attributes["href"])
+        elif tag == "code" and attributes.get("class") is not None:
+            if not re.fullmatch(r"language-[\w-]+", attributes["class"]):
+                self._fail("<code> class other than a language class")
+        elif tag in ("th", "td") and attributes.get("style") is not None:
+            if not re.fullmatch(
+                r"text-align: (left|center|right);", attributes["style"]
+            ):
+                self._fail(f"<{tag}> style other than table alignment")
+        elif tag == "ol" and attributes.get("start") is not None:
+            if not attributes["start"].isdigit():
+                self._fail("<ol> start other than a number")
+
+    def finish(self) -> None:
+        for tag, expected in STRUCTURE_COUNTS.items():
+            if self.counts.get(tag, 0) != expected:
+                self._fail(
+                    f"expected {expected} <{tag}>, found {self.counts.get(tag, 0)}"
+                )
 
 
 def validate_bundle(pages: dict[str, str]) -> None:
+    validators: dict[str, _PageValidator] = {}
     ids_by_page: dict[str, set[str]] = {}
     for name, page in pages.items():
-        ids = ID_RE.findall(page)
-        duplicates = sorted({item for item in ids if ids.count(item) > 1})
+        validator = _PageValidator(name)
+        validator.feed(page)
+        validator.close()
+        validator.finish()
+        duplicates = sorted(
+            {item for item in validator.ids if validator.ids.count(item) > 1}
+        )
         if duplicates:
             raise HelpError(f"Duplicate anchor in {name}: {', '.join(duplicates)}")
-        ids_by_page[name] = set(ids)
-    for name, page in pages.items():
-        for src in SRC_RE.findall(page):
-            if src != "help.js":
-                raise HelpError(f"Unsupported Help resource: {name} -> {src}")
-        for href in HREF_RE.findall(page):
-            href = html.unescape(href)
+        validators[name] = validator
+        ids_by_page[name] = set(validator.ids)
+    for name, validator in validators.items():
+        for href in validator.hrefs:
             if href.startswith(("https://", "http://")) or href == "help.css":
                 continue
+            if not href or SCHEME_RE.match(href) or href.startswith("//"):
+                raise HelpError(f"Unsupported link in {name}: {href}")
             file, _, fragment = href.partition("#")
-            target = file or name
-            if target not in pages or (fragment and fragment not in ids_by_page[target]):
+            target = unquote(file) or name
+            if target not in pages or (
+                fragment and unquote(fragment) not in ids_by_page[target]
+            ):
                 raise HelpError(f"Broken Help link: {name} -> {href}")
 
 
