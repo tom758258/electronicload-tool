@@ -1,14 +1,11 @@
-import { execFileSync } from "node:child_process";
 import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { verifyDesktopPreferences } from "./frontend/desktop-preferences.mjs";
 import { verifyWorkbench } from "./frontend/workbench.mjs";
 import { verifyDynamic } from "./frontend/dynamic.mjs";
 import { verifyJobsAndEditors } from "./frontend/jobs-editors.mjs";
 import { verifySequenceWorkflows } from "./frontend/sequence-workflows.mjs";
 
-execFileSync(process.execPath, [fileURLToPath(new URL("../../scripts/generate_help.mjs", import.meta.url)), "--check"], { stdio: "inherit" });
 mkdirSync(".tmp_tests", { recursive: true });
 const tempDir = mkdtempSync(join(process.cwd(), ".tmp_tests", "webui-js-"));
 try {

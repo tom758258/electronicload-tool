@@ -38,96 +38,287 @@
 <p>This guide is for operators using the built Windows CLI executable or an already-installed <code>electronicload-tool</code> command. It covers normal electronic load operation, measurements, common settings, and safe control.</p>
 <h2 id="choose-your-interface">Choose Your Interface</h2>
 <p>The Windows release offers three operator-facing executables. All share the same instrument-control Core; Browser WebUI and Desktop present the same graphical workflow.</p>
-<table><thead><tr><th>Executable</th><th>Interface</th><th>Best for</th></tr></thead><tbody><tr><td><code>electronicload-tool.exe</code></td><td>CLI commands</td><td>Terminal use, scripts, and automation</td></tr>
-<tr><td><code>electronicload-tool-webui-launcher.exe</code></td><td>Browser WebUI</td><td>Graphical operation in a local browser</td></tr>
-<tr><td><code>Electronic Load Tool.exe</code></td><td>Desktop</td><td>Graphical operation in an application window</td></tr></tbody></table>
+<table>
+<thead>
+<tr>
+<th>Executable</th>
+<th>Interface</th>
+<th>Best for</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>electronicload-tool.exe</code></td>
+<td>CLI commands</td>
+<td>Terminal use, scripts, and automation</td>
+</tr>
+<tr>
+<td><code>electronicload-tool-webui-launcher.exe</code></td>
+<td>Browser WebUI</td>
+<td>Graphical operation in a local browser</td>
+</tr>
+<tr>
+<td><code>Electronic Load Tool.exe</code></td>
+<td>Desktop</td>
+<td>Graphical operation in an application window</td>
+</tr>
+</tbody>
+</table>
 <p>This guide covers the CLI. For graphical operation, start Browser WebUI or Desktop and use its bundled offline Help. The private <code>electronicload-tool-webui-host.exe</code> is managed by Desktop, not a fourth operator entry point. Do not control the same physical instrument from separate processes at once.</p>
 <h2 id="start-the-cli">Start The CLI</h2>
 <p>Extract the complete <code>electronicload-tool-&lt;version&gt;-windows-x64.zip</code> and open PowerShell in the extracted application folder. Keep every file, including the shared <code>_internal</code> directory; do not copy only the executable. The Windows release needs no separate Python or uv installation. Supported LIVE operation still requires System VISA.</p>
-<pre><code>.\electronicload-tool.exe --version
+<pre><code class="language-powershell">.\electronicload-tool.exe --version
 .\electronicload-tool.exe --help
 </code></pre>
 <p>For an installed Python package, substitute <code>electronicload-tool</code> for <code>.\electronicload-tool.exe</code> in the examples below. See the <a href="https://github.com/tom758258/electronicload-tool/blob/main/README.md">project README</a> for installation and development builds.</p>
 <h2 id="open-the-user-guide">Open The User Guide</h2>
-<table><thead><tr><th>Command</th><th>Purpose</th></tr></thead><tbody><tr><td><code>.\electronicload-tool.exe user-guide --lang en</code></td><td>Open the English offline guide</td></tr>
-<tr><td><code>.\electronicload-tool.exe user-guide --lang zh-TW</code></td><td>Open the Traditional Chinese offline guide</td></tr>
-<tr><td><code>.\electronicload-tool.exe &lt;command&gt; --help</code></td><td>Show all options for one command</td></tr></tbody></table>
+<table>
+<thead>
+<tr>
+<th>Command</th>
+<th>Purpose</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>.\electronicload-tool.exe user-guide --lang en</code></td>
+<td>Open the English offline guide</td>
+</tr>
+<tr>
+<td><code>.\electronicload-tool.exe user-guide --lang zh-TW</code></td>
+<td>Open the Traditional Chinese offline guide</td>
+</tr>
+<tr>
+<td><code>.\electronicload-tool.exe &lt;command&gt; --help</code></td>
+<td>Show all options for one command</td>
+</tr>
+</tbody>
+</table>
 <h2 id="choose-an-execution-mode">Choose An Execution Mode</h2>
-<table><thead><tr><th>Mode</th><th>Option</th><th>Behavior</th></tr></thead><tbody><tr><td>Simulate</td><td><code>--simulate</code></td><td>Simulate instrument behavior and results without hardware</td></tr>
-<tr><td>Dry-run</td><td><code>--dry-run</code></td><td>Preview without instrument I/O, waiting or creating files</td></tr>
-<tr><td>Live</td><td>Explicit <code>--resource</code>, no offline flag</td><td>Operate physical hardware only within exact support and safety conditions</td></tr></tbody></table>
+<table>
+<thead>
+<tr>
+<th>Mode</th>
+<th>Option</th>
+<th>Behavior</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Simulate</td>
+<td><code>--simulate</code></td>
+<td>Simulate instrument behavior and results without hardware</td>
+</tr>
+<tr>
+<td>Dry-run</td>
+<td><code>--dry-run</code></td>
+<td>Preview without instrument I/O, waiting or creating files</td>
+</tr>
+<tr>
+<td>Live</td>
+<td>Explicit <code>--resource</code>, no offline flag</td>
+<td>Operate physical hardware only within exact support and safety conditions</td>
+</tr>
+</tbody>
+</table>
 <h2 id="first-simulated-run">First Simulated Run</h2>
 <p>Run these two read-only simulation examples first; no instrument is required.</p>
-<pre><code>.\electronicload-tool.exe identify --simulate --json
+<pre><code class="language-powershell">.\electronicload-tool.exe identify --simulate --json
 .\electronicload-tool.exe measure --simulate --json
 </code></pre>
 <p>Inspect the identity and voltage, current and power results to confirm the tool runs. These are simulated values, not physical readings. Each standalone simulation starts fresh; one Worker is needed to retain state across commands.</p>
 <h2 id="connect-to-an-instrument-and-first-live-check">Connect To An Instrument And First Live Check</h2>
-<ul><li>Confirm physical Input OFF, install System VISA, and check the model, connection and safety conditions against <a href="supported-models.html">Supported Models</a>.</li>
+<ul>
+<li>Confirm physical Input OFF, install System VISA, and check the model, connection and safety conditions against <a href="supported-models.html">Supported Models</a>.</li>
 <li>Use <code>list-resources</code> to list VISA resources passively; select a known USB INSTR or ASRL INSTR resource.</li>
-<li>Begin with read-only commands such as <code>identify</code>, <code>input-state</code> or <code>measure</code> and inspect the results; do not turn simulation examples into hardware control instructions.</li></ul>
+<li>Begin with read-only commands such as <code>identify</code>, <code>input-state</code> or <code>measure</code> and inspect the results; do not turn simulation examples into hardware control instructions.</li>
+</ul>
 <p>Replace <code>&lt;VISA_RESOURCE&gt;</code> with the known, authorized resource before running the read-only examples. Do not copy the placeholder literally.</p>
-<pre><code>.\electronicload-tool.exe list-resources --json
+<pre><code class="language-powershell">.\electronicload-tool.exe list-resources --json
 .\electronicload-tool.exe identify --resource &quot;&lt;VISA_RESOURCE&gt;&quot; --json
 .\electronicload-tool.exe input-state --resource &quot;&lt;VISA_RESOURCE&gt;&quot; --json
 </code></pre>
-<table><thead><tr><th>Option</th><th>Purpose</th></tr></thead><tbody><tr><td><code>--resource</code></td><td>Known and authorized VISA resource</td></tr>
-<tr><td><code>--json</code></td><td>Structured results</td></tr>
-<tr><td><code>--confirm</code></td><td>Explicit confirmation where required; does not bypass safety checks</td></tr>
-<tr><td><code>--text</code></td><td>Live text table and final summary for supported workflows</td></tr></tbody></table>
-<ul><li>Use <code>electronicload-tool &lt;command&gt; --help</code> for the complete arguments.</li>
+<table>
+<thead>
+<tr>
+<th>Option</th>
+<th>Purpose</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>--resource</code></td>
+<td>Known and authorized VISA resource</td>
+</tr>
+<tr>
+<td><code>--json</code></td>
+<td>Structured results</td>
+</tr>
+<tr>
+<td><code>--confirm</code></td>
+<td>Explicit confirmation where required; does not bypass safety checks</td>
+</tr>
+<tr>
+<td><code>--text</code></td>
+<td>Live text table and final summary for supported workflows</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li>Use <code>electronicload-tool &lt;command&gt; --help</code> for the complete arguments.</li>
 <li>Simulate runs offline; dry-run previews without I/O, waits or files.</li>
 <li>Instrument commands default to LIVE without an offline flag and require an explicitly authorized resource, System VISA and applicable safety conditions.</li>
 <li>Learn offline first; do not remove offline flags to try an instrument.</li>
 <li>Standalone CLI simulation starts fresh each invocation; use one simulated Worker to retain state across commands.</li>
 <li>See <a href="supported-models.html">Supported Models</a> for exact support and <a href="https://github.com/tom758258/electronicload-tool/blob/main/docs/cli/README.md">CLI README</a> for command and integration reference.</li>
-<li>Model ratings are not DUT safety limits.</li></ul>
+<li>Model ratings are not DUT safety limits.</li>
+</ul>
 <p>Use <code>capabilities --json</code> for offline model and parameter information; it does not authorize LIVE execution. List VISA resources passively or explicitly scan authorized USB and ASRL INSTR ports with <code>list-resources --live-only --json</code>. It sends <code>*IDN?</code> using existing Product serial defaults; do not scan unrelated COM ports. If the scan is incomplete, retain the returned results or enter a known authorized address. Identify the selected resource before LIVE operation.</p>
 <h2 id="output-and-safety">Output and safety</h2>
-<ul><li>Add <code>--json</code> for structured results. Exit codes: <code>0</code> success, <code>2</code> argument, identity, validation or support-policy refusal, <code>3</code> communication or execution failure. With <code>--json</code>, a failure prints one JSON object with <code>ok: false</code> and an <code>error</code> object containing <code>code</code>, <code>message</code> and optional <code>details</code>; without <code>--json</code>, errors go to stderr.</li>
+<ul>
+<li>Add <code>--json</code> for structured results. Exit codes: <code>0</code> success, <code>2</code> argument, identity, validation or support-policy refusal, <code>3</code> communication or execution failure. With <code>--json</code>, a failure prints one JSON object with <code>ok: false</code> and an <code>error</code> object containing <code>code</code>, <code>message</code> and optional <code>details</code>; without <code>--json</code>, errors go to stderr.</li>
 <li>Common defaults: <code>user-guide --lang</code> defaults to <code>en</code>; <code>--model</code> defaults to <code>itech-it8812c</code> and <code>--backend</code> to <code>system</code> on instrument commands; Fixed <code>--range</code> has no default and must be given as <code>auto</code>, <code>low</code> or <code>high</code>; TRACE <code>--csv-format</code> defaults to <code>data</code>.</li>
 <li>Acceptance is not proof of Input OFF.</li>
 <li>Powered operation requires explicit confirmation; inspect OFF and cleanup evidence at completion.</li>
 <li>Stop is not an independent hardware cutoff.</li>
 <li>LIVE measurements default to initial OFF; explicit Maintain permits ON with or without CSV.</li>
 <li>Powered workflows require operator confirmation of suitable source, DUT and independent hardware cutoff, and use supported requested settings.</li>
-<li>Simulation is not physical evidence.</li></ul>
+<li>Simulation is not physical evidence.</li>
+</ul>
 <h2 id="system-information-configuration-readback-and-scpi-error-queue">System Information, Configuration Readback and SCPI Error Queue</h2>
-<ul><li>System Information: query identity, SCPI version and display mode. Confirm the detected manufacturer/model/firmware rather than trusting the expected model. SCPI Version describes the command specification; Display Mode reports NORMAL or TEXT. These are queries, not settings. The CLI exposes separate identify, scpi-version and display-mode commands.</li>
+<ul>
+<li>System Information: query identity, SCPI version and display mode. Confirm the detected manufacturer/model/firmware rather than trusting the expected model. SCPI Version describes the command specification; Display Mode reports NORMAL or TEXT. These are queries, not settings. The CLI exposes separate identify, scpi-version and display-mode commands.</li>
 <li>Configuration Readback: run readback after setting up the load or when investigating unexpected behavior. It reports active mode, Input state, applicable function and configuration; a readback is evidence, not a new draft or authorization to write. For LIST it is a bounded summary. Use list-status and transient-status for their respective readbacks.</li>
-<li>SCPI Error Queue: run error to remove one entry, or error --all to consume at most 20 entries. Zero confirms an empty queue at the time of that reply. Nonzero is instrument diagnostic data, not itself a communication failure. An interrupted or bounded read may leave other entries; do not consume another controller's queue.</li></ul>
-<table><thead><tr><th>Command</th><th>Purpose</th></tr></thead><tbody><tr><td><code>identify</code></td><td>Verify instrument identity</td></tr>
-<tr><td><code>scpi-version</code></td><td>Read SCPI version</td></tr>
-<tr><td><code>display-mode</code></td><td>Read display mode</td></tr>
-<tr><td><code>readback</code></td><td>Read current configuration</td></tr>
-<tr><td><code>error</code></td><td>Read the error queue (consumes entries)</td></tr></tbody></table>
-<pre><code>.\electronicload-tool.exe identify --simulate --json
+<li>SCPI Error Queue: run error to remove one entry, or error --all to consume at most 20 entries. Zero confirms an empty queue at the time of that reply. Nonzero is instrument diagnostic data, not itself a communication failure. An interrupted or bounded read may leave other entries; do not consume another controller's queue.</li>
+</ul>
+<table>
+<thead>
+<tr>
+<th>Command</th>
+<th>Purpose</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>identify</code></td>
+<td>Verify instrument identity</td>
+</tr>
+<tr>
+<td><code>scpi-version</code></td>
+<td>Read SCPI version</td>
+</tr>
+<tr>
+<td><code>display-mode</code></td>
+<td>Read display mode</td>
+</tr>
+<tr>
+<td><code>readback</code></td>
+<td>Read current configuration</td>
+</tr>
+<tr>
+<td><code>error</code></td>
+<td>Read the error queue (consumes entries)</td>
+</tr>
+</tbody>
+</table>
+<pre><code class="language-powershell">.\electronicload-tool.exe identify --simulate --json
 .\electronicload-tool.exe scpi-version --simulate
 .\electronicload-tool.exe display-mode --simulate
 .\electronicload-tool.exe readback --simulate --json
 .\electronicload-tool.exe error --all --simulate --json
 </code></pre>
 <h2 id="input-control-and-fixed-mode">Input Control and Fixed Mode</h2>
-<ul><li>Choose the function according to the quantity the load regulates.</li>
+<ul>
+<li>Choose the function according to the quantity the load regulates.</li>
 <li>CC draws the selected current; CV adjusts loading to regulate voltage; CR behaves as a selected resistance; CW regulates absorbed power.</li>
 <li>For a nominal 12 V source, 1 A CC would ideally absorb about 12 W; the actual source, load and protection limits determine what happens.</li>
-<li>Do not treat this calculation as permission to use a given setpoint.</li></ul>
-<table><thead><tr><th>Function</th><th>Setpoint</th><th>Low range</th><th>High or single range</th></tr></thead><tbody><tr><td>CC</td><td>A</td><td>0–6 A, 0.0001 A step</td><td>0–60 A, 0.001 A step</td></tr>
-<tr><td>CV</td><td>V</td><td>0.1–18 V, 0.001 V step</td><td>0.1–120 V, 0.01 V step</td></tr>
-<tr><td>CR</td><td>Ω</td><td>0.05–10 Ω</td><td>10–7500 Ω</td></tr>
-<tr><td>CW</td><td>W</td><td>Not applicable</td><td>0–250 W, 0.01 W step</td></tr></tbody></table>
+<li>Do not treat this calculation as permission to use a given setpoint.</li>
+</ul>
+<table>
+<thead>
+<tr>
+<th>Function</th>
+<th>Setpoint</th>
+<th>Low range</th>
+<th>High or single range</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>CC</td>
+<td>A</td>
+<td>0–6 A, 0.0001 A step</td>
+<td>0–60 A, 0.001 A step</td>
+</tr>
+<tr>
+<td>CV</td>
+<td>V</td>
+<td>0.1–18 V, 0.001 V step</td>
+<td>0.1–120 V, 0.01 V step</td>
+</tr>
+<tr>
+<td>CR</td>
+<td>Ω</td>
+<td>0.05–10 Ω</td>
+<td>10–7500 Ω</td>
+</tr>
+<tr>
+<td>CW</td>
+<td>W</td>
+<td>Not applicable</td>
+<td>0–250 W, 0.01 W step</td>
+</tr>
+</tbody>
+</table>
 <p>Auto selects the first valid range before setup, not while loading. CR has no fixed decimal step; 10 Ω fits both explicit ranges. For Fixed CC, optional paired Rise/Fall Slew specify A/µs; Low 0.0001–0.25, High 0.001–2.5 for programming, not the larger readable ranges. Standalone paired Fixed CC slew is supported within the exact Product LIVE setup guards; Sequence has separate restrictions.</p>
 <p>Establish Input OFF, issue the appropriate set-cc/set-cv/set-cr/set-cw command, and use fixed-status to verify the actual setting. Input ON is a separate explicit action; check the DUT, power limits and interlocks first. Input OFF and confirmed OFF end loading; UNKNOWN is not OFF. Mode changes, process exit or switching to simulation do not independently turn a real load OFF.</p>
-<table><thead><tr><th>Command</th><th>Purpose</th></tr></thead><tbody><tr><td><code>fixed-status</code></td><td>Read Fixed settings</td></tr>
-<tr><td><code>fixed-slew-status</code></td><td>Read paired slew settings</td></tr>
-<tr><td><code>set-cc</code></td><td>Set constant current</td></tr>
-<tr><td><code>set-cv</code></td><td>Set constant voltage</td></tr>
-<tr><td><code>set-cr</code></td><td>Set constant resistance</td></tr>
-<tr><td><code>set-cw</code></td><td>Set constant power</td></tr>
-<tr><td><code>input-state</code></td><td>Read Input state</td></tr>
-<tr><td><code>input-on</code></td><td>Enable Input with confirmation</td></tr>
-<tr><td><code>input-off</code></td><td>Disable Input</td></tr></tbody></table>
-<pre><code>.\electronicload-tool.exe fixed-status --simulate
+<table>
+<thead>
+<tr>
+<th>Command</th>
+<th>Purpose</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>fixed-status</code></td>
+<td>Read Fixed settings</td>
+</tr>
+<tr>
+<td><code>fixed-slew-status</code></td>
+<td>Read paired slew settings</td>
+</tr>
+<tr>
+<td><code>set-cc</code></td>
+<td>Set constant current</td>
+</tr>
+<tr>
+<td><code>set-cv</code></td>
+<td>Set constant voltage</td>
+</tr>
+<tr>
+<td><code>set-cr</code></td>
+<td>Set constant resistance</td>
+</tr>
+<tr>
+<td><code>set-cw</code></td>
+<td>Set constant power</td>
+</tr>
+<tr>
+<td><code>input-state</code></td>
+<td>Read Input state</td>
+</tr>
+<tr>
+<td><code>input-on</code></td>
+<td>Enable Input with confirmation</td>
+</tr>
+<tr>
+<td><code>input-off</code></td>
+<td>Disable Input</td>
+</tr>
+</tbody>
+</table>
+<pre><code class="language-powershell">.\electronicload-tool.exe fixed-status --simulate
 .\electronicload-tool.exe fixed-slew-status --simulate
 .\electronicload-tool.exe set-cc --dry-run --current 0.1 --range low
 .\electronicload-tool.exe set-cv --simulate --voltage 5 --range auto
@@ -140,51 +331,113 @@
 </code></pre>
 <h2 id="von-short-cr-led-current-slow-rise-and-input-timer">VON, Short, CR-LED, Current Slow Rise and Input Timer</h2>
 <p>VON (Voltage ON):</p>
-<ul><li>For startup observation, a 12 V source with a 10 V VON threshold starts loading only when the threshold condition is met and Input has been enabled.</li>
+<ul>
+<li>For startup observation, a 12 V source with a 10 V VON threshold starts loading only when the threshold condition is met and Input has been enabled.</li>
 <li>Latch ON retains loading when voltage subsequently falls below the VON condition; Latch OFF follows the applicable voltage thresholds.</li>
 <li>Other protections still apply; VON is ineffective in CV.</li>
 <li>Use <code>von-status</code>, then <code>set-von --voltage V --latch LATCH</code> with Input OFF and the applicable Fixed CC guard, substituting the threshold (0–120 V model bound) and <code>on</code> or <code>off</code> for LATCH; verify with <code>von-status</code>.</li>
-<li>VON is not a replacement for a discharge cutoff.</li></ul>
+<li>VON is not a replacement for a discharge cutoff.</li>
+</ul>
 <p>Short Control:</p>
-<ul><li>Intended to simulate short-circuit load conditions for protection evaluation.</li>
+<ul>
+<li>Intended to simulate short-circuit load conditions for protection evaluation.</li>
 <li>Use <code>short-status</code> to read the short state.</li>
 <li>The current LIVE setting path is limited to Fixed CC, Input OFF, Transient OFF and Timer OFF, and does not allow Input ON with Short ON. It is not a powered short test.</li>
 <li>In simulation, Short ON requires a configured Fixed mode with Input ON and Short OFF.</li>
 <li><code>short-off</code> removes short mode, not normal loading.</li>
-<li>Verify Input OFF separately.</li></ul>
+<li>Verify Input OFF separately.</li>
+</ul>
 <p>CR-LED:</p>
-<ul><li>Useful when evaluating LED driver behavior; equivalent resistance and forward voltage drop describe the load characteristic.</li>
+<ul>
+<li>Useful when evaluating LED driver behavior; equivalent resistance and forward voltage drop describe the load characteristic.</li>
 <li>Use <code>set-cr-led --resistance R --range RANGE --vdrop V</code> with Input OFF and the applicable Core interlocks, substituting resistance in Ω, the range and voltage drop in V.</li>
 <li>Use <code>cr-led-status</code> to read back the actual mode, LED enabled state and values.</li>
 <li>The simulator stores settings, not a physical LED curve.</li>
-<li>There is no standalone LED OFF command; ordinary Fixed CR setup requires verified LED OFF.</li></ul>
+<li>There is no standalone LED OFF command; ordinary Fixed CR setup requires verified LED OFF.</li>
+</ul>
 <p>Current Slow Rise:</p>
-<ul><li>Gradually establishes load current rather than an abrupt load change. It is separate from programmable Fixed CC Rise/Fall Slew; it is an enable state, not a time field.</li>
+<ul>
+<li>Gradually establishes load current rather than an abrupt load change. It is separate from programmable Fixed CC Rise/Fall Slew; it is an enable state, not a time field.</li>
 <li>Use <code>current-slow-rise-status</code> to read the state; run <code>current-slow-rise-enable</code> in Fixed CC with Input OFF, or <code>current-slow-rise-disable</code> with Input OFF.</li>
 <li>Disable before a non-CC operation that requires it.</li>
-<li>Simulation stores state, not the waveform.</li></ul>
+<li>Simulation stores state, not the waveform.</li>
+</ul>
 <p>Input Timer:</p>
-<ul><li>An instrument-native duration (1–60000 integer seconds).</li>
+<ul>
+<li>An instrument-native duration (1–60000 integer seconds).</li>
 <li>Use <code>input-timer-status</code>, then <code>set-input-timer --seconds N</code> with the desired duration and <code>input-timer-enable</code> separately under the applicable safety guards.</li>
 <li>Use <code>input-on --confirm</code> only when supported and intended.</li>
 <li>Timer expiry can switch the actual load off; verify with <code>input-state</code> rather than assuming OFF.</li>
 <li><code>input-timer-disable</code> changes the timer enable state, not Input state.</li>
-<li>Simulation does not count down or automatically switch Input OFF. This is independent of Trigger Timer and the PC Timed Load Workflow.</li></ul>
-<table><thead><tr><th>Command</th><th>Purpose</th></tr></thead><tbody><tr><td><code>set-von</code></td><td>Set turn-on voltage and latch</td></tr>
-<tr><td><code>von-status</code></td><td>Read VON settings</td></tr>
-<tr><td><code>short-status</code></td><td>Read short status</td></tr>
-<tr><td><code>short-on</code></td><td>Enable short</td></tr>
-<tr><td><code>short-off</code></td><td>Disable short</td></tr>
-<tr><td><code>set-cr-led</code></td><td>Set CR-LED</td></tr>
-<tr><td><code>cr-led-status</code></td><td>Read CR-LED</td></tr>
-<tr><td><code>current-slow-rise-status</code></td><td>Read slow-rise state</td></tr>
-<tr><td><code>current-slow-rise-enable</code></td><td>Enable slow rise</td></tr>
-<tr><td><code>current-slow-rise-disable</code></td><td>Disable slow rise</td></tr>
-<tr><td><code>set-input-timer</code></td><td>Set Input timer</td></tr>
-<tr><td><code>input-timer-status</code></td><td>Read timer state</td></tr>
-<tr><td><code>input-timer-enable</code></td><td>Enable timer</td></tr>
-<tr><td><code>input-timer-disable</code></td><td>Disable timer</td></tr></tbody></table>
-<pre><code>.\electronicload-tool.exe set-von --simulate --voltage 10 --latch off
+<li>Simulation does not count down or automatically switch Input OFF. This is independent of Trigger Timer and the PC Timed Load Workflow.</li>
+</ul>
+<table>
+<thead>
+<tr>
+<th>Command</th>
+<th>Purpose</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>set-von</code></td>
+<td>Set turn-on voltage and latch</td>
+</tr>
+<tr>
+<td><code>von-status</code></td>
+<td>Read VON settings</td>
+</tr>
+<tr>
+<td><code>short-status</code></td>
+<td>Read short status</td>
+</tr>
+<tr>
+<td><code>short-on</code></td>
+<td>Enable short</td>
+</tr>
+<tr>
+<td><code>short-off</code></td>
+<td>Disable short</td>
+</tr>
+<tr>
+<td><code>set-cr-led</code></td>
+<td>Set CR-LED</td>
+</tr>
+<tr>
+<td><code>cr-led-status</code></td>
+<td>Read CR-LED</td>
+</tr>
+<tr>
+<td><code>current-slow-rise-status</code></td>
+<td>Read slow-rise state</td>
+</tr>
+<tr>
+<td><code>current-slow-rise-enable</code></td>
+<td>Enable slow rise</td>
+</tr>
+<tr>
+<td><code>current-slow-rise-disable</code></td>
+<td>Disable slow rise</td>
+</tr>
+<tr>
+<td><code>set-input-timer</code></td>
+<td>Set Input timer</td>
+</tr>
+<tr>
+<td><code>input-timer-status</code></td>
+<td>Read timer state</td>
+</tr>
+<tr>
+<td><code>input-timer-enable</code></td>
+<td>Enable timer</td>
+</tr>
+<tr>
+<td><code>input-timer-disable</code></td>
+<td>Disable timer</td>
+</tr>
+</tbody>
+</table>
+<pre><code class="language-powershell">.\electronicload-tool.exe set-von --simulate --voltage 10 --latch off
 .\electronicload-tool.exe von-status --simulate
 .\electronicload-tool.exe short-status --simulate
 .\electronicload-tool.exe short-on --dry-run
@@ -200,16 +453,43 @@
 .\electronicload-tool.exe input-timer-disable --dry-run
 </code></pre>
 <h2 id="measurement-minmax-discharge-readback-and-average">Measurement, Min/Max, Discharge Readback and Average</h2>
-<ul><li>Measurement: <code>measure</code> obtains voltage, current and latest instrument power in V, A and W. Power is fetched, not calculated from the displayed V and A; values are not guaranteed simultaneous. A failed or partial query is not zero. Use <code>measure-log</code> for repeated sampling or <code>measure-until</code> for condition-based sampling.</li>
+<ul>
+<li>Measurement: <code>measure</code> obtains voltage, current and latest instrument power in V, A and W. Power is fetched, not calculated from the displayed V and A; values are not guaranteed simultaneous. A failed or partial query is not zero. Use <code>measure-log</code> for repeated sampling or <code>measure-until</code> for condition-based sampling.</li>
 <li>Min/Max: use <code>measure-min-max</code> with the optional <code>--metric</code> to select a voltage/current minimum or maximum; omit it for all. These are instrument-native stored extrema, not PC sampling statistics or a new software measurement interval. Do not assume the register reset window.</li>
 <li>Discharge Readback: use <code>measure-discharge</code> with <code>--metric capacity</code> or <code>--metric time</code>, or omit the option for both. This queries instrument records; no start, stop, reset or PC integration occurs. In simulation, fixed fixture values 0.25 Ah and 1800 s are not elapsed test evidence. Use <code>cc-discharge</code> for a controlled discharge.</li>
-<li>Average: with Input OFF, use <code>set-average --count N</code> (integer 2–16); verify with <code>average-status</code>. This is not the mean of samples collected by a PC workflow.</li></ul>
-<table><thead><tr><th>Command</th><th>Purpose</th></tr></thead><tbody><tr><td><code>measure</code></td><td>Read voltage, current and power</td></tr>
-<tr><td><code>measure-min-max</code></td><td>Read minimum/maximum measurements</td></tr>
-<tr><td><code>measure-discharge</code></td><td>Read discharge measurements</td></tr>
-<tr><td><code>set-average</code></td><td>Set averaging count</td></tr>
-<tr><td><code>average-status</code></td><td>Read averaging settings</td></tr></tbody></table>
-<pre><code>.\electronicload-tool.exe measure --simulate --json
+<li>Average: with Input OFF, use <code>set-average --count N</code> (integer 2–16); verify with <code>average-status</code>. This is not the mean of samples collected by a PC workflow.</li>
+</ul>
+<table>
+<thead>
+<tr>
+<th>Command</th>
+<th>Purpose</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>measure</code></td>
+<td>Read voltage, current and power</td>
+</tr>
+<tr>
+<td><code>measure-min-max</code></td>
+<td>Read minimum/maximum measurements</td>
+</tr>
+<tr>
+<td><code>measure-discharge</code></td>
+<td>Read discharge measurements</td>
+</tr>
+<tr>
+<td><code>set-average</code></td>
+<td>Set averaging count</td>
+</tr>
+<tr>
+<td><code>average-status</code></td>
+<td>Read averaging settings</td>
+</tr>
+</tbody>
+</table>
+<pre><code class="language-powershell">.\electronicload-tool.exe measure --simulate --json
 .\electronicload-tool.exe measure-min-max --simulate
 .\electronicload-tool.exe measure-min-max --metric current-max --simulate
 .\electronicload-tool.exe measure-discharge --simulate
@@ -219,51 +499,151 @@
 .\electronicload-tool.exe average-status --simulate
 </code></pre>
 <h2 id="trace-capture">TRACE Capture</h2>
-<ul><li>TRACE is an instrument-native batch acquisition, distinct from <code>measure-log</code>.</li>
+<ul>
+<li>TRACE is an instrument-native batch acquisition, distinct from <code>measure-log</code>.</li>
 <li>Select VOLT (voltage), CURR (current) or TWO (paired source selection, even points).</li>
 <li>Choose 2–1000 points and 0.001–3600 s interval within the 86400 s capture-time bound.</li>
 <li>Read with <code>trace-status</code>, configure with <code>trace-configure</code> with Input OFF, and run <code>trace-start</code> to use the actual applied setup.</li>
-<li>Elapsed time is estimated from acquisition settings, not independent timing calibration.</li></ul>
-<ul><li>To export CSV, supply an explicit file path to <code>trace-start --csv PATH</code>; omitting <code>--csv</code> creates no CSV.</li>
+<li>
+<p>Elapsed time is estimated from acquisition settings, not independent timing calibration.</p>
+</li>
+<li>
+<p>To export CSV, supply an explicit file path to <code>trace-start --csv PATH</code>; omitting <code>--csv</code> creates no CSV.</p>
+</li>
 <li>Use <code>--csv-format data</code> or <code>full</code> and optionally <code>--csv-time-columns elapsed,delta</code>.</li>
 <li>To cancel a running capture, send the Worker <code>POST /cancel</code> for its job or press Ctrl+C in the standalone CLI. A cancellation request is not load OFF; wait for terminal evidence.</li>
-<li>If feed stop or communication is uncertain, independently make the DUT safe and follow the applicable recovery instructions in the CLI README.</li></ul>
-<table><thead><tr><th>Command</th><th>Purpose</th></tr></thead><tbody><tr><td><code>trace-status</code></td><td>Read TRACE state</td></tr>
-<tr><td><code>trace-configure</code></td><td>Configure TRACE</td></tr>
-<tr><td><code>trace-start</code></td><td>Start TRACE capture</td></tr></tbody></table>
-<pre><code>.\electronicload-tool.exe trace-status --simulate
+<li>If feed stop or communication is uncertain, independently make the DUT safe and follow the applicable recovery instructions in the CLI README.</li>
+</ul>
+<table>
+<thead>
+<tr>
+<th>Command</th>
+<th>Purpose</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>trace-status</code></td>
+<td>Read TRACE state</td>
+</tr>
+<tr>
+<td><code>trace-configure</code></td>
+<td>Configure TRACE</td>
+</tr>
+<tr>
+<td><code>trace-start</code></td>
+<td>Start TRACE capture</td>
+</tr>
+</tbody>
+</table>
+<pre><code class="language-powershell">.\electronicload-tool.exe trace-status --simulate
 .\electronicload-tool.exe trace-configure --source TWO --points 40 --interval-s 1 --dry-run
 .\electronicload-tool.exe trace-start --simulate --csv data/trace.csv --csv-format full --csv-time-columns elapsed,delta
 </code></pre>
 <h2 id="transient-setup-and-trigger-setup">Transient Setup and Trigger Setup</h2>
-<ul><li>Transient alternates between Level A and Level B in the selected function.</li>
+<ul>
+<li>Transient alternates between Level A and Level B in the selected function.</li>
 <li>Continuous uses Width A and Width B; Pulse uses Pulse Width (Level A duration); Toggle changes level at triggers without width settings.</li>
 <li>CC uses paired Rise/Fall Slew and one common range for both levels; CV/CR use one range without slew, CW no range or slew.</li>
 <li>Width bounds are 0.00002–3600 s, with 0.000001 s CC width increments.</li>
-<li>Use the Fixed function limits above for levels, and do not interpret the concept preview as a measured waveform.</li></ul>
-<ul><li>Step 1: Use <code>transient-status</code> to read the existing setup.</li>
+<li>
+<p>Use the Fixed function limits above for levels, and do not interpret the concept preview as a measured waveform.</p>
+</li>
+<li>
+<p>Step 1: Use <code>transient-status</code> to read the existing setup.</p>
+</li>
 <li>Step 2: With Input OFF and Transient disabled, configure the chosen function, mode, levels, timing and applicable range with <code>set-transient-cc</code>, <code>set-transient-cv</code>, <code>set-transient-cr</code> or <code>set-transient-cw</code>, then verify with <code>transient-status</code>.</li>
-<li>Step 3: <code>transient-enable</code>, <code>input-on --confirm</code>, <code>transient-trigger</code> (where applicable), <code>input-off</code> and <code>transient-disable</code> are distinct actions; follow the applicable safety checks and verify OFF with <code>input-state</code>.</li></ul>
-<ul><li>Trigger Source is shared between LIST and Transient, not reset by merely switching off Input.</li>
+<li>
+<p>Step 3: <code>transient-enable</code>, <code>input-on --confirm</code>, <code>transient-trigger</code> (where applicable), <code>input-off</code> and <code>transient-disable</code> are distinct actions; follow the applicable safety checks and verify OFF with <code>input-state</code>.</p>
+</li>
+<li>
+<p>Trigger Source is shared between LIST and Transient, not reset by merely switching off Input.</p>
+</li>
 <li>Trigger Setup is a shared instrument setting.</li>
-<li>TIMER interval is 0.01–999.99 s, only applicable to TIMER.</li></ul>
-<table><thead><tr><th>Source</th><th>Meaning</th></tr></thead><tbody><tr><td>MANUAL</td><td>Front-panel trigger (not a software trigger; powered Product operation uses the supported BUS/HOLD/TIMER/EXTERNAL combinations)</td></tr>
-<tr><td>BUS</td><td>Applicable bus trigger</td></tr>
-<tr><td>HOLD</td><td>Explicit software trigger</td></tr>
-<tr><td>TIMER</td><td>Instrument internal periodic trigger</td></tr>
-<tr><td>EXTERNAL</td><td>Physical external event</td></tr></tbody></table>
+<li>TIMER interval is 0.01–999.99 s, only applicable to TIMER.</li>
+</ul>
+<table>
+<thead>
+<tr>
+<th>Source</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>MANUAL</td>
+<td>Front-panel trigger (not a software trigger; powered Product operation uses the supported BUS/HOLD/TIMER/EXTERNAL combinations)</td>
+</tr>
+<tr>
+<td>BUS</td>
+<td>Applicable bus trigger</td>
+</tr>
+<tr>
+<td>HOLD</td>
+<td>Explicit software trigger</td>
+</tr>
+<tr>
+<td>TIMER</td>
+<td>Instrument internal periodic trigger</td>
+</tr>
+<tr>
+<td>EXTERNAL</td>
+<td>Physical external event</td>
+</tr>
+</tbody>
+</table>
 <p>For Product LIVE powered operation, Transient HOLD is supported for CC/CV/CR/CW, TIMER for CC; finite native CC LIST uses BUS or EXTERNAL. The Core rejects unsupported combinations. Trigger dispatch is not proof of a measured transition or LIST completion.</p>
-<table><thead><tr><th>Command</th><th>Purpose</th></tr></thead><tbody><tr><td><code>trigger-status</code></td><td>Read trigger configuration</td></tr>
-<tr><td><code>trigger-configure</code></td><td>Set trigger source and applicable interval</td></tr>
-<tr><td><code>set-transient-cc</code></td><td>Configure CC transient</td></tr>
-<tr><td><code>set-transient-cv</code></td><td>Configure CV transient</td></tr>
-<tr><td><code>set-transient-cr</code></td><td>Configure CR transient</td></tr>
-<tr><td><code>set-transient-cw</code></td><td>Configure CW transient</td></tr>
-<tr><td><code>transient-status</code></td><td>Read transient configuration</td></tr>
-<tr><td><code>transient-enable</code></td><td>Enable transient</td></tr>
-<tr><td><code>transient-trigger</code></td><td>Request an applicable trigger</td></tr>
-<tr><td><code>transient-disable</code></td><td>Disable transient</td></tr></tbody></table>
-<pre><code>.\electronicload-tool.exe trigger-status --simulate
+<table>
+<thead>
+<tr>
+<th>Command</th>
+<th>Purpose</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>trigger-status</code></td>
+<td>Read trigger configuration</td>
+</tr>
+<tr>
+<td><code>trigger-configure</code></td>
+<td>Set trigger source and applicable interval</td>
+</tr>
+<tr>
+<td><code>set-transient-cc</code></td>
+<td>Configure CC transient</td>
+</tr>
+<tr>
+<td><code>set-transient-cv</code></td>
+<td>Configure CV transient</td>
+</tr>
+<tr>
+<td><code>set-transient-cr</code></td>
+<td>Configure CR transient</td>
+</tr>
+<tr>
+<td><code>set-transient-cw</code></td>
+<td>Configure CW transient</td>
+</tr>
+<tr>
+<td><code>transient-status</code></td>
+<td>Read transient configuration</td>
+</tr>
+<tr>
+<td><code>transient-enable</code></td>
+<td>Enable transient</td>
+</tr>
+<tr>
+<td><code>transient-trigger</code></td>
+<td>Request an applicable trigger</td>
+</tr>
+<tr>
+<td><code>transient-disable</code></td>
+<td>Disable transient</td>
+</tr>
+</tbody>
+</table>
+<pre><code class="language-powershell">.\electronicload-tool.exe trigger-status --simulate
 .\electronicload-tool.exe trigger-configure --source TIMER --interval-s 1 --dry-run
 .\electronicload-tool.exe set-transient-cc --simulate --transient-mode continuous --range auto --level-a 1 --level-b 2 --width-a 0.001 --width-b 0.002 --rise-slew 0.1 --fall-slew 0.1
 .\electronicload-tool.exe set-transient-cv --dry-run --transient-mode continuous --range auto --level-a 5 --level-b 6 --width-a 0.001 --width-b 0.002
@@ -276,22 +656,52 @@
 </code></pre>
 <h2 id="list-editor">LIST Editor</h2>
 <p>For a programmed multi-step native CC load, edit each current (A), slew (A/µs) and width (s). The single range must satisfy every step. Width 0.00002–3600 s, 2–84 steps, repeat 1–65536; 65536 denotes infinite but LIVE <code>set-list-cc</code> and <code>list-recall</code> require finite repetitions. Example offline document <code>list.json</code>:</p>
-<ul><li>Create or edit a UTF-8 JSON file on the PC and supply it to <code>set-list-cc --file list.json</code>, or pass the complete configuration using <code>--arguments-json</code>.</li>
+<ul>
+<li>Create or edit a UTF-8 JSON file on the PC and supply it to <code>set-list-cc --file list.json</code>, or pass the complete configuration using <code>--arguments-json</code>.</li>
 <li>With Input OFF, apply the configuration in the intended execution mode and verify with <code>list-status</code>.</li>
 <li>Configure a supported Trigger with <code>trigger-configure</code> and explicitly enable Input with the applicable confirmation only if Core permits.</li>
 <li>Keep the JSON file for reuse.</li>
 <li><code>list-save --slot N</code> overwrites the selected instrument slot (1–7) using the working buffer, not the PC file; verify the target before issuing the command.</li>
 <li><code>list-recall --slot N</code> changes the instrument buffer; verify with <code>list-status</code>.</li>
-<li><code>list-trigger</code> dispatch does not report the actual current step; use <code>input-off</code> to stop loading and <code>list-exit</code> separately.</li></ul>
-<pre><code>{&quot;range&quot;:&quot;auto&quot;,&quot;repeat_count&quot;:1,&quot;steps&quot;:[{&quot;current_a&quot;:0.5,&quot;slew_a_per_us&quot;:0.1,&quot;width_s&quot;:1},{&quot;current_a&quot;:1,&quot;slew_a_per_us&quot;:0.2,&quot;width_s&quot;:2}]}
+<li><code>list-trigger</code> dispatch does not report the actual current step; use <code>input-off</code> to stop loading and <code>list-exit</code> separately.</li>
+</ul>
+<pre><code class="language-json">{&quot;range&quot;:&quot;auto&quot;,&quot;repeat_count&quot;:1,&quot;steps&quot;:[{&quot;current_a&quot;:0.5,&quot;slew_a_per_us&quot;:0.1,&quot;width_s&quot;:1},{&quot;current_a&quot;:1,&quot;slew_a_per_us&quot;:0.2,&quot;width_s&quot;:2}]}
 </code></pre>
-<table><thead><tr><th>Command</th><th>Purpose</th></tr></thead><tbody><tr><td><code>set-list-cc</code></td><td>Configure CC LIST</td></tr>
-<tr><td><code>list-status</code></td><td>Read LIST configuration</td></tr>
-<tr><td><code>list-save</code></td><td>Save LIST to slot</td></tr>
-<tr><td><code>list-recall</code></td><td>Recall LIST from slot</td></tr>
-<tr><td><code>list-trigger</code></td><td>Request an applicable LIST trigger</td></tr>
-<tr><td><code>list-exit</code></td><td>Exit LIST mode</td></tr></tbody></table>
-<pre><code>.\electronicload-tool.exe set-list-cc --dry-run --file list.json
+<table>
+<thead>
+<tr>
+<th>Command</th>
+<th>Purpose</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>set-list-cc</code></td>
+<td>Configure CC LIST</td>
+</tr>
+<tr>
+<td><code>list-status</code></td>
+<td>Read LIST configuration</td>
+</tr>
+<tr>
+<td><code>list-save</code></td>
+<td>Save LIST to slot</td>
+</tr>
+<tr>
+<td><code>list-recall</code></td>
+<td>Recall LIST from slot</td>
+</tr>
+<tr>
+<td><code>list-trigger</code></td>
+<td>Request an applicable LIST trigger</td>
+</tr>
+<tr>
+<td><code>list-exit</code></td>
+<td>Exit LIST mode</td>
+</tr>
+</tbody>
+</table>
+<pre><code class="language-powershell">.\electronicload-tool.exe set-list-cc --dry-run --file list.json
 .\electronicload-tool.exe list-status --simulate
 .\electronicload-tool.exe list-save --slot 1 --dry-run
 .\electronicload-tool.exe list-recall --slot 1 --dry-run
@@ -299,18 +709,39 @@
 .\electronicload-tool.exe list-exit --dry-run
 </code></pre>
 <h2 id="protection-setup">Protection Setup</h2>
-<ul><li>Use <code>protection-status</code> to inspect settings and current condition.</li>
+<ul>
+<li>Use <code>protection-status</code> to inspect settings and current condition.</li>
 <li>Software Current protection has enable and 0–60 A limit; software current/power delays are 0–60 s, software power 0–260 W.</li>
 <li>Hardware Power ordinary setting is 0–250 W; a 260 W MAX reading does not permit an ordinary write above 250 W.</li>
 <li>Supply only the intended options to <code>protection-set --confirm</code> (<code>--software-current-enabled on|off</code>, <code>--software-current-limit</code>, <code>--software-current-delay</code>, <code>--software-power-limit</code>, <code>--software-power-delay</code>, <code>--hardware-power-limit</code>) and inspect confirmed and unconfirmed values after Core checks. Clear Protection is the separate <code>protection-clear --confirm</code> action below.</li>
 <li>Use <code>protection-set --restore-defaults</code> with the appropriate target and <code>--confirm</code> to restore Software Power or Hardware Power defaults separately.</li>
 <li><code>protection-status --events</code> consumes latched events; ordinary <code>protection-status</code> does not.</li>
 <li><code>protection-clear --confirm</code> requires confirmed OFF and appropriate fault handling; clear is not an emergency cutoff.</li>
-<li>Never rely on a failed clear or a reset to prove OFF.</li></ul>
-<table><thead><tr><th>Command</th><th>Purpose</th></tr></thead><tbody><tr><td><code>protection-status</code></td><td>Read protection settings/status</td></tr>
-<tr><td><code>protection-set</code></td><td>Set protection limits</td></tr>
-<tr><td><code>protection-clear</code></td><td>Clear protection after checks</td></tr></tbody></table>
-<pre><code>.\electronicload-tool.exe protection-status --simulate
+<li>Never rely on a failed clear or a reset to prove OFF.</li>
+</ul>
+<table>
+<thead>
+<tr>
+<th>Command</th>
+<th>Purpose</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>protection-status</code></td>
+<td>Read protection settings/status</td>
+</tr>
+<tr>
+<td><code>protection-set</code></td>
+<td>Set protection limits</td>
+</tr>
+<tr>
+<td><code>protection-clear</code></td>
+<td>Clear protection after checks</td>
+</tr>
+</tbody>
+</table>
+<pre><code class="language-powershell">.\electronicload-tool.exe protection-status --simulate
 .\electronicload-tool.exe protection-status --simulate --events
 .\electronicload-tool.exe protection-set --dry-run --software-power-limit 200 --confirm
 .\electronicload-tool.exe protection-set --dry-run --restore-defaults hardware-power --confirm
@@ -318,64 +749,121 @@
 </code></pre>
 <h2 id="sequence-editor">Sequence Editor</h2>
 <p>Sequence orchestrates multiple explicit actions on the PC. Example UTF-8 <code>sequence.json</code> for an offline rehearsal:</p>
-<ul><li>Set loop count 1–255, 1–255 steps and no more than 10000 expanded steps.</li>
+<ul>
+<li>Set loop count 1–255, 1–255 steps and no more than 10000 expanded steps.</li>
 <li>Supported actions: set-cc/cv/cr/cw (setpoint and applicable range), input-on/off, measure, input-state (empty arguments), wait (0–3600 s).</li>
 <li>Fresh Fixed setup before every ON, OFF at loop end.</li>
 <li>Rehearse the document using <code>sequence --file sequence.json --dry-run</code> before execution; editing the JSON file does not execute it.</li>
 <li>The example starts from OFF, applies 0.1 A, enables for a short wait, reads, disables and checks OFF.</li>
 <li>Simulation is not a recommendation to energize a real DUT.</li>
 <li>On Stop wait for terminal evidence; if OFF is unconfirmed make the DUT safe independently.</li>
-<li>An initial or intermediate OFF observation is not a final confirmation.</li></ul>
-<pre><code>{&quot;version&quot;:1,&quot;loop_count&quot;:1,&quot;steps&quot;:[{&quot;action&quot;:&quot;set-cc&quot;,&quot;arguments&quot;:{&quot;current&quot;:0.1,&quot;range&quot;:&quot;auto&quot;}},{&quot;action&quot;:&quot;input-on&quot;,&quot;arguments&quot;:{}},{&quot;action&quot;:&quot;wait&quot;,&quot;arguments&quot;:{&quot;seconds&quot;:0.25}},{&quot;action&quot;:&quot;measure&quot;,&quot;arguments&quot;:{}},{&quot;action&quot;:&quot;input-off&quot;,&quot;arguments&quot;:{}},{&quot;action&quot;:&quot;input-state&quot;,&quot;arguments&quot;:{}}]}
+<li>An initial or intermediate OFF observation is not a final confirmation.</li>
+</ul>
+<pre><code class="language-json">{&quot;version&quot;:1,&quot;loop_count&quot;:1,&quot;steps&quot;:[{&quot;action&quot;:&quot;set-cc&quot;,&quot;arguments&quot;:{&quot;current&quot;:0.1,&quot;range&quot;:&quot;auto&quot;}},{&quot;action&quot;:&quot;input-on&quot;,&quot;arguments&quot;:{}},{&quot;action&quot;:&quot;wait&quot;,&quot;arguments&quot;:{&quot;seconds&quot;:0.25}},{&quot;action&quot;:&quot;measure&quot;,&quot;arguments&quot;:{}},{&quot;action&quot;:&quot;input-off&quot;,&quot;arguments&quot;:{}},{&quot;action&quot;:&quot;input-state&quot;,&quot;arguments&quot;:{}}]}
 </code></pre>
-<table><thead><tr><th>Command</th><th>Purpose</th></tr></thead><tbody><tr><td><code>sequence</code></td><td>Run or preview a software sequence</td></tr></tbody></table>
-<pre><code>.\electronicload-tool.exe sequence --file sequence.json --dry-run
+<table>
+<thead>
+<tr>
+<th>Command</th>
+<th>Purpose</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>sequence</code></td>
+<td>Run or preview a software sequence</td>
+</tr>
+</tbody>
+</table>
+<pre><code class="language-powershell">.\electronicload-tool.exe sequence --file sequence.json --dry-run
 .\electronicload-tool.exe sequence --file sequence.json --simulate --confirm
 </code></pre>
 <h2 id="workflows-measure-log-measure-until-timed-load-and-discharge-test">Workflows: Measure Log, Measure Until, Timed Load and Discharge Test</h2>
-<table><thead><tr><th>Workflow</th><th>Parameters</th><th>Purpose and completion</th></tr></thead><tbody><tr><td>Measure Log</td><td>interval 0.001–3600 s, one of count, positive duration or Manual Stop, optional CSV</td><td>Record V/A/W at scheduled ticks; stop at count, duration, manual stop or sample limit</td></tr>
-<tr><td>Measure Until</td><td>interval, metric voltage/current/power, operator lt/le/gt/ge, threshold V/A/W, window size, required match ratio, optional timeout and CSV</td><td>End sampling when condition holds, timeout or sample limit</td></tr>
-<tr><td>Timed Load</td><td>positive current A, range, positive duration s, confirmation, interval and CSV</td><td>Establish CC, enable Input, sample, then verify OFF</td></tr>
-<tr><td>Discharge Test</td><td>positive current A, range, positive cutoff voltage V, timeout s, interval (default 1 s), optional positive capacity Ah, confirmation, applicable CSV</td><td>Stop on cutoff, timeout, capacity or sample limit and verify OFF</td></tr></tbody></table>
+<table>
+<thead>
+<tr>
+<th>Workflow</th>
+<th>Parameters</th>
+<th>Purpose and completion</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Measure Log</td>
+<td>interval 0.001–3600 s, one of count, positive duration or Manual Stop, optional CSV</td>
+<td>Record V/A/W at scheduled ticks; stop at count, duration, manual stop or sample limit</td>
+</tr>
+<tr>
+<td>Measure Until</td>
+<td>interval, metric voltage/current/power, operator lt/le/gt/ge, threshold V/A/W, window size, required match ratio, optional timeout and CSV</td>
+<td>End sampling when condition holds, timeout or sample limit</td>
+</tr>
+<tr>
+<td>Timed Load</td>
+<td>positive current A, range, positive duration s, confirmation, interval and CSV</td>
+<td>Establish CC, enable Input, sample, then verify OFF</td>
+</tr>
+<tr>
+<td>Discharge Test</td>
+<td>positive current A, range, positive cutoff voltage V, timeout s, interval (default 1 s), optional positive capacity Ah, confirmation, applicable CSV</td>
+<td>Stop on cutoff, timeout, capacity or sample limit and verify OFF</td>
+</tr>
+</tbody>
+</table>
 <p>Run, stop and inspect:</p>
-<ul><li>Choose a workflow command and supply its parameters.</li>
+<ul>
+<li>Choose a workflow command and supply its parameters.</li>
 <li>Stop requests cooperative termination; it is not an independent cutoff.</li>
 <li>Read the final reason, latest measurement and cleanup.</li>
-<li>Sampling begins immediately and skips missed ticks.</li></ul>
+<li>Sampling begins immediately and skips missed ticks.</li>
+</ul>
 <p>Measure Log and Measure Until:</p>
-<ul><li>In Measure Until, lt/le mean less than/less than or equal, gt/ge greater than/greater than or equal; the threshold unit follows the quantity.</li>
+<ul>
+<li>In Measure Until, lt/le mean less than/less than or equal, gt/ge greater than/greater than or equal; the threshold unit follows the quantity.</li>
 <li>In Maintain mode, Measure Log and Measure Until preserve Input.</li>
 <li>LIVE defaults to initial OFF; explicit Maintain permits existing ON with or without CSV.</li>
 <li>Automatic uses existing Fixed settings in Simulate and existing Fixed CC in LIVE, with confirmation and verified OFF cleanup.</li>
-<li>Product LIVE Automatic supports optional CSV.</li></ul>
+<li>Product LIVE Automatic supports optional CSV.</li>
+</ul>
 <p>Timed Load:</p>
-<ul><li>In Simulate, Timed Load samples V/A/W at the selected interval (default 1 s); after 10000 samples it still waits until the requested duration.</li>
-<li>LIVE Timed Load without an interval returns current samples; with an explicit interval it collects V/A/W and supports CSV.</li></ul>
+<ul>
+<li>In Simulate, Timed Load samples V/A/W at the selected interval (default 1 s); after 10000 samples it still waits until the requested duration.</li>
+<li>LIVE Timed Load without an interval returns current samples; with an explicit interval it collects V/A/W and supports CSV.</li>
+</ul>
 <p>Discharge Test and safety:</p>
-<ul><li>LIVE Discharge also supports CSV.</li>
+<ul>
+<li>LIVE Discharge also supports CSV.</li>
 <li>Discharge calculates Ah from consecutive current readings and their times, starts at 0 Ah, and may stop before the next current or power query.</li>
 <li>The powered LIVE scope and independent cutoff described above remain mandatory.</li>
-<li>Simulation's fixed source may never reach a low-voltage cutoff.</li></ul>
+<li>Simulation's fixed source may never reach a low-voltage cutoff.</li>
+</ul>
 <p>Measure Log stop choices:</p>
-<ul><li>Measure Log accepts a sample count, a duration or Manual Stop (<code>--manual-stop</code> in the CLI).</li>
-<li>Manual Stop samples until you stop it, a limit is reached or an error occurs.</li></ul>
+<ul>
+<li>Measure Log accepts a sample count, a duration or Manual Stop (<code>--manual-stop</code> in the CLI).</li>
+<li>Manual Stop samples until you stop it, a limit is reached or an error occurs.</li>
+</ul>
 <p>Measure Until window and stop conditions:</p>
-<ul><li>Measure Until evaluates the selected threshold once it has a full window of recent samples.</li>
+<ul>
+<li>Measure Until evaluates the selected threshold once it has a full window of recent samples.</li>
 <li>Use <code>--window-size</code> for 1–1,000 samples and <code>--match-ratio</code> for a whole percentage from 1 to 100.</li>
 <li>The defaults are 1 and 100%, so one matching sample completes the condition.</li>
 <li>At 100%, every sample in the window must match.</li>
 <li>If you omit <code>--timeout-s</code>, sampling ends when the condition is met, on Stop, at the sample limit or on error.</li>
-<li>Only <code>condition_met</code> indicates that the threshold condition was reached.</li></ul>
+<li>Only <code>condition_met</code> indicates that the threshold condition was reached.</li>
+</ul>
 <p>Sample retention and complete CSV:</p>
-<ul><li>Measure Log and Measure Until can collect up to 1,000,000 samples in Simulate and Product LIVE, in Maintain or Automatic, with or without CSV.</li>
+<ul>
+<li>Measure Log and Measure Until can collect up to 1,000,000 samples in Simulate and Product LIVE, in Maintain or Automatic, with or without CSV.</li>
 <li>Measure Log supports count, duration or Manual Stop, and Measure Until has an optional timeout.</li>
 <li>Results and partial results keep at most the most recent 10,000 samples with their original indices.</li>
 <li>Check the total and retained sample counts.</li>
 <li>A complete CSV includes all samples.</li>
 <li>Check free disk space before long recordings and allow time to open or process large files.</li>
-<li>Without CSV, older rows are discarded.</li></ul>
+<li>Without CSV, older rows are discarded.</li>
+</ul>
 <p>CSV and terminal output:</p>
-<ul><li>CSV records sample index, elapsed seconds and applicable measurements; discharge adds capacity.</li>
+<ul>
+<li>CSV records sample index, elapsed seconds and applicable measurements; discharge adds capacity.</li>
 <li>Sampling CSVs may retain incomplete records on failure; powered export is subject to confirmed cleanup.</li>
 <li>No overwrite, and Dry-run never creates files.</li>
 <li>For workflows supporting CSV, supply an explicit <code>--csv PATH</code>; omit that option if no file is needed.</li>
@@ -383,12 +871,35 @@
 <li>A slow or blocked terminal may omit text rows.</li>
 <li>The CLI warns on stderr, and a successful CSV still includes every sample.</li>
 <li>Machine JSON and Worker output remain terminal results.</li>
-<li>In Simulate, use <code>--input-control automatic --confirm</code> for automatic measurement control.</li></ul>
-<table><thead><tr><th>Command</th><th>Purpose</th></tr></thead><tbody><tr><td><code>measure-log</code></td><td>Record periodic measurements</td></tr>
-<tr><td><code>measure-until</code></td><td>Measure until a condition is met</td></tr>
-<tr><td><code>cc-timed-load</code></td><td>Run a timed CC load</td></tr>
-<tr><td><code>cc-discharge</code></td><td>Run a CC discharge test</td></tr></tbody></table>
-<pre><code>.\electronicload-tool.exe measure-log --simulate --interval-s 1 --count 60 --csv data/log.csv
+<li>In Simulate, use <code>--input-control automatic --confirm</code> for automatic measurement control.</li>
+</ul>
+<table>
+<thead>
+<tr>
+<th>Command</th>
+<th>Purpose</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>measure-log</code></td>
+<td>Record periodic measurements</td>
+</tr>
+<tr>
+<td><code>measure-until</code></td>
+<td>Measure until a condition is met</td>
+</tr>
+<tr>
+<td><code>cc-timed-load</code></td>
+<td>Run a timed CC load</td>
+</tr>
+<tr>
+<td><code>cc-discharge</code></td>
+<td>Run a CC discharge test</td>
+</tr>
+</tbody>
+</table>
+<pre><code class="language-powershell">.\electronicload-tool.exe measure-log --simulate --interval-s 1 --count 60 --csv data/log.csv
 .\electronicload-tool.exe measure-log --simulate --interval-s 1 --manual-stop
 .\electronicload-tool.exe measure-until --simulate --interval-s 1 --metric voltage --operator le --threshold 12.5 --window-size 3 --match-ratio 100 --timeout-s 6
 .\electronicload-tool.exe cc-timed-load --simulate --current 0.5 --duration-s 30 --confirm
@@ -398,11 +909,13 @@
 <h2 id="worker-automation">Worker automation</h2>
 <p>A Worker retains simulator state for multi-command integration. Use its reported complete control endpoints, inspect terminal job results, and remember that Stop is not Input OFF. <code>manifest --json</code> prints the Worker Manifest without starting a Worker; <code>send-command</code>, <code>status</code>, <code>stop</code> and <code>wait-ready</code> are the client commands for a running Worker, and stopping a Worker job uses the <code>stop</code> client command (or <code>POST /stop</code>) followed by an explicit Input OFF check. For client syntax, wiring, JSONL, Context, job IDs and exit semantics see <a href="https://github.com/tom758258/electronicload-tool/blob/main/docs/cli/README.md#worker-and-automation">CLI README</a> and the <a href="https://github.com/tom758258/electronicload-tool/blob/main/docs/contracts/electronicload-worker-contract.md">Worker contract</a>. Contributor overrides are not normal operator operations.</p>
 <h2 id="common-problems-and-stopping">Common Problems And Stopping</h2>
-<ul><li>Executable not found: open PowerShell in the complete extracted folder and use <code>.\electronicload-tool.exe</code>; do not move only the executable.</li>
+<ul>
+<li>Executable not found: open PowerShell in the complete extracted folder and use <code>.\electronicload-tool.exe</code>; do not move only the executable.</li>
 <li>Resource missing: check System VISA, connection and OS recognition, and list resources passively first. Do not guess a resource.</li>
 <li>LIVE refused: check actual model, connection, supported combination and Input state; do not bypass restrictions with another backend.</li>
 <li>Long-running operation: use the applicable Stop or CLI interruption, wait for the terminal result and inspect cleanup; Stop is not physical Input OFF. If communication is untrusted or OFF is unconfirmed, make the DUT safe using independent hardware measures.</li>
-<li>CSV failure: check folder and filename; existing files are not overwritten, and failures may leave incomplete data.</li></ul>
+<li>CSV failure: check folder and filename; existing files are not overwritten, and failures may leave incomplete data.</li>
+</ul>
 <p>See the <a href="https://github.com/tom758258/electronicload-tool/blob/main/docs/cli/README.md">CLI README</a> for the complete command reference; open graphical Help from WebUI or Desktop for the graphical guide.</p>
   </main>
 </body>
