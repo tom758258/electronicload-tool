@@ -379,6 +379,12 @@ def _capture_with_csv(session, config, expected, stop, cancel, csv_options):
             file = path.open("x", encoding="utf-8", newline="")
         except FileExistsError as exc:
             raise LoadError("trace_csv_exists", "TRACE CSV already exists.", 3) from exc
+        except (PermissionError, IsADirectoryError) as exc:
+            # Windows reports exclusive-create on an existing directory as
+            # PermissionError; classify it as POSIX does (see workflow_csv).
+            if not path.is_dir():
+                raise
+            raise LoadError("trace_csv_exists", "TRACE CSV already exists.", 3) from exc
         with file:
             try:
                 created = True

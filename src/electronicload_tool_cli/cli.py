@@ -1,6 +1,5 @@
 """Standalone Core adapter and bundled Common v3 Worker entry points."""
 
-import errno
 import json
 import os
 import sys
@@ -50,14 +49,6 @@ class _StdoutDeliveryFailed(BrokenPipeError):
     """
 
 
-def _is_output_pipe_error(exc):
-    # POSIX closed pipes raise EPIPE; on Windows they surface as EINVAL,
-    # and ENOSPC is the same delivery failure at the output boundary.
-    # Only writes to stdout/stderr themselves are classified this way.
-    return isinstance(exc, OSError) and exc.errno in (
-        errno.EPIPE, errno.EINVAL, errno.ENOSPC)
-
-
 def _silence_failed_stream(stream, original):
     """Point a failed real descriptor at devnull.
 
@@ -82,17 +73,22 @@ class _CliStdout:
 
     def __init__(self, stream):
         self._stream = stream
+        # argparse swallows OSError from help/version writes; the boundary
+        # checks this flag so a swallowed failure still exits 3.
+        self.failed = False
 
     def write(self, text):
         if self._stream is None:  # stdout descriptor closed at startup
+            self.failed = True
             raise _StdoutDeliveryFailed("stdout is not available")
         try:
             return self._stream.write(text)
         except (OSError, ValueError) as exc:
-            if isinstance(exc, ValueError) or _is_output_pipe_error(exc):
-                _silence_failed_stream(self._stream, sys.__stdout__)
-                raise _StdoutDeliveryFailed(str(exc)) from exc
-            raise
+            # Any stdout delivery failure (closed pipe, full disk, I/O
+            # error) is exit 3 without a traceback.
+            self.failed = True
+            _silence_failed_stream(self._stream, sys.__stdout__)
+            raise _StdoutDeliveryFailed(str(exc)) from exc
 
     def writelines(self, lines):
         for line in lines:
@@ -100,14 +96,16 @@ class _CliStdout:
 
     def flush(self):
         if self._stream is None:
-            raise _StdoutDeliveryFailed("stdout is not available")
+            # No buffered output can exist; an attempted write already
+            # recorded the failure. Workflow Text owns its incomplete
+            # handling for a descriptor closed at startup.
+            return
         try:
             self._stream.flush()
         except (OSError, ValueError) as exc:
-            if isinstance(exc, ValueError) or _is_output_pipe_error(exc):
-                _silence_failed_stream(self._stream, sys.__stdout__)
-                raise _StdoutDeliveryFailed(str(exc)) from exc
-            raise
+            self.failed = True
+            _silence_failed_stream(self._stream, sys.__stdout__)
+            raise _StdoutDeliveryFailed(str(exc)) from exc
 
     def __getattr__(self, name):
         if self._stream is None:
@@ -131,10 +129,7 @@ class _CliStderr:
         if not self._failed:
             try:
                 return self._stream.write(text)
-            except (OSError, ValueError) as exc:
-                if not (isinstance(exc, ValueError)
-                        or _is_output_pipe_error(exc)):
-                    raise
+            except (OSError, ValueError):
                 self._failed = True
                 _silence_failed_stream(self._stream, sys.__stderr__)
         return len(text)
@@ -149,10 +144,7 @@ class _CliStderr:
         if not self._failed:
             try:
                 self._stream.flush()
-            except (OSError, ValueError) as exc:
-                if not (isinstance(exc, ValueError)
-                        or _is_output_pipe_error(exc)):
-                    raise
+            except (OSError, ValueError):
                 self._failed = True
                 _silence_failed_stream(self._stream, sys.__stderr__)
 
@@ -200,6 +192,8 @@ def _write_text(stream, text):
     # stays off the sampling/CSV paths; unwrap the CLI boundary wrappers.
     while isinstance(stream, (_CliStdout, _CliStderr)):
         stream = stream._stream
+    if stream is None:  # descriptor closed at startup
+        raise ValueError("terminal output is not available")
     if (stream is sys.__stdout__ or stream is sys.__stderr__) and hasattr(stream, "buffer"):
         # A stalled writer must not hold the buffered stream lock during interpreter shutdown.
         raw = getattr(stream.buffer, "raw", stream.buffer)
@@ -294,11 +288,20 @@ def main(argv: list[str] | None = None, **kwargs) -> int:
                 code = _main(argv, **kwargs)
             except SystemExit:
                 # Help/Version/parser exits: flush so a buffered delivery
-                # failure still becomes exit 3 instead of exit 120.
-                stdout.flush()
+                # failure still becomes exit 3 instead of exit 120. The
+                # flag also catches failures argparse swallowed from an
+                # unbuffered write.
+                try:
+                    stdout.flush()
+                except _StdoutDeliveryFailed:
+                    pass
+                if stdout.failed:
+                    raise _StdoutDeliveryFailed("stdout output failed")
                 raise
             stdout.flush()
             stderr.flush()
+            if stdout.failed:
+                raise _StdoutDeliveryFailed("stdout output failed")
             return code
     except _StdoutDeliveryFailed:
         try:

@@ -138,14 +138,18 @@ class Runtime:
         """
         payload = {"event": event, "schema_version": SCHEMA,
                    "timestamp_utc": _utc(), "run_id": self.run_id, **values}
-        line = json.dumps(payload, allow_nan=False)
         with self.emit_lock:
             if self.output_failed:
                 return False
             try:
+                # Serialization is inside the failure handling: a payload
+                # that cannot be encoded (NaN, Decimal) must stop work
+                # and shut down exactly like a delivery failure, never
+                # raise past callers that own shutdown.
+                line = json.dumps(payload, allow_nan=False)
                 print(line, flush=True)
                 return True
-            except (OSError, ValueError) as exc:
+            except (OSError, ValueError, TypeError) as exc:
                 self.output_failed = True
                 _silence_failed_stdout()
                 with self.lock:
@@ -292,9 +296,11 @@ class Runtime:
             if self.active_job is job:
                 self.active_job = None
             self.trace_cancel = None
-        self.emit("job_finished", **terminal)
-        if not defer_shutdown:
-            self._maybe_shutdown()
+        try:
+            self.emit("job_finished", **terminal)
+        finally:
+            if not defer_shutdown:
+                self._maybe_shutdown()
 
     def _record_trace_safety(self, command, mode, outcome, session_lost):
         error = outcome["error"]

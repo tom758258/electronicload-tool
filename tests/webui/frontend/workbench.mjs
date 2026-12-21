@@ -789,6 +789,18 @@ export async function verifyWorkbench(tempDir) {
   assert.equal(el("workspace-form-notice").hidden, false);
   assert.match(el("workspace-form-notice").textContent, /Current \(A\): outside the selected range/);
   assert.equal(el("basic-form-notice").hidden, true);
+  el("basic-average-count").value = "8";
+  el("basic-average-count").events.input();
+  admissionError = "Average count is invalid.";
+  await el("basic-average-apply").events.click();
+  admissionError = null;
+  assert.equal(el("basic-form-notice").hidden, false);
+  assert.equal(el("workspace-form-notice").hidden, true);
+  admissionError = "Average status unavailable.";
+  await el("basic-average-read").events.click();
+  admissionError = null;
+  assert.equal(el("basic-form-notice").hidden, false);
+  assert.equal(el("workspace-form-notice").hidden, true);
   if (el("locale").value !== "zh-TW") el("locale").events.click();
   setDraft("CW", "99999");
   admissionError = "Power must be between 0 and 250 W.";

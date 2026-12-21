@@ -38,7 +38,7 @@ def test_unknown_argument(capsys):
     assert "--unsupported" in output.err
 
 
-def _run_cli(arguments, *, close_stdout=False, close_stderr=False):
+def _run_cli(arguments, *, close_stdout=False, close_stderr=False, unbuffered=False):
     import os
     import subprocess
     import sys
@@ -58,7 +58,7 @@ def _run_cli(arguments, *, close_stdout=False, close_stderr=False):
         return write_fd
 
     process = subprocess.Popen(
-        [sys.executable, '-c',
+        [sys.executable, *(['-u'] if unbuffered else []), '-c',
          'from electronicload_tool_cli.cli import main; raise SystemExit(main())',
          *arguments],
         cwd=root, env=env, stdout=endpoint(close_stdout),
@@ -112,6 +112,66 @@ def test_cli_stdout_descriptor_closed_at_startup_exits_3():
     assert process.returncode == 3
     assert b'Traceback' not in process.stderr
     assert b'stdout output failed' in process.stderr
+
+
+@pytest.mark.parametrize('arguments', [['--help'], ['--version'], []])
+def test_cli_unbuffered_help_version_stdout_pipe_closed_exits_3(arguments):
+    # argparse swallows OSError from unbuffered help/version writes; the
+    # CLI boundary must still report the delivery failure as exit 3.
+    code, _, stderr = _run_cli(arguments, close_stdout=True, unbuffered=True)
+    assert code == 3
+    assert b'Traceback' not in stderr
+    assert b'stdout output failed' in stderr
+
+
+def test_cli_workflow_text_stdout_descriptor_closed_at_startup():
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    if os.name != 'posix':
+        pytest.skip('closed descriptor startup is POSIX-specific')
+    root = Path(__file__).resolve().parents[1]
+    env = os.environ.copy()
+    env['PYTHONPATH'] = str(root / 'src') + os.pathsep + str(root)
+    process = subprocess.run(
+        [sys.executable, '-c',
+         'from electronicload_tool_cli.cli import main; raise SystemExit(main())',
+         'measure-log', '--simulate', '--text', '--interval-s', '0.001',
+         '--count', '5'],
+        cwd=root, env=env, stdout=subprocess.DEVNULL,
+        stderr=subprocess.PIPE, timeout=15,
+        preexec_fn=lambda: os.close(1))
+    assert process.returncode == 0
+    assert b'Traceback' not in process.stderr
+    assert b'Exception in thread' not in process.stderr
+    assert b'terminal output is incomplete' in process.stderr
+
+
+def test_cli_non_pipe_stdout_oserror_exits_3_and_stderr_oserror_keeps_result(monkeypatch):
+    import errno
+    import io
+    import sys
+
+    class FailingStream(io.StringIO):
+        def write(self, text):
+            raise OSError(errno.EIO, 'Input/output error')
+
+        def flush(self):
+            raise OSError(errno.EIO, 'Input/output error')
+
+    stderr = io.StringIO()
+    monkeypatch.setattr(sys, 'stdout', FailingStream())
+    monkeypatch.setattr(sys, 'stderr', stderr)
+    assert main(['manifest']) == 3
+    assert 'stdout output failed' in stderr.getvalue()
+
+    stdout = io.StringIO()
+    monkeypatch.setattr(sys, 'stdout', stdout)
+    monkeypatch.setattr(sys, 'stderr', FailingStream())
+    assert main(['manifest']) == 0
+    assert '"service"' in stdout.getvalue() or stdout.getvalue()
 
 
 def test_cli_stdout_and_stderr_pipes_closed_exits_3():

@@ -194,6 +194,11 @@ class Monitor:
                 except FileExistsError:
                     csv_failure("monitor_csv_exists")
                     return
+                except (PermissionError, IsADirectoryError):
+                    # Windows exclusive-create on an existing directory.
+                    csv_failure("monitor_csv_exists" if csv_target.is_dir()
+                                else "monitor_csv_failed")
+                    return
                 except (OSError, RuntimeError, csv.Error):
                     csv_failure("monitor_csv_failed")
                     return

@@ -1,4 +1,5 @@
 """Exercise a real local Worker subprocess, HTTP, JSONL, stop and status."""
+
 import json
 import os
 import queue
@@ -6,6 +7,7 @@ import subprocess
 import sys
 import threading
 import time
+from decimal import Decimal
 from pathlib import Path
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
@@ -2371,6 +2373,19 @@ def test_worker_emit_failure_records_fatal_and_suppresses_later_events(monkeypat
     assert runtime.snapshot()['worker_state'] == 'failed'
     assert runtime.emit('summary') is False
     assert len(calls) == 1
+
+
+@pytest.mark.parametrize('value', [float('nan'), Decimal('1.5')])
+def test_worker_emit_serialization_failure_stops_and_suppresses(monkeypatch, value):
+    from electronicload_tool_cli import worker as worker_module
+
+    runtime = worker_module.Runtime(mode='simulate')
+    runtime.trace_cancel = threading.Event()
+    assert runtime.emit('job_finished', result={'value': value}) is False
+    assert runtime.output_failed and runtime.stop.is_set()
+    assert runtime.trace_cancel.is_set()
+    assert runtime.fatal_error['code'] == 'stdout_failed'
+    assert runtime.emit('summary') is False
 
 
 def test_worker_job_started_stdout_failure_does_not_execute(monkeypatch):
