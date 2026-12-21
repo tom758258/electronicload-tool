@@ -85,8 +85,8 @@ export function renderWorkflowSamples(target, rows, key, title, notify, translat
         const data = [view.fields.join(","), ...view.rows.map(row =>
           view.fields.map(field => row[field] ?? "").join(","))].join("\n");
         await navigator.clipboard.writeText(data);
-        notify("copied");
-      } catch (_) { notify("copyFailed"); }
+        notify("csvCopied");
+      } catch (_) { notify("csvCopyFailed"); }
     });
     latest.addEventListener("click", () => { wrap.scrollTop = wrap.scrollHeight; });
   }

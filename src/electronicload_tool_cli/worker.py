@@ -634,13 +634,13 @@ def _handler(runtime):
                              job_id=job_id, command=command)
                 if runtime.output_failed:
                     # Admission could not be announced: reclaim the queued
-                    # job without executing it, answer, then shut down.
-                    runtime._finish_job(
-                        job, command, context,
-                        {"state": "cancelled", "ok": False, "result": None,
-                         "error": _error("worker", "stdout_failed",
-                                         "Worker stdout output failed.")},
-                        False, defer_shutdown=True)
+                    # job without executing it and without overwriting the
+                    # previous terminal job or TRACE safety evidence; the
+                    # reply below reports it rejected with no worker_job_id.
+                    with runtime.lock:
+                        if runtime.active_job is job:
+                            runtime.active_job = None
+                        runtime.trace_cancel = None
                     try:
                         self._send(409, {"schema_version": 3, "run_id": runtime.run_id,
                                          "status": "rejected", "command": command,

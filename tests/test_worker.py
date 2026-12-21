@@ -2650,3 +2650,66 @@ def test_worker_duplicate_cancel_and_stop_do_not_signal_active_job():
         finally:
             server.shutdown()
             serving.join(timeout=5)
+
+
+def test_worker_rejected_admission_preserves_last_job_and_trace_safety(monkeypatch):
+    from http.server import ThreadingHTTPServer
+    from electronicload_tool_cli import worker as worker_module
+
+    printed = []
+    fail = threading.Event()
+
+    def fake_print(line, **kwargs):
+        if fail.is_set():
+            raise BrokenPipeError('closed')
+        printed.append(line)
+
+    monkeypatch.setattr(worker_module, 'print', fake_print, raising=False)
+    runtime = worker_module.Runtime(mode='simulate')
+    with ThreadingHTTPServer(('127.0.0.1', 0), worker_module._handler(runtime)) as server:
+        runtime.server = server
+        runtime.port = server.server_port
+        serving = threading.Thread(target=server.serve_forever, daemon=True)
+        serving.start()
+        try:
+            code, accepted = http(runtime.urls()['command_url'], request('input-off'))
+            assert code == 202
+            runtime.job_thread.join(timeout=5)
+            first_last = dict(runtime.last_job)
+            assert first_last['state'] == 'succeeded'
+            runtime.trace_safety = {'state': 'restricted_recovery', 'code': 'x',
+                                    'feed': 'OFF', 'input_state': 'OFF'}
+            fail.set()
+            code, rejected = http(runtime.urls()['command_url'], request('input-state'))
+            assert code == 409
+            assert rejected['status'] == 'rejected'
+            assert rejected['worker_job_id'] is None
+            serving.join(timeout=5)
+            assert not serving.is_alive()
+            assert runtime.active_job is None
+            assert runtime.last_job == first_last
+            assert runtime.trace_safety['input_state'] == 'OFF'
+            assert runtime.fatal_error['code'] == 'stdout_failed'
+        finally:
+            server.shutdown()
+            serving.join(timeout=5)
+
+
+def test_send_command_duplicate_json_keys_rejected_before_worker(worker, capsys):
+    from electronicload_tool_cli.cli import main
+
+    _, out, ready = worker
+    context = '{"mode":"simulate","planning_model_id":"itech-it8812c"}'
+    for arguments, ctx in [
+        ('{"confirm_input_on":false,"confirm_input_on":true}', context),
+        ('{"confirm_input_on":true,"confirm_input_on":false}', context),
+        ('{}', '{"mode":"simulate","mode":"dry_run","planning_model_id":"itech-it8812c"}'),
+    ]:
+        code = main(['send-command', '--url', ready['command_url'],
+                     '--worker-command', 'input-on',
+                     '--arguments-json', arguments, '--context-json', ctx])
+        assert code == 2
+        assert 'argument_error' in capsys.readouterr().err
+    status = http(ready['status_url'])[1]
+    assert status['active_job'] is None and status['last_job'] is None
+    assert out.empty()

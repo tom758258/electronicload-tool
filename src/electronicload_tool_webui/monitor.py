@@ -187,18 +187,26 @@ class Monitor:
                     csv_target.parent.mkdir(parents=True, exist_ok=True)
                     if csv_target.resolve() != csv_target:
                         raise OSError("CSV target changed")
-                    file = csv_target.open("x", encoding="utf-8", newline="")
+                    try:
+                        file = csv_target.open("x", encoding="utf-8", newline="")
+                    except FileExistsError:
+                        csv_failure("monitor_csv_exists")
+                        return
+                    except (PermissionError, IsADirectoryError):
+                        # Windows exclusive-create on an existing directory.
+                        # Only the exclusive create is classified; a failed
+                        # directory query falls back to the plain failure
+                        # instead of escaping this background thread.
+                        try:
+                            existing_dir = csv_target.is_dir()
+                        except OSError:
+                            existing_dir = False
+                        csv_failure("monitor_csv_exists" if existing_dir
+                                    else "monitor_csv_failed")
+                        return
                     writer = csv.DictWriter(file, ("sequence", "timestamp", *METRICS, "input_state"))
                     writer.writeheader()
                     file.flush()
-                except FileExistsError:
-                    csv_failure("monitor_csv_exists")
-                    return
-                except (PermissionError, IsADirectoryError):
-                    # Windows exclusive-create on an existing directory.
-                    csv_failure("monitor_csv_exists" if csv_target.is_dir()
-                                else "monitor_csv_failed")
-                    return
                 except (OSError, RuntimeError, csv.Error):
                     csv_failure("monitor_csv_failed")
                     return

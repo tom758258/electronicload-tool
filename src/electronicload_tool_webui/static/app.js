@@ -75,7 +75,7 @@ function parameterErrorNotice(error, command) {
     "LIST slew is outside the range.": ["fieldSlew", "fieldOutOfRange"],
     "Neither range accepts the Fixed setpoint.": [setpointLabel, "fieldNoRangeAccepts"],
     "Neither range accepts the complete transient setup.": ["setpoint", "fieldNoRangeAccepts"],
-    "Neither range accepts the complete LIST.": ["current_a", "fieldNoRangeAccepts"],
+    "Neither range accepts the complete LIST.": ["setpoint", "fieldNoRangeAccepts"],
     "Current exceeds the range's programming resolution.": ["current_a", "fieldResolution"],
     "Voltage exceeds range resolution.": ["voltage_v", "fieldResolution"],
     "LIST current exceeds range resolution.": ["current_a", "fieldResolution"],
@@ -96,7 +96,7 @@ function parameterErrorNotice(error, command) {
     "Transient range must be auto, low or high.": ["range", "fieldRangeChoice"],
     "LIST range must be auto, low or high.": ["range", "fieldRangeChoice"],
   };
-  if (known[message]) return issue(...known[message]);
+  if (Object.hasOwn(known, message)) return issue(...known[message]);
   const bounded = [
     [/^Power must be between ([\d.]+) and ([\d.]+) W\.$/, "power_w", "W"],
     [/^VON threshold must be ([\d.]+) through ([\d.]+) V\.$/, "threshold_v", "V"],
@@ -141,8 +141,11 @@ function admissionErrorNotice(error, parameters, command) {
   // A rejected request has no Job or Result Detail; do not expose raw paths.
   return t(key) !== key ? { translationKey: key } : { translationKey: "admissionCheckSettings" };
 }
-function notify(key, detail = "") {
-  state.notice = key ? { key, detail, workspace: selected()?.id, generation: state.context?.context_generation } : null;
+function notify(key, detail = "", source = null) {
+  // A delayed rejection belongs to the workspace and context generation
+  // that submitted it, not to whatever is selected when it arrives.
+  state.notice = key ? { key, detail, workspace: source?.workspace ?? selected()?.id,
+    generation: source?.generation ?? state.context?.context_generation } : null;
   renderNotice();
   renderStateIndicators();
 }
@@ -606,6 +609,7 @@ async function recoverHistoryViews(history, resume) {
 async function submitOnce(command, parameters = {}, numeric = [], origin = null) {
   if (!available(command)) return;
   const context = state.context;
+  const source = { workspace: selected()?.id, generation: context?.context_generation };
   const pending = beginLongSubmission(state, command, context, parameters);
   state.submitting = true; state.busy = true; syncControls(); notify(null);
   try {
@@ -621,8 +625,8 @@ async function submitOnce(command, parameters = {}, numeric = [], origin = null)
     state.busy = busy;
     syncControls();
     if (err.status === 400) notify("requestRejected",
-      { ...admissionErrorNotice(err, parameters, command), ...(origin ? { target: origin } : {}) });
-    else notify("requestError", errorNotice(err));
+      { ...admissionErrorNotice(err, parameters, command), ...(origin ? { target: origin } : {}) }, source);
+    else notify("requestError", errorNotice(err), source);
     try { await reloadHistory(); } catch (_) { state.busy = true; }
   } finally { state.submitting = false; syncControls(); }
 }

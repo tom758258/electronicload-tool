@@ -35,7 +35,7 @@ from .cli_parser import (
     COMMAND_NAMES, _Parser as _Parser, _current_token as _current_token,
     _workflow_number as _workflow_number, build_parser,
 )
-from .json_input import decode_decimal_json
+from .json_input import decode_decimal_json, decode_unique_json
 from .worker import manifest, run_worker
 from .worker_client import request as worker_request, wait_ready
 
@@ -82,13 +82,35 @@ class _CliStdout:
             self.failed = True
             raise _StdoutDeliveryFailed("stdout is not available")
         try:
-            return self._stream.write(text)
+            if self._stream is sys.__stdout__ and self._unbuffered():
+                # An unbuffered TextIOWrapper can hide a short raw write
+                # (for example a full non-blocking pipe) and still report
+                # the full text length. Write the encoded bytes directly
+                # so every byte is accounted for; a partial write that
+                # cannot continue is a delivery failure, not success.
+                self._stream.flush()
+                data = memoryview(text.replace("\n", os.linesep).encode(
+                    self._stream.encoding or "utf-8", self._stream.errors or "strict"))
+                while data:
+                    written = os.write(self._stream.fileno(), data)
+                    if not written:
+                        raise BlockingIOError("stdout write was incomplete")
+                    data = data[written:]
+                return len(text)
+            written = self._stream.write(text)
+            if written is None or written < len(text):
+                raise OSError("stdout write was incomplete")
+            return written
         except (OSError, ValueError) as exc:
             # Any stdout delivery failure (closed pipe, full disk, I/O
-            # error) is exit 3 without a traceback.
+            # error, short write) is exit 3 without a traceback.
             self.failed = True
             _silence_failed_stream(self._stream, sys.__stdout__)
             raise _StdoutDeliveryFailed(str(exc)) from exc
+
+    def _unbuffered(self):
+        buffer = getattr(self._stream, "buffer", None)
+        return buffer is not None and getattr(buffer, "raw", buffer) is buffer
 
     def writelines(self, lines):
         for line in lines:
@@ -128,7 +150,12 @@ class _CliStderr:
             self._failed = True
         if not self._failed:
             try:
-                return self._stream.write(text)
+                written = self._stream.write(text)
+                if written is None or written < len(text):
+                    self._failed = True
+                    _silence_failed_stream(self._stream, sys.__stderr__)
+                else:
+                    return written
             except (OSError, ValueError):
                 self._failed = True
                 _silence_failed_stream(self._stream, sys.__stderr__)
@@ -204,7 +231,9 @@ def _write_text(stream, text):
                 raise BlockingIOError("Terminal output could not be written.")
             remaining = remaining[written:]
     else:
-        stream.write(text)
+        written = stream.write(text)
+        if written is None or written < len(text):
+            raise OSError("Terminal output write was incomplete.")
         stream.flush()
 
 
@@ -364,12 +393,15 @@ def _main(argv: list[str] | None = None, *, timer_on_write_started: Callable[[in
                 return 0
             if args.command == "send-command":
                 try:
+                    # First parse rejects duplicate fields at every level,
+                    # matching the Worker; original numeric tokens are
+                    # still forwarded verbatim below where required.
                     arguments = (decode_decimal_json(args.arguments_json)
                                  if args.worker_command in (*LIST_COMMANDS, *TRACE_COMMANDS,
                                                             *PROTECTION_COMMANDS, "trigger-configure",
                                                             SEQUENCE_COMMAND, *WORKFLOW_COMMANDS)
-                                 else json.loads(args.arguments_json))
-                    context = json.loads(args.context_json)
+                                 else decode_unique_json(args.arguments_json))
+                    context = decode_unique_json(args.context_json)
                 except (ValueError, UnicodeError, RecursionError) as exc:
                     raise LoadError("argument_error", "Worker request JSON is invalid.") from exc
                 # Validate CW before forwarding a float-rounded JSON number to the Worker.

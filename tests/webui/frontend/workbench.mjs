@@ -41,7 +41,7 @@ export async function verifyWorkbench(tempDir) {
   let extended = false, submitted = [], monitor = null, monitorStarts = 0, streamRead = null;
   let folderChoice = null, folderOpen = null, folderLocale = null;
   let fixedReadback = null, fixedReadError = false, auxiliaryFailure = false, systemFailure = false, configurationOverride = null;
-  let admissionError = null;
+  let admissionError = null, admissionGate = null;
   const workspace = (id, command, commands = [command]) => ({
     id, label: id, label_zh: id, command, commands,
     modes: ["live", "simulate", "dry-run"], implemented: true, capabilities: capabilityFixture(id),
@@ -163,6 +163,7 @@ export async function verifyWorkbench(tempDir) {
     if (extended && path === "/api/jobs" && options.method === "POST") {
       const body = JSON.parse(options.body);
       submitted.push({ ...body, raw: options.body });
+      if (admissionGate) await admissionGate;
       if (admissionError) return { ok: false, status: 400,
         json: async () => ({ error: { code: "invalid_request", message: admissionError } }) };
       const fixed = fixedReadback ?? { function: "CC", active_mode: "fixed", range: "low", current_a: 0.2, input_state: "OFF", configured: true, rise_slew_a_per_us: "0.001", fall_slew_a_per_us: "0.002" };
@@ -759,11 +760,14 @@ export async function verifyWorkbench(tempDir) {
   assert.equal(submitted.length, attemptCount);
   assert.match(el("basic-form-notice").textContent, /Current \(A\): Enter a valid value/);
   for (const [fn, value, message, expected] of [
-    ["CC", "99999", "Neither range accepts the Fixed setpoint.", /Current \(A\): outside both ranges/],
-    ["CC", "1e400", "Neither range accepts the Fixed setpoint.", /Current \(A\): outside both ranges/],
+    ["CC", "99999", "Neither range accepts the Fixed setpoint.", /Current \(A\): no range accepts this setting/],
+    ["CC", "1e400", "Neither range accepts the Fixed setpoint.", /Current \(A\): no range accepts this setting/],
     ["CV", "-5", "Voltage is outside the selected range.", /Voltage \(V\): outside the selected range/],
     ["CR", "99999", "Resistance is outside the selected range.", /Resistance \(Ω\): outside the selected range/],
     ["CW", "99999", "Power must be between 0 and 250 W.", /Power \(W\): must be between 0 and 250 W/],
+    ["CC", "0.1234567", "Neither range accepts the Fixed setpoint.", /Current \(A\): no range accepts this setting; check the value, resolution and slew/],
+    ["CC", "0.1", "constructor", /Check the requested settings/],
+    ["CC", "0.1", "__proto__", /Check the requested settings/],
   ]) {
     setDraft(fn, value);
     admissionError = message;
@@ -789,6 +793,21 @@ export async function verifyWorkbench(tempDir) {
   assert.equal(el("workspace-form-notice").hidden, false);
   assert.match(el("workspace-form-notice").textContent, /Current \(A\): outside the selected range/);
   assert.equal(el("basic-form-notice").hidden, true);
+  // A delayed rejection stays with its originating workspace: switching to
+  // VON Setup before it arrives must not show it there, and returning to
+  // Fixed Mode shows it again.
+  admissionError = "Current is outside the selected range.";
+  let releaseDelayed;
+  admissionGate = new Promise(resolve => { releaseDelayed = resolve; });
+  const delayedApply = el("workspace-apply").events.click();
+  el("workspaces").children[1].events.click();
+  releaseDelayed();
+  await delayedApply;
+  admissionError = null; admissionGate = null;
+  assert.equal(el("workspace-form-notice").hidden, true);
+  el("workspaces").children[0].events.click();
+  assert.equal(el("workspace-form-notice").hidden, false);
+  assert.match(el("workspace-form-notice").textContent, /Current \(A\): outside the selected range/);
   el("basic-average-count").value = "8";
   el("basic-average-count").events.input();
   admissionError = "Average count is invalid.";

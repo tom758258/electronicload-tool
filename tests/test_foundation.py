@@ -229,3 +229,59 @@ def test_open_csv_directory_permission_error_is_exists(monkeypatch, tmp_path):
     assert existing.value.code == 'workflow_csv_exists'
     with pytest.raises(PermissionError):
         open_csv(tmp_path / 'missing.csv')
+
+
+@pytest.mark.parametrize('arguments', [['manifest'], ['capabilities', '--json']])
+def test_cli_unbuffered_full_nonblocking_pipe_exits_3(arguments):
+    # A full non-blocking pipe accepts 0 bytes; an unbuffered text stream
+    # must not report that undelivered output as success.
+    import fcntl
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    if os.name != 'posix':
+        pytest.skip('non-blocking pipe is POSIX-specific')
+    root = Path(__file__).resolve().parents[1]
+    env = os.environ.copy()
+    env['PYTHONPATH'] = str(root / 'src') + os.pathsep + str(root)
+    read_fd, write_fd = os.pipe()
+    try:
+        flags = fcntl.fcntl(write_fd, fcntl.F_GETFL)
+        fcntl.fcntl(write_fd, fcntl.F_SETFL, flags | os.O_NONBLOCK)
+        try:
+            while True:
+                os.write(write_fd, b'x' * 65536)
+        except BlockingIOError:
+            pass
+        process = subprocess.Popen(
+            [sys.executable, '-u', '-c',
+             'from electronicload_tool_cli.cli import main; raise SystemExit(main())',
+             *arguments],
+            cwd=root, env=env, stdout=write_fd, stderr=subprocess.PIPE)
+        os.close(write_fd)
+        write_fd = None
+        _, stderr = process.communicate(timeout=15)
+    finally:
+        if write_fd is not None:
+            os.close(write_fd)
+        os.close(read_fd)
+    assert process.returncode == 3
+    assert b'Traceback' not in stderr
+    assert b'stdout output failed' in stderr
+
+
+@pytest.mark.parametrize('written', [None, 0, 1])
+def test_cli_short_write_stream_exits_3(monkeypatch, written):
+    import io
+    import sys
+
+    class ShortStream(io.StringIO):
+        def write(self, text):
+            super().write(text[:1])
+            return written
+
+    monkeypatch.setattr(sys, 'stdout', ShortStream())
+    monkeypatch.setattr(sys, 'stderr', io.StringIO())
+    assert main(['manifest']) == 3
