@@ -235,7 +235,6 @@ def test_open_csv_directory_permission_error_is_exists(monkeypatch, tmp_path):
 def test_cli_unbuffered_full_nonblocking_pipe_exits_3(arguments):
     # A full non-blocking pipe accepts 0 bytes; an unbuffered text stream
     # must not report that undelivered output as success.
-    import fcntl
     import os
     import subprocess
     import sys
@@ -243,6 +242,7 @@ def test_cli_unbuffered_full_nonblocking_pipe_exits_3(arguments):
 
     if os.name != 'posix':
         pytest.skip('non-blocking pipe is POSIX-specific')
+    import fcntl
     root = Path(__file__).resolve().parents[1]
     env = os.environ.copy()
     env['PYTHONPATH'] = str(root / 'src') + os.pathsep + str(root)
