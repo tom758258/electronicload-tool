@@ -272,7 +272,7 @@ def test_cli_unbuffered_full_nonblocking_pipe_exits_3(arguments):
     assert b'stdout output failed' in stderr
 
 
-@pytest.mark.parametrize('written', [None, 0, 1])
+@pytest.mark.parametrize('written', [None, 0])
 def test_cli_short_write_stream_exits_3(monkeypatch, written):
     import io
     import sys
@@ -285,3 +285,19 @@ def test_cli_short_write_stream_exits_3(monkeypatch, written):
     monkeypatch.setattr(sys, 'stdout', ShortStream())
     monkeypatch.setattr(sys, 'stderr', io.StringIO())
     assert main(['manifest']) == 3
+
+
+def test_cli_short_write_stream_completes_remaining_text(monkeypatch):
+    import io
+    import json
+    import sys
+
+    class ShortStream(io.StringIO):
+        def write(self, text):
+            return super().write(text[:7])
+
+    stream = ShortStream()
+    monkeypatch.setattr(sys, 'stdout', stream)
+    monkeypatch.setattr(sys, 'stderr', io.StringIO())
+    assert main(['manifest']) == 0
+    assert json.loads(stream.getvalue())['event'] == 'tool_manifest'

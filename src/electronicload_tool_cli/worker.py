@@ -637,10 +637,9 @@ def _handler(runtime):
                     # job without executing it and without overwriting the
                     # previous terminal job or TRACE safety evidence; the
                     # reply below reports it rejected with no worker_job_id.
-                    with runtime.lock:
-                        if runtime.active_job is job:
-                            runtime.active_job = None
-                        runtime.trace_cancel = None
+                    # Reclaim after the reply: the queued job also gates
+                    # shutdown, so a concurrent Stop cannot close the
+                    # server before this 409 is sent.
                     try:
                         self._send(409, {"schema_version": 3, "run_id": runtime.run_id,
                                          "status": "rejected", "command": command,
@@ -649,6 +648,10 @@ def _handler(runtime):
                                          "error": _error("admission", "stopping",
                                                          "Worker is stopping.")})
                     finally:
+                        with runtime.lock:
+                            if runtime.active_job is job:
+                                runtime.active_job = None
+                            runtime.trace_cancel = None
                         runtime._maybe_shutdown()
                     return
                 thread = threading.Thread(target=runtime.run_job, args=(job, arguments, context), daemon=True)

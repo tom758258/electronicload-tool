@@ -765,7 +765,7 @@ export async function verifyWorkbench(tempDir) {
     ["CV", "-5", "Voltage is outside the selected range.", /Voltage \(V\): outside the selected range/],
     ["CR", "99999", "Resistance is outside the selected range.", /Resistance \(Ω\): outside the selected range/],
     ["CW", "99999", "Power must be between 0 and 250 W.", /Power \(W\): must be between 0 and 250 W/],
-    ["CC", "0.1234567", "Neither range accepts the Fixed setpoint.", /Current \(A\): no range accepts this setting; check the value, resolution and slew/],
+    ["CC", "0.1234567", "Neither range accepts the Fixed setpoint.", /Current \(A\): no range accepts this setting; check the setting and range/],
     ["CC", "0.1", "constructor", /Check the requested settings/],
     ["CC", "0.1", "__proto__", /Check the requested settings/],
   ]) {

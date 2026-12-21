@@ -47,7 +47,7 @@ const words = {
   fieldRequired: ["Required field is missing","必填欄位尚未填寫"],
   fieldInvalid: ["Enter a valid value","請輸入有效數值"],
   fieldOutOfRange: ["outside the selected range; check the value and range","超出所選量程，請確認數值與量程"],
-  fieldNoRangeAccepts: ["no range accepts this setting; check the value, resolution and slew","沒有量程符合此設定，請確認數值、解析度與斜率"],
+  fieldNoRangeAccepts: ["no range accepts this setting; check the setting and range","沒有量程符合此設定，請確認設定值與量程"],
   fieldResolution: ["finer than the range programming resolution; round to a supported step","小於量程的設定解析度，請調整為支援的步進值"],
   fieldFinite: ["enter a finite number","請輸入有限數值"],
   fieldBetween: ["must be between {min} and {max} {unit}","必須介於 {min} 與 {max} {unit} 之間"],

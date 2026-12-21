@@ -97,10 +97,14 @@ class _CliStdout:
                         raise BlockingIOError("stdout write was incomplete")
                     data = data[written:]
                 return len(text)
-            written = self._stream.write(text)
-            if written is None or written < len(text):
-                raise OSError("stdout write was incomplete")
-            return written
+            remaining = text
+            while remaining:
+                written = self._stream.write(remaining)
+                if not isinstance(written, int) or isinstance(written, bool) \
+                        or not 0 < written <= len(remaining):
+                    raise OSError("stdout write was incomplete")
+                remaining = remaining[written:]
+            return len(text)
         except (OSError, ValueError) as exc:
             # Any stdout delivery failure (closed pipe, full disk, I/O
             # error, short write) is exit 3 without a traceback.
