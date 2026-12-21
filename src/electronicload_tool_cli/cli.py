@@ -1,10 +1,12 @@
 """Standalone Core adapter and bundled Common v3 Worker entry points."""
 
+import codecs
 import json
 import os
 import sys
 import webbrowser
 from collections.abc import Callable
+from contextlib import redirect_stderr, redirect_stdout
 from decimal import Decimal
 from importlib.metadata import version
 from io import StringIO
@@ -34,9 +36,159 @@ from .cli_parser import (
     COMMAND_NAMES, _Parser as _Parser, _current_token as _current_token,
     _workflow_number as _workflow_number, build_parser,
 )
-from .json_input import decode_decimal_json
+from .json_input import decode_decimal_json, decode_unique_json
 from .worker import manifest, run_worker
 from .worker_client import request as worker_request, wait_ready
+
+
+class _StdoutDeliveryFailed(BrokenPipeError):
+    """Stdout write/flush could not be delivered at the CLI boundary.
+
+    A BrokenPipeError subclass so the Worker's own stdout handling sees
+    the failure it already expects, while the CLI boundary can tell it
+    apart from a raw BrokenPipeError raised by CSV, VISA or file I/O.
+    """
+
+
+def _silence_failed_stream(stream, original):
+    """Point a failed real descriptor at devnull.
+
+    Buffered remainder must not fail again during interpreter shutdown
+    and turn the exit code into 120. A replaced stream (tests,
+    embedding) owns its descriptor and is left alone.
+    """
+    if stream is not original:
+        return
+    try:
+        devnull_fd = os.open(os.devnull, os.O_WRONLY)
+        try:
+            os.dup2(devnull_fd, stream.fileno())
+        finally:
+            os.close(devnull_fd)
+    except (OSError, ValueError):
+        pass
+
+
+class _CliStdout:
+    """Stdout wrapper turning delivery failures into _StdoutDeliveryFailed."""
+
+    def __init__(self, stream):
+        self._stream = stream
+        self._encoder = None
+        # argparse swallows OSError from help/version writes; the boundary
+        # checks this flag so a swallowed failure still exits 3.
+        self.failed = False
+
+    def write(self, text):
+        if self._stream is None:  # stdout descriptor closed at startup
+            self.failed = True
+            raise _StdoutDeliveryFailed("stdout is not available")
+        try:
+            if self._stream is sys.__stdout__ and self._unbuffered():
+                # An unbuffered TextIOWrapper can hide a short raw write
+                # (for example a full non-blocking pipe) and still report
+                # the full text length. Write the encoded bytes directly
+                # so every byte is accounted for; a partial write that
+                # cannot continue is a delivery failure, not success.
+                self._stream.flush()
+                # Keep the encoder across writes so a BOM is emitted only
+                # once, even when print writes the newline separately.
+                if self._encoder is None:
+                    encoder = codecs.getincrementalencoder(self._stream.encoding or "utf-8")
+                    self._encoder = encoder(self._stream.errors or "strict")
+                data = memoryview(self._encoder.encode(text.replace("\n", os.linesep)))
+                while data:
+                    written = os.write(self._stream.fileno(), data)
+                    if not written:
+                        raise BlockingIOError("stdout write was incomplete")
+                    data = data[written:]
+                return len(text)
+            remaining = text
+            while remaining:
+                written = self._stream.write(remaining)
+                if not isinstance(written, int) or isinstance(written, bool) \
+                        or not 0 < written <= len(remaining):
+                    raise OSError("stdout write was incomplete")
+                remaining = remaining[written:]
+            return len(text)
+        except (OSError, ValueError) as exc:
+            # Any stdout delivery failure (closed pipe, full disk, I/O
+            # error, short write) is exit 3 without a traceback.
+            self.failed = True
+            _silence_failed_stream(self._stream, sys.__stdout__)
+            raise _StdoutDeliveryFailed(str(exc)) from exc
+
+    def _unbuffered(self):
+        buffer = getattr(self._stream, "buffer", None)
+        return buffer is not None and getattr(buffer, "raw", buffer) is buffer
+
+    def writelines(self, lines):
+        for line in lines:
+            self.write(line)
+
+    def flush(self):
+        if self._stream is None:
+            # No buffered output can exist; an attempted write already
+            # recorded the failure. Workflow Text owns its incomplete
+            # handling for a descriptor closed at startup.
+            return
+        try:
+            self._stream.flush()
+        except (OSError, ValueError) as exc:
+            self.failed = True
+            _silence_failed_stream(self._stream, sys.__stdout__)
+            raise _StdoutDeliveryFailed(str(exc)) from exc
+
+    def __getattr__(self, name):
+        if self._stream is None:
+            raise AttributeError(name)
+        return getattr(self._stream, name)
+
+
+class _CliStderr:
+    """Stderr wrapper dropping diagnostics after their reader disconnects.
+
+    A stderr failure never overwrites the command's own result.
+    """
+
+    def __init__(self, stream):
+        self._stream = stream
+        self._failed = False
+
+    def write(self, text):
+        if self._stream is None:  # stderr descriptor closed at startup
+            self._failed = True
+        if not self._failed:
+            try:
+                written = self._stream.write(text)
+                if written is None or written < len(text):
+                    self._failed = True
+                    _silence_failed_stream(self._stream, sys.__stderr__)
+                else:
+                    return written
+            except (OSError, ValueError):
+                self._failed = True
+                _silence_failed_stream(self._stream, sys.__stderr__)
+        return len(text)
+
+    def writelines(self, lines):
+        for line in lines:
+            self.write(line)
+
+    def flush(self):
+        if self._stream is None:
+            self._failed = True
+        if not self._failed:
+            try:
+                self._stream.flush()
+            except (OSError, ValueError):
+                self._failed = True
+                _silence_failed_stream(self._stream, sys.__stderr__)
+
+    def __getattr__(self, name):
+        if self._stream is None:
+            raise AttributeError(name)
+        return getattr(self._stream, name)
 
 
 _TEXT_DRAIN_SECONDS = 1.0
@@ -73,6 +225,12 @@ def _emit_error(error: LoadError, command: str | None, mode: str, json_output: b
 
 
 def _write_text(stream, text):
+    # Workflow Text writes to the real descriptor so a stalled terminal
+    # stays off the sampling/CSV paths; unwrap the CLI boundary wrappers.
+    while isinstance(stream, (_CliStdout, _CliStderr)):
+        stream = stream._stream
+    if stream is None:  # descriptor closed at startup
+        raise ValueError("terminal output is not available")
     if (stream is sys.__stdout__ or stream is sys.__stderr__) and hasattr(stream, "buffer"):
         # A stalled writer must not hold the buffered stream lock during interpreter shutdown.
         raw = getattr(stream.buffer, "raw", stream.buffer)
@@ -83,7 +241,9 @@ def _write_text(stream, text):
                 raise BlockingIOError("Terminal output could not be written.")
             remaining = remaining[written:]
     else:
-        stream.write(text)
+        written = stream.write(text)
+        if written is None or written < len(text):
+            raise OSError("Terminal output write was incomplete.")
         stream.flush()
 
 
@@ -151,9 +311,48 @@ class _TextSampleOutput:
                 self.abort.set()
 
 
-def main(argv: list[str] | None = None, *, timer_on_write_started: Callable[[int], None] | None = None,
-         workflow_on_write_started: Callable[[int], None] | None = None, contributor_stop=None,
-         workflow_powered_observation=None) -> int:
+def main(argv: list[str] | None = None, **kwargs) -> int:
+    """CLI output boundary: stdout delivery failure is exit 3.
+
+    Covers JSON, text, Manifest, Capabilities, Help and Version output,
+    including the final flush. Stderr failure alone keeps the original
+    result. Workflow Text keeps its own non-blocking incomplete-output
+    handling inside _main and does not reach this boundary as a failure.
+    """
+    stdout = _CliStdout(sys.stdout)
+    stderr = _CliStderr(sys.stderr)
+    try:
+        with redirect_stdout(stdout), redirect_stderr(stderr):
+            try:
+                code = _main(argv, **kwargs)
+            except SystemExit:
+                # Help/Version/parser exits: flush so a buffered delivery
+                # failure still becomes exit 3 instead of exit 120. The
+                # flag also catches failures argparse swallowed from an
+                # unbuffered write.
+                try:
+                    stdout.flush()
+                except _StdoutDeliveryFailed:
+                    pass
+                if stdout.failed:
+                    raise _StdoutDeliveryFailed("stdout output failed")
+                raise
+            stdout.flush()
+            stderr.flush()
+            if stdout.failed:
+                raise _StdoutDeliveryFailed("stdout output failed")
+            return code
+    except _StdoutDeliveryFailed:
+        try:
+            print("error: stdout output failed", file=stderr, flush=True)
+        except OSError:
+            pass
+        return 3
+
+
+def _main(argv: list[str] | None = None, *, timer_on_write_started: Callable[[int], None] | None = None,
+          workflow_on_write_started: Callable[[int], None] | None = None, contributor_stop=None,
+          workflow_powered_observation=None) -> int:
     text_samples = None
     argv = list(sys.argv[1:] if argv is None else argv)
     json_output = ("--json" in argv or
@@ -204,12 +403,15 @@ def main(argv: list[str] | None = None, *, timer_on_write_started: Callable[[int
                 return 0
             if args.command == "send-command":
                 try:
+                    # First parse rejects duplicate fields at every level,
+                    # matching the Worker; original numeric tokens are
+                    # still forwarded verbatim below where required.
                     arguments = (decode_decimal_json(args.arguments_json)
                                  if args.worker_command in (*LIST_COMMANDS, *TRACE_COMMANDS,
                                                             *PROTECTION_COMMANDS, "trigger-configure",
                                                             SEQUENCE_COMMAND, *WORKFLOW_COMMANDS)
-                                 else json.loads(args.arguments_json))
-                    context = json.loads(args.context_json)
+                                 else decode_unique_json(args.arguments_json))
+                    context = decode_unique_json(args.context_json)
                 except (ValueError, UnicodeError, RecursionError) as exc:
                     raise LoadError("argument_error", "Worker request JSON is invalid.") from exc
                 # Validate CW before forwarding a float-rounded JSON number to the Worker.

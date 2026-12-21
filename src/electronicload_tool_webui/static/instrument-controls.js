@@ -248,7 +248,7 @@ export function createInstrumentControls({ state, el, t, submit, available, noti
     el(other).value = el(id).value;
     syncAverage();
   });
-  el("basic-average-read").addEventListener("click", () => { if (available("average-status")) return submit("average-status"); });
+  el("basic-average-read").addEventListener("click", () => { if (available("average-status")) return submit("average-status", {}, [], "basic"); });
   el("basic-average-use-readback").addEventListener("click", () => {
     const entry = averageEntry();
     if (!canUseReadback(specs["average-setup"], entry)) return;
@@ -257,7 +257,7 @@ export function createInstrumentControls({ state, el, t, submit, available, noti
   el("basic-average-apply").addEventListener("click", () => {
     if (el("basic-average-apply").disabled) return;
     const req = instrumentControlParameters(specs["average-setup"], id => el(id).value);
-    return submit("set-average", req.parameters, req.numeric);
+    return submit("set-average", req.parameters, req.numeric, "basic");
   });
   function toggleValue(id) {
     if (!state.context || generation !== state.context.context_generation ||

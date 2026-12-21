@@ -14,6 +14,14 @@ def open_csv(path):
         return path.open("x", encoding="utf-8", newline="")
     except FileExistsError as exc:
         raise LoadError("workflow_csv_exists", "Workflow CSV already exists.", 3) from exc
+    except (PermissionError, IsADirectoryError) as exc:
+        # Windows reports exclusive-create on an existing directory as
+        # PermissionError instead of FileExistsError; classify it the same
+        # as POSIX so the error code does not depend on the platform.
+        # A permission failure on a non-directory stays a plain failure.
+        if path.is_dir():
+            raise LoadError("workflow_csv_exists", "Workflow CSV already exists.", 3) from exc
+        raise
 
 
 def _csv_failure(**details):

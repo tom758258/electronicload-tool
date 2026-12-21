@@ -1,4 +1,5 @@
 """Exercise a real local Worker subprocess, HTTP, JSONL, stop and status."""
+
 import json
 import os
 import queue
@@ -6,6 +7,7 @@ import subprocess
 import sys
 import threading
 import time
+from decimal import Decimal
 from pathlib import Path
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
@@ -2243,3 +2245,471 @@ def test_worker_preserves_product_failure_evidence(monkeypatch, capsys):
     assert runtime.snapshot()["last_job"]["error"]["details"] == evidence
     # No general fatal/admission policy change: the consumer owns recovery.
     assert runtime.snapshot()["worker_state"] == "running"
+
+
+def _raw_request(url, method, body=None):
+    import http.client
+    from urllib.parse import urlsplit
+
+    parts = urlsplit(url)
+    connection = http.client.HTTPConnection(parts.hostname, parts.port, timeout=5)
+    try:
+        connection.request(method, parts.path, body=body,
+                           headers={'Content-Type': 'application/json'} if body else {})
+        response = connection.getresponse()
+        return (response.status,
+                {name.lower(): value for name, value in response.getheaders()},
+                response.read())
+    finally:
+        connection.close()
+
+
+def _spawn_worker_process(stdout, stderr):
+    env = os.environ.copy()
+    env['PYTHONPATH'] = str(ROOT / 'src') + os.pathsep + str(ROOT)
+    return subprocess.Popen(
+        [sys.executable, '-u', '-c',
+         'from electronicload_tool_cli.cli import main; raise SystemExit(main())',
+         'worker', '--mode', 'simulate', '--control-port', '0'],
+        cwd=ROOT, env=env, stdout=stdout, stderr=stderr)
+
+
+def test_worker_ready_stdout_pipe_closed_before_start_exits_3():
+    # Real OS pipe with no reader from the start: ready cannot be delivered.
+    read_fd, write_fd = os.pipe()
+    os.close(read_fd)
+    process = _spawn_worker_process(write_fd, subprocess.PIPE)
+    os.close(write_fd)
+    try:
+        _, stderr = process.communicate(timeout=10)
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.wait(timeout=5)
+    assert process.returncode == 3
+    assert b'Traceback' not in stderr
+
+
+def test_worker_stdout_and_stderr_pipes_closed_before_start_still_exits_3():
+    fds = []
+    for _ in range(2):
+        read_fd, write_fd = os.pipe()
+        os.close(read_fd)
+        fds.append(write_fd)
+    process = _spawn_worker_process(fds[0], fds[1])
+    for fd in fds:
+        os.close(fd)
+    try:
+        assert process.wait(timeout=10) == 3
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.wait(timeout=5)
+
+
+def test_worker_stdout_pipe_closed_after_ready_rejects_job_and_exits_3():
+    process = _spawn_worker_process(subprocess.PIPE, subprocess.PIPE)
+    try:
+        ready = json.loads(process.stdout.readline())
+        assert ready['event'] == 'ready'
+        process.stdout.close()
+        code, rejected = http(ready['command_url'], request('input-off'))
+        assert code == 409 and rejected['status'] == 'rejected'
+        assert rejected['error']['code'] == 'stopping'
+        assert rejected['worker_job_id'] is None
+        _, stderr = process.communicate(timeout=10)
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.wait(timeout=5)
+    assert process.returncode == 3
+    assert b'Traceback' not in stderr
+    # The HTTP port is released after exit.
+    import socket
+    from urllib.parse import urlsplit
+    with socket.socket() as probe:
+        probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        probe.bind(('127.0.0.1', urlsplit(ready['command_url']).port))
+
+
+def test_worker_stdout_pipe_closed_then_http_stop_exits_3():
+    process = _spawn_worker_process(subprocess.PIPE, subprocess.PIPE)
+    try:
+        ready = json.loads(process.stdout.readline())
+        code, accepted = http(ready['command_url'], request(
+            'measure-log', {'interval_s': 0.1, 'count': 1000}))
+        assert code == 202
+        for expected in ('job_accepted', 'job_started'):
+            assert json.loads(process.stdout.readline())['event'] == expected
+        process.stdout.close()
+        # Stop during the job, with stdout already gone: the job terminal
+        # and summary cannot be delivered, but cleanup still completes.
+        assert http(ready['stop_url'], {'schema_version': 3})[0] == 202
+        _, stderr = process.communicate(timeout=10)
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.wait(timeout=5)
+    assert process.returncode == 3
+    assert b'Traceback' not in stderr
+
+
+def test_worker_emit_failure_records_fatal_and_suppresses_later_events(monkeypatch):
+    from electronicload_tool_cli import worker as worker_module
+
+    calls = []
+
+    def failing_print(*args, **kwargs):
+        calls.append(args)
+        raise BrokenPipeError('closed')
+
+    monkeypatch.setattr(worker_module, 'print', failing_print, raising=False)
+    runtime = worker_module.Runtime(mode='simulate')
+    runtime.trace_cancel = threading.Event()
+    assert runtime.emit('ready') is False
+    assert runtime.output_failed and runtime.stop.is_set()
+    assert runtime.trace_cancel.is_set()
+    assert runtime.fatal_error['code'] == 'stdout_failed'
+    assert runtime.snapshot()['worker_state'] == 'failed'
+    assert runtime.emit('summary') is False
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize('value', [float('nan'), Decimal('1.5')])
+def test_worker_emit_serialization_failure_stops_and_suppresses(monkeypatch, value):
+    from electronicload_tool_cli import worker as worker_module
+
+    runtime = worker_module.Runtime(mode='simulate')
+    runtime.trace_cancel = threading.Event()
+    assert runtime.emit('job_finished', result={'value': value}) is False
+    assert runtime.output_failed and runtime.stop.is_set()
+    assert runtime.trace_cancel.is_set()
+    assert runtime.fatal_error['code'] == 'stdout_failed'
+    assert runtime.emit('summary') is False
+
+
+def test_worker_job_started_stdout_failure_does_not_execute(monkeypatch):
+    from electronicload_tool_cli import worker as worker_module
+    from electronicload_tool_core.simulator import ControlSimulator
+
+    operations = []
+
+    class RecordingSimulator(ControlSimulator):
+        def query(self, command):
+            operations.append(command)
+            return super().query(command)
+
+        def write(self, command):
+            operations.append(command)
+            super().write(command)
+
+    monkeypatch.setattr(worker_module, 'print',
+                        lambda *a, **k: (_ for _ in ()).throw(BrokenPipeError('closed')),
+                        raising=False)
+    runtime = worker_module.Runtime(mode='simulate')
+    runtime.simulator = RecordingSimulator()
+    job = {'worker_job_id': 'job-1', 'job_id': None, 'command': 'input-on',
+           'state': 'queued', 'timestamp_utc': 'now'}
+    runtime.active_job = job
+    runtime.run_job(job, {'confirm_input_on': True},
+                    {'mode': 'simulate', 'planning_model_id': 'itech-it8812c'})
+    assert operations == []
+    assert runtime.active_job is None
+    assert runtime.last_job['state'] == 'cancelled'
+    assert runtime.last_job['error']['code'] == 'stdout_failed'
+
+
+def test_worker_stdout_failure_stop_matches_http_stop_instrument_operations(monkeypatch):
+    # Same stopping point, two stop sources: the instrument operations
+    # after the signal must be identical, with no added SCPI.
+    from electronicload_tool_cli import worker as worker_module
+    from electronicload_tool_core.simulator import ControlSimulator
+
+    outcomes = []
+    for source in ('http_stop', 'stdout_failure'):
+        operations = []
+        printed = []
+        fail = threading.Event()
+
+        class RecordingSimulator(ControlSimulator):
+            def query(self, command):
+                operations.append(command)
+                return super().query(command)
+
+            def write(self, command):
+                operations.append(command)
+                super().write(command)
+
+        def fake_print(*args, **kwargs):
+            if fail.is_set():
+                raise BrokenPipeError('closed')
+            printed.append(args)
+
+        monkeypatch.setattr(worker_module, 'print', fake_print, raising=False)
+        runtime = worker_module.Runtime(mode='simulate')
+        runtime.simulator = RecordingSimulator()
+        job = {'worker_job_id': source, 'job_id': None, 'command': 'cc-timed-load',
+               'state': 'queued', 'timestamp_utc': 'now'}
+        runtime.active_job = job
+        thread = threading.Thread(
+            target=runtime.run_job,
+            args=(job, {'current': 0.5, 'duration_s': 60, 'interval_s': 10,
+                        'confirm_input_on': True},
+                  {'mode': 'simulate', 'planning_model_id': 'itech-it8812c'}),
+            daemon=True)
+        thread.start()
+        deadline = time.monotonic() + 5
+        while not runtime.simulator.input_on and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert runtime.simulator.input_on
+        signal_at = len(operations)
+        if source == 'http_stop':
+            runtime.stop.set()
+        else:
+            fail.set()
+            assert runtime.emit('job_finished') is False
+        thread.join(timeout=5)
+        assert not thread.is_alive()
+        assert runtime.active_job is None
+        assert not runtime.simulator.input_on
+        outcomes.append((operations[signal_at:], runtime.last_job['state'],
+                         runtime.last_job['error']['code']))
+    assert outcomes[0] == outcomes[1]
+
+
+def test_worker_job_finished_stdout_failure_still_shuts_down(monkeypatch):
+    from http.server import ThreadingHTTPServer
+    from electronicload_tool_cli import worker as worker_module
+
+    def fake_print(line, **kwargs):
+        if '"job_finished"' in line:
+            raise BrokenPipeError('closed')
+
+    monkeypatch.setattr(worker_module, 'print', fake_print, raising=False)
+    runtime = worker_module.Runtime(mode='simulate')
+    with ThreadingHTTPServer(('127.0.0.1', 0), worker_module._handler(runtime)) as server:
+        runtime.server = server
+        runtime.port = server.server_port
+        serving = threading.Thread(target=server.serve_forever, daemon=True)
+        serving.start()
+        try:
+            code, accepted = http(runtime.urls()['command_url'], request('input-off'))
+            assert code == 202
+            serving.join(timeout=5)
+            assert not serving.is_alive()
+            runtime.job_thread.join(timeout=5)
+            assert runtime.active_job is None
+            assert runtime.last_job['state'] == 'succeeded'
+            assert runtime.fatal_error['code'] == 'stdout_failed'
+        finally:
+            server.shutdown()
+            serving.join(timeout=5)
+
+
+def test_worker_duplicate_json_keys_rejected_at_every_level(worker):
+    _, out, ready = worker
+    context = '{"mode":"simulate","planning_model_id":"itech-it8812c"}'
+    command_bodies = [
+        '{"schema_version":3,"schema_version":3,"command":"input-off","arguments":{},"context":%s}' % context,
+        '{"schema_version":3,"command":"input-off","command":"input-on","arguments":{},"context":%s}' % context,
+        '{"schema_version":3,"command":"input-off","job_id":"a","job_id":"b","arguments":{},"context":%s}' % context,
+        '{"schema_version":3,"command":"input-off","arguments":{},"context":{"mode":"simulate","mode":"dry_run","planning_model_id":"itech-it8812c"}}',
+        '{"schema_version":3,"command":"input-off","arguments":{},"arguments":{},"context":%s}' % context,
+        '{"schema_version":3,"command":"set-cc","arguments":{"current":0.1,"current":0.2,"range":"low"},"context":%s}' % context,
+        '{"schema_version":3,"command":"input-on","arguments":{"confirm_input_on":false,"confirm_input_on":true},"context":%s}' % context,
+        '{"schema_version":3,"command":"input-on","arguments":{"confirm_input_on":true,"confirm_input_on":false},"context":%s}' % context,
+    ]
+    for body in command_bodies:
+        status, headers, payload = _raw_request(ready['command_url'], 'POST', body.encode())
+        rejected = json.loads(payload)
+        assert status == 400, body
+        assert rejected['status'] == 'error'
+        assert rejected['error']['code'] == 'invalid_request'
+        assert rejected['worker_job_id'] is None
+    status, _, payload = _raw_request(
+        ready['stop_url'], 'POST', b'{"schema_version":3,"schema_version":3}')
+    rejected = json.loads(payload)
+    assert status == 400 and rejected['status'] == 'error'
+    assert rejected['error']['code'] == 'invalid_request'
+    status, _, payload = _raw_request(
+        ready['cancel_url'], 'POST',
+        b'{"schema_version":3,"worker_job_id":"a","worker_job_id":"b"}')
+    rejected = json.loads(payload)
+    assert status == 400 and rejected['error']['code'] == 'invalid_request'
+    # No job was created and Stop was not triggered.
+    _, status_payload = http(ready['status_url'])
+    assert status_payload['worker_state'] == 'running'
+    assert status_payload['active_job'] is None
+    assert status_payload['last_job'] is None
+    # A legal request with exact decimal tokens is still accepted.
+    body = ('{"schema_version":3,"command":"set-cc",'
+            '"arguments":{"current":0.1,"range":"low"},'
+            '"context":%s}' % context)
+    status, _, payload = _raw_request(ready['command_url'], 'POST', body.encode())
+    assert status == 202
+    finished = wait_finished(out, json.loads(payload)['worker_job_id'])
+    assert finished['state'] in ('succeeded', 'failed')
+
+
+def test_worker_unsupported_http_methods_return_501_json(worker):
+    _, out, ready = worker
+    bodies = {}
+    for method in ('PUT', 'DELETE', 'PATCH', 'OPTIONS', 'BREW'):
+        status, headers, payload = _raw_request(ready['status_url'], method)
+        assert status == 501, method
+        assert headers['content-type'] == 'application/json'
+        assert int(headers['content-length']) == len(payload)
+        body = json.loads(payload)
+        assert body['status'] == 'error'
+        assert body['error']['code'] == 'unsupported_method'
+        bodies[method] = payload
+    status, headers, payload = _raw_request(ready['status_url'], 'HEAD')
+    assert status == 501
+    assert headers['content-type'] == 'application/json'
+    assert payload == b''
+    assert int(headers['content-length']) == len(bodies['PUT'])
+    # Existing routes and 404 behavior are unchanged.
+    assert http(ready['status_url'])[0] == 200
+    base = ready['status_url'].rsplit('/', 1)[0]
+    assert _raw_request(base + '/unknown', 'GET')[0] == 404
+    assert _raw_request(base + '/unknown', 'POST', b'{}')[0] == 404
+    # An unsupported method during a job does not disturb the job.
+    code, accepted = http(ready['command_url'], request(
+        'measure-log', {'interval_s': 0.1, 'count': 1000}))
+    assert code == 202
+    assert _raw_request(ready['command_url'], 'PUT')[0] == 501
+    assert http(ready['stop_url'], {'schema_version': 3})[0] == 202
+    finished = wait_finished(out, accepted['worker_job_id'])
+    assert finished['error']['code'] == 'stopping'
+
+
+@pytest.mark.parametrize('fail_event', ['ready', 'summary'])
+def test_worker_ready_and_summary_stdout_failure_exit_3(monkeypatch, fail_event):
+    import socket
+    from electronicload_tool_cli import worker as worker_module
+
+    printed = []
+
+    def fake_print(line, **kwargs):
+        if f'"event": "{fail_event}"' in line:
+            raise BrokenPipeError('closed')
+        printed.append(json.loads(line))
+
+    monkeypatch.setattr(worker_module, 'print', fake_print, raising=False)
+    with socket.socket() as probe:
+        probe.bind(('127.0.0.1', 0))
+        port = probe.getsockname()[1]
+    result = []
+    thread = threading.Thread(
+        target=lambda: result.append(worker_module.run_worker(
+            mode='simulate', port=port)), daemon=True)
+    thread.start()
+    if fail_event == 'summary':
+        deadline = time.monotonic() + 5
+        while not printed and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert printed and printed[0]['event'] == 'ready'
+        assert http(printed[0]['stop_url'], {'schema_version': 3})[0] == 202
+    thread.join(timeout=5)
+    assert not thread.is_alive()
+    assert result == [3]
+    assert all(event['event'] != fail_event for event in printed)
+    with socket.socket() as probe:
+        probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        probe.bind(('127.0.0.1', port))
+
+
+def test_worker_duplicate_cancel_and_stop_do_not_signal_active_job():
+    from http.server import ThreadingHTTPServer
+    from electronicload_tool_cli import worker as worker_module
+
+    runtime = worker_module.Runtime(mode='simulate')
+    runtime.active_job = {'worker_job_id': 'trace-1', 'job_id': None,
+                          'command': 'trace-start', 'state': 'running',
+                          'timestamp_utc': 'now'}
+    runtime.trace_cancel = threading.Event()
+    with ThreadingHTTPServer(('127.0.0.1', 0), worker_module._handler(runtime)) as server:
+        runtime.server = server
+        runtime.port = server.server_port
+        serving = threading.Thread(target=server.serve_forever, daemon=True)
+        serving.start()
+        try:
+            urls = runtime.urls()
+            status, _, _ = _raw_request(
+                urls['cancel_url'], 'POST',
+                b'{"schema_version":3,"worker_job_id":"trace-1",'
+                b'"worker_job_id":"trace-1"}')
+            assert status == 400
+            assert not runtime.trace_cancel.is_set()
+            status, _, _ = _raw_request(
+                urls['stop_url'], 'POST',
+                b'{"schema_version":3,"reason":"a","reason":"b"}')
+            assert status == 400
+            assert not runtime.stop.is_set()
+            assert runtime.active_job['worker_job_id'] == 'trace-1'
+        finally:
+            server.shutdown()
+            serving.join(timeout=5)
+
+
+def test_worker_rejected_admission_preserves_last_job_and_trace_safety(monkeypatch):
+    from http.server import ThreadingHTTPServer
+    from electronicload_tool_cli import worker as worker_module
+
+    printed = []
+    fail = threading.Event()
+
+    def fake_print(line, **kwargs):
+        if fail.is_set():
+            raise BrokenPipeError('closed')
+        printed.append(line)
+
+    monkeypatch.setattr(worker_module, 'print', fake_print, raising=False)
+    runtime = worker_module.Runtime(mode='simulate')
+    with ThreadingHTTPServer(('127.0.0.1', 0), worker_module._handler(runtime)) as server:
+        runtime.server = server
+        runtime.port = server.server_port
+        serving = threading.Thread(target=server.serve_forever, daemon=True)
+        serving.start()
+        try:
+            code, accepted = http(runtime.urls()['command_url'], request('input-off'))
+            assert code == 202
+            runtime.job_thread.join(timeout=5)
+            first_last = dict(runtime.last_job)
+            assert first_last['state'] == 'succeeded'
+            runtime.trace_safety = {'state': 'restricted_recovery', 'code': 'x',
+                                    'feed': 'OFF', 'input_state': 'OFF'}
+            fail.set()
+            code, rejected = http(runtime.urls()['command_url'], request('input-state'))
+            assert code == 409
+            assert rejected['status'] == 'rejected'
+            assert rejected['worker_job_id'] is None
+            serving.join(timeout=5)
+            assert not serving.is_alive()
+            assert runtime.active_job is None
+            assert runtime.last_job == first_last
+            assert runtime.trace_safety['input_state'] == 'OFF'
+            assert runtime.fatal_error['code'] == 'stdout_failed'
+        finally:
+            server.shutdown()
+            serving.join(timeout=5)
+
+
+def test_send_command_duplicate_json_keys_rejected_before_worker(worker, capsys):
+    from electronicload_tool_cli.cli import main
+
+    _, out, ready = worker
+    context = '{"mode":"simulate","planning_model_id":"itech-it8812c"}'
+    for arguments, ctx in [
+        ('{"confirm_input_on":false,"confirm_input_on":true}', context),
+        ('{"confirm_input_on":true,"confirm_input_on":false}', context),
+        ('{}', '{"mode":"simulate","mode":"dry_run","planning_model_id":"itech-it8812c"}'),
+    ]:
+        code = main(['send-command', '--url', ready['command_url'],
+                     '--worker-command', 'input-on',
+                     '--arguments-json', arguments, '--context-json', ctx])
+        assert code == 2
+        assert 'argument_error' in capsys.readouterr().err
+    status = http(ready['status_url'])[1]
+    assert status['active_job'] is None and status['last_job'] is None
+    assert out.empty()

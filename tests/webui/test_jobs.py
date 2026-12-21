@@ -1178,3 +1178,31 @@ def test_load_recovery_distinguishes_off_refusal_from_untrusted_close(manager, m
         assert set(current["allowed_commands"]) == {"input-state", "input-off"}
         assert finish(manager, submit_live("input-state")["job_id"])["status"] == "completed"
         assert manager.context()["load_safety"]["state"] is None
+
+
+def test_monitor_csv_secondary_directory_query_failure_is_reported(manager, monkeypatch, tmp_path):
+    from pathlib import Path
+
+    current = context(manager, "simulate")
+    target = tmp_path / "monitor.csv"
+    real_open, real_is_dir = Path.open, Path.is_dir
+
+    def open_file(path, *args, **kwargs):
+        if path == target and args and args[0] == "x":
+            raise PermissionError(13, "denied", str(target))
+        return real_open(path, *args, **kwargs)
+
+    def is_dir(path):
+        if path == target:
+            raise PermissionError(13, "denied", str(target))
+        return real_is_dir(path)
+
+    monkeypatch.setattr(Path, "open", open_file)
+    monkeypatch.setattr(Path, "is_dir", is_dir)
+    manager.start_monitor({"context_generation": current["context_generation"],
+                           "csv_output": {"pc_output_dir": str(tmp_path),
+                                          "filename": target.name}})
+    stopped = wait_snapshot(manager, lambda s: not s["active"])
+    assert stopped["error"] == "monitor_csv_failed"
+    assert stopped["csv_artifact"]["status"] == "not_confirmed"
+    assert str(tmp_path) not in str(stopped)

@@ -104,6 +104,25 @@ def test_bundles_render_bilingual_pages_links_and_assets(help_root: Path) -> Non
         ('\n<span onclick="x()">y</span>\n', "Unsupported Help markup"),
         ('\n<svg onload="alert(1)"></svg>\n', "Unsupported Help markup"),
         ("\n<a href='javascript:alert(1)'>x</a>\n", "Unsupported link"),
+        ("\n<a href='data:text/html,x'>x</a>\n", "Unsupported link"),
+        ("\n<a href='vbscript:msgbox(1)'>x</a>\n", "Unsupported link"),
+        # Whitespace, tab, newline and control characters must not smuggle
+        # a forbidden scheme past the check, whether written literally or
+        # as an HTML entity the parser decodes before rewriting.
+        ('\n<a href=" javascript:alert(1)">x</a>\n', "Unsupported link"),
+        ('\n<a href="\tjavascript:alert(1)">x</a>\n', "Unsupported link"),
+        ('\n<a href="java\tscript:alert(1)">x</a>\n', "Unsupported link"),
+        ('\n<a href="java\nscript:alert(1)">x</a>\n', "Unsupported link"),
+        ('\n<a href="\x01javascript:alert(1)">x</a>\n', "Unsupported link"),
+        ('\n<a href="&#10;javascript:alert(1)">x</a>\n', "Unsupported link"),
+        ('\n<a href="&NewLine;javascript:alert(1)">x</a>\n', "Unsupported link"),
+        ('\n<a href="java&#9;script:alert(1)">x</a>\n', "Unsupported link"),
+        ('\n<a href="&#1;javascript:alert(1)">x</a>\n', "Unsupported link"),
+        ("\n[x](&#10;javascript:alert(1))\n", "Unsupported link"),
+        ("\n[x](java&#9;script:alert(1))\n", "Unsupported link"),
+        ('\n<a href=" data:text/html;base64,eA==">x</a>\n', "Unsupported link"),
+        ('\n<a href="&#32;data:text/html,x">x</a>\n', "Unsupported link"),
+        ("\n<a href='\\/evil.example'>x</a>\n", "Unsupported link"),
         ("\n<img src='https://example.com/x.png'>\n", "Unsupported Help markup"),
         ("\n<img src=https://example.com/x.png>\n", "Unsupported Help markup"),
         ('\n<img SRC="https://example.com/x.png">\n', "Unsupported Help markup"),
@@ -221,6 +240,37 @@ def test_titled_and_raw_safe_links(help_root: Path) -> None:
     # and the colliding heading is suffixed, leaving no duplicate id.
     assert cli.count('id="start"') + cli.count("id='start'") == 1
     assert '<h2 id="start_1">Start</h2>' in cli
+
+
+def test_legal_links_and_entities_are_preserved(help_root: Path) -> None:
+    guide = help_root / "docs/cli/USER_GUIDE.md"
+    guide.write_text(
+        guide.read_text(encoding="utf-8")
+        + "\n[secure](https://example.com/?a=1&amp;b=2) "
+        + "[plain](http://example.com) [upper](HTTPS://example.com) "
+        + "[models](../core/supported-models.md) [start](#start)\n\n"
+        + '<a href="https://example.com/?a=1&amp;b=2">raw entity</a> '
+        + '<a href="&#104;ttps://example.com">entity scheme</a> '
+        + '<a href="../core/supported-models&#46;md">entity path</a>\n\n'
+        + "```html\n"
+        + '<a href=" javascript:alert(1)">example</a>\n'
+        + '<a href="&#10;javascript:alert(1)">example</a>\n'
+        + "```\n",
+        encoding="utf-8",
+    )
+
+    cli = generate_help.build_bundles(help_root)["cli"]["cli.html"]
+
+    assert 'href="https://example.com/?a=1&amp;b=2"' in cli
+    assert 'href="http://example.com"' in cli
+    assert 'href="HTTPS://example.com"' in cli
+    assert '<a href="supported-models.html">models</a>' in cli
+    assert '<a href="#start">start</a>' in cli
+    assert '<a href="https://example.com">entity scheme</a>' in cli
+    assert '<a href="supported-models.html">entity path</a>' in cli
+    # Forbidden-looking markup inside a code example stays example text.
+    assert "&lt;a href=" in cli
+    assert 'href=" javascript:alert(1)"' not in cli
 
 
 def test_href_literal_text_is_not_rewritten(help_root: Path) -> None:

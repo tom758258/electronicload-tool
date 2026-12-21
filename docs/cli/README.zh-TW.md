@@ -283,6 +283,7 @@ IT8812C 透過 System VISA（`@ivi`）使用不同的 USB INSTR 與 ASRL INSTR �
 - 結束碼遵循 [Common 合約](../contracts/common-cli-jsonl-contract.md)： `0` 成功，`2` 參數／身分／驗證／支援政策拒絕，`3` 通訊或執行失敗。
 - 錯誤具有 `code`、`message` 及選用的 `details`。
 - 清理錯誤與原始錯誤一併保留， 並強制結束碼為 `3`。
+- stdout 交付失敗（例如管線已關閉）時， 指令以結束碼 `3` 結束且不輸出 traceback； 僅 stderr 失效不改變結束碼。
 - JSON 於清理後輸出，stdout 不含人類可讀訊息。
 - 未指定 `--json` 時，結果輸出至文字 stdout，錯誤輸出至 stderr。 此介面不輸出 Worker JSONL。
 

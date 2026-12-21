@@ -283,6 +283,8 @@ Neither `@ivi` nor a library filename alone proves Keysight runtime identity.
 - Exit codes follow the [Common contract](../contracts/common-cli-jsonl-contract.md): `0` success, `2` argument/identity/validation/support-policy refusal, and `3` communication or execution failure.
 - Errors have `code`, `message`, and optional `details`.
 - Cleanup errors are preserved alongside an original error and force exit `3`.
+- If stdout delivery fails (for example a closed pipe), the command exits `3`
+  without a traceback; a stderr failure alone does not change the exit code.
 - JSON is emitted after cleanup, with no human-readable stdout messages.
 - Without `--json`, results use text stdout and errors use stderr. This interface does not emit Worker JSONL.
 

@@ -1,6 +1,6 @@
 import { compareTimestamps, compareJobOrder, createControlState, uncertainFixedMutation, uncertainDynamicMutation, dynamicModeMutations, dynamicModeEvidence, liveTrustLost, longCommands, pendingLoadMutation, currentInputValue, modeEvidenceMissing } from "./state.js";
 import { decimalToken } from "./api.js";
-import { resultText } from "./presentation.js";
+import { commandLabel, errorText, renderResultPairs, resultText } from "./presentation.js";
 import { checkNumericFields } from "./dynamic-settings.js";
 
 const modes = { CC: ["current", "current_a", "A"], CV: ["voltage", "voltage_v", "V"],
@@ -34,6 +34,60 @@ function fixedEvidence(result) {
 export function createBasicControls({ state, el, t, submit, available, notify }) {
   const evidenceJobs = new WeakMap();
   let observationJob = null, measurementFailure = null;
+  // Basic dry-run outcome only. It is kept apart from confirmed Input/Fixed
+  // evidence, so a Planned result never becomes a reading, and it is bound
+  // to its context generation so Simulate/Live never reuse an old plan.
+  let planned = null, plannedSignature = null;
+  const planPanel = document.createElement("div");
+  planPanel.id = "basic-plan";
+  planPanel.className = "basic-plan";
+  planPanel.setAttribute?.("role", "status");
+  planPanel.hidden = true;
+  const basicBody = el("basic-body");
+  const pcOutput = Array.from(basicBody.children || [])
+    .find(child => String(child.className || "").includes("pc-output-setting"));
+  if (pcOutput && basicBody.insertBefore) basicBody.insertBefore(planPanel, pcOutput);
+  else basicBody.append(planPanel);
+  function renderPlanned() {
+    const visible = planned && state.context?.mode === "dry-run" &&
+      planned.generation === state.context.context_generation;
+    if (!visible) {
+      if (plannedSignature !== null) { planPanel.replaceChildren(); plannedSignature = null; }
+      planPanel.hidden = true;
+      return;
+    }
+    const signature = JSON.stringify([planned, document.documentElement.lang]);
+    planPanel.hidden = false;
+    if (signature === plannedSignature) return;
+    plannedSignature = signature;
+    const heading = document.createElement("p");
+    heading.className = planned.status === "completed" ? "muted" : "error";
+    heading.textContent = planned.status === "completed"
+      ? t("basicPlanDone") + " · " + commandLabel(planned.command, t)
+      : commandLabel(planned.command, t) + " · " + t(planned.status) + ": " +
+        (planned.status === "cancelled" && planned.error?.code === "stopping"
+          ? t("workflowStopped") : errorText(planned.error, t));
+    planPanel.replaceChildren(heading);
+    if (planned.status === "completed" && planned.result) {
+      const fields = Object.fromEntries(Object.entries(planned.result)
+        .filter(([key, value]) => value != null && key !== "command"));
+      if (Object.keys(fields).length) {
+        const pairs = document.createElement("dl");
+        pairs.className = "result-pairs";
+        renderResultPairs(pairs, fields, "—", t);
+        planPanel.append(pairs);
+      }
+    }
+  }
+  function clearPlanned() { planned = null; renderPlanned(); }
+  function recordPlanned(job) {
+    if (!job || job.context?.mode !== "dry-run" ||
+        !["set-cc", "set-cv", "set-cr", "set-cw", "input-on", "input-off"].includes(job.command) ||
+        !["completed", "failed", "cancelled"].includes(job.status)) return;
+    planned = { generation: job.context.context_generation, command: job.command,
+      status: job.status, result: job.result ?? null, error: job.error ?? null };
+    renderPlanned();
+  }
   function orderedAfter(previous) {
     const old = previous && evidenceJobs.get(previous), current = observationJob;
     if (!old?.job_id || !current?.job_id || old.job_id === current.job_id) return null;
@@ -225,6 +279,7 @@ export function createBasicControls({ state, el, t, submit, available, notify })
     const context = state.context;
     if (context && context.context_generation !== state.controls.generation) {
       measurementFailure = null;
+      planned = null;
       state.controls = createControlState(context.context_generation);
       renderDraft();
     }
@@ -295,6 +350,7 @@ export function createBasicControls({ state, el, t, submit, available, notify })
     write("fixed-readback-time", showTime(data?.readback?.time));
     renderFixed("fixed-applied-fields", data?.applied);
     el("fixed-applied-panel").hidden = !data?.applied?.value;
+    renderPlanned();
   }
   function sync(workspace) {
     renderValues();
@@ -315,6 +371,7 @@ export function createBasicControls({ state, el, t, submit, available, notify })
   }
   async function apply(advanced) {
     if (!available("set-" + state.controls.draft.function.toLowerCase())) return;
+    if (!advanced) clearPlanned();
     let request;
     try {
       const d = state.controls.draft;
@@ -323,7 +380,15 @@ export function createBasicControls({ state, el, t, submit, available, notify })
       checkNumericFields(inputs);
       request = fixedParameters(d, advanced);
     } catch (error) { notify("invalidFixedDraft", { translationKey: "fieldInvalid", ...error, target: advanced ? "workspace" : "basic" }); return; }
-    await submit(request.command, request.parameters, request.numeric);
+    const job = await submit(request.command, request.parameters, request.numeric,
+      advanced ? "workspace" : "basic");
+    if (!advanced) recordPlanned(job);
+  }
+  async function inputAction(prefix, command, parameters = {}) {
+    if (prefix === "basic") clearPlanned();
+    const job = await submit(command, parameters, [], prefix);
+    if (prefix === "basic") recordPlanned(job);
+    return job;
   }
   for (const prefix of ["basic", "workspace"]) {
     for (const field of ["function", "setpoint", "range"]) {
@@ -338,10 +403,10 @@ export function createBasicControls({ state, el, t, submit, available, notify })
     el(prefix + "-apply").addEventListener("click", () => apply(prefix === "workspace"));
     el(prefix + "-on").addEventListener("click", () => {
       if (available("input-on") && (state.context.mode !== "live" || globalThis.confirm(t("confirmInputOn")))) {
-        return submit("input-on", { confirmed: true });
+        return inputAction(prefix, "input-on", { confirmed: true });
       }
     });
-    el(prefix + "-off").addEventListener("click", () => submit("input-off"));
+    el(prefix + "-off").addEventListener("click", () => inputAction(prefix, "input-off"));
   }
   for (const [id, field] of [["rise-slew", "rise"], ["fall-slew", "fall"]]) {
     el(id).addEventListener("input", () => {

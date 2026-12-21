@@ -56,7 +56,72 @@ const live = createLiveData({ state, el, t, notify,
 initializePcOutput(el, notify, () => { trace.sync(selected()); workflows.sync(selected()); live.sync(); });
 function selected() { return state.groups.find(g => g.id === state.category)?.workspaces.find(w => w.id === state.workspace); }
 function errorNotice(error) { return error?.code ? { translationKey: "err." + error.code } : error.message; }
-function admissionErrorNotice(error, parameters) {
+// Admission rejections carry only a code and message. Map known parameter
+// messages to a localized field and reason; limits are shown only when the
+// backend message itself states them, so no Core rating rule is copied here.
+// Unknown messages keep the generic notice and never expose raw text, which
+// may contain private paths.
+function parameterErrorNotice(error, command) {
+  const message = error.message || "";
+  const setpointLabel = { "set-cc": "current_a", "set-cv": "voltage_v",
+    "set-cr": "resistance_ohm", "set-cw": "power_w" }[command] || "setpoint";
+  const issue = (label, key, values) => ({ fieldIssues: [{ label, key, ...(values ? { values } : {}) }] });
+  const known = {
+    "Current is outside the selected range.": ["current_a", "fieldOutOfRange"],
+    "Voltage is outside the selected range.": ["voltage_v", "fieldOutOfRange"],
+    "Resistance is outside the selected range.": ["resistance_ohm", "fieldOutOfRange"],
+    "Slew is outside the selected range.": ["fieldSlew", "fieldOutOfRange"],
+    "LIST current is outside the range.": ["current_a", "fieldOutOfRange"],
+    "LIST slew is outside the range.": ["fieldSlew", "fieldOutOfRange"],
+    "Neither range accepts the Fixed setpoint.": [setpointLabel, "fieldNoRangeAccepts"],
+    "Neither range accepts the complete transient setup.": ["setpoint", "fieldNoRangeAccepts"],
+    "Neither range accepts the complete LIST.": ["setpoint", "fieldNoRangeAccepts"],
+    "Current exceeds the range's programming resolution.": ["current_a", "fieldResolution"],
+    "Voltage exceeds range resolution.": ["voltage_v", "fieldResolution"],
+    "LIST current exceeds range resolution.": ["current_a", "fieldResolution"],
+    "Current must be finite.": ["current_a", "fieldFinite"],
+    "Current must be a finite numeric value.": ["current_a", "fieldFinite"],
+    "Voltage must be finite.": ["voltage_v", "fieldFinite"],
+    "Voltage must be a finite numeric value.": ["voltage_v", "fieldFinite"],
+    "Resistance must be finite.": ["resistance_ohm", "fieldFinite"],
+    "Resistance must be a finite numeric value.": ["resistance_ohm", "fieldFinite"],
+    "Power must be finite.": ["power_w", "fieldFinite"],
+    "Power must be a finite numeric value.": ["power_w", "fieldFinite"],
+    "Slew must be a finite number.": ["fieldSlew", "fieldFinite"],
+    "VON threshold must be a finite number.": ["threshold_v", "fieldFinite"],
+    "Vdrop must be a finite nonnegative number.": ["vdrop_v", "fieldNonnegativeFinite"],
+    "Supply both rising and falling slew rates.": ["fieldSlew", "fieldSlewBoth"],
+    "Range must be auto, low or high.": ["range", "fieldRangeChoice"],
+    "Range must be low or high.": ["range", "fieldRangeChoice"],
+    "Transient range must be auto, low or high.": ["range", "fieldRangeChoice"],
+    "LIST range must be auto, low or high.": ["range", "fieldRangeChoice"],
+  };
+  if (Object.hasOwn(known, message)) return issue(...known[message]);
+  const bounded = [
+    [/^Power must be between ([\d.]+) and ([\d.]+) W\.$/, "power_w", "W"],
+    [/^VON threshold must be ([\d.]+) through ([\d.]+) V\.$/, "threshold_v", "V"],
+    [/^(?:LIST )?[Ww]idth must be ([\d.]+) through ([\d.]+) seconds\.$/, "dynWidth", "s"],
+  ];
+  for (const [pattern, label, unit] of bounded) {
+    const match = pattern.exec(message);
+    if (match) return issue(label, "fieldBetween", { min: match[1], max: match[2], unit });
+  }
+  const multiple = /^(Power|Width) must be a multiple of ([\d.]+) (W|s)\.$/.exec(message);
+  if (multiple) return issue(multiple[1] === "Power" ? "power_w" : "dynWidth",
+    "fieldMultiple", { step: multiple[2], unit: multiple[3] });
+  const integer = [
+    [/^Average count must be an integer from (\d+) through (\d+)\.$/, "average_count"],
+    [/^Timer seconds must be an integer from (\d+) through (\d+)\.$/, "timerDuration"],
+    [/^LIST slot must be an integer from (\d+) through (\d+)\.$/, "dynSlot"],
+    [/^Repeat count must be an integer from (\d+) to (\d+)\.$/, "dynRepeat"],
+  ];
+  for (const [pattern, label] of integer) {
+    const match = pattern.exec(message);
+    if (match) return issue(label, "fieldIntegerBetween", { min: match[1], max: match[2] });
+  }
+  return null;
+}
+function admissionErrorNotice(error, parameters, command) {
   if (error.code === "invalid_request" && parameters.csv_output) {
     if (["CSV filename must be a valid filename.", "Use a single valid .csv filename."].includes(error.message)) {
       return { translationKey: "csvFilenameRejected" };
@@ -68,12 +133,19 @@ function admissionErrorNotice(error, parameters) {
       return { translationKey: "csvFolderRejected" };
     }
   }
+  if (error.code === "invalid_request") {
+    const parameter = parameterErrorNotice(error, command);
+    if (parameter) return parameter;
+  }
   const key = "err." + error.code;
   // A rejected request has no Job or Result Detail; do not expose raw paths.
   return t(key) !== key ? { translationKey: key } : { translationKey: "admissionCheckSettings" };
 }
-function notify(key, detail = "") {
-  state.notice = key ? { key, detail, workspace: selected()?.id, generation: state.context?.context_generation } : null;
+function notify(key, detail = "", source = null) {
+  // A delayed rejection belongs to the workspace and context generation
+  // that submitted it, not to whatever is selected when it arrives.
+  state.notice = key ? { key, detail, workspace: source?.workspace ?? selected()?.id,
+    generation: source?.generation ?? state.context?.context_generation } : null;
   renderNotice();
   renderStateIndicators();
 }
@@ -87,7 +159,7 @@ function renderNotice() {
   el("notice").hidden = !message;
   text("notice", message);
   const local = state.notice && state.notice.generation === state.context?.context_generation &&
-    (detail?.fieldIssues || ["wfInvalid","invalidFixedDraft","invalidAuxDraft","fieldNoEdits","requestRejected"].includes(state.notice.key));
+    (detail?.fieldIssues || detail?.target || ["wfInvalid","invalidFixedDraft","invalidAuxDraft","fieldNoEdits","requestRejected"].includes(state.notice.key));
   const basic = local && detail?.target === "basic";
   const workspace = local && !basic && state.notice.workspace === selected()?.id;
   for (const [id, shown] of [["basic-form-notice", basic], ["workspace-form-notice", workspace]]) {
@@ -534,9 +606,10 @@ async function recoverHistoryViews(history, resume) {
   if (state.detailId) await loadDetail(state.detailId);
   return recovered;
 }
-async function submitOnce(command, parameters = {}, numeric = []) {
+async function submitOnce(command, parameters = {}, numeric = [], origin = null) {
   if (!available(command)) return;
   const context = state.context;
+  const source = { workspace: selected()?.id, generation: context?.context_generation };
   const pending = beginLongSubmission(state, command, context, parameters);
   state.submitting = true; state.busy = true; syncControls(); notify(null);
   try {
@@ -551,8 +624,9 @@ async function submitOnce(command, parameters = {}, numeric = []) {
     state.submitting = false;
     state.busy = busy;
     syncControls();
-    if (err.status === 400) notify("requestRejected", admissionErrorNotice(err, parameters));
-    else notify("requestError", errorNotice(err));
+    if (err.status === 400) notify("requestRejected",
+      { ...admissionErrorNotice(err, parameters, command), ...(origin ? { target: origin } : {}) }, source);
+    else notify("requestError", errorNotice(err), source);
     try { await reloadHistory(); } catch (_) { state.busy = true; }
   } finally { state.submitting = false; syncControls(); }
 }
@@ -581,8 +655,8 @@ async function refreshLivePreview(origin, observedCommand, result = null, initia
     if (job?.status !== "completed" || job.live_trust_lost) return;
   }
 }
-async function submit(command, parameters = {}, numeric = []) {
-  const job = await submitOnce(command, parameters, numeric);
+async function submit(command, parameters = {}, numeric = [], origin = null) {
+  const job = await submitOnce(command, parameters, numeric, origin);
   // Long work owns its terminal evidence; an existing Monitor resumes on
   // its own cadence. Never append a read after failure or uncertain admission.
   if (job?.status === "completed" && !job.live_trust_lost &&
@@ -695,7 +769,8 @@ function renderSupported() {
 }
 function renderAll() { renderContext(false); renderResourceOptions(); renderCatalog(); renderHistory(); renderDetail(); renderSupported(); renderNotice(); basic.renderValues(); live.render(); renderAppearance(el); hideRepeatedResult(); }
 for (const type of ["input", "change"]) document.addEventListener?.(type, event => {
-  if (state.notice?.detail?.fieldIssues && (el("basic-body").contains(event.target) ||
+  const detail = state.notice?.detail;
+  if ((detail?.fieldIssues || detail?.target) && (el("basic-body").contains(event.target) ||
       event.target.closest?.(".workspace-editor"))) notify(null);
 });
 initializeAppearance(el, renderAll);
