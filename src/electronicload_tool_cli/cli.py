@@ -1,5 +1,6 @@
 """Standalone Core adapter and bundled Common v3 Worker entry points."""
 
+import codecs
 import json
 import os
 import sys
@@ -73,6 +74,7 @@ class _CliStdout:
 
     def __init__(self, stream):
         self._stream = stream
+        self._encoder = None
         # argparse swallows OSError from help/version writes; the boundary
         # checks this flag so a swallowed failure still exits 3.
         self.failed = False
@@ -89,8 +91,12 @@ class _CliStdout:
                 # so every byte is accounted for; a partial write that
                 # cannot continue is a delivery failure, not success.
                 self._stream.flush()
-                data = memoryview(text.replace("\n", os.linesep).encode(
-                    self._stream.encoding or "utf-8", self._stream.errors or "strict"))
+                # Keep the encoder across writes so a BOM is emitted only
+                # once, even when print writes the newline separately.
+                if self._encoder is None:
+                    encoder = codecs.getincrementalencoder(self._stream.encoding or "utf-8")
+                    self._encoder = encoder(self._stream.errors or "strict")
+                data = memoryview(self._encoder.encode(text.replace("\n", os.linesep)))
                 while data:
                     written = os.write(self._stream.fileno(), data)
                     if not written:

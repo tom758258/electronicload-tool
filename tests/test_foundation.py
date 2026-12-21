@@ -301,3 +301,14 @@ def test_cli_short_write_stream_completes_remaining_text(monkeypatch):
     monkeypatch.setattr(sys, 'stderr', io.StringIO())
     assert main(['manifest']) == 0
     assert json.loads(stream.getvalue())['event'] == 'tool_manifest'
+
+
+@pytest.mark.parametrize('encoding', ['utf-8-sig', 'utf-16'])
+def test_unbuffered_manifest_preserves_stream_encoding(monkeypatch, encoding):
+    import json
+
+    monkeypatch.setenv('PYTHONIOENCODING', encoding)
+    code, stdout, _ = _run_cli(['manifest'], unbuffered=True)
+    assert code == 0
+    # A second BOM between the JSON object and newline breaks parsing.
+    assert json.loads(stdout.decode(encoding))['event'] == 'tool_manifest'
