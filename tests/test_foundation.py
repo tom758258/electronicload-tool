@@ -148,3 +148,24 @@ def test_cli_csv_error_is_not_reported_as_stdout_failure(capsys, tmp_path):
     assert code == 3
     payload = json.loads(capsys.readouterr().out)
     assert payload['error']['code'] == 'workflow_csv_exists'
+
+
+def test_open_csv_directory_permission_error_is_exists(monkeypatch, tmp_path):
+    # Windows exclusive-create on an existing directory raises
+    # PermissionError instead of FileExistsError; the classification must
+    # not depend on the platform, and a permission failure elsewhere must
+    # not be reported as an existing CSV.
+    from pathlib import Path
+
+    from electronicload_tool_core.errors import LoadError
+    from electronicload_tool_core.workflow_csv import open_csv
+
+    def deny(self, *args, **kwargs):
+        raise PermissionError(13, 'Permission denied')
+
+    monkeypatch.setattr(Path, 'open', deny)
+    with pytest.raises(LoadError) as existing:
+        open_csv(tmp_path)
+    assert existing.value.code == 'workflow_csv_exists'
+    with pytest.raises(PermissionError):
+        open_csv(tmp_path / 'missing.csv')
