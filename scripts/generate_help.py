@@ -107,9 +107,23 @@ def read_source(root: Path, relative_path: str) -> str:
 
 
 def rewrite_link(source: str, href: str, targets: dict[str, str]) -> str:
+    # Validate the destination a browser would navigate to. The HTML parser
+    # has already decoded character references in the href (&#10;, &NewLine;,
+    # java&#9;script:, ...), and browsers strip leading C0 controls/spaces
+    # and remove tab/newline characters, so any whitespace or control
+    # character could otherwise smuggle a forbidden scheme past the checks
+    # below and be rewritten as a repository path. Reject instead of
+    # normalizing; legitimate links percent-encode such characters, and
+    # legitimate entities (for example &amp; in a query) decode to ordinary
+    # characters and are unaffected. Backslashes are likewise rejected, as
+    # browsers treat them as path separators in special-scheme URLs.
+    if "\\" in href or any(
+        ord(character) <= 0x20 or ord(character) == 0x7F for character in href
+    ):
+        raise HelpError(f"Unsupported link in {source}: {href}")
     if href.startswith("#"):
         return href
-    if href.startswith(("https://", "http://")):
+    if href.lower().startswith(("https://", "http://")):
         return href
     if SCHEME_RE.match(href) or href.startswith("//"):
         raise HelpError(f"Unsupported link in {source}: {href}")
@@ -405,7 +419,7 @@ def validate_bundle(pages: dict[str, str]) -> None:
         ids_by_page[name] = set(validator.ids)
     for name, validator in validators.items():
         for href in validator.hrefs:
-            if href.startswith(("https://", "http://")) or href == "help.css":
+            if href.lower().startswith(("https://", "http://")) or href == "help.css":
                 continue
             if not href or SCHEME_RE.match(href) or href.startswith("//"):
                 raise HelpError(f"Unsupported link in {name}: {href}")

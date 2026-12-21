@@ -41,6 +41,7 @@ export async function verifyWorkbench(tempDir) {
   let extended = false, submitted = [], monitor = null, monitorStarts = 0, streamRead = null;
   let folderChoice = null, folderOpen = null, folderLocale = null;
   let fixedReadback = null, fixedReadError = false, auxiliaryFailure = false, systemFailure = false, configurationOverride = null;
+  let admissionError = null;
   const workspace = (id, command, commands = [command]) => ({
     id, label: id, label_zh: id, command, commands,
     modes: ["live", "simulate", "dry-run"], implemented: true, capabilities: capabilityFixture(id),
@@ -162,6 +163,8 @@ export async function verifyWorkbench(tempDir) {
     if (extended && path === "/api/jobs" && options.method === "POST") {
       const body = JSON.parse(options.body);
       submitted.push({ ...body, raw: options.body });
+      if (admissionError) return { ok: false, status: 400,
+        json: async () => ({ error: { code: "invalid_request", message: admissionError } }) };
       const fixed = fixedReadback ?? { function: "CC", active_mode: "fixed", range: "low", current_a: 0.2, input_state: "OFF", configured: true, rise_slew_a_per_us: "0.001", fall_slew_a_per_us: "0.002" };
       const setCc = { function: "CURR", function_mode: "FIX", range: "low", current_a: body.parameters.current, input_state: "OFF",
         ...(body.parameters.rise_slew === undefined ? {} : {
@@ -728,6 +731,102 @@ export async function verifyWorkbench(tempDir) {
   assert.equal(el("workspace-setpoint").value, "1.25");
   assert.equal(submitted.length, appliedCount);
 
+  // Parameter rejection notices, Basic dry-run Planned and elapsed display.
+  // Rejected admissions create no job; the notice names the field and reason
+  // in the area that submitted, without exposing the raw backend message.
+  const { resultText } = await import(pathToFileURL(join(tempDir, "presentation.js")).href);
+  assert.equal(resultText(0, "elapsed_s"), "0.000");
+  assert.equal(resultText(0.001, "elapsed_s"), "0.001");
+  assert.equal(resultText(12.300000000000002, "elapsed_s"), "12.300");
+  assert.equal(resultText(900.1234, "elapsed_s"), "900.123");
+  assert.equal(resultText(12.3, "voltage_v"), "12.3");
+  const planPanel = () => el("basic-body").children.find(node => node.id === "basic-plan");
+  const deepText = node => [node.textContent, ...(node.children || []).map(deepText)].join(" ");
+  assert.equal(planPanel().hidden, true);
+  const setDraft = (fn, value) => {
+    el("basic-function").value = fn; el("basic-function").events.change();
+    el("basic-setpoint").value = value; el("basic-setpoint").events.input();
+  };
+  let attemptCount = submitted.length;
+  setDraft("CC", "");
+  await el("basic-apply").events.click();
+  assert.equal(submitted.length, attemptCount);
+  assert.equal(el("basic-form-notice").hidden, false);
+  assert.match(el("basic-form-notice").textContent, /Current \(A\): Required field is missing/);
+  assert.equal(el("workspace-form-notice").hidden, true);
+  setDraft("CC", "abc");
+  await el("basic-apply").events.click();
+  assert.equal(submitted.length, attemptCount);
+  assert.match(el("basic-form-notice").textContent, /Current \(A\): Enter a valid value/);
+  for (const [fn, value, message, expected] of [
+    ["CC", "99999", "Neither range accepts the Fixed setpoint.", /Current \(A\): outside both ranges/],
+    ["CC", "1e400", "Neither range accepts the Fixed setpoint.", /Current \(A\): outside both ranges/],
+    ["CV", "-5", "Voltage is outside the selected range.", /Voltage \(V\): outside the selected range/],
+    ["CR", "99999", "Resistance is outside the selected range.", /Resistance \(Ω\): outside the selected range/],
+    ["CW", "99999", "Power must be between 0 and 250 W.", /Power \(W\): must be between 0 and 250 W/],
+  ]) {
+    setDraft(fn, value);
+    admissionError = message;
+    await el("basic-apply").events.click();
+    admissionError = null;
+    assert.equal(el("basic-form-notice").hidden, false);
+    assert.match(el("basic-form-notice").textContent, expected);
+    assert.doesNotMatch(el("basic-form-notice").textContent, /Neither range accepts|must be between 0 and 250 W\./);
+    assert.equal(el("workspace-form-notice").hidden, true);
+  }
+  setDraft("CC", "0.1");
+  admissionError = "Failed under C:\\private\\folder\\result.csv";
+  await el("basic-apply").events.click();
+  admissionError = null;
+  assert.match(el("basic-form-notice").textContent, /Check the requested settings/);
+  assert.doesNotMatch(el("basic-form-notice").textContent, /private/);
+  await el("basic-apply").events.click();
+  assert.equal(submitted.at(-1).command, "set-cc");
+  assert.equal(el("basic-form-notice").hidden, true);
+  admissionError = "Current is outside the selected range.";
+  await el("workspace-apply").events.click();
+  admissionError = null;
+  assert.equal(el("workspace-form-notice").hidden, false);
+  assert.match(el("workspace-form-notice").textContent, /Current \(A\): outside the selected range/);
+  assert.equal(el("basic-form-notice").hidden, true);
+  if (el("locale").value !== "zh-TW") el("locale").events.click();
+  setDraft("CW", "99999");
+  admissionError = "Power must be between 0 and 250 W.";
+  await el("basic-apply").events.click();
+  admissionError = null;
+  assert.match(el("basic-form-notice").textContent, /功率 \(W\): 必須介於 0 與 250 W 之間/);
+  if (el("locale").value !== "en") el("locale").events.click();
+  el("mode").value = "dry-run";
+  await el("mode").events.change();
+  setDraft("CC", "0.1");
+  await el("basic-apply").events.click();
+  assert.equal(planPanel().hidden, false);
+  assert.match(deepText(planPanel()), /Planned/);
+  assert.match(deepText(planPanel()), /0\.1/);
+  assert.equal(el("basic-input-value").textContent, "UNKNOWN");
+  await el("basic-on").events.click();
+  assert.match(deepText(planPanel()), /Planned.*input-on/);
+  assert.equal(el("basic-input-value").textContent, "UNKNOWN");
+  await el("basic-off").events.click();
+  assert.match(deepText(planPanel()), /Planned.*input-off/);
+  admissionError = "Current is outside the selected range.";
+  await el("basic-apply").events.click();
+  admissionError = null;
+  assert.equal(planPanel().hidden, true);
+  assert.match(el("basic-form-notice").textContent, /Current \(A\): outside the selected range/);
+  await el("basic-apply").events.click();
+  assert.equal(planPanel().hidden, false);
+  el("mode").value = "simulate";
+  await el("mode").events.change();
+  assert.equal(planPanel().hidden, true);
+  el("mode").value = "dry-run";
+  await el("mode").events.change();
+  assert.equal(planPanel().hidden, true);
+  el("mode").value = "simulate";
+  await el("mode").events.change();
+  setDraft("CW", "1.25");
+  const afterPlanCount = submitted.length;
+
   // Monitor streaming, statistics and workspace results
   // SSE is explicitly started, uses the session header, accepts fragmented frames,
   // and reconnects to the existing run after Refresh without another Start.
@@ -853,7 +952,7 @@ export async function verifyWorkbench(tempDir) {
   assert.equal(el("live-voltage").textContent, "6 V");
   assert.equal(el("live-current").textContent, "0.1 A");
   assert.equal(el("live-power").textContent, "0.4 W");
-  assert.equal(submitted.length, appliedCount);
+  assert.equal(submitted.length, afterPlanCount);
   const { retainSamples, statistics, chartBounds, plottedRuns, chartFraction } = await import(pathToFileURL(join(tempDir, "live-data.js")).href);
   assert.deepEqual(chartBounds(0, 0), [-0.01, 0.01]);
   for (const width of [180,214,400]) {

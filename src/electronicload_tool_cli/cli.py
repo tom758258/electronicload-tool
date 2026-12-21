@@ -1,10 +1,12 @@
 """Standalone Core adapter and bundled Common v3 Worker entry points."""
 
+import errno
 import json
 import os
 import sys
 import webbrowser
 from collections.abc import Callable
+from contextlib import redirect_stderr, redirect_stdout
 from decimal import Decimal
 from importlib.metadata import version
 from io import StringIO
@@ -37,6 +39,127 @@ from .cli_parser import (
 from .json_input import decode_decimal_json
 from .worker import manifest, run_worker
 from .worker_client import request as worker_request, wait_ready
+
+
+class _StdoutDeliveryFailed(BrokenPipeError):
+    """Stdout write/flush could not be delivered at the CLI boundary.
+
+    A BrokenPipeError subclass so the Worker's own stdout handling sees
+    the failure it already expects, while the CLI boundary can tell it
+    apart from a raw BrokenPipeError raised by CSV, VISA or file I/O.
+    """
+
+
+def _is_output_pipe_error(exc):
+    # POSIX closed pipes raise EPIPE; on Windows they surface as EINVAL,
+    # and ENOSPC is the same delivery failure at the output boundary.
+    # Only writes to stdout/stderr themselves are classified this way.
+    return isinstance(exc, OSError) and exc.errno in (
+        errno.EPIPE, errno.EINVAL, errno.ENOSPC)
+
+
+def _silence_failed_stream(stream, original):
+    """Point a failed real descriptor at devnull.
+
+    Buffered remainder must not fail again during interpreter shutdown
+    and turn the exit code into 120. A replaced stream (tests,
+    embedding) owns its descriptor and is left alone.
+    """
+    if stream is not original:
+        return
+    try:
+        devnull_fd = os.open(os.devnull, os.O_WRONLY)
+        try:
+            os.dup2(devnull_fd, stream.fileno())
+        finally:
+            os.close(devnull_fd)
+    except (OSError, ValueError):
+        pass
+
+
+class _CliStdout:
+    """Stdout wrapper turning delivery failures into _StdoutDeliveryFailed."""
+
+    def __init__(self, stream):
+        self._stream = stream
+
+    def write(self, text):
+        if self._stream is None:  # stdout descriptor closed at startup
+            raise _StdoutDeliveryFailed("stdout is not available")
+        try:
+            return self._stream.write(text)
+        except (OSError, ValueError) as exc:
+            if isinstance(exc, ValueError) or _is_output_pipe_error(exc):
+                _silence_failed_stream(self._stream, sys.__stdout__)
+                raise _StdoutDeliveryFailed(str(exc)) from exc
+            raise
+
+    def writelines(self, lines):
+        for line in lines:
+            self.write(line)
+
+    def flush(self):
+        if self._stream is None:
+            raise _StdoutDeliveryFailed("stdout is not available")
+        try:
+            self._stream.flush()
+        except (OSError, ValueError) as exc:
+            if isinstance(exc, ValueError) or _is_output_pipe_error(exc):
+                _silence_failed_stream(self._stream, sys.__stdout__)
+                raise _StdoutDeliveryFailed(str(exc)) from exc
+            raise
+
+    def __getattr__(self, name):
+        if self._stream is None:
+            raise AttributeError(name)
+        return getattr(self._stream, name)
+
+
+class _CliStderr:
+    """Stderr wrapper dropping diagnostics after their reader disconnects.
+
+    A stderr failure never overwrites the command's own result.
+    """
+
+    def __init__(self, stream):
+        self._stream = stream
+        self._failed = False
+
+    def write(self, text):
+        if self._stream is None:  # stderr descriptor closed at startup
+            self._failed = True
+        if not self._failed:
+            try:
+                return self._stream.write(text)
+            except (OSError, ValueError) as exc:
+                if not (isinstance(exc, ValueError)
+                        or _is_output_pipe_error(exc)):
+                    raise
+                self._failed = True
+                _silence_failed_stream(self._stream, sys.__stderr__)
+        return len(text)
+
+    def writelines(self, lines):
+        for line in lines:
+            self.write(line)
+
+    def flush(self):
+        if self._stream is None:
+            self._failed = True
+        if not self._failed:
+            try:
+                self._stream.flush()
+            except (OSError, ValueError) as exc:
+                if not (isinstance(exc, ValueError)
+                        or _is_output_pipe_error(exc)):
+                    raise
+                self._failed = True
+                _silence_failed_stream(self._stream, sys.__stderr__)
+
+    def __getattr__(self, name):
+        if self._stream is None:
+            raise AttributeError(name)
+        return getattr(self._stream, name)
 
 
 _TEXT_DRAIN_SECONDS = 1.0
@@ -73,6 +196,10 @@ def _emit_error(error: LoadError, command: str | None, mode: str, json_output: b
 
 
 def _write_text(stream, text):
+    # Workflow Text writes to the real descriptor so a stalled terminal
+    # stays off the sampling/CSV paths; unwrap the CLI boundary wrappers.
+    while isinstance(stream, (_CliStdout, _CliStderr)):
+        stream = stream._stream
     if (stream is sys.__stdout__ or stream is sys.__stderr__) and hasattr(stream, "buffer"):
         # A stalled writer must not hold the buffered stream lock during interpreter shutdown.
         raw = getattr(stream.buffer, "raw", stream.buffer)
@@ -151,9 +278,39 @@ class _TextSampleOutput:
                 self.abort.set()
 
 
-def main(argv: list[str] | None = None, *, timer_on_write_started: Callable[[int], None] | None = None,
-         workflow_on_write_started: Callable[[int], None] | None = None, contributor_stop=None,
-         workflow_powered_observation=None) -> int:
+def main(argv: list[str] | None = None, **kwargs) -> int:
+    """CLI output boundary: stdout delivery failure is exit 3.
+
+    Covers JSON, text, Manifest, Capabilities, Help and Version output,
+    including the final flush. Stderr failure alone keeps the original
+    result. Workflow Text keeps its own non-blocking incomplete-output
+    handling inside _main and does not reach this boundary as a failure.
+    """
+    stdout = _CliStdout(sys.stdout)
+    stderr = _CliStderr(sys.stderr)
+    try:
+        with redirect_stdout(stdout), redirect_stderr(stderr):
+            try:
+                code = _main(argv, **kwargs)
+            except SystemExit:
+                # Help/Version/parser exits: flush so a buffered delivery
+                # failure still becomes exit 3 instead of exit 120.
+                stdout.flush()
+                raise
+            stdout.flush()
+            stderr.flush()
+            return code
+    except _StdoutDeliveryFailed:
+        try:
+            print("error: stdout output failed", file=stderr, flush=True)
+        except OSError:
+            pass
+        return 3
+
+
+def _main(argv: list[str] | None = None, *, timer_on_write_started: Callable[[int], None] | None = None,
+          workflow_on_write_started: Callable[[int], None] | None = None, contributor_stop=None,
+          workflow_powered_observation=None) -> int:
     text_samples = None
     argv = list(sys.argv[1:] if argv is None else argv)
     json_output = ("--json" in argv or

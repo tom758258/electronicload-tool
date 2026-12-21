@@ -48,6 +48,11 @@ follow the result contract's links for the detailed domain fields.
   OFF cleanup after attempting Input ON, subject to communication trust.
 - Normal shutdown emits `summary` and terminates stdout (EOF) with an observed
   process exit. A stop acknowledgement is not shutdown confirmation.
+- If a stdout write or flush fails, the Worker stops accepting work and uses
+  the same cooperative Stop and cleanup paths, then terminates with exit
+  code `3`. A disconnected stdout reader cannot rely on receiving a final
+  event or `summary`. Unsupported HTTP methods return HTTP 501 with a
+  structured JSON error; `HEAD` returns no response body.
 
 ## Commands and context
 

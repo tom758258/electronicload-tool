@@ -36,3 +36,115 @@ def test_unknown_argument(capsys):
     output = capsys.readouterr()
     assert output.out == ""
     assert "--unsupported" in output.err
+
+
+def _run_cli(arguments, *, close_stdout=False, close_stderr=False):
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    env = os.environ.copy()
+    env['PYTHONPATH'] = str(root / 'src') + os.pathsep + str(root)
+    closers = []
+
+    def endpoint(close):
+        if not close:
+            return subprocess.PIPE
+        read_fd, write_fd = os.pipe()
+        os.close(read_fd)
+        closers.append(write_fd)
+        return write_fd
+
+    process = subprocess.Popen(
+        [sys.executable, '-c',
+         'from electronicload_tool_cli.cli import main; raise SystemExit(main())',
+         *arguments],
+        cwd=root, env=env, stdout=endpoint(close_stdout),
+        stderr=endpoint(close_stderr))
+    for fd in closers:
+        os.close(fd)
+    try:
+        stdout, stderr = process.communicate(timeout=15)
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.wait(timeout=5)
+    return process.returncode, stdout or b'', stderr or b''
+
+
+@pytest.mark.parametrize('arguments', [
+    ['--help'],
+    ['--version'],
+    ['manifest'],
+    ['capabilities'],
+    ['capabilities', '--json'],
+    ['measure', '--simulate', '--json'],
+    ['measure', '--simulate'],
+    ['measure-log', '--simulate', '--interval-s', '0.001', '--count', '10'],
+])
+def test_cli_stdout_pipe_closed_exits_3_without_traceback(arguments):
+    code, _, stderr = _run_cli(arguments, close_stdout=True)
+    assert code == 3
+    assert b'Traceback' not in stderr
+    assert b'stdout output failed' in stderr
+
+
+def test_cli_stdout_descriptor_closed_at_startup_exits_3():
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    if os.name != 'posix':
+        pytest.skip('closed descriptor startup is POSIX-specific')
+    root = Path(__file__).resolve().parents[1]
+    env = os.environ.copy()
+    env['PYTHONPATH'] = str(root / 'src') + os.pathsep + str(root)
+    process = subprocess.run(
+        [sys.executable, '-c',
+         'from electronicload_tool_cli.cli import main; raise SystemExit(main())',
+         'manifest'],
+        cwd=root, env=env, stdout=subprocess.DEVNULL,
+        stderr=subprocess.PIPE, timeout=15,
+        preexec_fn=lambda: os.close(1))
+    assert process.returncode == 3
+    assert b'Traceback' not in process.stderr
+    assert b'stdout output failed' in process.stderr
+
+
+def test_cli_stdout_and_stderr_pipes_closed_exits_3():
+    code, _, _ = _run_cli(['manifest'], close_stdout=True, close_stderr=True)
+    assert code == 3
+
+
+@pytest.mark.parametrize('arguments,expected', [
+    (['--unsupported'], 2),
+    (['measure', '--simulate', '--json'], 0),
+])
+def test_cli_stderr_pipe_closed_keeps_original_result(arguments, expected):
+    code, stdout, _ = _run_cli(arguments, close_stderr=True)
+    assert code == expected
+    if expected == 0:
+        assert b'"ok": true' in stdout
+
+
+def test_cli_workflow_text_stdout_closed_keeps_incomplete_output_handling():
+    code, _, stderr = _run_cli(
+        ['measure-log', '--simulate', '--text', '--interval-s', '0.001',
+         '--count', '5'],
+        close_stdout=True)
+    assert code == 0
+    assert b'terminal output is incomplete' in stderr
+    assert b'sample_count: 5' in stderr
+
+
+def test_cli_csv_error_is_not_reported_as_stdout_failure(capsys, tmp_path):
+    import json
+
+    code = main(['measure-log', '--simulate', '--interval-s', '0.001',
+                 '--count', '1', '--csv', str(tmp_path)])
+    assert code == 3
+    payload = json.loads(capsys.readouterr().out)
+    assert payload['error']['code'] == 'workflow_csv_exists'

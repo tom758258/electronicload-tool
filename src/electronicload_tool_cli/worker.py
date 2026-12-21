@@ -3,6 +3,8 @@
 import datetime as dt
 from decimal import Decimal, InvalidOperation
 import json
+import os
+import sys
 import threading
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -37,7 +39,7 @@ from electronicload_tool_core.workflows import (COMMANDS as WORKFLOW_COMMANDS, M
                                                 requires_input_on as workflow_requires_on,
                                                 execute as workflow_execute, measurement_options,
                                                 validate_arguments as validate_workflow_arguments)
-from .json_input import decode_decimal_json
+from .json_input import decode_decimal_json, decode_unique_json
 
 SCHEMA = 3
 COMMANDS = (READ_COMMANDS + CONTROL_COMMANDS + TRACE_COMMANDS + PROTECTION_COMMANDS
@@ -53,6 +55,25 @@ def _utc():
 
 def _error(category, code, message, details=None):
     return {"category": category, "code": code, "message": message, "details": details or {}}
+
+
+def _silence_failed_stdout():
+    """Point the real stdout descriptor at devnull after a delivery failure.
+
+    Buffered remainder must not fail again during interpreter shutdown and
+    turn the exit code into 120. Only the process's own stdout is touched;
+    a replaced stream (tests, embedding) owns its descriptor.
+    """
+    if sys.stdout is not sys.__stdout__:
+        return
+    try:
+        devnull_fd = os.open(os.devnull, os.O_WRONLY)
+        try:
+            os.dup2(devnull_fd, sys.stdout.fileno())
+        finally:
+            os.close(devnull_fd)
+    except (OSError, ValueError):
+        pass
 
 
 def manifest(version: str) -> dict:
@@ -92,6 +113,11 @@ class Runtime:
         self.port = port
         self.host = "127.0.0.1"
         self.fatal_error = None
+        self.output_failed = False
+        self.http_stop_requested = False
+        # True while the HTTP server lifecycle is active; run_worker
+        # clears it once serve_forever returns, before summary.
+        self.serving = True
         self.trace_cancel = None
         self.trace_safety = None
         self.workflow_cleanup_failure = None
@@ -101,10 +127,56 @@ class Runtime:
         return {f"{key}_url": f"{base}/{key}" for key in ("status", "command", "stop", "cancel")}
 
     def emit(self, event, **values):
+        """Write one JSONL event; return False once stdout delivery failed.
+
+        The first write/flush failure records the fatal error, stops new
+        work, signals the existing Stop Event (and TRACE cancel, as HTTP
+        Stop does) and suppresses every later event, so terminal-state
+        updates and cleanup never depend on stdout succeeding. Shutdown
+        is requested here only when no job and no pending HTTP Stop reply
+        own it; those paths call _maybe_shutdown when they finish.
+        """
         payload = {"event": event, "schema_version": SCHEMA,
                    "timestamp_utc": _utc(), "run_id": self.run_id, **values}
+        line = json.dumps(payload, allow_nan=False)
         with self.emit_lock:
-            print(json.dumps(payload, allow_nan=False), flush=True)
+            if self.output_failed:
+                return False
+            try:
+                print(line, flush=True)
+                return True
+            except (OSError, ValueError) as exc:
+                self.output_failed = True
+                _silence_failed_stdout()
+                with self.lock:
+                    if self.fatal_error is None:
+                        self.fatal_error = _error(
+                            "worker", "stdout_failed",
+                            "Worker stdout output failed.",
+                            {"exception_type": type(exc).__name__})
+                    self.stop.set()
+                    if self.trace_cancel is not None:
+                        self.trace_cancel.set()
+        self._maybe_shutdown()
+        return False
+
+    def _maybe_shutdown(self):
+        """Shut the HTTP server down once stopping and nothing owns it.
+
+        An active job defers shutdown to its terminal path. An HTTP Stop
+        whose reply is still being sent defers to that handler, preserving
+        reply-before-close; an internal stdout failure with no HTTP Stop
+        never waits for a reply that does not exist.
+        """
+        with self.lock:
+            if (self.shutdown_started or self.server is None or not self.serving
+                    or not self.stop.is_set() or self.active_job is not None
+                    or (self.http_stop_requested
+                        and not self.stop_reply_sent.is_set())):
+                return
+            self.shutdown_started = True
+            server = self.server
+        threading.Thread(target=server.shutdown, daemon=True).start()
 
     def snapshot(self):
         with self.lock:
@@ -170,14 +242,6 @@ class Runtime:
                             metric=arguments.get("metric"), simulator=simulator,
                             all_errors=arguments.get("all", False))
 
-    def _shutdown_after_stop_reply(self):
-        self.stop_reply_sent.wait()
-        with self.lock:
-            if self.shutdown_started:
-                return
-            self.shutdown_started = True
-        threading.Thread(target=self.server.shutdown, daemon=True).start()
-
     def run_job(self, job, arguments, context):
         with self.lock:
             job["state"] = "running"
@@ -186,6 +250,15 @@ class Runtime:
                   job_id=job["job_id"], command=job["command"])
         command = job["command"]
         session_lost = False
+        if self.output_failed:
+            # Stdout failed before execution began: do not run instrument
+            # operations nobody can observe; record a terminal state below
+            # instead of leaving a ghost running job.
+            outcome = {"state": "cancelled", "ok": False, "result": None,
+                       "error": _error("worker", "stdout_failed",
+                                       "Worker stdout output failed.")}
+            self._finish_job(job, command, context, outcome, session_lost)
+            return
         try:
             result = self._execute(command, arguments, context)
             outcome = {"state": "succeeded", "ok": True, "result": result, "error": None}
@@ -204,6 +277,10 @@ class Runtime:
             outcome = {"state": "failed", "ok": False, "result": None,
                        "error": _error("worker", "execution_failed", "Command execution failed.",
                                        {"exception_type": type(exc).__name__})}
+        self._finish_job(job, command, context, outcome, session_lost)
+
+    def _finish_job(self, job, command, context, outcome, session_lost,
+                    *, defer_shutdown=False):
         terminal = {"worker_job_id": job["worker_job_id"], "job_id": job["job_id"],
                     "command": command, "timestamp_utc": _utc(), **outcome}
         with self.lock:
@@ -212,11 +289,12 @@ class Runtime:
                     and outcome["error"]["code"] == "workflow_cleanup_unconfirmed"):
                 self.workflow_cleanup_failure = terminal
             self.last_job = terminal
-            self.active_job = None
+            if self.active_job is job:
+                self.active_job = None
             self.trace_cancel = None
         self.emit("job_finished", **terminal)
-        if self.stop.is_set():
-            self._shutdown_after_stop_reply()
+        if not defer_shutdown:
+            self._maybe_shutdown()
 
     def _record_trace_safety(self, command, mode, outcome, session_lost):
         error = outcome["error"]
@@ -377,13 +455,26 @@ def _handler(runtime):
         def log_message(self, *_args):
             return
 
-        def _send(self, status, payload):
+        def _send(self, status, payload, *, head_only=False):
             data = json.dumps(payload, allow_nan=False).encode("utf-8")
             self.send_response(status)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(data)))
             self.end_headers()
-            self.wfile.write(data)
+            if not head_only:
+                self.wfile.write(data)
+
+        def send_error(self, code, message=None, explain=None):
+            # Unsupported methods get the structured JSON error, not the
+            # default HTML page; HEAD keeps its no-body semantics while
+            # Content-Length still describes the JSON payload.
+            if code != 501:
+                super().send_error(code, message, explain)
+                return
+            self._send(501, {"status": "error",
+                             "error": _error("validation", "unsupported_method",
+                                             "Unsupported HTTP method.")},
+                       head_only=getattr(self, "command", None) == "HEAD")
 
         def _body(self, *, strict=False):
             try:
@@ -391,7 +482,11 @@ def _handler(runtime):
                 if not 0 <= size <= 65536:
                     raise ValueError("Content length is missing or too large.")
                 body = self.rfile.read(size)
-                decode = decode_decimal_json if strict else json.loads
+                # First parse rejects duplicate fields at every level for
+                # /command and /stop too; /cancel keeps its stricter
+                # Decimal/nonfinite decoding. Later re-parses below only
+                # preserve exact numeric tokens for selected commands.
+                decode = decode_decimal_json if strict else decode_unique_json
                 value = decode(body) if size else {}
                 if not isinstance(value, dict):
                     raise ValueError("JSON body must be an object.")
@@ -475,16 +570,17 @@ def _handler(runtime):
                         raise LoadError("invalid_request", "Invalid stop arguments.")
                     with runtime.lock:
                         runtime.stop.set()
+                        runtime.http_stop_requested = True
                         if runtime.trace_cancel is not None:
                             runtime.trace_cancel.set()
-                        busy = runtime.active_job is not None
                     try:
                         self._send(202, {"schema_version": 3, "run_id": runtime.run_id,
                                          "status": "accepted", "error": None})
                     finally:
                         runtime.stop_reply_sent.set()
-                        if not busy:
-                            runtime._shutdown_after_stop_reply()
+                        # Reply first, then close; an active job defers
+                        # shutdown to its terminal path.
+                        runtime._maybe_shutdown()
                     return
                 if set(req) - {"schema_version", "command", "arguments", "job_id", "context"}:
                     raise LoadError("invalid_request", "Unknown request fields.")
@@ -528,7 +624,27 @@ def _handler(runtime):
                     runtime.active_job = job
                     if command == "trace-start":
                         runtime.trace_cancel = threading.Event()
-                runtime.emit("job_accepted", worker_job_id=job["worker_job_id"], job_id=job_id, command=command)
+                runtime.emit("job_accepted", worker_job_id=job["worker_job_id"],
+                             job_id=job_id, command=command)
+                if runtime.output_failed:
+                    # Admission could not be announced: reclaim the queued
+                    # job without executing it, answer, then shut down.
+                    runtime._finish_job(
+                        job, command, context,
+                        {"state": "cancelled", "ok": False, "result": None,
+                         "error": _error("worker", "stdout_failed",
+                                         "Worker stdout output failed.")},
+                        False, defer_shutdown=True)
+                    try:
+                        self._send(409, {"schema_version": 3, "run_id": runtime.run_id,
+                                         "status": "rejected", "command": command,
+                                         "job_id": job_id, "kind": kind,
+                                         "worker_job_id": None,
+                                         "error": _error("admission", "stopping",
+                                                         "Worker is stopping.")})
+                    finally:
+                        runtime._maybe_shutdown()
+                    return
                 thread = threading.Thread(target=runtime.run_job, args=(job, arguments, context), daemon=True)
                 runtime.job_thread = thread
                 thread.start()
@@ -566,24 +682,7 @@ def run_worker(*, mode="simulate", resource=None, backend="system",
     runtime = Runtime(mode=mode, resource=resource, backend=backend,
                       allow_input_on=allow_input_on, port=port)
     try:
-        with ThreadingHTTPServer((runtime.host, port), _handler(runtime)) as server:
-            runtime.server = server
-            runtime.port = server.server_port
-            runtime.emit("ready", service="electronicload-tool", **runtime.urls(),
-                         features=FEATURES)
-            server.serve_forever(poll_interval=0.05)
-            if runtime.job_thread is not None:
-                runtime.job_thread.join()
-            trace_shutdown = ({"trace_safety": {**runtime.trace_safety,
-                                               "safe_shutdown_unconfirmed": True}}
-                              if runtime.trace_safety else {})
-            workflow_shutdown = ({"workflow_cleanup_failure": runtime.workflow_cleanup_failure}
-                                 if runtime.workflow_cleanup_failure else {})
-            runtime.emit("summary", ok=runtime.fatal_error is None,
-                         fatal_error=runtime.fatal_error,
-                         last_job=runtime.last_job, exit_code=0 if runtime.fatal_error is None else 3,
-                         **trace_shutdown, **workflow_shutdown)
-            return 0 if runtime.fatal_error is None else 3
+        server = ThreadingHTTPServer((runtime.host, port), _handler(runtime))
     except OSError as exc:
         runtime.emit("error", scope="worker", fatal=True,
                      error=_error("worker", "listen_failed", "Worker HTTP bind failed.",
@@ -592,3 +691,32 @@ def run_worker(*, mode="simulate", resource=None, backend="system",
                      fatal_error=_error("worker", "listen_failed", "Worker HTTP bind failed."),
                      exit_code=3)
         return 3
+    with server:
+        runtime.server = server
+        runtime.port = server.server_port
+        runtime.emit("ready", service="electronicload-tool", **runtime.urls(),
+                     features=FEATURES)
+        # Even when ready failed, serve_forever lets the shutdown
+        # requested by emit complete; admission already rejects work
+        # because the Stop Event is set.
+        try:
+            server.serve_forever(poll_interval=0.05)
+        finally:
+            with runtime.lock:
+                runtime.serving = False
+        # Shutdown is only requested once no job is active, so this
+        # joins a finishing job thread before the server is released
+        # by the context manager.
+        if runtime.job_thread is not None:
+            runtime.job_thread.join()
+        trace_shutdown = ({"trace_safety": {**runtime.trace_safety,
+                                           "safe_shutdown_unconfirmed": True}}
+                          if runtime.trace_safety else {})
+        workflow_shutdown = ({"workflow_cleanup_failure": runtime.workflow_cleanup_failure}
+                             if runtime.workflow_cleanup_failure else {})
+        runtime.emit("summary", ok=runtime.fatal_error is None,
+                     fatal_error=runtime.fatal_error,
+                     last_job=runtime.last_job,
+                     exit_code=0 if runtime.fatal_error is None else 3,
+                     **trace_shutdown, **workflow_shutdown)
+        return 3 if runtime.fatal_error is not None or runtime.output_failed else 0

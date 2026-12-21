@@ -12,6 +12,9 @@ export function resultLabel(key, translate = t) {
 }
 export function resultText(value, key = "", translate = t) {
   if (value == null) return "—";
+  // Display-only millisecond precision; sampled values, JSON, CSV and copy
+  // data keep the original elapsed_s number.
+  if (key === "elapsed_s" && typeof value === "number" && Number.isFinite(value)) return value.toFixed(3);
   if (typeof value === "boolean") return translate(key === "enabled" ? (value ? "enabledState" : "disabledState") : value ? "resultYes" : "resultNo");
   if (Array.isArray(value)) {
     if (!value.length) return translate("resultNone");
@@ -133,9 +136,10 @@ export function renderResultPairs(target, value, empty = "—", translate = t) {
 }
 
 export function fieldErrorText(error, translate = t) {
-  return (error.fieldIssues || []).map(({ key, label, step }) =>
+  return (error.fieldIssues || []).map(({ key, label, step, values }) =>
     (step == null ? "" : translate("dynStep") + " " + step + " · ") +
-    translate(label) + ": " + translate(key)).join(" · ");
+    translate(label) + ": " + translate(key).replace(/\{(\w+)\}/g,
+      (token, name) => values?.[name] ?? token)).join(" · ");
 }
 
 // Localized operator presentation; API errors and raw Result Detail remain intact.
