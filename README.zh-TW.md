@@ -162,6 +162,30 @@ Short ON/OFF 與明確 Input OFF）使用同一模擬 Worker。
 啟動選項請參閱 [WebUI README](docs/webui/README.zh-TW.md)，
 操作請參閱 [WebUI / Desktop 使用者指南](docs/webui/USER_GUIDE.zh-TW.md)。
 
+在 Windows x64 從原始碼執行 Desktop 前，先完成上方 Python 開發環境安裝，
+使儲存庫根目錄具有 `.venv`，並安裝 Node.js 22.12 以上及 npm。
+Electron 由 npm 專案依賴提供，無須全域安裝。原始碼模式下
+`desktop/main.cjs` 以儲存庫根目錄的 `.venv\Scripts\python.exe`
+執行私有 WebUI Host。從儲存庫根目錄執行：
+
+```powershell
+Set-Location .\desktop
+npm ci
+npm start
+```
+
+| 指令 | 用途 |
+| --- | --- |
+| `Set-Location .\desktop` | 進入 Electron 專案 |
+| `npm ci` | 首次安裝或依賴變更後，按 Lockfile 安裝 |
+| `npm start` | 啟動 Electron；已有依賴時可在 `desktop` 目錄直接再次執行 |
+
+Electron 啟動私有 WebUI Host，沿用 Browser WebUI 與 Python Core；
+無須先開 Launcher 或另建前端。這與正式成品不同：發行 ZIP 與 Desktop
+建置使用封裝的私有 Host 執行檔，而非原始碼 `.venv`。生命週期見
+[Desktop 整合](docs/webui/README.zh-TW.md#windows-desktop)，
+操作見 [WebUI / Desktop 使用者指南](docs/webui/USER_GUIDE.zh-TW.md)。
+
 <a id="build"></a>
 
 ## 建置
@@ -184,8 +208,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build_desktop.ps1
 包含 CLI/Worker、WebUI Launcher 及私有 WebUI Host 執行檔，並共用唯一
 `_internal`，搬移時須保留完整目錄。可用
 `scripts/build_windows_bundle.ps1` 建置純 Python Bundle。
-支援的 LIVE 操作仍須安裝 System VISA。原始碼模式可執行
-`npm ci --prefix desktop` 及 `npm start --prefix desktop`。
+支援的 LIVE 操作仍須安裝 System VISA。本節建置指令從儲存庫根目錄執行，
+不要沿用 `desktop` 工作目錄；從原始碼執行 Desktop（而非建置）見
+[快速開始](#quick-start)。
 見 [Desktop 整合](docs/webui/README.zh-TW.md#windows-desktop) 與
 [Desktop 驗證](docs/testing-guidelines.md#desktop-and-windows-onedir-checks)。
 

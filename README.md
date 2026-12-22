@@ -163,6 +163,33 @@ Start the local WebUI launcher after installing the WebUI dependencies:
 See the [WebUI README](docs/webui/README.md) for startup options and the
 [WebUI / Desktop User Guide](docs/webui/USER_GUIDE.md) for operation.
 
+To run the Desktop application from source on Windows x64, first complete the
+Python development environment above so the repository root contains `.venv`,
+and install Node.js 22.12 or newer with npm. Electron is provided by the npm
+project dependencies; no global Electron installation is needed. In source
+mode `desktop/main.cjs` runs the private WebUI Host with
+`.venv\Scripts\python.exe` from the repository root. From the repository
+root:
+
+```powershell
+Set-Location .\desktop
+npm ci
+npm start
+```
+
+| Command | Purpose |
+| --- | --- |
+| `Set-Location .\desktop` | Enter the Electron project |
+| `npm ci` | Install from the lockfile, on first use or after dependency changes |
+| `npm start` | Start Electron; run it again directly in `desktop` when dependencies are already installed |
+
+Electron starts a private WebUI Host and reuses the Browser WebUI and Python
+Core; no Launcher or separate frontend build is needed first. This differs
+from the formal product: the release ZIP and Desktop build use the packaged
+private Host executable instead of the source `.venv`. See
+[Desktop integration](docs/webui/README.md#windows-desktop) for the lifecycle
+and the [WebUI / Desktop User Guide](docs/webui/USER_GUIDE.md) for operation.
+
 ## Build
 
 The project is a single Python distribution. Build the wheel and source
@@ -184,8 +211,10 @@ Open `dist/desktop/win-unpacked/Electronic Load Tool.exe`. The same directory
 contains the CLI/Worker, WebUI Launcher and private WebUI Host executables,
 with one shared `_internal`. Keep the complete directory together. The
 Python-only bundle is available via `scripts/build_windows_bundle.ps1`.
-System VISA is still required for supported LIVE operations. For source mode
-run `npm ci --prefix desktop` and `npm start --prefix desktop`.
+System VISA is still required for supported LIVE operations. Run the build
+commands in this section from the repository root, not from `desktop`; to run
+Desktop from source instead of building it, see
+[Quick Start](#quick-start).
 See [Desktop integration](docs/webui/README.md#windows-desktop) and
 [Desktop verification](docs/testing-guidelines.md#desktop-and-windows-onedir-checks).
 
