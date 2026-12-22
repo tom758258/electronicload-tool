@@ -23,7 +23,7 @@ Simulation and dry-run never grant hardware authorization.
 - USB/ASRL system diagnostics: SCPI version, display mode and Error Queue.
 - Fixed CC and deliberate Input ON/OFF with the existing hardware safety gates.
 - Fixed CV/CR/CW and software Auto Range for Fixed CC/CV/CR.
-- Fixed CC paired optional Slew, standalone VON setup/status, and Input-OFF-only LIVE Short ON/OFF/status.
+- Fixed CC paired optional Slew, standalone VON setup/status, and Short ON/OFF and status readback. In LIVE mode, setting Short ON or OFF requires Input OFF. Reading Short status has no such requirement.
 - Fixed Input Timer setup/enable/disable/status, with Short and dynamic-mode exclusions.
 - Transient CC/CV/CR/CW (Continuous, Pulse, Toggle) and native LIST CC.
 - Protection status, settings and clear within the exact Core support policy.

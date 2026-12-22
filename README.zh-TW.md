@@ -23,7 +23,7 @@ Input ON 需要明確確認。模擬與 dry-run 絕不授予硬體操作權限�
 - USB／ASRL 系統診斷：SCPI 版本、顯示模式及 Error Queue。
 - Fixed CC 與明確 Input ON/OFF，保留既有硬體安全 Gate。
 - Fixed CV/CR/CW 與 Fixed CC/CV/CR 的軟體 Auto Range。
-- Fixed CC 選用成對 Slew、獨立 VON 設定／狀態，以及 LIVE Input OFF 限制的 Short ON/OFF／狀態。
+- Fixed CC 選用成對 Slew、獨立 VON 設定／狀態，以及 Short ON/OFF 與狀態讀回。LIVE 模式下，設定 Short ON/OFF 時 Input 必須為 OFF，讀回 Short 狀態則無此限制。
 - Fixed Input Timer 設定／啟用／停用／狀態，與 Short 及 Dynamic 模式互斥。
 - Transient CC/CV/CR/CW（Continuous、Pulse、Toggle）與原生 LIST CC。
 - 依 Core 精確支援政策提供 Protection 狀態、設定及 Clear。
