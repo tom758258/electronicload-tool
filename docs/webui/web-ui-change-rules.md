@@ -15,9 +15,9 @@ Use the established Scopes, Powers and Meters WebUI patterns where applicable.
   approval under AGENTS.md. Unavailable actions fail closed in the backend.
 - Do not select a VISA resource, scan, start monitoring, or operate hardware
   automatically because of page load, navigation, edits or presentation changes.
-- An explicitly requested successful Scan Device selects the first returned
-  LIVE resource and may request Identify under the existing context/admission
-  checks; stale scans and IME composition never select or identify.
+- Scan Device only lists LIVE resources, even for a single result.
+  Explicit selection or manual Enter may request Identify under the existing
+  context/admission checks. Stale scans and IME composition never select or identify.
 - A successful explicit resource selection/Identify, explicit Simulate context
   change, or completed ordinary foreground command may refresh Input State and
   V/A/W once using existing read-only jobs, only in the same permitted context

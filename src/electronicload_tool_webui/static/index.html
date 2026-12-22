@@ -40,8 +40,13 @@
       </div>
     </div>
     <div id="device-body" class="device-resource-body">
-      <label><span data-i18n="resource">VISA Resource</span><input id="resource" disabled autocomplete="off" placeholder="Waiting Scan" aria-describedby="confirm-resource-help"></label><small id="confirm-resource-help" class="visually-hidden" data-i18n="confirmResourceHelp"></small>
-      <div class="live-resource-field"><label><span data-i18n="liveResource">Live Resource</span><select id="resource-options" disabled><option value="" data-i18n="scanToLoad">Scan to load live resources</option></select></label><button type="button" id="scan-device" class="secondary" disabled data-i18n="scan">Scan Device</button></div>
+      <div class="resource-entry">
+        <label><span data-i18n="resource">VISA Resource</span><input id="resource" disabled autocomplete="off" placeholder="Waiting for scan" aria-describedby="confirm-resource-help"></label>
+        <small class="resource-help" id="confirm-resource-help" data-i18n="confirmResourceHelp">Press Enter to identify a typed resource. Moving focus away does not submit.</small>
+      </div>
+      <div class="live-resource-field"><label><span data-i18n="liveResource">Live Resource</span><select aria-describedby="live-resource-help" id="resource-options" disabled><option value="" data-i18n="scanToLoad">Scan to load live resources</option></select></label><button type="button" id="scan-device" class="secondary" disabled data-i18n="scan">Scan Device</button>
+        <small class="resource-help" id="live-resource-help" data-i18n="liveResourceHelp">Select a discovered resource to identify the instrument.</small>
+      </div>
     </div>
     <p id="device-status" class="visually-hidden" aria-live="polite"></p><p id="trace-safety-warning" class="error safety-warning" role="status"></p><p id="load-safety-warning" class="error safety-warning" role="status"></p>
   </section>
