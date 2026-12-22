@@ -68,8 +68,8 @@ Use Appearance (System / Light / Dark), Language and Help in the header. Help op
 - Each LIVE request checks exact identity and safety in Core; The "Checked by Core per request" status after supplying a resource is not blanket permission to write.
 - Scan Device explicitly probes USB/ASRL INSTR resources with `*IDN?` and lists only valid responders, showing the VISA resource, manufacturer and model.
 - Other responding models may appear; a scan result is not Product LIVE authorization.
-- An explicitly requested successful scan selects the first result and requests Identify when permitted.
-- Select another resource or type a resource and press Enter outside IME composition to request Identify.
+- Scanning only lists resources. Even if there is one result, you must select it to request Identify.
+- Select a resource or type a resource and press Enter outside IME composition to request Identify.
 - Tabbing or clicking elsewhere does not submit the typed address.
 - The detected identity is shown separately from the expected or planning model; Input ON requires operator confirmation.
 

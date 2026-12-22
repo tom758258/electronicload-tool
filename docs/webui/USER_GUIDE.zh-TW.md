@@ -69,8 +69,8 @@ Windows 發行版提供三種使用者介面，皆共用相同儀器控制 Core�
 - 初始模式為實機，尚未選擇 VISA 資源（VISA Resource），硬體寫入（Hardware Writes）維持已鎖定（Locked）。
 - 每次 LIVE 請求由 Core 核對精確身分及安全條件；提供資源後顯示的「每次操作由 Core 檢查（Checked by Core per request）」狀態不代表任意寫入授權。
 - 掃描裝置（Scan Device）明確使用 `*IDN?` 探測 USB／ASRL INSTR，只列出有效回應的資源，並顯示 VISA 資源（VISA Resource）、製造商及型號。 其他有回應的型號也可能列出；掃描結果不代表 Product LIVE 授權。
-- 明確掃描成功後自動選第一筆並在允許時執行識別（Identify）。
-- 也可選其他資源或手動輸入後於非組字狀態按 Enter 識別。
+- 掃描只列出資源。即使只有一筆，也需自行選取才會要求識別（Identify）。
+- 也可手動輸入後於非組字狀態按 Enter 識別。
 - 按 Tab 或點擊別處不會提交手動位址。
 - 實際識別型號與預期或規劃型號分開顯示；Input ON 需要操作員確認。
 

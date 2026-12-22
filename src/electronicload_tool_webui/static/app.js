@@ -35,6 +35,7 @@ const sequence = createSequenceControls({ state, el, t, submit, available, notif
 const workflows = createWorkflowControls({ state, el, t, submit, available, notify, capabilities, stopJob: longStop });
 let identityRequest = 0, readingContext = false, deferredIdentityGeneration = null;
 let latestAvailability = null;
+let selectedScanItem = null;
 let scannedResources = [], scanStatus = "notScanned", scanGeneration = null;
 let historyUnconfirmed = true;
 const live = createLiveData({ state, el, t, notify,
@@ -182,7 +183,7 @@ function syncControls() {
   el("resource-options").disabled = !context || context.mode !== "live" || contextLocked || scanStatus === "scanning" || !scannedResources.length;
   renderDeviceSummary();
   renderStateIndicators();
-  el("scan-device").disabled = !available("list-resources");
+  el("scan-device").disabled = scanStatus === "scanning" || !available("list-resources");
   el("supported").disabled = !context;
   el("read").disabled = !available(selected()?.command);
   el("refresh").disabled = contextLocked || state.polling;
@@ -196,7 +197,7 @@ function renderContext(resetResource = true) {
   if (scanGeneration !== (state.context?.context_generation ?? null)) {
     scanGeneration = state.context?.context_generation ?? null;
     if (!state.context || state.context.mode !== "live" || scanStatus === "scanning") {
-      scannedResources = []; scanStatus = "notScanned";
+      selectedScanItem = null; scannedResources = []; scanStatus = "notScanned";
     }
     renderResourceOptions();
   }
@@ -224,7 +225,7 @@ function renderContext(resetResource = true) {
   const context = state.context;
   el("mode").value = context.mode;
   if (resetResource) el("resource").value = context.resource ?? "";
-  el("resource-options").value = scannedResources.some(item => item.resource === context.resource) ? context.resource : "";
+  syncResourceSelection();
   const label = context.mode === "live" ? "expected" : "planning";
   el("model-label").dataset.i18n = label;
   text("model-label", t(label));
@@ -382,6 +383,12 @@ function updateJob(job) {
     if (active(job)) scanStatus = "scanning";
     else if (job.status === "completed") {
       scannedResources = job.result?.resources ?? [];
+      // Only retain an explicit choice when the same instrument is still listed.
+      if (selectedScanItem) {
+        selectedScanItem = scannedResources.find(item => item.resource === selectedScanItem.resource &&
+          item.manufacturer === selectedScanItem.manufacturer && item.model === selectedScanItem.model &&
+          item.model_id === selectedScanItem.model_id) ?? null;
+      }
       scanStatus = scannedResources.length ? "chooseResource" : "noResources";
       notify("resourcesListed");
     } else scanStatus = "scanFailed";
@@ -703,13 +710,18 @@ async function changeContext(identifySelection = false) {
     await refreshLivePreview(state.context, null, null, true);
   }
 }
+function syncResourceSelection() {
+  const resource = selectedScanItem?.resource;
+  el("resource-options").value = resource && resource === state.context?.resource &&
+    resource === el("resource").value.trim() && scannedResources.includes(selectedScanItem) ? resource : "";
+}
 function renderResourceOptions() {
   const placeholder = make("option", t(scanStatus === "notScanned" ? "scanToLoad" : scanStatus)); placeholder.value = "";
   el("resource-options").replaceChildren(placeholder, ...scannedResources.map(item => {
     const label = [item.resource, item.manufacturer, item.model].filter(Boolean).join(" - ");
     const option = make("option", label); option.value = item.resource; return option;
   }));
-  el("resource-options").value = scannedResources.some(item => item.resource === state.context?.resource) ? state.context.resource : "";
+  syncResourceSelection();
 }
 function renderDeviceSummary() {
   const context = state.context;
@@ -776,32 +788,30 @@ for (const type of ["input", "change"]) document.addEventListener?.(type, event 
 initializeAppearance(el, renderAll);
 renderResourceOptions();
 el("mode").addEventListener("change", () => changeContext());
+el("resource").addEventListener("input", () => {
+  selectedScanItem = null;
+  el("resource-options").value = "";
+});
 el("resource").addEventListener("keydown", event => {
   if (event.key !== "Enter" || event.isComposing || event.keyCode === 229 || el("resource").disabled) return;
   event.preventDefault();
   return changeContext(true);
 });
 el("resource-options").addEventListener("change", () => {
-  if (el("resource-options").disabled || !scannedResources.some(item => item.resource === el("resource-options").value)) return;
-  el("resource").value = el("resource-options").value;
+  if (el("resource-options").disabled) return;
+  selectedScanItem = scannedResources.find(item => item.resource === el("resource-options").value) ?? null;
+  if (!selectedScanItem) return;
+  el("resource").value = selectedScanItem.resource;
   return changeContext(true);
 });
 el("read").addEventListener("click", () => instrumentControls.read(selected()));
 el("scan-device").addEventListener("click", async () => {
-  if (!available("list-resources")) return;
+  if (scanStatus === "scanning" || !available("list-resources")) return;
   const generation = state.context.context_generation;
   scanGeneration = generation; scanStatus = "scanning"; scannedResources = []; renderResourceOptions(); syncControls();
   const job = await submit("list-resources");
   if (scanGeneration === generation && state.context?.context_generation === generation && scanStatus === "scanning" && (!job || !active(job))) {
     scanStatus = "scanFailed"; renderResourceOptions(); syncControls();
-  }
-  // Only an explicit, successful scan in the same context may select.
-  if (job?.status === "completed" && job.context.context_generation === generation &&
-      scanGeneration === generation && state.context?.context_generation === generation &&
-      state.context.mode === "live" && scannedResources.length && !historyUnconfirmed &&
-      available("list-resources") && !state.context.load_safety?.state && !state.context.trace_safety) {
-    el("resource").value = scannedResources[0].resource;
-    await changeContext(true);
   }
 });
 el("refresh").addEventListener("click", async () => {

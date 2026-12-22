@@ -80,8 +80,8 @@ Each row contains `resource`, detected `manufacturer`, detected `model`, and
 registered `model_id` (null for unregistered models), without raw IDN or its
 serial/firmware fields. A failed candidate does not block subsequent candidates.
 Discovery does not choose a device at the backend, grant LIVE authorization,
-change settings or enable Input. Explicit successful scans may select the first
-returned resource in the UI under existing context/admission rules.
+change settings or enable Input. The UI lists results without automatically
+selecting a resource or requesting Identify.
 The generation must equal the current server context. The catalog lists the
 primary command and the `commands` available in each workspace. Workspace
 `capabilities` projects applicable Core LIST limits, software-source eligibility

@@ -157,7 +157,17 @@ details > summary::after { content:""; display:inline-grid; place-items:center; 
 .device-options-panel { position:absolute; right:0; top:calc(100% + 8px); z-index:20; width:min(420px, calc(100vw - 32px)); max-height:min(70vh,420px); overflow:auto; background:var(--panel); border:1px solid var(--line); border-radius:var(--radius); padding:14px; box-shadow:0 4px 16px #0004; display:grid; gap:12px; }
 .device-options-panel label,.device-resource-body label { display:grid; gap:5px; min-width:0; }
 .device-resource-body { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); align-items:start; gap:14px; padding:14px 16px 16px; }
-.live-resource-field { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:end; gap:8px; }
+.live-resource-field { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:end; gap:5px 8px; min-width:0; }
+.resource-entry { display: grid; min-width: 0; row-gap: 5px; }
+.live-resource-field > label { min-width: 0; }
+.resource-help {
+  grid-column: 1;
+  grid-row: 2;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
 .device-status,.safety-warning { margin:0 16px 10px; overflow-wrap:anywhere; }
 .device-status:empty,.safety-warning:empty { display:none; }
 .live-data-note { margin:0; padding:10px 16px 0; font-size:12px; }

@@ -2270,7 +2270,9 @@ export async function verifyWorkbench(tempDir) {
   };
   const pendingScan = el("scan-device").events.click();
   await until(() => !!releaseScan);
-  assert.equal(el("resource-options").children[0].textContent, "Scanning");
+  assert.equal(el("resource-options").children[0].textContent, "Scanning…");
+  assert.equal(el("resource-options").disabled, true);
+  assert.equal(el("scan-device").disabled, true);
   el("mode").value = "simulate"; await el("mode").events.change();
   el("mode").value = "live"; await el("mode").events.change();
   deferScan = false; releaseScan(); await pendingScan;
@@ -2278,6 +2280,8 @@ export async function verifyWorkbench(tempDir) {
   assert.equal(el("resource-options").children.length, 1);
   assert.equal(identifications, beforeScanIdentify);
   assert.equal(scanRequests, 1);
+  const beforeScanContext = { ...context };
+  const beforeScanValue = el("resource").value;
   await el("scan-device").events.click();
   assert.equal(scanRequests, 2);
   assert.equal(el("resource-options").children.length, 3);
@@ -2285,7 +2289,17 @@ export async function verifyWorkbench(tempDir) {
   assert.equal(el("resource-options").children[2].textContent, "ASRL998::INSTR - OTHER INC - MODEL2");
   assert.equal(el("resource-options").children[1].value, "ASRL999::INSTR");
   assert.equal(el("resource-options").children[2].value, "ASRL998::INSTR");
-  assert.equal(el("resource-options").value, el("resource-options").children[1].value);
+  assert.equal(el("resource-options").children[0].textContent, "Select a live resource");
+  assert.equal(el("resource-options").value, "");
+  assert.equal(el("resource-options").disabled, false);
+  assert.equal(el("resource").value, beforeScanValue);
+  assert.deepEqual(context, beforeScanContext);
+  assert.equal(identifications, beforeScanIdentify);
+  el("resource-options").value = "ASRL999::INSTR";
+  await el("resource-options").events.change();
+  assert.equal(identifications, beforeScanIdentify + 1);
+  await el("scan-device").events.click();
+  assert.equal(el("resource-options").value, "ASRL999::INSTR");
   assert.equal(identifications, beforeScanIdentify + 1);
   el("resource-options").value = "ASRL998::INSTR";
   await el("resource-options").events.change();
