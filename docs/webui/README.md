@@ -117,10 +117,12 @@ Startup behavior:
   8450 (8450–8549); use the displayed URL. If all candidates are unavailable,
   it shows the attempted range and enables manual port entry.
 - An occupied explicit Launcher port is reported instead of silently changed.
-  After the owned server has stopped, enter another port and select Start to
-  try only the selected port.
+  No server was started, so enter another port and select Start immediately
+  to try only the selected port.
 - The WebUI binds only to numeric IPv4 loopback (`127.0.0.1`). Remote hosting
   is unsupported.
+
+<a id="private-desktop-host-and-lifecycle"></a>
 
 ## Windows Desktop
 
@@ -231,7 +233,8 @@ shared Core policy. The modes differ as follows:
   registered model ID when recognized. An unregistered or mismatched model
   can still be listed with no model ID; listing is not LIVE authorization,
   and later commands remain fail-closed under Core identity and support
-  policy. Raw identity strings, serial numbers and firmware are not returned.
+  policy. Raw IDN strings and their serial/firmware fields are not returned;
+  the resource string itself may contain a USB serial segment.
 - Discovery never selects a device, changes settings or enables Input, even
   when exactly one result is found. The operator explicitly selects a
   result, or enters a resource and confirms it, before the context updates
@@ -245,8 +248,9 @@ shared Core policy. The modes differ as follows:
 Read observes without overwriting a draft; Use Readback copies a readback
 into the draft without operating hardware. Apply never enables Input by
 itself. Input ON and OFF are separate explicit actions: Live shows a
-confirmation dialog, and the backend requires explicit confirmation in every
-mode. Results show labelled values or tables, with complete raw JSON in
+confirmation dialog for Input ON, and the backend requires explicit
+confirmation for Input ON in every mode; Input OFF takes no confirmation
+parameter. Results show labelled values or tables, with complete raw JSON in
 Result Detail.
 
 ### System
@@ -265,9 +269,9 @@ require the confirmation and state preconditions enforced by Core.
 | Workspace | Purpose, parameters and limits |
 | --- | --- |
 | Input Control | Separate Read Input State, Input ON and Input OFF actions sharing state with Basic Commands. OFF is only established when read back as OFF; an unknown state is not OFF. CR-LED active blocks LIVE Input ON, and non-CC Input ON requires Current Slow Rise and Input Timer OFF. |
-| Fixed Mode | CC, CV, CR or CW setpoint with range (auto, low or high; CW has no range). Only this workspace can apply the optional paired CC rise/fall slew. Auto range selects the first valid range before setup, not during load. Apply does not enable Input; LIVE setup requires Input OFF, Short OFF, Transient OFF and no active LIST, with further mode-specific gates. |
+| Fixed Mode | CC, CV, CR or CW setpoint with range (auto, low or high; CW has no range). The optional paired CC rise/fall slew can also be applied from the Basic Fixed card and by a Sequence `set-cc` step in Simulate/Dry-run; Sequence LIVE rejects combined slew setup. Auto range selects the first valid range before setup, not during load. Apply does not enable Input; LIVE setup requires Input OFF, Short OFF, Transient OFF and no active LIST, with further mode-specific gates. |
 | VON Setup | Turn-on voltage threshold (0–120 V) and latch on/off for supply start-up testing. With latch on, load is maintained after voltage falls below the threshold; with latch off it follows the threshold. VON has no effect in CV mode and is not a discharge cutoff substitute. LIVE Apply requires Fixed CC with Input, Short, Timer and Transient OFF. |
-| Short Control | Reads Short state and offers the state-dependent Short ON/OFF action. LIVE Short setup and readback are Input-OFF only (Fixed CC, Input OFF, Transient OFF, Timer OFF) and Input ON with Short ON is not allowed; this is not a powered short test. Short ON never enables Input, and Short OFF alone does not confirm Input OFF. |
+| Short Control | Reads Short state and offers the state-dependent Short ON/OFF action. LIVE Short setup is limited to Fixed CC with Input OFF, Transient OFF and Timer OFF, and Input ON is not allowed while Short is ON; Short state readback has no such gate. In Simulate, Short ON instead requires confirmed Input ON. This is not a powered short test. Short ON never enables Input, and Short OFF alone does not confirm Input OFF. |
 | CR-LED Setup | Emulates an LED with an equivalent resistance, range and forward voltage drop (Vdrop, validated by Core against the instrument limit). Apply requires Input OFF. There is no separate LED OFF action; leaving CR-LED through Fixed CR setup first verifies LED OFF. LIVE Input ON is blocked while CR-LED is active. |
 | Current Slow Rise | The instrument's native current slow-rise enable state, independent of Fixed CC slew and not a time field. Enable requires Fixed CC and Input OFF; it must be disabled before non-CC operation. Enabling never turns Input ON. |
 | Input Timer | Instrument-native load duration, an integer 1–60000 seconds. Setting the duration, enabling the timer and Input ON are separate actions; none of them starts the others. LIVE setup requires Fixed CC with Input, Short and Transient OFF. Expiry can turn the load off on the instrument, but OFF must still be confirmed; disabling the timer does not change Input. Independent of the Trigger timer and the PC Timed Load workflow. |
@@ -416,8 +420,8 @@ reach a low cutoff, in which case the timeout ends the test.
 - Job events stream retained snapshots over Server-Sent Events; a late
   subscriber still receives the retained terminal snapshot. Event
   disconnection neither cancels the job nor changes hardware state.
-- History keeps at most 100 jobs in memory, newest first, including the
-  active job in the limit; older finished jobs are evicted and a server
+- History retains up to 100 finished jobs in memory plus any active job,
+  newest first; older finished jobs are evicted and a server
   restart clears history. Clear History removes finished jobs only, never
   the active job, safety warnings, the Monitor or CSV files.
 - Result Detail shows the complete job JSON with copy; workspace results
@@ -452,6 +456,8 @@ reach a low cutoff, in which case the timeout ends the test.
   and Sequence Editor load and save browser JSON drafts, without applying
   them, touching the output folder or operating instrument slots. There is
   no global WebUI settings import or export.
+
+<a id="api-and-maintenance"></a>
 
 ## HTTP API Summary
 

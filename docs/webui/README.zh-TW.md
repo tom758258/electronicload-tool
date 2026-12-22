@@ -117,10 +117,13 @@ electronicload-tool-webui-launcher
   （8450–8549），請使用畫面所顯示的網址。若全部無法使用，
   會顯示已嘗試的範圍並開放手動輸入。
 - 明確指定的 Launcher Port 被占用時會提示錯誤，不會任意更換。
-  待自身 Server 停止後，可輸入其他 Port 並按 Start，僅嘗試選定的 Port。
+  此時 Server 並未啟動，可立即輸入其他 Port 並按 Start，僅嘗試選定的
+  Port。
 - WebUI 僅綁定數字 IPv4 loopback（`127.0.0.1`），不支援遠端主機服務。
 
 <a id="windows-desktop"></a>
+<a id="private-desktop-host-and-lifecycle"></a>
+<a id="私有-desktop-host-與生命週期"></a>
 
 ## Windows Desktop
 
@@ -222,8 +225,8 @@ Dry-run。三種模式的差異如下：
   回應者；單一候選失敗不阻擋後續候選。
 - 結果顯示 Resource、偵測到的製造商與型號，以及已註冊時的型號 ID。
   未註冊或不匹配型號仍可能列出且無型號 ID；列出不等於 LIVE 授權，
-  後續命令仍依 Core 身分與支援政策 fail closed。不回傳原始識別
-  字串、序號或韌體版本。
+  後續命令仍依 Core 身分與支援政策 fail closed。不回傳原始 IDN
+  字串及其序號／韌體欄位；Resource 字串本身可能含有 USB 序號段。
 - 探索不選裝置、不改設定、不啟用 Input，即使只有一筆結果也一樣。
   操作者明確選取結果，或輸入 Resource 並確認後，才更新 Context 並
   請求 Identify。先前 Context 的過時掃描結果不會套用。
@@ -235,8 +238,9 @@ Dry-run。三種模式的差異如下：
 ## 工作區
 
 Read 只觀察、不覆寫草稿；Use Readback 把讀回複製進草稿、不操作硬體。
-Apply 本身不啟用 Input。Input ON／OFF 為分開的明確動作：Live 顯示
-確認對話框，後端在所有模式都要求明確確認。結果以標籤值或表格呈現，
+Apply 本身不啟用 Input。Input ON／OFF 為分開的明確動作：Live 對
+Input ON 顯示確認對話框，後端在所有模式都要求 Input ON 明確確認；
+Input OFF 不接受確認參數。結果以標籤值或表格呈現，
 完整 raw JSON 在 Result Detail。
 
 <a id="system"></a>
@@ -259,9 +263,9 @@ Apply 本身不啟用 Input。Input ON／OFF 為分開的明確動作：Live 顯
 | 工作區 | 用途、參數與限制 |
 | --- | --- |
 | Input Control | 分開的 Read Input State、Input ON 與 Input OFF 動作，與 Basic Commands 共用狀態。OFF 須讀回確認才成立；狀態未知不是 OFF。CR-LED 啟用時阻擋 LIVE Input ON，非 CC 的 Input ON 要求 Current Slow Rise 與 Input Timer OFF。 |
-| Fixed Mode | CC、CV、CR 或 CW 設定值與 Range（auto、low 或 high；CW 無 Range）。僅此工作區可套用選配成對 CC Rise／Fall Slew。Auto Range 在設定前選第一個有效 Range，不是帶載中切換。Apply 不啟用 Input；LIVE 設定要求 Input OFF、Short OFF、Transient OFF 且不在 LIST，另有模式專屬 Gate。 |
+| Fixed Mode | CC、CV、CR 或 CW 設定值與 Range（auto、low 或 high；CW 無 Range）。選配成對 CC Rise／Fall Slew 也可由 Basic Fixed 卡片套用，或在 Simulate／Dry-run 由 Sequence `set-cc` 步驟套用；Sequence LIVE 拒絕組合 Slew 設定。Auto Range 在設定前選第一個有效 Range，不是帶載中切換。Apply 不啟用 Input；LIVE 設定要求 Input OFF、Short OFF、Transient OFF 且不在 LIST，另有模式專屬 Gate。 |
 | VON Setup | 啟載電壓門檻（0–120 V）與 Latch 開／關，供電源啟動測試。Latch 開時電壓跌破門檻後維持帶載，關時依門檻跟隨。CV 模式下 VON 無效，也不是放電截止的替代品。LIVE Apply 要求 Fixed CC 且 Input、Short、Timer、Transient OFF。 |
-| Short Control | 讀取 Short 狀態並提供狀態相依的 Short ON／OFF 動作。LIVE Short 設定與讀回僅限 Input OFF（Fixed CC、Input OFF、Transient OFF、Timer OFF），且 Short ON 時不允許 Input ON；這不是有載短路測試。Short ON 不啟用 Input，Short OFF 本身不確認 Input OFF。 |
+| Short Control | 讀取 Short 狀態並提供狀態相依的 Short ON／OFF 動作。LIVE Short 設定僅限 Fixed CC 且 Input OFF、Transient OFF、Timer OFF，且 Short ON 時不允許 Input ON；Short 狀態讀回沒有此 Gate。Simulate 則相反，Short ON 要求已確認 Input ON。這不是有載短路測試。Short ON 不啟用 Input，Short OFF 本身不確認 Input OFF。 |
 | CR-LED Setup | 以等效電阻、Range 與導通電壓降（Vdrop，由 Core 依儀器上限驗證）模擬 LED。Apply 要求 Input OFF。沒有獨立 LED OFF 動作；經 Fixed CR 設定離開 CR-LED 前須先驗證 LED OFF。CR-LED 啟用時阻擋 LIVE Input ON。 |
 | Current Slow Rise | 儀器原生電流緩升啟用狀態，獨立於 Fixed CC Slew，不是時間欄位。Enable 要求 Fixed CC 與 Input OFF；非 CC 操作前須先 Disable。啟用不啟用 Input。 |
 | Input Timer | 儀器原生帶載秒數，整數 1–60000 秒。設定秒數、啟用 Timer 與 Input ON 是分開的動作，互不自動啟動。LIVE 設定要求 Fixed CC 且 Input、Short、Transient OFF。到期可在儀器上關閉負載，但 OFF 仍須確認；Disable Timer 不改變 Input。與 Trigger Timer 及 PC Timed Load 工作流程互相獨立。 |
@@ -412,8 +416,8 @@ V/A/W；LIVE 收集電流證據，僅在明確間隔時收集 V/A/W，LIVE CSV
   清理未確認、CSV 匯出失敗或通訊不信任仍為 `failed`。
 - Job 事件以 Server-Sent Events 串流保留快照；遲到的訂閱者仍可
   取得保留的終局快照。事件斷線不取消 Job、不改變硬體狀態。
-- History 在記憶體保留最多 100 個 Job，最新在前，含執行中 Job
-  計入上限；較舊的已完成 Job 會被淘汰，Server 重啟清除 History。
+- History 在記憶體保留最多 100 個已完成 Job，外加執行中 Job，
+  最新在前；較舊的已完成 Job 會被淘汰，Server 重啟清除 History。
   Clear History 僅移除已完成 Job，不移除執行中 Job、安全警示、
   Monitor 或 CSV 檔案。
 - Result Detail 顯示完整 Job JSON 並可複製；工作區結果顯示標籤值
@@ -445,6 +449,9 @@ V/A/W；LIVE 收集電流證據，僅在明確間隔時收集 V/A/W，LIVE CSV
   儀器 Slot。沒有全域 WebUI 設定匯入或匯出。
 
 <a id="http-api-summary"></a>
+
+<a id="api-and-maintenance"></a>
+<a id="api-與維護"></a>
 
 ## HTTP API 摘要
 
